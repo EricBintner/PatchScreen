@@ -1,0 +1,62 @@
+# Local read-only reference clones (must remain untracked)
+reference-repos/
+
+# Rust / Cargo (do not ignore Cargo.lock)
+target/
+**/*.rs.bk
+*.pdb
+
+# C / C++ / CMake / DAW plugin build artifacts
+build/
+cmake-build-*/
+*.o
+*.obj
+*.a
+*.dylib
+*.so
+*.dll
+*.clap
+*.vst3/
+*.component/
+*.dSYM/
+
+# UI / Node / esbuild (Phase 2)
+node_modules/
+ui/dist/
+ui/.cache/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Synth dumps, firmware, local runtime databases & secrets
+*.syx
+*.dli
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+hub.token
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+
+# OS, editor & temporary files
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.log
+tmp/
+temp/

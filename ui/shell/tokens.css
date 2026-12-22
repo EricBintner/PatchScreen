@@ -1,0 +1,109 @@
+/* SynthMod UI Design Tokens — 4 Calm Themeable Visual Worlds
+ * Strict zero-CDN, Safari 12-safe CSS custom properties.
+ * Zero neon glow, zero purple gradients.
+ */
+
+:root,
+[data-theme="braun"] {
+  --sm-bg: #F3F1EC;
+  --sm-deck: #EAE6DE;
+  --sm-well: #E2DDD3;
+  --sm-line: #D6D0C5;
+  --sm-line-strong: #B9B1A2;
+  --sm-ink: #1C1B18;
+  --sm-muted: #5F5950;
+  --sm-accent: #D94E28;
+  --sm-accent-soft: rgba(217, 78, 40, 0.12);
+  --sm-accent-ink: #FFFFFF;
+  --sm-oled: #1C1B18;
+  --sm-sync: #2F6F5E;
+  --sm-sync-soft: rgba(47, 111, 94, 0.12);
+  --sm-tone: #D94E28;
+  --sm-mod: #3D6B82;
+  --sm-space: #2F6F5E;
+  --sm-ghost: #8C6D46;
+  --sm-radius: 6px;
+  --sm-radius-lg: 10px;
+  --sm-shadow: 0 1px 0 rgba(255, 255, 255, 0.65) inset, 0 1px 2px rgba(28, 27, 24, 0.06);
+  --sm-well-shadow: 0 1px 2px rgba(28, 27, 24, 0.08) inset;
+  --sm-font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --sm-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="swiss"] {
+  --sm-bg: #111214;
+  --sm-deck: #181A1E;
+  --sm-well: #131519;
+  --sm-line: #2A2D34;
+  --sm-line-strong: #434854;
+  --sm-ink: #F4F3EF;
+  --sm-muted: #939AA7;
+  --sm-accent: #F0A500;
+  --sm-accent-soft: rgba(240, 165, 0, 0.14);
+  --sm-accent-ink: #111214;
+  --sm-oled: #F0A500;
+  --sm-sync: #52C48A;
+  --sm-sync-soft: rgba(82, 196, 138, 0.14);
+  --sm-tone: #F4F3EF;
+  --sm-mod: #F0A500;
+  --sm-space: #B5C0CF;
+  --sm-ghost: #C98B4A;
+  --sm-radius: 2px;
+  --sm-radius-lg: 2px;
+  --sm-shadow: none;
+  --sm-well-shadow: none;
+  --sm-font-ui: "Helvetica Neue", Helvetica, Arial, -apple-system, sans-serif;
+  --sm-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="console"] {
+  --sm-bg: #16191D;
+  --sm-deck: #1F242B;
+  --sm-well: #0D1014;
+  --sm-line: #2D343E;
+  --sm-line-strong: #454F5E;
+  --sm-ink: #E8EDF2;
+  --sm-muted: #94A0B0;
+  --sm-accent: #4E9AF1;
+  --sm-accent-soft: rgba(78, 154, 241, 0.15);
+  --sm-accent-ink: #0D1014;
+  --sm-oled: #F2B84B;
+  --sm-sync: #4CC38A;
+  --sm-sync-soft: rgba(76, 195, 138, 0.14);
+  --sm-tone: #E8EDF2;
+  --sm-mod: #4E9AF1;
+  --sm-space: #5FB3A1;
+  --sm-ghost: #E05A47;
+  --sm-radius: 4px;
+  --sm-radius-lg: 6px;
+  --sm-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  --sm-well-shadow: 0 1px 3px rgba(0, 0, 0, 0.5) inset;
+  --sm-font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --sm-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="fluid"] {
+  --sm-bg: #141316;
+  --sm-deck: #1D1C21;
+  --sm-well: #16151A;
+  --sm-line: #2C2A32;
+  --sm-line-strong: #46424F;
+  --sm-ink: #FAF8F5;
+  --sm-muted: #A29DAA;
+  --sm-accent: #E86F51;
+  --sm-accent-soft: rgba(232, 111, 81, 0.16);
+  --sm-accent-ink: #141316;
+  --sm-oled: #FAF8F5;
+  --sm-sync: #70C1B3;
+  --sm-sync-soft: rgba(112, 193, 179, 0.16);
+  --sm-tone: #E86F51;
+  --sm-mod: #4EA8DE;
+  --sm-space: #70C1B3;
+  --sm-ghost: #F2B84B;
+  --sm-radius: 10px;
+  --sm-radius-lg: 14px;
+  --sm-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  --sm-well-shadow: 0 1px 2px rgba(0, 0, 0, 0.35) inset;
+  --sm-font-ui: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --sm-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}

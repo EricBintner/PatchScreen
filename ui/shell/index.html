@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="braun">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SynthMod — Hardware Synth Control Surface</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./shell.css">
+</head>
+<body>
+  <div id="sm-app" class="sm-app">
+    <header id="sm-header" class="sm-header" aria-label="SynthMod Navigation"></header>
+    <main id="sm-stage-root" class="sm-stage-root"></main>
+    <div id="sm-toast-wrap" class="sm-toast-wrap" aria-live="polite" aria-atomic="true"></div>
+  </div>
+
+  <!-- Strict ES2017 script load order (zero bundler, zero Node, Safari 12-safe) -->
+  <script src="./synths.js"></script>
+  <script src="./store.js"></script>
+  <script src="../components/curves.js"></script>
+  <script src="../components/knob.js"></script>
+  <script src="../components/patch-bar.js"></script>
+  <script src="../components/utility-tabs.js"></script>
+  <script src="../stages/custom-grid.js"></script>
+  <script src="../stages/xl7-hardware-map.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
