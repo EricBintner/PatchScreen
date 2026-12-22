@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/synthmod-core",
+    "crates/synthmod-engine",
+    "crates/synthmod-hub",
+    "plugins/synthmod-bridge",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+synthmod-core = { path = "crates/synthmod-core" }
+synthmod-engine = { path = "crates/synthmod-engine" }
+
+# Core / serialization / profiles
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+yaml_serde = "0.10"
+csv = "1"
+thiserror = "2"
+sha2 = "0.10"
+
+# Engine / MIDI / storage
+rusqlite = { version = "0.44", features = ["bundled"] }
+
+# Hub / networking / CLI
+midir = "0.11.2"
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.26"
+tower-http = { version = "0.6", features = ["fs"] }
+futures-util = "0.3"
+mdns-sd = "0.23"
+rand = "0.9"
+subtle = "2"
+clap = { version = "4", features = ["derive"] }
+
+# DAW Bridge (NO tokio / axum / rusqlite / midir / vst3-sys)
+rtrb = "0.4"
+tungstenite = "0.26"
+atomic_float = "1"
+clap-wrapper = "0.18.0"
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de42101", default-features = false }

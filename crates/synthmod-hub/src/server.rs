@@ -1,0 +1,3067 @@
+//! `axum` HTTP + WebSocket `:48100` broker, static UI hosting, and REST endpoints (`docs/SPEC.md` §3).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::SocketAddr;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path as AxumPath, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Json, Redirect, Response};
+use axum::routing::{delete, get, post};
+use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use synthmod_core::profile::{BinaryEncoding, CompiledSchema, Profile};
+use synthmod_core::storage::{StorageMedium, StorageTier, VerificationTier};
+use synthmod_core::wire::{
+    ActivePresetInfo, BinaryFrame, BinaryFrameType, ClaimMode, ClientKind, DawOwnerInfo,
+    ErrorCode, HwActivityKind, HwSlotDto, InstrumentSummary, PresetHit, RecallPartState,
+    RecallStatus, RecallTier, SettingsDto, TransportSource, WIRE_VERSION, WireEnvelope,
+    WireMessage,
+};
+use synthmod_engine::{
+    BackupBundle, EngineDb, EngineError, HwUpdateOutcome, HwWriteRequest, LibrarianEngine,
+    PresetRecord, PriorityMux, Q2EditItem, RecallEngine, RecallRequest, SavedConfigRecord,
+    ShadowState, UpsertPatchInput, VirtualSynthSim, sha256_hex,
+};
+use tokio::sync::mpsc;
+use tower_http::services::ServeDir;
+
+use crate::auth::{
+    HostAllowlist, WS_AUTH_DEADLINE_SECS, WS_CLOSE_UNAUTHORIZED, constant_time_eq_token,
+    extract_bearer_token, has_forbidden_token_query,
+};
+use crate::midi_io::{MidiBridge, now_epoch_ms};
+
+pub const DEFAULT_PORT: u16 = 48100;
+pub const HUB_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Public response for `GET /v1/hub`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HubInfoResponse {
+    pub hub_id: String,
+    pub wire_version: String,
+    pub hub_version: String,
+    pub features: Vec<String>,
+}
+
+/// Authenticated response entry for `GET /v1/instruments`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstrumentStatusDto {
+    pub inst_id: String,
+    pub inst_slot: u8,
+    pub profile_id: String,
+    pub schema_hash: String,
+    pub display_name: String,
+    pub online: bool,
+    pub two_way: bool,
+    pub confirmed: bool,
+    pub active_presets: BTreeMap<String, ActivePresetInfo>,
+    pub last_hw_activity_ms: Option<u64>,
+    pub daw_owners: BTreeMap<String, DawOwnerInfo>,
+}
+
+/// Authenticated response entry for `GET /v1/uis`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiPackageDto {
+    pub ui_id: String,
+    pub name: String,
+    pub targets: Vec<String>,
+    pub form_factors: Vec<String>,
+    pub entry_url: String,
+    pub bundle_hash: String,
+}
+
+/// Managed runtime state for one instrument.
+pub struct ManagedInstrument {
+    pub inst_id: String,
+    pub inst_slot: u8,
+    pub display_name: String,
+    pub device_id: u8,
+    pub online: bool,
+    pub last_hw_activity_ms: Option<u64>,
+    pub profile: Profile,
+    pub compiled_schema: CompiledSchema,
+    pub shadow: ShadowState,
+    pub mux: PriorityMux,
+    pub sim: VirtualSynthSim,
+    pub active_recall_seq: Option<u64>,
+}
+
+struct ConnectedClient {
+    kind: ClientKind,
+    tx: mpsc::UnboundedSender<Message>,
+    subscribed_insts: BTreeSet<String>,
+    follow_hw_touch: bool,
+}
+
+pub struct HubInner {
+    pub hub_id: String,
+    pub ui_bundle_hash: String,
+    pub db: EngineDb,
+    pub instruments: BTreeMap<String, ManagedInstrument>,
+    slot_to_inst: BTreeMap<u8, String>,
+    clients: BTreeMap<String, ConnectedClient>,
+    next_client_num: u64,
+}
+
+/// Shared application state cloned cheaply across Axum handlers and WS tasks.
+#[derive(Clone)]
+pub struct HubState {
+    pub inner: Arc<Mutex<HubInner>>,
+    pub token: String,
+    pub allowlist: Arc<HostAllowlist>,
+    pub ui_dir: PathBuf,
+    pub midi: MidiBridge,
+}
+
+impl HubState {
+    pub fn new(
+        hub_id: impl Into<String>,
+        token: String,
+        allowlist: HostAllowlist,
+        ui_dir: PathBuf,
+        db: EngineDb,
+        midi: MidiBridge,
+        profiles: Vec<(String, String, u8, Profile)>,
+    ) -> Self {
+        let ui_bundle_hash = compute_ui_bundle_hash(&ui_dir);
+        let mut instruments = BTreeMap::new();
+        let mut slot_to_inst = BTreeMap::new();
+
+        for (slot_idx, (inst_id, display_name, device_id, profile)) in
+            profiles.into_iter().enumerate()
+        {
+            let inst_slot = slot_idx as u8;
+            let compiled_schema = profile.to_compiled_schema();
+            let shadow = ShadowState::new(profile.capabilities.two_way);
+            let mux = PriorityMux::new(profile.capabilities.supports_running_status);
+            let sim = VirtualSynthSim::from_profile(&profile);
+            slot_to_inst.insert(inst_slot, inst_id.clone());
+            instruments.insert(
+                inst_id.clone(),
+                ManagedInstrument {
+                    inst_id,
+                    inst_slot,
+                    display_name,
+                    device_id,
+                    online: true,
+                    last_hw_activity_ms: None,
+                    profile,
+                    compiled_schema,
+                    shadow,
+                    mux,
+                    sim,
+                    active_recall_seq: None,
+                },
+            );
+        }
+
+        let has_xl7 = instruments
+            .values()
+            .any(|i| i.profile.meta.id == "emu.xl7_command_station");
+        if has_xl7
+            && db
+                .search_presets("emu.xl7_command_station", "", None, 1)
+                .is_ok_and(|hits| hits.is_empty())
+        {
+            seed_xl7_starter_presets(&db);
+        }
+
+        Self {
+            inner: Arc::new(Mutex::new(HubInner {
+                hub_id: hub_id.into(),
+                ui_bundle_hash,
+                db,
+                instruments,
+                slot_to_inst,
+                clients: BTreeMap::new(),
+                next_client_num: 1,
+            })),
+            token,
+            allowlist: Arc::new(allowlist),
+            ui_dir,
+            midi,
+        }
+    }
+
+    /// Returns a copy with an updated `HostAllowlist` (used after binding `:0`).
+    pub fn with_allowlist(&self, allowlist: HostAllowlist) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            token: self.token.clone(),
+            allowlist: Arc::new(allowlist),
+            ui_dir: self.ui_dir.clone(),
+            midi: self.midi.clone(),
+        }
+    }
+
+    /// Injects a genuine hardware parameter change (used by live DIN RX and tests).
+    pub fn inject_hw_param(
+        &self,
+        inst_id: &str,
+        part: u8,
+        param_index: u16,
+        value: i32,
+        now_ms: u64,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            let (outgoing_bin, outgoing_json) =
+                apply_hw_param_locked(&mut guard, inst_id, part, param_index, value, now_ms);
+            for (iid, raw) in outgoing_bin {
+                broadcast_binary_locked(&guard, &iid, raw, None);
+            }
+            for text in outgoing_json {
+                broadcast_hw_activity_locked(&guard, text);
+            }
+        }
+    }
+
+    /// Processes a raw incoming physical DIN message through `MidiBridge`, `ShadowState`,
+    /// and broadcasts resulting `0x02`/`0x03` / `hw_activity` events to WS clients.
+    pub fn handle_raw_din_in(&self, raw_bytes: &[u8], now_ms: u64) {
+        let routed = self.midi.process_din_in_for_mux(raw_bytes, now_ms);
+        for (msg, route) in routed {
+            if msg.is_empty() {
+                continue;
+            }
+            if let Some(echo) = route.to_q1_soft_thru
+                && let Ok(mut guard) = self.inner.lock()
+            {
+                if let Some(inst) = guard.instruments.values_mut().find(|i| i.online) {
+                    inst.mux.enqueue_q1(echo, now_ms);
+                }
+            }
+            let status = msg[0];
+            if status == 0xF0 {
+                // SysEx frame: decode against every online matching instrument via RX context.
+                let mut to_bin: Vec<(String, Vec<u8>)> = Vec::new();
+                let mut to_hw: Vec<String> = Vec::new();
+                if let Ok(mut guard) = self.inner.lock() {
+                    let ids: Vec<String> = guard.instruments.keys().cloned().collect();
+                    for id in ids {
+                        let Some(inst) = guard.instruments.get_mut(&id) else {
+                            continue;
+                        };
+                        let dev = inst.device_id;
+                        if let Ok((outcomes, _warnings)) =
+                            inst.shadow.apply_hw_sysex(&inst.profile, dev, &msg, now_ms)
+                        {
+                            let slot = inst.inst_slot;
+                            for out in outcomes {
+                                match out {
+                                    HwUpdateOutcome::EchoSuppressed { .. } => {}
+                                    HwUpdateOutcome::GhostUpdated {
+                                        part,
+                                        param_index,
+                                        value,
+                                        rev,
+                                        ..
+                                    } => {
+                                        if let Some(p) = inst.profile.param_by_index(param_index)
+                                            && let Ok(b) = (BinaryFrame {
+                                                frame_type: BinaryFrameType::HwKnobGhost,
+                                                inst_slot: slot,
+                                                part,
+                                                param_index,
+                                                raw_value: value,
+                                                rev,
+                                            })
+                                            .encode(p.binary_encoding())
+                                        {
+                                            to_bin.push((id.clone(), b.to_vec()));
+                                        }
+                                    }
+                                    HwUpdateOutcome::ValueUpdated {
+                                        part,
+                                        param_index,
+                                        param_id,
+                                        value,
+                                        rev,
+                                        emit_hw_activity,
+                                    } => {
+                                        inst.last_hw_activity_ms = Some(now_ms);
+                                        if let Some(p) = inst.profile.param_by_index(param_index)
+                                            && let Ok(b) = (BinaryFrame {
+                                                frame_type: BinaryFrameType::ParamDelta,
+                                                inst_slot: slot,
+                                                part,
+                                                param_index,
+                                                raw_value: value,
+                                                rev,
+                                            })
+                                            .encode(p.binary_encoding())
+                                        {
+                                            to_bin.push((id.clone(), b.to_vec()));
+                                        }
+                                        if emit_hw_activity {
+                                            let env = WireEnvelope::new(
+                                                None,
+                                                WireMessage::HwActivity {
+                                                    inst_id: id.clone(),
+                                                    inst_slot: slot,
+                                                    part,
+                                                    kind: HwActivityKind::Knob,
+                                                    param_id: Some(param_id),
+                                                    ts_ms: now_ms,
+                                                },
+                                            );
+                                            if let Ok(s) = serde_json::to_string(&env) {
+                                                to_hw.push(s);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (iid, raw) in to_bin {
+                        broadcast_binary_locked(&guard, &iid, raw, None);
+                    }
+                    for text in to_hw {
+                        broadcast_hw_activity_locked(&guard, text);
+                    }
+                }
+            } else if status >= 0xF8 {
+                if let Ok(mut guard) = self.inner.lock() {
+                    for inst in guard.instruments.values_mut() {
+                        inst.mux.observe_midi_transport(status);
+                    }
+                }
+            } else if (0xB0..=0xBF).contains(&status) && msg.len() >= 3 {
+                let cc = msg[1] & 0x7F;
+                let val = (msg[2] & 0x7F) as i32;
+                let mut to_bin: Vec<(String, Vec<u8>)> = Vec::new();
+                let mut to_hw: Vec<String> = Vec::new();
+                if let Ok(mut guard) = self.inner.lock() {
+                    let targets: Vec<(String, u8, u16)> = guard
+                        .instruments
+                        .values()
+                        .filter(|inst| inst.online)
+                        .filter_map(|inst| {
+                            let part = (status & 0x0F) + inst.profile.addressing.part_base_offset;
+                            let param = inst
+                                .profile
+                                .parameters
+                                .iter()
+                                .find(|p| p.fast_path_cc == Some(cc))?;
+                            Some((inst.inst_id.clone(), part, param.index))
+                        })
+                        .collect();
+                    for (iid, part, param_index) in targets {
+                        let (mut b, mut h) =
+                            apply_hw_param_locked(&mut guard, &iid, part, param_index, val, now_ms);
+                        to_bin.append(&mut b);
+                        to_hw.append(&mut h);
+                    }
+                    for (iid, raw) in to_bin {
+                        broadcast_binary_locked(&guard, &iid, raw, None);
+                    }
+                    for text in to_hw {
+                        broadcast_hw_activity_locked(&guard, text);
+                    }
+                }
+            } else if (0xC0..=0xCF).contains(&status) && msg.len() >= 2 {
+                let program = msg[1] & 0x7F;
+                if let Ok(mut guard) = self.inner.lock() {
+                    let mut activity_msgs = Vec::new();
+                    for inst in guard.instruments.values_mut().filter(|i| i.online) {
+                        let part = (status & 0x0F) + inst.profile.addressing.part_base_offset;
+                        let entry = inst
+                            .shadow
+                            .part_bank_program
+                            .entry(part)
+                            .or_insert((None, None, None));
+                        entry.2 = Some(program);
+                        inst.last_hw_activity_ms = Some(now_ms);
+                        let env = WireEnvelope::new(
+                            None,
+                            WireMessage::HwActivity {
+                                inst_id: inst.inst_id.clone(),
+                                inst_slot: inst.inst_slot,
+                                part,
+                                kind: HwActivityKind::Program,
+                                param_id: None,
+                                ts_ms: now_ms,
+                            },
+                        );
+                        if let Ok(s) = serde_json::to_string(&env) {
+                            activity_msgs.push(s);
+                        }
+                    }
+                    for s in activity_msgs {
+                        broadcast_hw_activity_locked(&guard, s);
+                    }
+                }
+            } else if (0x90..=0x9F).contains(&status) && msg.len() >= 3 && msg[2] > 0 {
+                // Genuine Note On from physical keyboard -> Follow mode hw_activity.
+                let part = (status & 0x0F) + 1;
+                if let Ok(mut guard) = self.inner.lock() {
+                    let mut activity_msgs = Vec::new();
+                    for inst in guard.instruments.values_mut() {
+                        inst.last_hw_activity_ms = Some(now_ms);
+                        let env = WireEnvelope::new(
+                            None,
+                            WireMessage::HwActivity {
+                                inst_id: inst.inst_id.clone(),
+                                inst_slot: inst.inst_slot,
+                                part,
+                                kind: HwActivityKind::Key,
+                                param_id: None,
+                                ts_ms: now_ms,
+                            },
+                        );
+                        if let Ok(s) = serde_json::to_string(&env) {
+                            activity_msgs.push(s);
+                        }
+                    }
+                    for s in activity_msgs {
+                        broadcast_hw_activity_locked(&guard, s);
+                    }
+                }
+            }
+        }
+        // Immediately flush queued Q1 Soft-Thru echo outside the lock.
+        self.flush_mux_tx(now_ms);
+    }
+
+    /// Processes a raw incoming DAW Virtual In byte chunk through `MidiBridge::parse_daw_in`,
+    /// routes realtime (`0xF8..=0xFF`) to `Q0` and channel-voice/system-common to `Q1`
+    /// (ignoring SysEx), drains `PriorityMux` immediately, and sends packets outside the lock.
+    pub fn handle_daw_virtual_in(&self, raw_bytes: &[u8], now_ms: u64) {
+        let msgs = self.midi.parse_daw_in(raw_bytes, now_ms);
+        if msgs.is_empty() {
+            return;
+        }
+        let mut tx_packets = Vec::new();
+        if let Ok(mut guard) = self.inner.lock() {
+            for inst in guard.instruments.values_mut() {
+                for msg in &msgs {
+                    if msg.is_empty() {
+                        continue;
+                    }
+                    let status = msg[0];
+                    if status >= 0xF8 && msg.len() == 1 {
+                        inst.mux.enqueue_q0(status, now_ms);
+                    } else if (0x80..=0xEF).contains(&status) || (0xF1..=0xF6).contains(&status) {
+                        inst.mux.enqueue_q1(msg.clone(), now_ms);
+                    }
+                    // Ignore SysEx (0xF0, including broadcast 0x7F): never pass raw unvalidated SysEx.
+                }
+                drain_mux_locked(inst, now_ms, &mut tx_packets);
+            }
+        }
+        for pkt in tx_packets {
+            self.midi.send_din_out(&pkt);
+        }
+    }
+
+    /// Drains ready TX packets from every instrument's `PriorityMux` to `MidiBridge`.
+    pub fn flush_mux_tx(&self, now_ms: u64) {
+        let mut packets = Vec::new();
+        if let Ok(mut guard) = self.inner.lock() {
+            for inst in guard.instruments.values_mut() {
+                drain_mux_locked(inst, now_ms, &mut packets);
+            }
+        }
+        for pkt in packets {
+            self.midi.send_din_out(&pkt);
+        }
+    }
+}
+
+fn drain_mux_locked(inst: &mut ManagedInstrument, now_ms: u64, tx_packets: &mut Vec<Vec<u8>>) {
+    while let Some(out) = inst.mux.poll_tx(&inst.profile, now_ms) {
+        for e in &out.q2_edits {
+            inst.shadow
+                .record_hub_tx(e.part, e.param_index, e.value, now_ms);
+        }
+        tx_packets.push(out.bytes);
+    }
+}
+
+fn apply_hw_param_locked(
+    guard: &mut HubInner,
+    inst_id: &str,
+    part: u8,
+    param_index: u16,
+    value: i32,
+    now_ms: u64,
+) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+    let mut outgoing_bin = Vec::new();
+    let mut outgoing_json = Vec::new();
+    let Some(inst) = guard.instruments.get_mut(inst_id) else {
+        return (outgoing_bin, outgoing_json);
+    };
+    let Some(param) = inst.profile.param_by_index(param_index).cloned() else {
+        return (outgoing_bin, outgoing_json);
+    };
+    let outcome = inst
+        .shadow
+        .apply_hw_param(&param.id, part, param_index, value, now_ms);
+    let enc = param.binary_encoding();
+    let inst_slot = inst.inst_slot;
+    let inst_id_s = inst.inst_id.clone();
+
+    match outcome {
+        HwUpdateOutcome::EchoSuppressed { .. } => {}
+        HwUpdateOutcome::GhostUpdated {
+            part,
+            param_index,
+            value,
+            rev,
+            ..
+        } => {
+            if let Ok(bytes) = (BinaryFrame {
+                frame_type: BinaryFrameType::HwKnobGhost,
+                inst_slot,
+                part,
+                param_index,
+                raw_value: value,
+                rev,
+            })
+            .encode(enc)
+            {
+                outgoing_bin.push((inst_id_s, bytes.to_vec()));
+            }
+        }
+        HwUpdateOutcome::ValueUpdated {
+            part,
+            param_index,
+            param_id,
+            value,
+            rev,
+            emit_hw_activity,
+        } => {
+            inst.last_hw_activity_ms = Some(now_ms);
+            if let Ok(bytes) = (BinaryFrame {
+                frame_type: BinaryFrameType::ParamDelta,
+                inst_slot,
+                part,
+                param_index,
+                raw_value: value,
+                rev,
+            })
+            .encode(enc)
+            {
+                outgoing_bin.push((inst_id_s.clone(), bytes.to_vec()));
+            }
+            if emit_hw_activity {
+                let env = WireEnvelope::new(
+                    None,
+                    WireMessage::HwActivity {
+                        inst_id: inst_id_s,
+                        inst_slot,
+                        part,
+                        kind: HwActivityKind::Knob,
+                        param_id: Some(param_id),
+                        ts_ms: now_ms,
+                    },
+                );
+                if let Ok(s) = serde_json::to_string(&env) {
+                    outgoing_json.push(s);
+                }
+            }
+        }
+    }
+    (outgoing_bin, outgoing_json)
+}
+
+fn seed_xl7_starter_presets(db: &EngineDb) {
+    const STARTERS: [(&str, &str, &str, &str, [i32; 16]); 3] = [
+        (
+            "xl7-acid-sweep",
+            "Z-Plane Acid Line",
+            "Bass",
+            "Acid, Bass, Z-Plane",
+            [82, 92, 6, 48, 54, 34, 88, 108, 56, 44, 18, 36, 32, 72, 28, 42],
+        ),
+        (
+            "xl7-warm-pad",
+            "Hollow Brass Pad",
+            "Pad",
+            "Warm, Pad, Airy",
+            [58, 28, 52, 76, 86, 88, 42, 98, 24, 30, 8, 92, 18, 48, 84, 54],
+        ),
+        (
+            "xl7-sub-stab",
+            "Warehouse Chord",
+            "Lead",
+            "Lead, Analog, Z-Plane",
+            [68, 52, 10, 56, 38, 46, 74, 104, 42, 22, 12, 48, 20, 62, 64, 70],
+        ),
+    ];
+
+    let now = now_epoch_ms() as i64;
+    for (id, name, category, tags, values) in STARTERS {
+        let mut params_map = serde_json::Map::with_capacity(16);
+        for (i, val) in values.iter().enumerate() {
+            let letter = (b'a' + i as u8) as char;
+            params_map.insert(format!("quick_edit.knob_{letter}"), serde_json::json!(val));
+        }
+        let params_json = serde_json::Value::Object(params_map).to_string();
+        let raw_blob = params_json.as_bytes().to_vec();
+        let sha256 = sha256_hex(&raw_blob);
+        let rec = PresetRecord {
+            preset_id: id.to_string(),
+            inst_profile_id: "emu.xl7_command_station".to_string(),
+            name: name.to_string(),
+            category: category.to_string(),
+            source_bank: "Starter Templates".to_string(),
+            tags: tags.to_string(),
+            rom_id: None,
+            raw_blob,
+            sha256,
+            is_favorite: false,
+            created_at: now,
+            updated_at: now,
+        };
+        if db.insert_preset(&rec).is_ok() {
+            let _ = db.conn().execute(
+                "UPDATE presets SET params_json = ?2 WHERE preset_id = ?1",
+                [id, params_json.as_str()],
+            );
+        }
+    }
+}
+
+/// Builds the complete Axum router with security middleware, REST API, WS broker, and static UI.
+pub fn build_router(state: HubState) -> Router {
+    let ui_dir = state.ui_dir.clone();
+    let shell_dir = ui_dir.join("shell");
+    let components_dir = ui_dir.join("components");
+    let stages_dir = ui_dir.join("stages");
+    let showcase_dir = ui_dir.join("showcase");
+
+    Router::new()
+        .route("/", get(redirect_to_shell))
+        .route("/screen/follow", get(serve_screen_index))
+        .route("/screen/{name}", get(serve_screen_or_shell_asset))
+        .route("/v1/hub", get(get_hub_info))
+        .route("/v1/instruments", get(get_instruments))
+        .route("/v1/instruments/{inst_id}/schema", get(get_instrument_schema))
+        .route(
+            "/v1/instruments/{inst_id}/patches",
+            get(list_patches_handler).post(save_patch_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/patches/{preset_id}",
+            get(get_patch_handler).delete(delete_patch_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/settings",
+            get(get_settings_handler).put(put_settings_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/configs",
+            get(list_configs_handler).post(save_config_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/configs/{config_id}",
+            delete(delete_config_handler),
+        )
+        .route("/v1/export", get(export_handler))
+        .route("/v1/import", post(import_handler))
+        .route("/v1/instruments/{inst_id}/hw/slots", get(hw_slots_handler))
+        .route("/v1/instruments/{inst_id}/hw/scan", post(hw_scan_handler))
+        .route("/v1/instruments/{inst_id}/hw/pull", post(hw_pull_handler))
+        .route("/v1/instruments/{inst_id}/hw/write", post(hw_write_handler))
+        .route(
+            "/v1/instruments/{inst_id}/hw/restore-backup",
+            post(hw_restore_backup_handler),
+        )
+        .route("/v1/uis", get(get_uis))
+        .route("/v1/ws", get(ws_upgrade))
+        // Mount static assets under both /<dir> and /ui/<dir> so index.html resolves from
+        // /screen/xl7, /screen/follow, /shell/, AND /ui/shell/.
+        .nest_service("/shell", ServeDir::new(&shell_dir))
+        .nest_service("/components", ServeDir::new(&components_dir))
+        .nest_service("/stages", ServeDir::new(&stages_dir))
+        .nest_service("/showcase", ServeDir::new(&showcase_dir))
+        .nest_service("/ui/shell", ServeDir::new(&shell_dir))
+        .nest_service("/ui/components", ServeDir::new(&components_dir))
+        .nest_service("/ui/stages", ServeDir::new(&stages_dir))
+        .nest_service("/ui/showcase", ServeDir::new(&showcase_dir))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_middleware,
+        ))
+        .with_state(state)
+}
+
+/// Spawns the Hub HTTP/WS server on `bind_addr`, updating the `HostAllowlist` if port was `0`.
+pub async fn bind_and_prepare(
+    bind_addr: SocketAddr,
+    state: HubState,
+) -> std::io::Result<(tokio::net::TcpListener, SocketAddr, HubState)> {
+    let listener = tokio::net::TcpListener::bind(bind_addr).await?;
+    let local_addr = listener.local_addr()?;
+    let updated_allowlist = state.allowlist.with_port(local_addr.port());
+    let updated_state = state.with_allowlist(updated_allowlist);
+    Ok((listener, local_addr, updated_state))
+}
+
+// ---------------------------------------------------------------------------
+// Security Middleware & Headers
+// ---------------------------------------------------------------------------
+
+fn attach_security_headers(headers: &mut HeaderMap) {
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+}
+
+fn json_error_response(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Response {
+    let env = WireEnvelope::new(
+        None,
+        WireMessage::Error {
+            code,
+            message: message.into(),
+            recoverable: status.is_client_error(),
+        },
+    );
+    let mut resp = (status, Json(env)).into_response();
+    attach_security_headers(resp.headers_mut());
+    resp
+}
+
+async fn security_middleware(
+    State(state): State<HubState>,
+    req: Request<Body>,
+    next: Next,
+) -> Response {
+    // 1. Reject forbidden `?token=` query authentication on ALL routes.
+    if has_forbidden_token_query(req.uri().query()) {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::Unauthorized,
+            "query ?token= authentication is forbidden; use #token= URL fragment or hello.token",
+        );
+    }
+
+    // 2. Strict Host allowlist (Anti-DNS-Rebinding).
+    let host_ok = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| state.allowlist.is_valid_host(h));
+    if !host_ok {
+        return json_error_response(
+            StatusCode::MISDIRECTED_REQUEST,
+            ErrorCode::InvalidHost,
+            "Host header is not in the Hub allowlist",
+        );
+    }
+
+    if req.uri().path() == "/shell" {
+        let mut resp = Redirect::temporary("/shell/").into_response();
+        attach_security_headers(resp.headers_mut());
+        return resp;
+    }
+
+    let mut resp = next.run(req).await;
+    attach_security_headers(resp.headers_mut());
+    resp
+}
+
+fn require_bearer_auth(headers: &HeaderMap, expected: &str) -> Result<(), Response> {
+    let presented = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(extract_bearer_token);
+    match presented {
+        Some(tok) if constant_time_eq_token(tok, expected) => Ok(()),
+        _ => Err(json_error_response(
+            StatusCode::UNAUTHORIZED,
+            ErrorCode::Unauthorized,
+            "missing or invalid Bearer token",
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Static UI Serving (/screen/{inst_id}, /screen/follow, /screen/<asset>)
+// ---------------------------------------------------------------------------
+
+async fn redirect_to_shell() -> Redirect {
+    Redirect::temporary("/shell/")
+}
+
+async fn serve_screen_index(State(state): State<HubState>) -> Response {
+    serve_ui_file(&state.ui_dir.join("shell").join("index.html"))
+}
+
+async fn serve_screen_or_shell_asset(
+    State(state): State<HubState>,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    // Reject path traversal attempts.
+    if name.contains("..") || name.contains('/') || name.contains('\\') || name.contains('\0') {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "invalid asset path",
+        );
+    }
+
+    // Relative links from /screen/xl7 (e.g., ./tokens.css, ./store.js) request /screen/<file>.ext.
+    if name.contains('.') {
+        let candidate = state.ui_dir.join("shell").join(&name);
+        if is_safe_child(&state.ui_dir, &candidate) && candidate.is_file() {
+            return serve_ui_file(&candidate);
+        }
+    }
+
+    // Otherwise treat as /screen/<inst_id> and serve the HTML shell bootstrap.
+    serve_ui_file(&state.ui_dir.join("shell").join("index.html"))
+}
+
+fn is_safe_child(base: &Path, candidate: &Path) -> bool {
+    for comp in candidate.components() {
+        if matches!(comp, Component::ParentDir) {
+            return false;
+        }
+    }
+    candidate.starts_with(base)
+}
+
+fn serve_ui_file(path: &Path) -> Response {
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let mime = mime_for_path(path);
+            Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, mime)
+                .header(header::CACHE_CONTROL, "no-cache")
+                .body(Body::from(bytes))
+                .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+        }
+        Err(_) => (StatusCode::NOT_FOUND, "UI asset not found").into_response(),
+    }
+}
+
+fn mime_for_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("html") | Some("htm") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("wasm") => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn compute_ui_bundle_hash(ui_dir: &Path) -> String {
+    let mut hasher = Sha256::new();
+    for rel in [
+        "shell/index.html",
+        "shell/tokens.css",
+        "shell/shell.css",
+        "shell/synths.js",
+        "shell/transport.js",
+        "shell/store.js",
+        "shell/app.js",
+    ] {
+        let p = ui_dir.join(rel);
+        if let Ok(bytes) = std::fs::read(&p) {
+            hasher.update(rel.as_bytes());
+            hasher.update(&bytes);
+        }
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(7 + digest.len() * 2);
+    hex.push_str("sha256:");
+    for b in digest {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    hex
+}
+
+// ---------------------------------------------------------------------------
+// REST Endpoints
+// ---------------------------------------------------------------------------
+
+async fn get_hub_info(State(state): State<HubState>) -> Json<HubInfoResponse> {
+    let hub_id = state
+        .inner
+        .lock()
+        .map(|g| g.hub_id.clone())
+        .unwrap_or_else(|_| "synthmod-hub".into());
+    Json(HubInfoResponse {
+        hub_id,
+        wire_version: WIRE_VERSION.to_string(),
+        hub_version: HUB_VERSION.to_string(),
+        features: vec![
+            "binary_0x53".to_string(),
+            "fts5_librarian".to_string(),
+            "soft_thru_auto".to_string(),
+            "emu_sysex_strip".to_string(),
+            "two_tier_recall".to_string(),
+        ],
+    })
+}
+
+async fn get_instruments(State(state): State<HubState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let list: Vec<InstrumentStatusDto> = state
+        .inner
+        .lock()
+        .map(|guard| {
+            guard
+                .instruments
+                .values()
+                .map(|inst| {
+                    let active_presets = inst
+                        .shadow
+                        .active_presets
+                        .iter()
+                        .map(|(p, info)| (p.to_string(), info.clone()))
+                        .collect();
+                    let mut daw_owners: BTreeMap<String, DawOwnerInfo> = inst
+                        .shadow
+                        .daw_ownership
+                        .iter()
+                        .map(|(p, info)| (p.to_string(), info.clone()))
+                        .collect();
+                    if let Some(m) = &inst.shadow.multi_owner {
+                        daw_owners.insert(
+                            "0".to_string(),
+                            DawOwnerInfo {
+                                client_id: m.client_id.clone(),
+                                label: m.label.clone(),
+                                project_key: Some(m.project_key.clone()),
+                            },
+                        );
+                    }
+                    InstrumentStatusDto {
+                        inst_id: inst.inst_id.clone(),
+                        inst_slot: inst.inst_slot,
+                        profile_id: inst.profile.meta.id.clone(),
+                        schema_hash: inst.compiled_schema.schema_hash.clone(),
+                        display_name: inst.display_name.clone(),
+                        online: inst.online,
+                        two_way: inst.profile.capabilities.two_way,
+                        confirmed: inst.shadow.confirmed,
+                        active_presets,
+                        last_hw_activity_ms: inst.last_hw_activity_ms,
+                        daw_owners,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Json(list).into_response()
+}
+
+async fn get_instrument_schema(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let schema = state
+        .inner
+        .lock()
+        .ok()
+        .and_then(|g| g.instruments.get(&inst_id).map(|i| i.compiled_schema.clone()));
+    match schema {
+        Some(s) => Json(s).into_response(),
+        None => json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        ),
+    }
+}
+
+async fn get_uis(State(state): State<HubState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let bundle_hash = state
+        .inner
+        .lock()
+        .map(|g| g.ui_bundle_hash.clone())
+        .unwrap_or_default();
+    let uis = vec![UiPackageDto {
+        ui_id: "synthmod.default_shell".to_string(),
+        name: "PatchScreen Default Utility Shell".to_string(),
+        targets: vec!["*".to_string()],
+        form_factors: vec![
+            "desktop".to_string(),
+            "tablet".to_string(),
+            "compact".to_string(),
+        ],
+        entry_url: "/screen/follow".to_string(),
+        bundle_hash,
+    }];
+    Json(uis).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Software Library, Settings, Configs, Export/Import & HW Storage REST API
+// ---------------------------------------------------------------------------
+
+fn engine_err_response(err: EngineError) -> Response {
+    let status = match &err {
+        EngineError::HardwareWriteDisabled
+        | EngineError::BroadcastIdRefused
+        | EngineError::SlotReadOnly { .. }
+        | EngineError::SlotReserved { .. }
+        | EngineError::ReadonlyConfig(_)
+        | EngineError::FlashWriteDenied
+        | EngineError::NonUserSlotRefused
+        | EngineError::Storage(synthmod_core::storage::StorageError::SlotReadOnly { .. })
+        | EngineError::Storage(synthmod_core::storage::StorageError::SlotReserved { .. })
+        | EngineError::Storage(synthmod_core::storage::StorageError::BroadcastIdRefused) => {
+            StatusCode::FORBIDDEN
+        }
+        EngineError::NotFound(_) | EngineError::UnknownBank(_) => StatusCode::NOT_FOUND,
+        EngineError::Validation(_)
+        | EngineError::ValueOutOfRange { .. }
+        | EngineError::StorageUnsupported(_)
+        | EngineError::Storage(synthmod_core::storage::StorageError::Unsupported(_))
+        | EngineError::Storage(synthmod_core::storage::StorageError::SlotOutOfRange { .. }) => {
+            StatusCode::BAD_REQUEST
+        }
+        EngineError::TransferFailed(_) => StatusCode::BAD_GATEWAY,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    json_error_response(status, err.error_code(), err.to_string())
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PatchListQuery {
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    tag: Option<String>,
+}
+
+async fn list_patches_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Query(query): Query<PatchListQuery>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let Some(inst) = guard.instruments.get(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    match guard.db.list_patches(
+        &inst_id,
+        &inst.profile.meta.id,
+        query.q.as_deref(),
+        query.tag.as_deref(),
+    ) {
+        Ok(patches) => Json(serde_json::json!({ "patches": patches })).into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+async fn save_patch_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(input): Json<UpsertPatchInput>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let Some(inst) = guard.instruments.get(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    match guard.db.upsert_patch(&inst_id, &inst.profile.meta.id, &input) {
+        Ok(patch) => Json(serde_json::json!({ "patch": patch })).into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+async fn get_patch_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath((inst_id, preset_id)): AxumPath<(String, String)>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    if !guard.instruments.contains_key(&inst_id) {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    }
+    match guard.db.get_patch(&inst_id, &preset_id) {
+        Ok(Some(patch)) => Json(serde_json::json!({ "patch": patch })).into_response(),
+        Ok(None) => json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidSchema,
+            format!("patch '{preset_id}' not found"),
+        ),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+async fn delete_patch_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath((inst_id, preset_id)): AxumPath<(String, String)>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    if !guard.instruments.contains_key(&inst_id) {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    }
+    match guard.db.delete_preset(&preset_id) {
+        Ok(true) => Json(serde_json::json!({ "deleted": true })).into_response(),
+        Ok(false) => json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidSchema,
+            format!("patch '{preset_id}' not found"),
+        ),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+async fn get_settings_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let Some(inst) = guard.instruments.get(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    match guard.db.get_settings(
+        &inst_id,
+        &inst.profile.meta.id,
+        &inst.display_name,
+        inst.device_id,
+        inst.profile.capabilities.packet_delay_ms.default,
+    ) {
+        Ok(settings) => Json(settings).into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+async fn put_settings_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(mut guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let Some((prof_id, display_name, dev_id, default_delay)) = guard.instruments.get(&inst_id).map(|i| {
+        (
+            i.profile.meta.id.clone(),
+            i.display_name.clone(),
+            i.device_id,
+            i.profile.capabilities.packet_delay_ms.default,
+        )
+    }) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+
+    let current = match guard
+        .db
+        .get_settings(&inst_id, &prof_id, &display_name, dev_id, default_delay)
+    {
+        Ok(s) => s,
+        Err(e) => return engine_err_response(e),
+    };
+
+    let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| serde_json::json!({}));
+    if let (Some(dst), Some(src)) = (merged.as_object_mut(), body.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+        dst.insert("inst_id".into(), serde_json::json!(inst_id));
+    }
+    let next: SettingsDto = match serde_json::from_value(merged) {
+        Ok(s) => s,
+        Err(e) => {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::ValueOutOfRange,
+                format!("invalid settings payload: {e}"),
+            );
+        }
+    };
+
+    match guard.db.put_settings(&prof_id, &next) {
+        Ok(saved) => {
+            if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+                inst.device_id = saved.sysex_device_id;
+                inst.display_name = saved.display_name.clone();
+            }
+            Json(serde_json::json!({ "settings": saved })).into_response()
+        }
+        Err(e) => engine_err_response(e),
+    }
+}
+
+async fn list_configs_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    if !guard.instruments.contains_key(&inst_id) {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    }
+    match guard.db.list_configs(Some(&inst_id)) {
+        Ok(configs) => Json(serde_json::json!({ "configs": configs })).into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SaveConfigBody {
+    #[serde(default)]
+    config_id: Option<String>,
+    name: String,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    owner_project_key: Option<String>,
+    #[serde(default)]
+    readonly: bool,
+    #[serde(default)]
+    part_scope: Option<String>,
+    #[serde(default)]
+    view_id: Option<String>,
+    #[serde(default)]
+    state_json: Option<String>,
+    #[serde(default)]
+    state: Option<serde_json::Value>,
+    #[serde(default)]
+    notes: Option<String>,
+}
+
+async fn save_config_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<SaveConfigBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let kind = body.kind.unwrap_or_else(|| "snapshot".into());
+    if kind == "daw_recall" {
+        return json_error_response(
+            StatusCode::FORBIDDEN,
+            ErrorCode::RecallFailed,
+            "daw_recall configs are immutable and cannot be created or modified via REST",
+        );
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    if !guard.instruments.contains_key(&inst_id) {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    }
+    let config_id = body
+        .config_id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| format!("cfg-{inst_id}-{}", now_epoch_ms()));
+    if let Ok(Some(existing)) = guard.db.get_config(&config_id)
+        && (existing.readonly || existing.kind == "daw_recall")
+    {
+        return json_error_response(
+            StatusCode::FORBIDDEN,
+            ErrorCode::RecallFailed,
+            format!("saved config '{config_id}' is readonly (daw_recall)"),
+        );
+    }
+    let state_json = body
+        .state_json
+        .or_else(|| body.state.map(|v| v.to_string()))
+        .unwrap_or_else(|| "{}".into());
+    let rec = SavedConfigRecord {
+        config_id,
+        name: body.name,
+        kind,
+        owner_project_key: body.owner_project_key,
+        readonly: body.readonly,
+        inst_id,
+        part_scope: body.part_scope.unwrap_or_else(|| "all".into()),
+        view_id: body.view_id,
+        state_json,
+        notes: body.notes.unwrap_or_default(),
+        updated_at: now_epoch_ms() as i64,
+    };
+    match guard.db.save_config(&rec) {
+        Ok(()) => Json(serde_json::json!({ "config": rec })).into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+async fn delete_config_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath((inst_id, config_id)): AxumPath<(String, String)>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    if !guard.instruments.contains_key(&inst_id) {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    }
+    match guard.db.delete_config(&config_id) {
+        Ok(true) => Json(serde_json::json!({ "deleted": true })).into_response(),
+        Ok(false) => json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidSchema,
+            format!("config '{config_id}' not found"),
+        ),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ExportQuery {
+    #[serde(default)]
+    inst_id: Option<String>,
+}
+
+async fn export_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Query(query): Query<ExportQuery>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let inst_profile_id = query
+        .inst_id
+        .as_deref()
+        .and_then(|id| guard.instruments.get(id).map(|i| i.profile.meta.id.clone()));
+    match guard
+        .db
+        .export_bundle(query.inst_id.as_deref(), inst_profile_id.as_deref())
+    {
+        Ok(bundle) => Json(bundle).into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+async fn import_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Json(bundle): Json<BackupBundle>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let inst_profiles: BTreeMap<String, String> = guard
+        .instruments
+        .iter()
+        .map(|(id, inst)| (id.clone(), inst.profile.meta.id.clone()))
+        .collect();
+    match guard.db.import_bundle(&bundle, |inst_id| {
+        inst_profiles
+            .get(inst_id)
+            .cloned()
+            .unwrap_or_else(|| inst_id.to_string())
+    }) {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HwSlotsQuery {
+    #[serde(default)]
+    bank_id: Option<String>,
+}
+
+async fn hw_slots_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Query(query): Query<HwSlotsQuery>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let Some(inst) = guard.instruments.get(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    let settings = guard.db.get_settings(
+        &inst_id,
+        &inst.profile.meta.id,
+        &inst.display_name,
+        inst.device_id,
+        inst.profile.capabilities.packet_delay_ms.default,
+    );
+    let experimental_hw_write_enabled = settings
+        .map(|s| s.experimental_hw_write)
+        .unwrap_or(false);
+
+    let (storage_tier, verification, requires_memory_protect_off, banks, bank_media) =
+        match &inst.compiled_schema.storage {
+            Some(sum) => {
+                let mut media = BTreeMap::new();
+                for b in &sum.banks {
+                    media.insert(b.id.clone(), b.medium);
+                }
+                (
+                    sum.tier,
+                    sum.verification,
+                    sum.requires_memory_protect_off,
+                    sum.banks.clone(),
+                    media,
+                )
+            }
+            None => (
+                StorageTier::None,
+                VerificationTier::Draft,
+                false,
+                Vec::new(),
+                BTreeMap::new(),
+            ),
+        };
+
+    let cached = match guard
+        .db
+        .list_hw_slots(&inst_id, query.bank_id.as_deref().filter(|s| !s.is_empty()))
+    {
+        Ok(rows) => rows,
+        Err(e) => return engine_err_response(e),
+    };
+    let slots: Vec<HwSlotDto> = cached
+        .into_iter()
+        .map(|r| HwSlotDto {
+            medium: bank_media
+                .get(&r.bank_id)
+                .copied()
+                .unwrap_or(StorageMedium::Ram),
+            bank_id: r.bank_id,
+            slot: r.slot,
+            name: r.name,
+            category: r.category,
+            writable: r.writable,
+            reserved: r.reserved,
+            linked_preset_id: None,
+            last_scanned_at: Some(r.scanned_at),
+        })
+        .collect();
+
+    Json(serde_json::json!({
+        "storage_tier": storage_tier,
+        "verification": verification,
+        "experimental_hw_write_enabled": experimental_hw_write_enabled,
+        "requires_memory_protect_off": requires_memory_protect_off,
+        "banks": banks,
+        "slots": slots,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HwScanBody {
+    #[serde(default)]
+    bank_id: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    max_slots: Option<u16>,
+}
+
+async fn hw_scan_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<HwScanBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(mut guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let inner = &mut *guard;
+    let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    let mode = body.mode.as_deref().unwrap_or("names");
+    match LibrarianEngine::scan_bank(
+        &inst.profile,
+        &inner.db,
+        &mut inst.sim,
+        &inst_id,
+        inst.device_id,
+        body.bank_id.as_deref(),
+        mode,
+        body.max_slots,
+    ) {
+        Ok(res) => Json(serde_json::json!({
+            "scanned": res.scanned,
+            "bank_id": res.bank_id,
+            "elapsed_ms": res.elapsed_ms,
+            "slots": res.slots,
+        }))
+        .into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct HwPullBody {
+    bank_id: String,
+    slot: u16,
+    #[serde(default = "default_true_bool")]
+    save_to_library: bool,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+async fn hw_pull_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<HwPullBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(mut guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let inner = &mut *guard;
+    let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    match LibrarianEngine::pull_slot(
+        &inst.profile,
+        &inner.db,
+        &mut inst.sim,
+        &inst_id,
+        inst.device_id,
+        &body.bank_id,
+        body.slot,
+        body.save_to_library,
+    ) {
+        Ok(res) => Json(serde_json::json!({
+            "patch": res.patch,
+            "backup_id": res.backup_id,
+            "bytes_received": res.bytes_received,
+        }))
+        .into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct HwWriteBody {
+    preset_id: String,
+    bank_id: String,
+    slot: u16,
+    #[serde(default)]
+    dry_run: bool,
+    #[serde(default)]
+    allow_hw_write: bool,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn hw_write_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<HwWriteBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(mut guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let inner = &mut *guard;
+    let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    let experimental_hw_write = inner
+        .db
+        .get_settings(
+            &inst_id,
+            &inst.profile.meta.id,
+            &inst.display_name,
+            inst.device_id,
+            inst.profile.capabilities.packet_delay_ms.default,
+        )
+        .map(|s| s.experimental_hw_write)
+        .unwrap_or(false);
+
+    let req = HwWriteRequest {
+        inst_id: inst_id.clone(),
+        preset_id: body.preset_id,
+        bank_id: body.bank_id,
+        slot: body.slot,
+        device_id: inst.device_id,
+        allow_hw_write: body.allow_hw_write,
+        experimental_hw_write,
+        params_override: None,
+        name_override: body.name,
+    };
+
+    if body.dry_run {
+        match LibrarianEngine::dry_run_write(&inst.profile, &inner.db, &req) {
+            Ok(preview) => Json(preview).into_response(),
+            Err(e) => engine_err_response(e),
+        }
+    } else {
+        match LibrarianEngine::live_write(&inst.profile, &inner.db, &mut inst.sim, &req) {
+            Ok(res) => Json(res).into_response(),
+            Err(e) => engine_err_response(e),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct HwRestoreBody {
+    backup_id: String,
+    #[serde(default)]
+    allow_hw_write: bool,
+}
+
+async fn hw_restore_backup_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<HwRestoreBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(mut guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let inner = &mut *guard;
+    let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    let experimental_hw_write = inner
+        .db
+        .get_settings(
+            &inst_id,
+            &inst.profile.meta.id,
+            &inst.display_name,
+            inst.device_id,
+            inst.profile.capabilities.packet_delay_ms.default,
+        )
+        .map(|s| s.experimental_hw_write)
+        .unwrap_or(false);
+
+    match LibrarianEngine::restore_backup(
+        &inst.profile,
+        &inner.db,
+        &mut inst.sim,
+        &inst_id,
+        inst.device_id,
+        &body.backup_id,
+        body.allow_hw_write,
+        experimental_hw_write,
+    ) {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => engine_err_response(e),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket Upgrade & Multi-Client Broker (/v1/ws)
+// ---------------------------------------------------------------------------
+
+async fn ws_upgrade(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    // Reject Origin: null and any foreign Origin (anti-CSWSH).
+    // Non-browser clients (daw_bridge, CLI) omitting Origin still must pass hello.token auth.
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let valid = origin
+            .to_str()
+            .ok()
+            .is_some_and(|o| state.allowlist.is_valid_origin(o));
+        if !valid {
+            return json_error_response(
+                StatusCode::FORBIDDEN,
+                ErrorCode::ForbiddenOrigin,
+                "WebSocket Origin rejected",
+            );
+        }
+    }
+
+    ws.on_upgrade(move |socket| handle_ws_client(state, socket))
+}
+
+async fn handle_ws_client(state: HubState, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+
+    // 1. Mandatory `hello` token handshake within 5 seconds (close 4401 otherwise).
+    let hello_res = tokio::time::timeout(
+        Duration::from_secs(WS_AUTH_DEADLINE_SECS),
+        stream.next(),
+    )
+    .await;
+
+    let (client_kind, _client_name) = match hello_res {
+        Ok(Some(Ok(Message::Text(txt)))) => match serde_json::from_str::<WireEnvelope>(&txt) {
+            Ok(WireEnvelope {
+                message:
+                    WireMessage::Hello {
+                        client_kind,
+                        client_name,
+                        token,
+                    },
+                ..
+            }) if constant_time_eq_token(&token, &state.token) => (client_kind, client_name),
+            _ => {
+                let _ = sink
+                    .send(Message::Close(Some(CloseFrame {
+                        code: WS_CLOSE_UNAUTHORIZED,
+                        reason: "UNAUTHORIZED".into(),
+                    })))
+                    .await;
+                return;
+            }
+        },
+        _ => {
+            let _ = sink
+                .send(Message::Close(Some(CloseFrame {
+                    code: WS_CLOSE_UNAUTHORIZED,
+                    reason: "UNAUTHORIZED".into(),
+                })))
+                .await;
+            return;
+        }
+    };
+
+    // 2. Register client & send `welcome`.
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
+    let (client_id, welcome_env, any_bridge) = {
+        let Ok(mut guard) = state.inner.lock() else {
+            return;
+        };
+        let num = guard.next_client_num;
+        guard.next_client_num += 1;
+        let client_id = format!("c-{num:04x}");
+        let instruments: Vec<InstrumentSummary> = guard
+            .instruments
+            .values()
+            .map(|inst| InstrumentSummary {
+                inst_id: inst.inst_id.clone(),
+                inst_slot: inst.inst_slot,
+                profile_id: inst.profile.meta.id.clone(),
+                schema_hash: inst.compiled_schema.schema_hash.clone(),
+                display_name: inst.display_name.clone(),
+                two_way: inst.profile.capabilities.two_way,
+                online: inst.online,
+            })
+            .collect();
+        let welcome = WireEnvelope::new(
+            None,
+            WireMessage::Welcome {
+                hub_id: guard.hub_id.clone(),
+                client_id: client_id.clone(),
+                ui_bundle_hash: guard.ui_bundle_hash.clone(),
+                instruments,
+            },
+        );
+        guard.clients.insert(
+            client_id.clone(),
+            ConnectedClient {
+                kind: client_kind,
+                tx: out_tx.clone(),
+                subscribed_insts: BTreeSet::new(),
+                follow_hw_touch: false,
+            },
+        );
+        let any_bridge = guard.clients.values().any(|c| c.kind == ClientKind::DawBridge);
+        (client_id, welcome, any_bridge)
+    };
+    state.midi.set_daw_bridge_connected(any_bridge);
+
+    if let Ok(json) = serde_json::to_string(&welcome_env) {
+        let _ = out_tx.send(Message::Text(json.into()));
+    }
+
+    // Spawn writer task forwarding queued messages to the WebSocket sink.
+    let writer = tokio::spawn(async move {
+        while let Some(msg) = out_rx.recv().await {
+            if sink.send(msg).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // 3. Process inbound frames until disconnect.
+    while let Some(Ok(msg)) = stream.next().await {
+        match msg {
+            Message::Binary(bytes) => {
+                handle_binary_frame(&state, &client_id, client_kind, &bytes, &out_tx);
+            }
+            Message::Text(text) => {
+                handle_text_message(&state, &client_id, client_kind, &text, &out_tx);
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+
+    // 4. Cleanup on disconnect: remove client, release locks & ownership, update soft_thru.
+    let any_bridge_left = if let Ok(mut guard) = state.inner.lock() {
+        guard.clients.remove(&client_id);
+        for inst in guard.instruments.values_mut() {
+            inst.shadow.release_client(&client_id);
+        }
+        guard.clients.values().any(|c| c.kind == ClientKind::DawBridge)
+    } else {
+        false
+    };
+    state.midi.set_daw_bridge_connected(any_bridge_left);
+    drop(out_tx);
+    let _ = writer.await;
+}
+
+fn send_error(
+    tx: &mpsc::UnboundedSender<Message>,
+    seq: Option<u64>,
+    code: ErrorCode,
+    message: impl Into<String>,
+    recoverable: bool,
+) {
+    let env = WireEnvelope::new(
+        seq,
+        WireMessage::Error {
+            code,
+            message: message.into(),
+            recoverable,
+        },
+    );
+    if let Ok(s) = serde_json::to_string(&env) {
+        let _ = tx.send(Message::Text(s.into()));
+    }
+}
+
+fn send_json(tx: &mpsc::UnboundedSender<Message>, seq: Option<u64>, message: WireMessage) {
+    let env = WireEnvelope::new(seq, message);
+    if let Ok(s) = serde_json::to_string(&env) {
+        let _ = tx.send(Message::Text(s.into()));
+    }
+}
+
+fn broadcast_binary_locked(
+    guard: &HubInner,
+    inst_id: &str,
+    frame: Vec<u8>,
+    exclude_client: Option<&str>,
+) {
+    let bytes = axum::body::Bytes::from(frame);
+    for (cid, client) in &guard.clients {
+        if exclude_client == Some(cid.as_str()) {
+            continue;
+        }
+        if client.subscribed_insts.contains(inst_id) {
+            let _ = client.tx.send(Message::Binary(bytes.clone()));
+        }
+    }
+}
+
+fn broadcast_json_locked(
+    guard: &HubInner,
+    inst_id: &str,
+    json: String,
+    exclude_client: Option<&str>,
+) {
+    for (cid, client) in &guard.clients {
+        if exclude_client == Some(cid.as_str()) {
+            continue;
+        }
+        if client.subscribed_insts.contains(inst_id) {
+            let _ = client.tx.send(Message::Text(json.clone().into()));
+        }
+    }
+}
+
+fn broadcast_hw_activity_locked(guard: &HubInner, json: String) {
+    for client in guard.clients.values() {
+        if client.follow_hw_touch || !client.subscribed_insts.is_empty() {
+            let _ = client.tx.send(Message::Text(json.clone().into()));
+        }
+    }
+}
+
+fn handle_binary_frame(
+    state: &HubState,
+    client_id: &str,
+    client_kind: ClientKind,
+    raw: &[u8],
+    out_tx: &mpsc::UnboundedSender<Message>,
+) {
+    let (frame_type, inst_slot, part, param_index, _rev) = match BinaryFrame::peek_header(raw) {
+        Ok(h) => h,
+        Err(err) => {
+            send_error(out_tx, None, err.error_code(), err.to_string(), true);
+            return;
+        }
+    };
+    if frame_type != BinaryFrameType::ParamSet {
+        send_error(
+            out_tx,
+            None,
+            ErrorCode::InvalidSchema,
+            format!("client may only send 0x01 binary frames, got {frame_type:?}"),
+            true,
+        );
+        return;
+    }
+
+    let now_ms = now_epoch_ms();
+    let mut tx_packets: Vec<Vec<u8>> = Vec::new();
+    {
+        let Ok(mut guard) = state.inner.lock() else {
+            return;
+        };
+        let Some(inst_id) = guard.slot_to_inst.get(&inst_slot).cloned() else {
+            send_error(
+                out_tx,
+                None,
+                ErrorCode::UnknownInstrument,
+                format!("unknown inst_slot {inst_slot}"),
+                true,
+            );
+            return;
+        };
+        let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+            return;
+        };
+        let Some(param) = inst.profile.param_by_index(param_index).cloned() else {
+            send_error(
+                out_tx,
+                None,
+                ErrorCode::UnknownParam,
+                format!("unknown param_index {param_index}"),
+                true,
+            );
+            return;
+        };
+        let enc = param.binary_encoding();
+        if enc == BinaryEncoding::JsonOnly {
+            send_error(
+                out_tx,
+                None,
+                ErrorCode::BinaryUnsupportedType,
+                format!(
+                    "parameter '{}' requires JSON param_set (not 12-byte binary)",
+                    param.id
+                ),
+                true,
+            );
+            return;
+        }
+        let decoded = match BinaryFrame::decode(raw, enc) {
+            Ok(d) => d,
+            Err(err) => {
+                send_error(out_tx, None, err.error_code(), err.to_string(), true);
+                return;
+            }
+        };
+        let [min, max] = param.range;
+        if decoded.raw_value < min || decoded.raw_value > max {
+            send_error(
+                out_tx,
+                None,
+                ErrorCode::ValueOutOfRange,
+                format!(
+                    "value {} out of range [{min}, {max}] for '{}'",
+                    decoded.raw_value, param.id
+                ),
+                true,
+            );
+            return;
+        }
+
+        let outcome = match inst.shadow.apply_client_write(
+            client_id,
+            client_kind,
+            part,
+            param_index,
+            decoded.raw_value,
+            now_ms,
+        ) {
+            Ok(o) => o,
+            Err(code) => {
+                send_error(
+                    out_tx,
+                    None,
+                    code,
+                    format!("parameter '{}' is locked by another client", param.id),
+                    true,
+                );
+                return;
+            }
+        };
+
+        if outcome.suppressed_by_lock {
+            return;
+        }
+
+        if let Err(err) = inst.mux.enqueue_q2(
+            Q2EditItem {
+                device_id: inst.device_id,
+                part,
+                param_index,
+                value: outcome.value,
+                preset_context: None,
+            },
+            now_ms,
+        ) {
+            send_error(out_tx, None, err.error_code(), err.to_string(), true);
+            return;
+        }
+        drain_mux_locked(inst, now_ms, &mut tx_packets);
+
+        let out_type = if inst.profile.capabilities.two_way {
+            BinaryFrameType::ParamDelta
+        } else {
+            BinaryFrameType::ParamUnconfirmed
+        };
+        let delta_frame = BinaryFrame {
+            frame_type: out_type,
+            inst_slot,
+            part,
+            param_index,
+            raw_value: outcome.value,
+            rev: outcome.rev,
+        };
+        if let Ok(encoded) = delta_frame.encode(enc) {
+            broadcast_binary_locked(&guard, &inst_id, encoded.to_vec(), None);
+        }
+    }
+
+    for pkt in tx_packets {
+        state.midi.send_din_out(&pkt);
+    }
+}
+
+fn handle_text_message(
+    state: &HubState,
+    client_id: &str,
+    client_kind: ClientKind,
+    text: &str,
+    out_tx: &mpsc::UnboundedSender<Message>,
+) {
+    let env: WireEnvelope = match serde_json::from_str(text) {
+        Ok(e) => e,
+        Err(err) => {
+            send_error(
+                out_tx,
+                None,
+                ErrorCode::InvalidSchema,
+                format!("malformed JSON envelope: {err}"),
+                true,
+            );
+            return;
+        }
+    };
+    let seq = env.seq;
+    let now_ms = now_epoch_ms();
+    let mut tx_packets: Vec<Vec<u8>> = Vec::new();
+
+    match env.message {
+        WireMessage::Hello { .. } => {
+            // Already authenticated.
+        }
+        WireMessage::Subscribe {
+            inst_id,
+            follow_hw_touch,
+            ..
+        } => {
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            if let Some(client) = guard.clients.get_mut(client_id) {
+                client.subscribed_insts.insert(inst_id.clone());
+                client.follow_hw_touch = follow_hw_touch;
+            }
+            let Some(inst) = guard.instruments.get(&inst_id) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                    true,
+                );
+                return;
+            };
+            let snap = inst.shadow.to_state_snapshot(
+                &inst.inst_id,
+                inst.inst_slot,
+                &inst.compiled_schema.schema_hash,
+                inst.mux.transport_playing(),
+            );
+            send_json(out_tx, seq, snap);
+        }
+        WireMessage::GestureBegin {
+            inst_id,
+            part,
+            param_id,
+        } => {
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                    true,
+                );
+                return;
+            };
+            let Some(param) = inst.profile.param_by_id(&param_id).cloned() else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownParam,
+                    format!("unknown param '{param_id}'"),
+                    true,
+                );
+                return;
+            };
+            if let Err(code) = inst.shadow.begin_gesture(client_id, part, param.index, now_ms) {
+                send_error(
+                    out_tx,
+                    seq,
+                    code,
+                    format!("param '{param_id}' is gesture-locked by another client"),
+                    true,
+                );
+            }
+        }
+        WireMessage::GestureEnd {
+            inst_id,
+            part,
+            param_id,
+            final_value,
+        } => {
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                    true,
+                );
+                return;
+            };
+            let Some(param) = inst.profile.param_by_id(&param_id).cloned() else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownParam,
+                    format!("unknown param '{param_id}'"),
+                    true,
+                );
+                return;
+            };
+            let Some(val) = json_to_i32(&final_value) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    format!("non-integer final_value for '{param_id}'"),
+                    true,
+                );
+                return;
+            };
+            let [min, max] = param.range;
+            let clamped = val.clamp(min, max);
+            match inst
+                .shadow
+                .end_gesture(client_id, part, param.index, clamped, now_ms)
+            {
+                Ok(out) => {
+                    let _ = inst.mux.enqueue_q2(
+                        Q2EditItem {
+                            device_id: inst.device_id,
+                            part,
+                            param_index: param.index,
+                            value: out.value,
+                            preset_context: None,
+                        },
+                        now_ms,
+                    );
+                    drain_mux_locked(inst, now_ms, &mut tx_packets);
+                    let enc = param.binary_encoding();
+                    if enc != BinaryEncoding::JsonOnly
+                        && let Ok(encoded) = (BinaryFrame {
+                            frame_type: if inst.profile.capabilities.two_way {
+                                BinaryFrameType::ParamDelta
+                            } else {
+                                BinaryFrameType::ParamUnconfirmed
+                            },
+                            inst_slot: inst.inst_slot,
+                            part,
+                            param_index: param.index,
+                            raw_value: out.value,
+                            rev: out.rev,
+                        })
+                        .encode(enc)
+                    {
+                        broadcast_binary_locked(&guard, &inst_id, encoded.to_vec(), None);
+                    }
+                }
+                Err(code) => {
+                    send_error(out_tx, seq, code, "gesture locked by another client", true);
+                }
+            }
+        }
+        WireMessage::ParamSet {
+            inst_id,
+            part,
+            changes,
+        } => {
+            let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                    true,
+                );
+                return;
+            };
+            for (key, val_json) in changes {
+                let param = inst
+                    .profile
+                    .param_by_id(&key)
+                    .cloned()
+                    .or_else(|| key.parse::<u16>().ok().and_then(|i| inst.profile.param_by_index(i).cloned()));
+                let Some(param) = param else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::UnknownParam,
+                        format!("unknown param '{key}'"),
+                        true,
+                    );
+                    continue;
+                };
+                if let Some(s) = val_json.as_str() {
+                    inst.shadow
+                        .string_values
+                        .insert((part, param.index), s.to_string());
+                    inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+                    continue;
+                }
+                let Some(val) = json_to_i32(&val_json) else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::ValueOutOfRange,
+                        format!("unsupported value type for '{key}'"),
+                        true,
+                    );
+                    continue;
+                };
+                let [min, max] = param.range;
+                if val < min || val > max {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::ValueOutOfRange,
+                        format!("value {val} out of range [{min}, {max}] for '{}'", param.id),
+                        true,
+                    );
+                    continue;
+                }
+                match inst.shadow.apply_client_write(
+                    client_id,
+                    client_kind,
+                    part,
+                    param.index,
+                    val,
+                    now_ms,
+                ) {
+                    Ok(out) if !out.suppressed_by_lock => {
+                        let _ = inst.mux.enqueue_q2(
+                            Q2EditItem {
+                                device_id: inst.device_id,
+                                part,
+                                param_index: param.index,
+                                value: out.value,
+                                preset_context: None,
+                            },
+                            now_ms,
+                        );
+                        let enc = param.binary_encoding();
+                        if enc != BinaryEncoding::JsonOnly
+                            && let Ok(encoded) = (BinaryFrame {
+                                frame_type: if inst.profile.capabilities.two_way {
+                                    BinaryFrameType::ParamDelta
+                                } else {
+                                    BinaryFrameType::ParamUnconfirmed
+                                },
+                                inst_slot: inst.inst_slot,
+                                part,
+                                param_index: param.index,
+                                raw_value: out.value,
+                                rev: out.rev,
+                            })
+                            .encode(enc)
+                        {
+                            bin_broadcasts.push(encoded.to_vec());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(code) => {
+                        send_error(out_tx, seq, code, "gesture locked by another client", true);
+                    }
+                }
+            }
+            drain_mux_locked(inst, now_ms, &mut tx_packets);
+            for b in bin_broadcasts {
+                broadcast_binary_locked(&guard, &inst_id, b, None);
+            }
+        }
+        WireMessage::PresetSearch {
+            inst_id,
+            query,
+            category,
+            limit,
+        } => {
+            let hits: Vec<PresetHit> = match state.inner.lock() {
+                Ok(guard) => {
+                    let Some(inst) = guard.instruments.get(&inst_id) else {
+                        send_error(
+                            out_tx,
+                            seq,
+                            ErrorCode::UnknownInstrument,
+                            format!("unknown instrument '{inst_id}'"),
+                            true,
+                        );
+                        return;
+                    };
+                    match guard.db.search_presets(
+                        &inst.profile.meta.id,
+                        &query,
+                        category.as_deref(),
+                        limit.unwrap_or(50),
+                    ) {
+                        Ok(h) => h,
+                        Err(err) => {
+                            send_error(out_tx, seq, err.error_code(), err.to_string(), true);
+                            return;
+                        }
+                    }
+                }
+                Err(_) => return,
+            };
+            send_json(out_tx, seq, WireMessage::PresetResults { hits });
+        }
+        WireMessage::PresetAudition {
+            inst_id,
+            part,
+            preset_id,
+        } => {
+            // RAM-only audition: never auto-write User Flash!
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            let preset = guard.db.get_preset(&preset_id).ok().flatten();
+            let params_json: Option<String> = guard
+                .db
+                .conn()
+                .query_row(
+                    "SELECT params_json FROM presets WHERE preset_id = ?1",
+                    [preset_id.as_str()],
+                    |row| row.get(0),
+                )
+                .ok();
+            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                    true,
+                );
+                return;
+            };
+            let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
+            if let Some(p) = preset {
+                inst.shadow.active_presets.insert(
+                    part,
+                    ActivePresetInfo {
+                        name: p.name.clone(),
+                        category: if p.category.is_empty() {
+                            None
+                        } else {
+                            Some(p.category.clone())
+                        },
+                    },
+                );
+                inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+
+                // Parse params_json (object mapping param_id or numeric index -> i32) and enqueue Q2 RAM edits.
+                if let Some(raw_json) = params_json
+                    && let Ok(serde_json::Value::Object(map)) =
+                        serde_json::from_str::<serde_json::Value>(&raw_json)
+                {
+                    for (key, val_json) in map {
+                        let param = inst.profile.param_by_id(&key).cloned().or_else(|| {
+                            key.parse::<u16>()
+                                .ok()
+                                .and_then(|i| inst.profile.param_by_index(i).cloned())
+                        });
+                        let Some(param) = param else {
+                            continue;
+                        };
+                        let Some(val) = json_to_i32(&val_json) else {
+                            continue;
+                        };
+                        let [min, max] = param.range;
+                        let clamped = val.clamp(min, max);
+                        inst.shadow.values.insert((part, param.index), clamped);
+                        inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+                        let _ = inst.mux.enqueue_q2(
+                            Q2EditItem {
+                                device_id: inst.device_id,
+                                part,
+                                param_index: param.index,
+                                value: clamped,
+                                preset_context: None,
+                            },
+                            now_ms,
+                        );
+                        let enc = param.binary_encoding();
+                        if enc != BinaryEncoding::JsonOnly
+                            && let Ok(encoded) = (BinaryFrame {
+                                frame_type: if inst.profile.capabilities.two_way {
+                                    BinaryFrameType::ParamDelta
+                                } else {
+                                    BinaryFrameType::ParamUnconfirmed
+                                },
+                                inst_slot: inst.inst_slot,
+                                part,
+                                param_index: param.index,
+                                raw_value: clamped,
+                                rev: inst.shadow.rev,
+                            })
+                            .encode(enc)
+                        {
+                            bin_broadcasts.push(encoded.to_vec());
+                        }
+                    }
+                }
+                drain_mux_locked(inst, now_ms, &mut tx_packets);
+                for b in bin_broadcasts {
+                    broadcast_binary_locked(&guard, &inst_id, b, None);
+                }
+            } else {
+                // Browser-local or unknown preset fallback: update display label without error toast.
+                inst.shadow.active_presets.insert(
+                    part,
+                    ActivePresetInfo {
+                        name: preset_id,
+                        category: None,
+                    },
+                );
+                inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+            }
+        }
+        WireMessage::SnapshotPush { inst_id, part } => {
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                    true,
+                );
+                return;
+            };
+            let items: Vec<Q2EditItem> = inst
+                .shadow
+                .values
+                .iter()
+                .filter(|&(&(p, _), _)| part.is_none_or(|want| want == p))
+                .map(|(&(p, idx), &val)| Q2EditItem {
+                    device_id: inst.device_id,
+                    part: p,
+                    param_index: idx,
+                    value: val,
+                    preset_context: None,
+                })
+                .collect();
+            for item in items {
+                let _ = inst.mux.enqueue_q2(item, now_ms);
+            }
+            drain_mux_locked(inst, now_ms, &mut tx_packets);
+        }
+        WireMessage::ControlRename {
+            inst_id,
+            part,
+            param_id,
+            label,
+        } => {
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            if let Some(inst) = guard.instruments.get_mut(&inst_id)
+                && let Some(param) = inst.profile.param_by_id(&param_id)
+            {
+                inst.shadow
+                    .custom_labels
+                    .insert((part.unwrap_or(0), param.index), label.clone());
+            }
+            let broadcast = WireEnvelope::new(
+                seq,
+                WireMessage::ControlRename {
+                    inst_id: inst_id.clone(),
+                    part,
+                    param_id,
+                    label,
+                },
+            );
+            if let Ok(json) = serde_json::to_string(&broadcast) {
+                broadcast_json_locked(&guard, &inst_id, json, None);
+            }
+        }
+        WireMessage::PartClaim {
+            inst_id,
+            mode,
+            part,
+            project_key,
+            bridge_label,
+            force,
+        } => {
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                    true,
+                );
+                return;
+            };
+            match inst.shadow.claim_part(
+                client_id,
+                mode,
+                part,
+                &project_key,
+                &bridge_label,
+                force,
+            ) {
+                Ok(owner) => {
+                    send_json(
+                        out_tx,
+                        seq,
+                        WireMessage::PartClaimAck {
+                            inst_id,
+                            accepted: true,
+                            mode,
+                            part,
+                            project_key,
+                            active_owner: Some(owner),
+                            conflict_owner: None,
+                        },
+                    );
+                }
+                Err(conflict) => {
+                    send_json(
+                        out_tx,
+                        seq,
+                        WireMessage::PartClaimAck {
+                            inst_id: inst_id.clone(),
+                            accepted: false,
+                            mode,
+                            part,
+                            project_key,
+                            active_owner: None,
+                            conflict_owner: Some(conflict.clone()),
+                        },
+                    );
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::OwnershipConflict,
+                        format!(
+                            "{} is currently claimed by {} ({})",
+                            match mode {
+                                ClaimMode::Multi => "multi scope".to_string(),
+                                ClaimMode::Part => format!("part {}", part.unwrap_or(1)),
+                            },
+                            conflict.label,
+                            conflict.project_key
+                        ),
+                        true,
+                    );
+                }
+            }
+        }
+        WireMessage::RecallSnapshot {
+            inst_id,
+            project_key,
+            tier,
+            parts,
+            focused_edit_part,
+            allow_flash_writes,
+        } => {
+            handle_recall_snapshot(
+                state,
+                seq,
+                inst_id,
+                project_key,
+                tier,
+                parts,
+                focused_edit_part,
+                allow_flash_writes,
+                now_ms,
+                out_tx,
+                &mut tx_packets,
+            );
+        }
+        WireMessage::RecallCancel {
+            inst_id,
+            target_seq,
+        } => {
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+                let canceled = inst.mux.cancel_q3_dump(Some(target_seq));
+                if canceled || inst.active_recall_seq == Some(target_seq) {
+                    inst.active_recall_seq = None;
+                    send_json(
+                        out_tx,
+                        Some(target_seq),
+                        WireMessage::RecallResult {
+                            inst_id,
+                            project_key: String::new(),
+                            tier: RecallTier::Tier2bScratchSlots,
+                            status: RecallStatus::Canceled,
+                            bytes_sent: 0,
+                            elapsed_ms: 0,
+                            flash_writes_count: 0,
+                            cache_hits: 0,
+                            skipped_parts: Vec::new(),
+                            warnings: vec!["canceled by client".to_string()],
+                        },
+                    );
+                }
+            }
+        }
+        WireMessage::TransportState {
+            inst_id,
+            playing,
+            bpm,
+            source,
+        } => {
+            let Ok(mut guard) = state.inner.lock() else {
+                return;
+            };
+            if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+                if source == TransportSource::DawBridge {
+                    inst.mux.set_daw_transport(playing, bpm);
+                }
+                let env = WireEnvelope::new(
+                    seq,
+                    WireMessage::TransportState {
+                        inst_id: inst_id.clone(),
+                        playing,
+                        bpm,
+                        source,
+                    },
+                );
+                if let Ok(json) = serde_json::to_string(&env) {
+                    broadcast_json_locked(&guard, &inst_id, json, None);
+                }
+            }
+        }
+        WireMessage::AutomationMapUpdate {
+            inst_id,
+            project_key,
+            mode,
+            part,
+            slots,
+        } => {
+            let Ok(guard) = state.inner.lock() else {
+                return;
+            };
+            let env = WireEnvelope::new(
+                seq,
+                WireMessage::AutomationMapUpdate {
+                    inst_id: inst_id.clone(),
+                    project_key,
+                    mode,
+                    part,
+                    slots,
+                },
+            );
+            if let Ok(json) = serde_json::to_string(&env) {
+                broadcast_json_locked(&guard, &inst_id, json, None);
+            }
+        }
+        _ => {}
+    }
+
+    for pkt in tx_packets {
+        state.midi.send_din_out(&pkt);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_recall_snapshot(
+    state: &HubState,
+    seq: Option<u64>,
+    inst_id: String,
+    project_key: String,
+    tier: RecallTier,
+    parts: Vec<RecallPartState>,
+    focused_edit_part: Option<u8>,
+    allow_flash_writes: bool,
+    now_ms: u64,
+    out_tx: &mpsc::UnboundedSender<Message>,
+    tx_packets: &mut Vec<Vec<u8>>,
+) {
+    let start = std::time::Instant::now();
+    let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
+    let mut progress_jsons: Vec<String> = Vec::new();
+
+    let result_msg = {
+        let Ok(mut guard) = state.inner.lock() else {
+            return;
+        };
+        let HubInner {
+            instruments, db, ..
+        } = &mut *guard;
+        let Some(inst) = instruments.get_mut(&inst_id) else {
+            send_error(
+                out_tx,
+                seq,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+                true,
+            );
+            return;
+        };
+        let req = RecallRequest {
+            seq,
+            inst_id: inst_id.clone(),
+            device_id: inst.device_id,
+            project_key: project_key.clone(),
+            tier,
+            parts: parts.clone(),
+            focused_edit_part,
+            allow_flash_writes,
+            pkt_delay_ms: inst.profile.capabilities.packet_delay_ms.default,
+            dump_blobs: BTreeMap::new(),
+        };
+        let plan = match RecallEngine::plan_recall(&inst.profile, &mut inst.shadow, db, &req, now_ms)
+        {
+            Ok(p) => p,
+            Err(err) => {
+                send_error(out_tx, seq, err.error_code(), err.to_string(), true);
+                return;
+            }
+        };
+
+        inst.active_recall_seq = seq;
+        for msg in plan.q1_messages {
+            inst.mux.enqueue_q1(msg, now_ms);
+        }
+        for edit in plan.q2_edits {
+            // Update authoritative Shadow State and broadcast 0x02 deltas to subscribed screens.
+            inst.shadow.values.insert((edit.part, edit.param_index), edit.value);
+            inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+            if let Some(p) = inst.profile.param_by_index(edit.param_index)
+                && p.binary_encoding() != BinaryEncoding::JsonOnly
+                && let Ok(encoded) = (BinaryFrame {
+                    frame_type: if inst.profile.capabilities.two_way {
+                        BinaryFrameType::ParamDelta
+                    } else {
+                        BinaryFrameType::ParamUnconfirmed
+                    },
+                    inst_slot: inst.inst_slot,
+                    part: edit.part,
+                    param_index: edit.param_index,
+                    raw_value: edit.value,
+                    rev: inst.shadow.rev,
+                })
+                .encode(p.binary_encoding())
+            {
+                bin_broadcasts.push(encoded.to_vec());
+            }
+            let _ = inst.mux.enqueue_q2(edit, now_ms);
+        }
+        for ps in &parts {
+            if ps.bank_cc0.is_some() || ps.bank_cc32.is_some() || ps.program.is_some() {
+                inst.shadow
+                    .part_bank_program
+                    .insert(ps.part, (ps.bank_cc0, ps.bank_cc32, ps.program));
+            }
+        }
+        let dump_min_ms = inst
+            .profile
+            .capabilities
+            .packet_delay_ms
+            .dump_upload_min_ms
+            .unwrap_or(synthmod_engine::DEFAULT_DUMP_UPLOAD_MIN_MS);
+        let pkt_delay_ms = inst.profile.capabilities.packet_delay_ms.default;
+        for job in plan.q3_jobs {
+            let _ = inst.mux.enqueue_q3_dump(job, dump_min_ms, pkt_delay_ms, now_ms);
+        }
+        for ev in plan.progress_events {
+            let env = WireEnvelope::new(seq, ev);
+            if let Ok(json) = serde_json::to_string(&env) {
+                progress_jsons.push(json);
+            }
+        }
+        drain_mux_locked(inst, now_ms, tx_packets);
+        inst.active_recall_seq = None;
+
+        for pjson in progress_jsons {
+            broadcast_json_locked(&guard, &inst_id, pjson, None);
+        }
+        for b in bin_broadcasts {
+            broadcast_binary_locked(&guard, &inst_id, b, None);
+        }
+
+        let status = if plan.skipped_parts.is_empty() {
+            RecallStatus::Ok
+        } else {
+            RecallStatus::Partial
+        };
+        WireMessage::RecallResult {
+            inst_id,
+            project_key,
+            tier,
+            status,
+            bytes_sent: plan.bytes_planned as u64,
+            elapsed_ms: start.elapsed().as_millis() as u64,
+            flash_writes_count: plan.flash_writes_count,
+            cache_hits: plan.cache_hits,
+            skipped_parts: plan.skipped_parts,
+            warnings: plan.warnings,
+        }
+    };
+
+    send_json(out_tx, seq, result_msg);
+}
+
+fn json_to_i32(v: &serde_json::Value) -> Option<i32> {
+    if let Some(i) = v.as_i64() {
+        i32::try_from(i).ok()
+    } else if let Some(b) = v.as_bool() {
+        Some(if b { 1 } else { 0 })
+    } else {
+        None
+    }
+}

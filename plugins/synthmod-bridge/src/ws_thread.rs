@@ -1,0 +1,550 @@
+//! Dedicated single-thread synchronous `tungstenite` WebSocket client (zero `tokio`!).
+//!
+//! Reads `~/.synthmod/hub.token`, connects to `ws://127.0.0.1:48100/v1/ws` with clean exponential
+//! reconnect backoff, completes `hello` -> `welcome` -> `part_claim` -> `automation_map_update`
+//! -> `recall_snapshot`, and bridges lock-free `rtrb v0.4` queues with 12-byte `0x53` binary frames.
+
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use rtrb::{Consumer, Producer};
+use synthmod_core::profile::BinaryEncoding;
+use synthmod_core::wire::{
+    BinaryFrame, BinaryFrameType, ClientKind, RecallPartState, SubscribeParts, TransportSource,
+    WireEnvelope, WireMessage,
+};
+use tungstenite::protocol::WebSocket;
+use tungstenite::Message;
+
+use crate::rt_queue::{
+    raw_to_normalized, AudioToWsEvent, SlotMappingTable, WsToAudioEvent,
+};
+use crate::state::BridgeChunkField;
+
+pub const DEFAULT_WS_URL: &str = "ws://127.0.0.1:48100/v1/ws";
+
+/// Configuration for the background synchronous WS thread.
+#[derive(Debug, Clone)]
+pub struct BridgeWsConfig {
+    pub ws_url: String,
+    pub token_path: Option<PathBuf>,
+    pub explicit_token: Option<String>,
+    pub client_name: String,
+    pub reconnect_initial: Duration,
+    pub reconnect_max: Duration,
+    pub io_poll_timeout: Duration,
+}
+
+impl Default for BridgeWsConfig {
+    fn default() -> Self {
+        Self {
+            ws_url: DEFAULT_WS_URL.to_string(),
+            token_path: default_hub_token_path(),
+            explicit_token: None,
+            client_name: "PatchScreen SynthMod Bridge".to_string(),
+            reconnect_initial: Duration::from_millis(250),
+            reconnect_max: Duration::from_secs(5),
+            io_poll_timeout: Duration::from_millis(15),
+        }
+    }
+}
+
+/// Resolves `~/.synthmod/hub.token` without extra crates.
+pub fn default_hub_token_path() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| home.join(".synthmod").join("hub.token"))
+}
+
+/// Reads and trims the hub token file if present and readable.
+pub fn read_hub_token(path: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+/// Owning handle for the single background WS `std::thread`. Joins cleanly on `Drop`.
+pub struct WsThreadHandle {
+    shutdown: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl WsThreadHandle {
+    pub fn spawn(
+        config: BridgeWsConfig,
+        chunk: Arc<BridgeChunkField>,
+        mappings: Arc<SlotMappingTable>,
+        audio_rx: Consumer<AudioToWsEvent>,
+        ws_tx: Producer<WsToAudioEvent>,
+    ) -> Self {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_flag = Arc::clone(&shutdown);
+        let join = thread::Builder::new()
+            .name("synthmod-bridge-ws".to_string())
+            .spawn(move || {
+                run_ws_loop(config, chunk, mappings, audio_rx, ws_tx, shutdown_flag);
+            })
+            .ok();
+        Self { shutdown, join }
+    }
+
+    pub fn stop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
+        if let Some(handle) = self.join.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+impl Drop for WsThreadHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn parse_ws_host_port(url: &str) -> Option<(String, u16)> {
+    let rest = url
+        .strip_prefix("ws://")
+        .or_else(|| url.strip_prefix("wss://"))?;
+    let host_port = rest.split('/').next()?;
+    if let Some((h, p)) = host_port.rsplit_once(':') {
+        let host = h.trim_start_matches('[').trim_end_matches(']').to_string();
+        let port = p.parse::<u16>().ok()?;
+        Some((host, port))
+    } else {
+        Some((host_port.to_string(), 80))
+    }
+}
+
+fn connect_ws_sync(config: &BridgeWsConfig) -> io::Result<WebSocket<TcpStream>> {
+    let (host, port) = parse_ws_host_port(&config.ws_url)
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "invalid ws_url"))?;
+    let addr = (host.as_str(), port)
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "could not resolve host"))?;
+    let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500))?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(config.io_poll_timeout))?;
+    stream.set_write_timeout(Some(Duration::from_millis(500)))?;
+    let (ws, _resp) = tungstenite::client::client(config.ws_url.as_str(), stream)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(ws)
+}
+
+fn send_json(ws: &mut WebSocket<TcpStream>, seq: &mut u64, msg: WireMessage) -> Result<(), tungstenite::Error> {
+    *seq = seq.wrapping_add(1);
+    let env = WireEnvelope::new(Some(*seq), msg);
+    let json = serde_json::to_string(&env).map_err(|e| tungstenite::Error::Io(io::Error::other(e)))?;
+    ws.send(Message::Text(json.into()))
+}
+
+fn send_handshake_sequence(
+    ws: &mut WebSocket<TcpStream>,
+    seq: &mut u64,
+    chunk: &BridgeChunkField,
+    active_inst_id: &str,
+    last_transport: (bool, Option<f64>),
+) -> Result<(), tungstenite::Error> {
+    let snap = chunk.snapshot();
+    send_json(
+        ws,
+        seq,
+        WireMessage::PartClaim {
+            inst_id: active_inst_id.to_string(),
+            mode: snap.mode,
+            part: snap.part,
+            project_key: snap.project_key.clone(),
+            bridge_label: snap.bridge_label.clone(),
+            force: false,
+        },
+    )?;
+    if !snap.automation_map.is_empty() {
+        send_json(
+            ws,
+            seq,
+            WireMessage::AutomationMapUpdate {
+                inst_id: active_inst_id.to_string(),
+                project_key: snap.project_key.clone(),
+                mode: snap.mode,
+                part: snap.part,
+                slots: snap.automation_map.clone(),
+            },
+        )?;
+    }
+    send_json(
+        ws,
+        seq,
+        WireMessage::RecallSnapshot {
+            inst_id: active_inst_id.to_string(),
+            project_key: snap.project_key,
+            tier: snap.tier,
+            parts: snap.parts,
+            focused_edit_part: snap.focused_edit_part,
+            allow_flash_writes: snap.allow_flash_writes,
+        },
+    )?;
+    send_json(
+        ws,
+        seq,
+        WireMessage::TransportState {
+            inst_id: active_inst_id.to_string(),
+            playing: last_transport.0,
+            bpm: last_transport.1,
+            source: TransportSource::DawBridge,
+        },
+    )?;
+    send_json(
+        ws,
+        seq,
+        WireMessage::Subscribe {
+            inst_id: active_inst_id.to_string(),
+            parts: SubscribeParts::All("all".to_string()),
+            follow_hw_touch: false,
+        },
+    )?;
+    Ok(())
+}
+
+fn is_timeout_err(err: &tungstenite::Error) -> bool {
+    matches!(
+        err,
+        tungstenite::Error::Io(io_err)
+            if matches!(io_err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+    )
+}
+
+fn sleep_interruptible(duration: Duration, shutdown: &AtomicBool) {
+    let start = Instant::now();
+    let step = Duration::from_millis(50);
+    while start.elapsed() < duration && !shutdown.load(Ordering::Acquire) {
+        let remaining = duration.saturating_sub(start.elapsed());
+        thread::sleep(remaining.min(step));
+    }
+}
+
+fn run_ws_loop(
+    config: BridgeWsConfig,
+    chunk: Arc<BridgeChunkField>,
+    mappings: Arc<SlotMappingTable>,
+    mut audio_rx: Consumer<AudioToWsEvent>,
+    mut ws_tx: Producer<WsToAudioEvent>,
+    shutdown: Arc<AtomicBool>,
+) {
+    let mut backoff = config.reconnect_initial;
+    let mut last_transport: (bool, Option<f64>) = (false, None);
+
+    while !shutdown.load(Ordering::Acquire) {
+        let token = config
+            .explicit_token
+            .clone()
+            .or_else(|| config.token_path.as_deref().and_then(read_hub_token));
+
+        let Some(token) = token else {
+            mappings.set_connected(false);
+            let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: false });
+            sleep_interruptible(backoff, &shutdown);
+            backoff = (backoff * 2).min(config.reconnect_max);
+            continue;
+        };
+
+        let mut ws = match connect_ws_sync(&config) {
+            Ok(ws) => ws,
+            Err(_) => {
+                mappings.set_connected(false);
+                sleep_interruptible(backoff, &shutdown);
+                backoff = (backoff * 2).min(config.reconnect_max);
+                continue;
+            }
+        };
+
+        // Reset backoff on TCP/WS connect.
+        backoff = config.reconnect_initial;
+        let mut seq: u64 = 0;
+
+        if send_json(
+            &mut ws,
+            &mut seq,
+            WireMessage::Hello {
+                client_kind: ClientKind::DawBridge,
+                client_name: config.client_name.clone(),
+                token,
+            },
+        )
+        .is_err()
+        {
+            sleep_interruptible(backoff, &shutdown);
+            continue;
+        }
+
+        let mut handshake_sent = false;
+        let mut active_inst_id = chunk.snapshot().inst_id;
+
+        mappings.set_connected(true);
+        let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: true });
+
+        while !shutdown.load(Ordering::Acquire) {
+            // 1. Drain outbound events from the RT audio thread.
+            let mut write_failed = false;
+            while let Ok(evt) = audio_rx.pop() {
+                match evt {
+                    AudioToWsEvent::ParamChange {
+                        slot,
+                        normalized,
+                        inst_slot,
+                        part,
+                        param_index,
+                        raw_value,
+                        signed,
+                        mapped,
+                    } => {
+                        if !mapped {
+                            continue;
+                        }
+                        chunk.record_live_param(
+                            part,
+                            &param_index.to_string(),
+                            raw_value,
+                            Some((slot, normalized)),
+                        );
+                        let encoding = if signed {
+                            BinaryEncoding::I16Le
+                        } else {
+                            BinaryEncoding::U16Le
+                        };
+                        let frame = BinaryFrame {
+                            frame_type: BinaryFrameType::ParamSet,
+                            inst_slot,
+                            part,
+                            param_index,
+                            raw_value,
+                            rev: 0,
+                        };
+                        if let Ok(bytes) = frame.encode(encoding)
+                            && ws.send(Message::Binary(bytes.to_vec().into())).is_err()
+                        {
+                            write_failed = true;
+                            break;
+                        }
+                    }
+                    AudioToWsEvent::Transport {
+                        playing,
+                        bpm_bits,
+                        has_bpm,
+                    } => {
+                        let bpm = if has_bpm {
+                            Some(f64::from_bits(bpm_bits))
+                        } else {
+                            None
+                        };
+                        last_transport = (playing, bpm);
+                        if send_json(
+                            &mut ws,
+                            &mut seq,
+                            WireMessage::TransportState {
+                                inst_id: active_inst_id.clone(),
+                                playing,
+                                bpm,
+                                source: TransportSource::DawBridge,
+                            },
+                        )
+                        .is_err()
+                        {
+                            write_failed = true;
+                            break;
+                        }
+                    }
+                    AudioToWsEvent::ChunkReloaded { .. } => {
+                        active_inst_id = chunk.snapshot().inst_id;
+                        if send_handshake_sequence(
+                            &mut ws,
+                            &mut seq,
+                            &chunk,
+                            &active_inst_id,
+                            last_transport,
+                        )
+                        .is_err()
+                        {
+                            write_failed = true;
+                            break;
+                        }
+                        handshake_sent = true;
+                    }
+                }
+            }
+            if write_failed {
+                break;
+            }
+
+            // 2. Poll inbound WS messages (times out quickly via socket read timeout).
+            match ws.read() {
+                Ok(Message::Text(text)) => {
+                    if let Ok(env) = serde_json::from_str::<WireEnvelope>(&text) {
+                        match env.message {
+                            WireMessage::Welcome { instruments, .. } => {
+                                if let Some(inst) = instruments
+                                    .iter()
+                                    .find(|i| i.inst_id == active_inst_id)
+                                    .or_else(|| {
+                                        instruments
+                                            .iter()
+                                            .find(|i| i.profile_id == "emu.xl7_command_station")
+                                    })
+                                    .or_else(|| instruments.first())
+                                {
+                                    active_inst_id = inst.inst_id.clone();
+                                    chunk.update(|c| c.inst_id = inst.inst_id.clone());
+                                    mappings.set_inst_slot_all(inst.inst_slot);
+                                }
+                                if !handshake_sent {
+                                    if send_handshake_sequence(
+                                        &mut ws,
+                                        &mut seq,
+                                        &chunk,
+                                        &active_inst_id,
+                                        last_transport,
+                                    )
+                                    .is_err()
+                                    {
+                                        break;
+                                    }
+                                    handshake_sent = true;
+                                }
+                            }
+                            WireMessage::StateSnapshot {
+                                inst_slot,
+                                values,
+                                ..
+                            } => {
+                                chunk.update(|c| {
+                                    for (part_str, params) in values {
+                                        let Ok(part) = part_str.parse::<u8>() else {
+                                            continue;
+                                        };
+                                        let ps = if let Some(existing) =
+                                            c.parts.iter_mut().find(|p| p.part == part)
+                                        {
+                                            existing
+                                        } else {
+                                            c.parts.push(RecallPartState {
+                                                part,
+                                                bank_cc0: None,
+                                                bank_cc32: None,
+                                                program: None,
+                                                values: BTreeMap::new(),
+                                                deep_blob_sha256: None,
+                                            });
+                                            c.parts.last_mut().expect("just pushed RecallPartState")
+                                        };
+                                        for (param_key, val) in params {
+                                            ps.values.insert(param_key.clone(), val.clone());
+                                            if let (Ok(param_index), Some(raw_i64)) =
+                                                (param_key.parse::<u16>(), val.as_i64())
+                                                && let Ok(raw) = i32::try_from(raw_i64)
+                                                && let Some((slot, target)) = mappings
+                                                    .find_slot_by_target(
+                                                        inst_slot,
+                                                        part,
+                                                        param_index,
+                                                    )
+                                            {
+                                                let normalized = raw_to_normalized(
+                                                    raw,
+                                                    target.min,
+                                                    target.max,
+                                                );
+                                                mappings.set_remote_norm(slot, normalized);
+                                                c.slot_values.insert(
+                                                    slot as u16,
+                                                    normalized.clamp(0.0, 1.0),
+                                                );
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                            WireMessage::AutomationMapUpdate { slots, .. } => {
+                                chunk.update(|c| c.automation_map = slots);
+                            }
+                            WireMessage::PartClaimAck { .. }
+                            | WireMessage::RecallProgress { .. }
+                            | WireMessage::RecallResult { .. }
+                            | WireMessage::Error { .. }
+                            | WireMessage::GestureBegin { .. }
+                            | WireMessage::GestureEnd { .. } => {}
+                            _ => {}
+                        }
+                    }
+                }
+                Ok(Message::Binary(data)) => {
+                    if let Ok((ftype, inst_slot, part, param_index, _rev)) =
+                        BinaryFrame::peek_header(&data)
+                        && matches!(
+                            ftype,
+                            BinaryFrameType::ParamDelta
+                                | BinaryFrameType::HwKnobGhost
+                                | BinaryFrameType::ParamUnconfirmed
+                        )
+                        && let Some((slot, target)) =
+                            mappings.find_slot_by_target(inst_slot, part, param_index)
+                    {
+                        let enc = if target.signed {
+                            BinaryEncoding::I16Le
+                        } else {
+                            BinaryEncoding::U16Le
+                        };
+                        if let Ok(frame) = BinaryFrame::decode(&data, enc) {
+                            let normalized =
+                                raw_to_normalized(frame.raw_value, target.min, target.max);
+                            mappings.set_remote_norm(slot, normalized);
+                            if ftype == BinaryFrameType::ParamDelta {
+                                chunk.record_live_param(
+                                    part,
+                                    &param_index.to_string(),
+                                    frame.raw_value,
+                                    Some((slot as u16, normalized)),
+                                );
+                            }
+                            let _ = ws_tx.push(WsToAudioEvent::RemoteParamValue {
+                                slot: slot as u16,
+                                normalized,
+                                inst_slot,
+                                part,
+                                param_index,
+                                raw_value: frame.raw_value,
+                            });
+                        }
+                    }
+                }
+                Ok(Message::Ping(payload)) => {
+                    if ws.send(Message::Pong(payload)).is_err() {
+                        break;
+                    }
+                }
+                Ok(Message::Close(_)) => break,
+                Ok(_) => {}
+                Err(err) if is_timeout_err(&err) => {}
+                Err(_) => break,
+            }
+        }
+
+        let _ = ws.close(None);
+        mappings.set_connected(false);
+        let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: false });
+
+        if !shutdown.load(Ordering::Acquire) {
+            sleep_interruptible(backoff, &shutdown);
+            backoff = (backoff * 2).min(config.reconnect_max);
+        }
+    }
+}

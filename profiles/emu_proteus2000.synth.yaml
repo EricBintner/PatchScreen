@@ -1,0 +1,479 @@
+# Clean-room E-MU Proteus 2000 1U Rack profile (synthmod.profile/v0.2)
+# Adapted from eclab/edisyn (d17e899, Apache-2.0) and adamjansch/Proteusific (dd86cc6, MIT).
+# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Reuses emu_xl7_params.csv with 2x MIDI IN (A/B, 32-part multitimbral) rack topology.
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.2
+meta:
+  id: emu.proteus_2000
+  manufacturer: E-MU Systems
+  model: Proteus 2000
+  family: proteus_2000
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+param_table_csv: emu_xl7_params.csv
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 32
+  midi_inputs: 2
+  midi_outputs: 2
+  edit_buffer_mode: live_ram
+  edit_buffer_scope: single_shared
+  user_storage_type: flash
+  scratch_user_slots:
+    enabled_by_default: false
+    bank_cc0: 0
+    bank_cc32: 3
+    slot_start: 112
+    slot_end: 127
+    global_index_start: 496
+    global_index_end: 511
+    requires_memory_protect_off: true
+  sysex_device_id:
+    min: 0x00
+    max: 0x7E
+    default: 0x00
+    broadcast: 0x7F
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: true
+    max_pairs_playing: 1
+    max_pairs_idle: 8
+    spec_hard_max_pairs: 41
+  packet_delay_ms: { min: 0, max: 8000, default: 0, safe_fallback: 50, dump_upload_min_ms: 150 }
+  max_sysex_bps_playing: 625
+  max_sysex_bps_idle: 1250
+  supports_running_status: true
+
+setup_checklist:
+  - { id: midi_mode,    label: "MIDI Mode",            required: "Multi", why: "Independent 32-part multitimbral control across MIDI A/B." }
+  - { id: rechannelize, label: "Rechannelize MIDI In", required: "Never", why: "Prevents forcing all channels onto one track." }
+  - { id: pkt_delay,    label: "MIDI SysEx Pkt Delay", required: "0 ms",  why: "Raise to 20-50 ms if bulk dumps drop packets." }
+  - { id: mem_protect,  label: "Memory Protect",       required: "On (Off only for User Flash / scratch writes)", why: "Protects User Flash unless explicitly opting into hardware writes." }
+
+addressing:
+  strategy: stateful_context_select
+  part_base_offset: 1
+  channel_select_param_id_wire: [0x01, 0x01]
+  preset_select_param_id_wire: [0x01, 0x07]
+  layer_select_param_id_wire: [0x02, 0x07]
+  edit_buffer_preset_value: -1
+  all_layers_value: -1
+
+codecs:
+  param_edit:
+    kind: sysex
+    frame: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x01, "$pair_count_2xK", "$pairs", 0xF7]
+    id_encoding: u14_le
+    val_encoding: i14_twos_comp_le
+    batch_group_by: frame
+  param_request:
+    kind: sysex
+    frame: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x02, "$id_count", "$ids", 0xF7]
+    id_encoding: u14_le
+  cc_fast:
+    kind: midi_cc
+
+dumps:
+  preset_edit_buffer:
+    mode: open_loop
+    request: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x11, 0x04, "$preset_lo", "$preset_hi", "$rom_lo", "$rom_hi", 0xF7]
+    header_match: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x10, 0x03]
+    max_packet_bytes: 255
+    upload_inter_packet_pause_ms: 150
+    unlock_footer:
+      param_id_wire: [0x0A, 0x01]
+      restore_channel_rom_id: true
+      use_profile_device_id: true
+    checksum: emu_ones_comp_7f_skip
+    timeout_ms: 2500
+    header_fields:
+      - { name: preset_num, enc: u14_le }
+      - { name: total_data_bytes, enc: u28_le }
+      - { name: rom_id, enc: u14_le }
+
+semantic_blocks:
+  - { id: tracks, type: track_strip, label: "32 MIDI Channels (A1-A16 / B1-B16)" }
+  - { id: zplane, type: filter, label: "Z-Plane Filter (Layers 1-4)" }
+  - { id: knobs,  type: knob_bank, label: "Initial Controllers" }
+  - { id: arp,    type: arpeggiator, label: "Arpeggiator" }
+  - { id: lib,    type: patch_browser, label: "ROM / User / Snapshot Library" }
+
+parameters:
+  - id: multitimbral.channel_select
+    index: 0
+    block: tracks
+    role: part_select
+    label: "Active Channel"
+    short_label: "Ch"
+    value_type: int
+    range: [0, 31]
+    default: 0
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_MULTIMODE_CH_SELECT"
+    scope: global
+    automatable_priority: 0
+  - id: multitimbral.channel_enable
+    index: 1
+    block: tracks
+    role: part_enable
+    label: "Channel Enable"
+    short_label: "On"
+    value_type: bool
+    range: [0, 1]
+    default: 1
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_MULTIMODE_CH_ENABLE"
+    scope: multi
+    automatable_priority: 2
+  - id: edit.preset_select
+    index: 2
+    block: tracks
+    role: preset_context
+    label: "Edit Preset Select"
+    short_label: "Preset"
+    value_type: int
+    range: [-1, 255]
+    default: -1
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_PRESET_SELECT"
+    scope: preset_common
+    automatable_priority: 0
+  - id: edit.layer_select
+    index: 3
+    block: zplane
+    role: layer_context
+    label: "Edit Layer Select"
+    short_label: "Layer"
+    value_type: int
+    range: [-1, 3]
+    default: 0
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_LAYER_SELECT"
+    scope: preset_common
+    automatable_priority: 0
+  - id: multitimbral.preset_rom_id
+    index: 4
+    block: tracks
+    role: rom_id
+    label: "Channel Preset ROM ID"
+    short_label: "ROM"
+    value_type: int
+    range: [0, 127]
+    default: 4
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_MULTIMODE_ROM_ID"
+    scope: multi
+    automatable_priority: 0
+  - id: preset.ctrl1
+    index: 5
+    block: knobs
+    role: init_ctrl_1
+    label: "Initial Ctrl 1"
+    short_label: "Init1"
+    value_type: int
+    range: [-1, 127]
+    default: -1
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_SPEC_CTRL_1"
+    automatable_priority: 2
+  - id: arp.status
+    index: 6
+    block: arp
+    role: status
+    label: "Arp Enable"
+    short_label: "Arp"
+    value_type: bool
+    range: [0, 1]
+    default: 0
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_SPEC_PRESET_ARP_STATUS"
+    automatable_priority: 2
+  - id: arp.mode
+    index: 7
+    block: arp
+    role: mode
+    label: "Arp Mode"
+    short_label: "Mode"
+    value_type: enum
+    range: [0, 7]
+    default: 0
+    enum_values: ["Up", "Down", "Up/Down", "Forward Assign", "Backward Assign", "Fwd/Bkwd Assign", "Random", "Pattern"]
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_SPEC_PRESET_ARP_MODE"
+    automatable_priority: 2
+  - id: arp.velocity
+    index: 8
+    block: arp
+    role: velocity
+    label: "Arp Velocity"
+    short_label: "Vel"
+    value_type: int
+    range: [0, 127]
+    default: 100
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_ref: "P2K_SPEC_ARP_VEL"
+    automatable_priority: 2
+  - id: layer1.filter.cutoff
+    index: 10
+    block: zplane
+    role: cutoff
+    label: "Layer 1 Filter Freq"
+    short_label: "Cutoff"
+    value_type: int
+    range: [0, 255]
+    default: 255
+    unit: "raw"
+    codec_ref: param_edit
+    layer_context: 0
+    param_id_ref: "P2K_SPEC_L1_FILTER_FREQ"
+    automatable_priority: 1
+  - id: layer1.filter.resonance
+    index: 11
+    block: zplane
+    role: resonance
+    label: "Layer 1 Filter Q"
+    short_label: "Reso"
+    value_type: int
+    range: [0, 127]
+    default: 0
+    codec_ref: param_edit
+    layer_context: 0
+    param_id_ref: "P2K_SPEC_L1_FILTER_Q"
+    automatable_priority: 1
+  - id: layer2.filter.cutoff
+    index: 12
+    block: zplane
+    role: cutoff
+    label: "Layer 2 Filter Freq"
+    short_label: "Cutoff"
+    value_type: int
+    range: [0, 255]
+    default: 255
+    unit: "raw"
+    codec_ref: param_edit
+    layer_context: 1
+    param_id_ref: "P2K_SPEC_L2_FILTER_FREQ"
+    automatable_priority: 2
+  - id: layer2.filter.resonance
+    index: 13
+    block: zplane
+    role: resonance
+    label: "Layer 2 Filter Q"
+    short_label: "Reso"
+    value_type: int
+    range: [0, 127]
+    default: 0
+    codec_ref: param_edit
+    layer_context: 1
+    param_id_ref: "P2K_SPEC_L2_FILTER_Q"
+    automatable_priority: 2
+  - id: quick_edit.knob_a
+    index: 14
+    block: knobs
+    role: knob_a
+    label: "Knob A (CC 74)"
+    short_label: "QE A"
+    value_type: int
+    range: [0, 127]
+    default: 64
+    codec_ref: cc_fast
+    layer_context: -1
+    fast_path_cc: 74
+    scope: multi
+    automatable_priority: 1
+  - id: quick_edit.knob_b
+    index: 15
+    block: knobs
+    role: knob_b
+    label: "Knob B (CC 71)"
+    short_label: "QE B"
+    value_type: int
+    range: [0, 127]
+    default: 64
+    codec_ref: cc_fast
+    layer_context: -1
+    fast_path_cc: 71
+    scope: multi
+    automatable_priority: 1
+
+storage:
+  tier: slot_read_write_with_names
+  verification: official_beta
+  preserve_unknown_bytes: true
+  edit_buffer:
+    bank_wire_id: 0x7F
+    slot_wire_id: 0x7F
+    rom_id: 0x00
+    request: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x11, 0x04, 0x7F, 0x7F, 0x00, 0x00, 0xF7]
+  banks:
+    - id: user0
+      label: "User Bank 0"
+      wire_id: 0
+      rom_id: 0
+      slot_start: 0
+      slot_end: 127
+      writable: true
+      medium: flash
+      reserved_slots: []
+      select_cc0: 0
+      select_cc32: 0
+    - id: user1
+      label: "User Bank 1"
+      wire_id: 1
+      rom_id: 0
+      slot_start: 0
+      slot_end: 127
+      writable: true
+      medium: flash
+      reserved_slots: []
+      select_cc0: 0
+      select_cc32: 1
+    - id: user2
+      label: "User Bank 2"
+      wire_id: 2
+      rom_id: 0
+      slot_start: 0
+      slot_end: 127
+      writable: true
+      medium: flash
+      reserved_slots: []
+      select_cc0: 0
+      select_cc32: 2
+    - id: user3
+      label: "User Bank 3"
+      wire_id: 3
+      rom_id: 0
+      slot_start: 0
+      slot_end: 127
+      writable: true
+      medium: flash
+      reserved_slots: [[112, 127]]
+      select_cc0: 0
+      select_cc32: 3
+    - id: rom_composer
+      label: "Composer ROM (ID 4)"
+      wire_id: 4
+      rom_id: 4
+      slot_start: 0
+      slot_end: 127
+      writable: false
+      medium: rom
+      reserved_slots: []
+      select_cc0: 4
+      select_cc32: 0
+  discovery:
+    kind: emu_p2k_hw_config
+    request: [0xF0, 0x18, 0x0F, 0x00, 0x55, 0x0A, 0xF7]
+    response_match: [0xF0, 0x18, 0x0F, 0x00, 0x55, 0x09]
+  transfer:
+    kind: multi_packet_chunked
+    request_frame: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x11, 0x04, "$slot_lsb", "$slot_msb", "$rom_id_lsb", "$rom_id_msb", 0xF7]
+    write_frame: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x10, 0x04, "$packet_num_lsb", 0x00, "$data", "$checksum", 0xF7]
+    max_packet_payload_bytes: 244
+    closed_loop:
+      ack: 0x7F
+      nak: 0x7E
+      wait: 0x7C
+      cancel: 0x7D
+      eof: 0x7B
+  packing:
+    codec: raw_7bit
+    payload_offset: 9
+    unpacked_len: 1502
+  checksum:
+    hook: emu_ones_comp_7f_skip
+    accept_7f_wildcard: true
+    over: wire
+    start_offset: 9
+    end_offset_from_end: 2
+  name_query:
+    request_frame: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x0C, 0x01, "$slot_lsb", "$slot_msb", "$rom_id_lsb", "$rom_id_msb", 0xF7]
+    response_match: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x0B]
+    name_offset: 11
+    name_len: 16
+    category_separator: ":"
+  name_format:
+    offset: 0
+    length: 16
+    encoding: ascii_fixed
+    uppercase: false
+    fixed_chars:
+      3: ":"
+  field_map:
+    - { param_id: preset.ctrl1,            offset: 16,  encoding: i14_twos_comp_le }
+    - { param_id: arp.status,              offset: 128, encoding: u14_le }
+    - { param_id: arp.mode,                offset: 130, encoding: u14_le }
+    - { param_id: arp.velocity,            offset: 136, encoding: u14_le }
+    - { param_id: layer1.filter.cutoff,    offset: 302, encoding: u14_le }
+    - { param_id: layer1.filter.resonance, offset: 304, encoding: u14_le }
+  quirks:
+    pause_after_write_ms: 0
+    inter_packet_pause_ms: 150
+    post_write_action: emu_unlock_footer
+    requires_memory_protect_off: true
+
+golden_tests:
+  - name: "P2K param edit: Layer 1 Filter Freq = 140"
+    direction: encode
+    inputs:
+      codec: param_edit
+      device_id: 0x00
+      pairs:
+        - { param_id_wire: [0x02, 0x0C], value: 140 }
+    expected_hex: "F0 18 0F 00 55 01 02 02 0C 0C 01 F7"
+  - name: "P2K unlock footer restoring Composer ROM ID 4 (04 00)"
+    direction: encode
+    inputs:
+      codec: param_edit
+      device_id: 0x00
+      pairs:
+        - { param_id_wire: [0x0A, 0x01], value: 4 }
+    expected_hex: "F0 18 0F 00 55 01 02 0A 01 04 00 F7"
+
+storage_golden_tests:
+  - name: "Proteus 2000 1502B multi-packet chunked dump round-trip"
+    bank_id: user0
+    slot: 0
+    rom_id: 0
+    dump_hex:
+      - "F0 18 0F 00 55 10 04 00 00 70 61 64 3A 47 6C 61 73 73 20 50 61 64 20 30 31 40 00 09 01 0A 01 0B 01 0C 01 0D 01 0E 01 0F 01 10 02 11 02 12 02 13 02 14 02 15 02 16 02 17 02 18 03 19 03 1A 03 1B 03 1C 03 1D 03 1E 03 1F 03 20 04 21 04 22 04 23 04 24 04 25 04 26 04 27 04 28 05 29 05 2A 05 2B 05 2C 05 2D 05 2E 05 2F 05 30 06 31 06 32 06 33 06 34 06 35 06 36 06 37 06 38 07 39 07 3A 07 3B 07 3C 07 3D 07 3E 07 3F 07 00 00 02 00 02 08 03 08 60 00 05 08 06 08 07 08 08 09 09 09 0A 09 0B 09 0C 09 0D 09 0E 09 0F 09 10 0A 11 0A 12 0A 13 0A 14 0A 15 0A 16 0A 17 0A 18 0B 19 0B 1A 0B 1B 0B 1C 0B 1D 0B 1E 0B 1F 0B 20 0C 21 0C 22 0C 23 0C 24 0C 25 0C 26 0C 27 0C 28 0D 29 0D 2A 0D 2B 0D 2C 0D 2D 0D 2E 0D 2F 0D 30 0E 31 0E 32 0E 33 0E 34 0E 35 0E 36 0E 37 0E 38 0F 39 0F 45 F7"
+      - "F0 18 0F 00 55 10 04 01 00 3A 0F 3B 0F 3C 0F 3D 0F 3E 0F 3F 0F 00 10 01 10 02 10 03 10 04 10 05 10 06 10 07 10 08 11 09 11 0A 11 0B 11 0C 11 0D 11 0E 11 0F 11 10 12 11 12 12 12 13 12 14 12 15 12 16 12 0C 01 18 00 19 13 1A 13 1B 13 1C 13 1D 13 1E 13 1F 13 20 14 21 14 22 14 23 14 24 14 25 14 26 14 27 14 28 15 29 15 2A 15 2B 15 2C 15 2D 15 2E 15 2F 15 30 16 31 16 32 16 33 16 34 16 35 16 36 16 37 16 38 17 39 17 3A 17 3B 17 3C 17 3D 17 3E 17 3F 17 00 18 01 18 02 18 03 18 04 18 05 18 06 18 07 18 08 19 09 19 0A 19 0B 19 0C 19 0D 19 0E 19 0F 19 10 1A 11 1A 12 1A 13 1A 14 1A 15 1A 16 1A 17 1A 18 1B 19 1B 1A 1B 1B 1B 1C 1B 1D 1B 1E 1B 1F 1B 20 1C 21 1C 22 1C 23 1C 24 1C 25 1C 26 1C 27 1C 28 1D 29 1D 2A 1D 2B 1D 2C 1D 2D 1D 2E 1D 2F 1D 30 1E 31 1E 32 1E 33 1E 0B F7"
+      - "F0 18 0F 00 55 10 04 02 00 34 1E 35 1E 36 1E 37 1E 38 1F 39 1F 3A 1F 3B 1F 3C 1F 3D 1F 3E 1F 3F 1F 00 00 01 00 02 00 03 00 04 00 05 00 06 00 07 00 08 01 09 01 0A 01 0B 01 0C 01 0D 01 0E 01 0F 01 10 02 11 02 12 02 13 02 14 02 15 02 16 02 17 02 18 03 19 03 1A 03 1B 03 1C 03 1D 03 1E 03 1F 03 20 04 21 04 22 04 23 04 24 04 25 04 26 04 27 04 28 05 29 05 2A 05 2B 05 2C 05 2D 05 2E 05 2F 05 30 06 31 06 32 06 33 06 34 06 35 06 36 06 37 06 38 07 39 07 3A 07 3B 07 3C 07 3D 07 3E 07 3F 07 00 08 01 08 02 08 03 08 04 08 05 08 06 08 07 08 08 09 09 09 0A 09 0B 09 0C 09 0D 09 0E 09 0F 09 10 0A 11 0A 12 0A 13 0A 14 0A 15 0A 16 0A 17 0A 18 0B 19 0B 1A 0B 1B 0B 1C 0B 1D 0B 1E 0B 1F 0B 20 0C 21 0C 22 0C 23 0C 24 0C 25 0C 26 0C 27 0C 28 0D 29 0D 2A 0D 2B 0D 2C 0D 2D 0D 34 F7"
+      - "F0 18 0F 00 55 10 04 03 00 2E 0D 2F 0D 30 0E 31 0E 32 0E 33 0E 34 0E 35 0E 36 0E 37 0E 38 0F 39 0F 3A 0F 3B 0F 3C 0F 3D 0F 3E 0F 3F 0F 00 10 01 10 02 10 03 10 04 10 05 10 06 10 07 10 08 11 09 11 0A 11 0B 11 0C 11 0D 11 0E 11 0F 11 10 12 11 12 12 12 13 12 14 12 15 12 16 12 17 12 18 13 19 13 1A 13 1B 13 1C 13 1D 13 1E 13 1F 13 20 14 21 14 22 14 23 14 24 14 25 14 26 14 27 14 28 15 29 15 2A 15 2B 15 2C 15 2D 15 2E 15 2F 15 30 16 31 16 32 16 33 16 34 16 35 16 36 16 37 16 38 17 39 17 3A 17 3B 17 3C 17 3D 17 3E 17 3F 17 00 18 01 18 02 18 03 18 04 18 05 18 06 18 07 18 08 19 09 19 0A 19 0B 19 0C 19 0D 19 0E 19 0F 19 10 1A 11 1A 12 1A 13 1A 14 1A 15 1A 16 1A 17 1A 18 1B 19 1B 1A 1B 1B 1B 1C 1B 1D 1B 1E 1B 1F 1B 20 1C 21 1C 22 1C 23 1C 24 1C 25 1C 26 1C 27 1C 4C F7"
+      - "F0 18 0F 00 55 10 04 04 00 28 1D 29 1D 2A 1D 2B 1D 2C 1D 2D 1D 2E 1D 2F 1D 30 1E 31 1E 32 1E 33 1E 34 1E 35 1E 36 1E 37 1E 38 1F 39 1F 3A 1F 3B 1F 3C 1F 3D 1F 3E 1F 3F 1F 00 00 01 00 02 00 03 00 04 00 05 00 06 00 07 00 08 01 09 01 0A 01 0B 01 0C 01 0D 01 0E 01 0F 01 10 02 11 02 12 02 13 02 14 02 15 02 16 02 17 02 18 03 19 03 1A 03 1B 03 1C 03 1D 03 1E 03 1F 03 20 04 21 04 22 04 23 04 24 04 25 04 26 04 27 04 28 05 29 05 2A 05 2B 05 2C 05 2D 05 2E 05 2F 05 30 06 31 06 32 06 33 06 34 06 35 06 36 06 37 06 38 07 39 07 3A 07 3B 07 3C 07 3D 07 3E 07 3F 07 00 08 01 08 02 08 03 08 04 08 05 08 06 08 07 08 08 09 09 09 0A 09 0B 09 0C 09 0D 09 0E 09 0F 09 10 0A 11 0A 12 0A 13 0A 14 0A 15 0A 16 0A 17 0A 18 0B 19 0B 1A 0B 1B 0B 1C 0B 1D 0B 1E 0B 1F 0B 20 0C 21 0C 22 F7"
+      - "F0 18 0F 00 55 10 04 05 00 22 0C 23 0C 24 0C 25 0C 26 0C 27 0C 28 0D 29 0D 2A 0D 2B 0D 2C 0D 2D 0D 2E 0D 2F 0D 30 0E 31 0E 32 0E 33 0E 34 0E 35 0E 36 0E 37 0E 38 0F 39 0F 3A 0F 3B 0F 3C 0F 3D 0F 3E 0F 3F 0F 00 10 01 10 02 10 03 10 04 10 05 10 06 10 07 10 08 11 09 11 0A 11 0B 11 0C 11 0D 11 0E 11 0F 11 10 12 11 12 12 12 13 12 14 12 15 12 16 12 17 12 18 13 19 13 1A 13 1B 13 1C 13 1D 13 1E 13 1F 13 20 14 21 14 22 14 23 14 24 14 25 14 26 14 27 14 28 15 29 15 2A 15 2B 15 2C 15 2D 15 2E 15 2F 15 30 16 31 16 32 16 33 16 34 16 35 16 36 16 37 16 38 17 39 17 3A 17 3B 17 3C 17 3D 17 3E 17 3F 17 00 18 01 18 02 18 03 18 04 18 05 18 06 18 07 18 08 19 09 19 0A 19 0B 19 0C 19 0D 19 0E 19 0F 19 10 1A 11 1A 12 1A 13 1A 14 1A 15 1A 16 1A 17 1A 18 1B 19 1B 1A 1B 1B 1B 3A F7"
+      - "F0 18 0F 00 55 10 04 06 00 1C 1B 1D 1B 1E 1B 1F 1B 20 1C 21 1C 22 1C 23 1C 24 1C 25 1C 26 1C 27 1C 28 1D 29 1D 2A 1D 2B 1D 2C 1D 2D 1D 2E 1D 29 F7"
+    expected_name: "pad:Glass Pad 01"
+    expected_params:
+      preset.ctrl1: 64
+      arp.status: 0
+      arp.mode: 2
+      arp.velocity: 96
+      layer1.filter.cutoff: 140
+      layer1.filter.resonance: 24
+    mutate_params:
+      layer1.filter.cutoff: 210
+      layer1.filter.resonance: 60
+    expected_mutated_hex:
+      - "F0 18 0F 00 55 10 04 00 00 70 61 64 3A 47 6C 61 73 73 20 50 61 64 20 30 31 40 00 09 01 0A 01 0B 01 0C 01 0D 01 0E 01 0F 01 10 02 11 02 12 02 13 02 14 02 15 02 16 02 17 02 18 03 19 03 1A 03 1B 03 1C 03 1D 03 1E 03 1F 03 20 04 21 04 22 04 23 04 24 04 25 04 26 04 27 04 28 05 29 05 2A 05 2B 05 2C 05 2D 05 2E 05 2F 05 30 06 31 06 32 06 33 06 34 06 35 06 36 06 37 06 38 07 39 07 3A 07 3B 07 3C 07 3D 07 3E 07 3F 07 00 00 02 00 02 08 03 08 60 00 05 08 06 08 07 08 08 09 09 09 0A 09 0B 09 0C 09 0D 09 0E 09 0F 09 10 0A 11 0A 12 0A 13 0A 14 0A 15 0A 16 0A 17 0A 18 0B 19 0B 1A 0B 1B 0B 1C 0B 1D 0B 1E 0B 1F 0B 20 0C 21 0C 22 0C 23 0C 24 0C 25 0C 26 0C 27 0C 28 0D 29 0D 2A 0D 2B 0D 2C 0D 2D 0D 2E 0D 2F 0D 30 0E 31 0E 32 0E 33 0E 34 0E 35 0E 36 0E 37 0E 38 0F 39 0F 45 F7"
+      - "F0 18 0F 00 55 10 04 01 00 3A 0F 3B 0F 3C 0F 3D 0F 3E 0F 3F 0F 00 10 01 10 02 10 03 10 04 10 05 10 06 10 07 10 08 11 09 11 0A 11 0B 11 0C 11 0D 11 0E 11 0F 11 10 12 11 12 12 12 13 12 14 12 15 12 16 12 52 01 3C 00 19 13 1A 13 1B 13 1C 13 1D 13 1E 13 1F 13 20 14 21 14 22 14 23 14 24 14 25 14 26 14 27 14 28 15 29 15 2A 15 2B 15 2C 15 2D 15 2E 15 2F 15 30 16 31 16 32 16 33 16 34 16 35 16 36 16 37 16 38 17 39 17 3A 17 3B 17 3C 17 3D 17 3E 17 3F 17 00 18 01 18 02 18 03 18 04 18 05 18 06 18 07 18 08 19 09 19 0A 19 0B 19 0C 19 0D 19 0E 19 0F 19 10 1A 11 1A 12 1A 13 1A 14 1A 15 1A 16 1A 17 1A 18 1B 19 1B 1A 1B 1B 1B 1C 1B 1D 1B 1E 1B 1F 1B 20 1C 21 1C 22 1C 23 1C 24 1C 25 1C 26 1C 27 1C 28 1D 29 1D 2A 1D 2B 1D 2C 1D 2D 1D 2E 1D 2F 1D 30 1E 31 1E 32 1E 33 1E 21 F7"
+      - "F0 18 0F 00 55 10 04 02 00 34 1E 35 1E 36 1E 37 1E 38 1F 39 1F 3A 1F 3B 1F 3C 1F 3D 1F 3E 1F 3F 1F 00 00 01 00 02 00 03 00 04 00 05 00 06 00 07 00 08 01 09 01 0A 01 0B 01 0C 01 0D 01 0E 01 0F 01 10 02 11 02 12 02 13 02 14 02 15 02 16 02 17 02 18 03 19 03 1A 03 1B 03 1C 03 1D 03 1E 03 1F 03 20 04 21 04 22 04 23 04 24 04 25 04 26 04 27 04 28 05 29 05 2A 05 2B 05 2C 05 2D 05 2E 05 2F 05 30 06 31 06 32 06 33 06 34 06 35 06 36 06 37 06 38 07 39 07 3A 07 3B 07 3C 07 3D 07 3E 07 3F 07 00 08 01 08 02 08 03 08 04 08 05 08 06 08 07 08 08 09 09 09 0A 09 0B 09 0C 09 0D 09 0E 09 0F 09 10 0A 11 0A 12 0A 13 0A 14 0A 15 0A 16 0A 17 0A 18 0B 19 0B 1A 0B 1B 0B 1C 0B 1D 0B 1E 0B 1F 0B 20 0C 21 0C 22 0C 23 0C 24 0C 25 0C 26 0C 27 0C 28 0D 29 0D 2A 0D 2B 0D 2C 0D 2D 0D 34 F7"
+      - "F0 18 0F 00 55 10 04 03 00 2E 0D 2F 0D 30 0E 31 0E 32 0E 33 0E 34 0E 35 0E 36 0E 37 0E 38 0F 39 0F 3A 0F 3B 0F 3C 0F 3D 0F 3E 0F 3F 0F 00 10 01 10 02 10 03 10 04 10 05 10 06 10 07 10 08 11 09 11 0A 11 0B 11 0C 11 0D 11 0E 11 0F 11 10 12 11 12 12 12 13 12 14 12 15 12 16 12 17 12 18 13 19 13 1A 13 1B 13 1C 13 1D 13 1E 13 1F 13 20 14 21 14 22 14 23 14 24 14 25 14 26 14 27 14 28 15 29 15 2A 15 2B 15 2C 15 2D 15 2E 15 2F 15 30 16 31 16 32 16 33 16 34 16 35 16 36 16 37 16 38 17 39 17 3A 17 3B 17 3C 17 3D 17 3E 17 3F 17 00 18 01 18 02 18 03 18 04 18 05 18 06 18 07 18 08 19 09 19 0A 19 0B 19 0C 19 0D 19 0E 19 0F 19 10 1A 11 1A 12 1A 13 1A 14 1A 15 1A 16 1A 17 1A 18 1B 19 1B 1A 1B 1B 1B 1C 1B 1D 1B 1E 1B 1F 1B 20 1C 21 1C 22 1C 23 1C 24 1C 25 1C 26 1C 27 1C 4C F7"
+      - "F0 18 0F 00 55 10 04 04 00 28 1D 29 1D 2A 1D 2B 1D 2C 1D 2D 1D 2E 1D 2F 1D 30 1E 31 1E 32 1E 33 1E 34 1E 35 1E 36 1E 37 1E 38 1F 39 1F 3A 1F 3B 1F 3C 1F 3D 1F 3E 1F 3F 1F 00 00 01 00 02 00 03 00 04 00 05 00 06 00 07 00 08 01 09 01 0A 01 0B 01 0C 01 0D 01 0E 01 0F 01 10 02 11 02 12 02 13 02 14 02 15 02 16 02 17 02 18 03 19 03 1A 03 1B 03 1C 03 1D 03 1E 03 1F 03 20 04 21 04 22 04 23 04 24 04 25 04 26 04 27 04 28 05 29 05 2A 05 2B 05 2C 05 2D 05 2E 05 2F 05 30 06 31 06 32 06 33 06 34 06 35 06 36 06 37 06 38 07 39 07 3A 07 3B 07 3C 07 3D 07 3E 07 3F 07 00 08 01 08 02 08 03 08 04 08 05 08 06 08 07 08 08 09 09 09 0A 09 0B 09 0C 09 0D 09 0E 09 0F 09 10 0A 11 0A 12 0A 13 0A 14 0A 15 0A 16 0A 17 0A 18 0B 19 0B 1A 0B 1B 0B 1C 0B 1D 0B 1E 0B 1F 0B 20 0C 21 0C 22 F7"
+      - "F0 18 0F 00 55 10 04 05 00 22 0C 23 0C 24 0C 25 0C 26 0C 27 0C 28 0D 29 0D 2A 0D 2B 0D 2C 0D 2D 0D 2E 0D 2F 0D 30 0E 31 0E 32 0E 33 0E 34 0E 35 0E 36 0E 37 0E 38 0F 39 0F 3A 0F 3B 0F 3C 0F 3D 0F 3E 0F 3F 0F 00 10 01 10 02 10 03 10 04 10 05 10 06 10 07 10 08 11 09 11 0A 11 0B 11 0C 11 0D 11 0E 11 0F 11 10 12 11 12 12 12 13 12 14 12 15 12 16 12 17 12 18 13 19 13 1A 13 1B 13 1C 13 1D 13 1E 13 1F 13 20 14 21 14 22 14 23 14 24 14 25 14 26 14 27 14 28 15 29 15 2A 15 2B 15 2C 15 2D 15 2E 15 2F 15 30 16 31 16 32 16 33 16 34 16 35 16 36 16 37 16 38 17 39 17 3A 17 3B 17 3C 17 3D 17 3E 17 3F 17 00 18 01 18 02 18 03 18 04 18 05 18 06 18 07 18 08 19 09 19 0A 19 0B 19 0C 19 0D 19 0E 19 0F 19 10 1A 11 1A 12 1A 13 1A 14 1A 15 1A 16 1A 17 1A 18 1B 19 1B 1A 1B 1B 1B 3A F7"
+      - "F0 18 0F 00 55 10 04 06 00 1C 1B 1D 1B 1E 1B 1F 1B 20 1C 21 1C 22 1C 23 1C 24 1C 25 1C 26 1C 27 1C 28 1D 29 1D 2A 1D 2B 1D 2C 1D 2D 1D 2E 1D 29 F7"

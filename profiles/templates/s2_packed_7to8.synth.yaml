@@ -1,0 +1,141 @@
+# Clean-room starter template: S2 Packed 7-to-8 LSB (Sequential / DSI style)
+# Every 7 unpacked 8-bit bytes become 1 high-bit byte (0 G7 F7 E7 D7 C7 B7 A7) + 7 masked bytes.
+# Uses non-commercial manufacturer ID 0x7D for synthetic clean-room golden tests.
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.1
+meta:
+  id: template.s2_packed_7to8
+  manufacturer: Generic
+  model: Packed 7-to-8 LSB Template (S2)
+  family: sequential_dsi_packed
+  profile_version: 0.1.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 1
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: single_part
+  user_storage_type: flash
+  sysex_device_id:
+    min: 0x00
+    max: 0x7E
+    default: 0x01
+    broadcast: 0x7F
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 20, safe_fallback: 50 }
+  supports_running_status: true
+
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+
+codecs:
+  nrpn_fast:
+    kind: midi_nrpn
+
+semantic_blocks:
+  - { id: filter, type: filter, label: "Filter" }
+  - { id: lib,    type: patch_browser, label: "Patch Library" }
+
+parameters:
+  - id: filter.cutoff
+    index: 0
+    block: filter
+    role: cutoff
+    label: "Filter Cutoff"
+    short_label: "Cutoff"
+    value_type: int
+    range: [0, 164]
+    default: 64
+    codec_ref: nrpn_fast
+    layer_context: -1
+    fast_path_nrpn: 15
+    automatable_priority: 1
+
+  - id: filter.resonance
+    index: 1
+    block: filter
+    role: resonance
+    label: "Filter Resonance"
+    short_label: "Reso"
+    value_type: int
+    range: [0, 127]
+    default: 20
+    codec_ref: nrpn_fast
+    layer_context: -1
+    fast_path_nrpn: 16
+    automatable_priority: 1
+
+# Additive v0.2 hardware patch storage spec (S2: packed_7to8_lsb, no checksum)
+storage:
+  tier: slot_read_write
+  verification: draft
+  preserve_unknown_bytes: true
+  edit_buffer:
+    bank_wire_id: 0x7F
+    slot_wire_id: 0x00
+  banks:
+    - id: user_1
+      label: "User Bank 1"
+      wire_id: 0x00
+      slot_start: 0
+      slot_end: 127
+      writable: true
+      medium: flash
+      reserved_slots: []
+      select_cc0: 0
+      select_cc32: 0
+  transfer:
+    kind: single_packet
+    request_frame: [0xF0, 0x7D, "$device_id", 0x05, "$bank", "$slot", 0xF7]
+    write_frame: [0xF0, 0x7D, "$device_id", 0x02, "$bank", "$slot", "$data", 0xF7]
+    expected_bytes: 21
+  packing:
+    codec: packed_7to8_lsb
+    payload_offset: 6
+    unpacked_len: 12
+  checksum:
+    hook: none
+    over: unpacked
+  name_format:
+    offset: 0
+    length: 8
+    encoding: ascii_fixed
+  field_map:
+    - { param_id: filter.cutoff,    offset: 8, encoding: u8 }
+    - { param_id: filter.resonance, offset: 9, encoding: u8 }
+    # Offsets 10..11 hold 8-bit values 0x85, 0xC2 (high bits set) to prove MS-bit preservation
+  quirks:
+    pause_after_write_ms: 50
+    inter_packet_pause_ms: 0
+    post_write_action: none
+    requires_memory_protect_off: false
+
+golden_tests: []
+
+storage_golden_tests:
+  - name: "Synthetic packed_7to8_lsb round-trip (preserves 8-bit unknown bytes 0x85 0xC2)"
+    bank_id: user_1
+    slot: 0
+    # Unpacked (12 B): "INIT    " + cutoff=0x40 + reso=0x14 + unknown[0x85, 0xC2]
+    # Group 0 (7 B): hb=0x00, bytes="INIT   "
+    # Group 1 (5 B): hb=0x18 (bits 3 & 4 for 0x85, 0xC2), bytes=[0x20, 0x40, 0x14, 0x05, 0x42]
+    dump_hex: "F0 7D 01 02 00 00 00 49 4E 49 54 20 20 20 18 20 40 14 05 42 F7"
+    expected_name: "INIT"
+    expected_params:
+      filter.cutoff: 64
+      filter.resonance: 20
+    mutate_params:
+      filter.cutoff: 110
+    expected_mutated_hex: "F0 7D 01 02 00 00 00 49 4E 49 54 20 20 20 18 20 6E 14 05 42 F7"

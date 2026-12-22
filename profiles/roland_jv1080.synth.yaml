@@ -1,0 +1,267 @@
+# Clean-room Roland JV-1080 profile (synthmod.profile/v0.2)
+# Clean-room protocol references:
+# - audiocontrol (3917367, Apache-2.0, Copyright (c) 2025 Orion Letizi)
+# - eclab/edisyn RolandJV880 (d17e899, Apache-2.0, Copyright 2022 Sean Luke)
+# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.2
+meta:
+  id: roland.jv_1080
+  manufacturer: Roland
+  model: JV-1080
+  family: jv_xp_super
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 16
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: per_part
+  user_storage_type: ram
+  sysex_device_id:
+    min: 0x10
+    max: 0x1F
+    default: 0x10
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 20, safe_fallback: 40 }
+  supports_running_status: true
+
+setup_checklist:
+  - { id: device_id,   label: "System Device ID", required: "17 (0x10)", why: "Must match Hub SysEx device ID." }
+  - { id: rx_sysex,    label: "MIDI Rx Exclusive", required: "On", why: "Required for RQ1/DT1 parameter editing and patch dumps." }
+  - { id: mem_protect, label: "System Memory Protect", required: "Off (for User writes)", why: "Allows User RAM patch storage when opted in." }
+
+addressing:
+  strategy: hierarchical_4byte_addr
+  part_base_offset: 1
+
+codecs:
+  dt1_write:
+    kind: sysex
+    frame: [0xF0, 0x41, "$device_id", 0x6A, 0x12, "$addr_4b", "$data", "$checksum", 0xF7]
+    checksum: { hook: roland_mod128_checksum, range: ["$addr_4b", "$data"] }
+  cc_fast:
+    kind: midi_cc
+
+semantic_blocks:
+  - { id: tone1, type: filter, label: "Tone 1 (TVF / Level)" }
+  - { id: tone2, type: filter, label: "Tone 2 (TVF)" }
+  - { id: lib,   type: patch_browser, label: "User / Preset Bank Library" }
+
+parameters:
+  - id: tone1.switch
+    index: 0
+    block: tone1
+    role: enable
+    label: "Tone 1 Switch"
+    short_label: "T1 On"
+    value_type: bool
+    range: [0, 1]
+    default: 1
+    codec_ref: dt1_write
+    layer_context: 0
+    addr_4b: [0x03, 0x00, 0x10, 0x00]
+    automatable_priority: 2
+  - id: tone1.level
+    index: 1
+    block: tone1
+    role: level
+    label: "Tone 1 Level"
+    short_label: "T1 Lvl"
+    value_type: int
+    range: [0, 127]
+    default: 100
+    codec_ref: dt1_write
+    layer_context: 0
+    addr_4b: [0x03, 0x00, 0x10, 0x03]
+    automatable_priority: 1
+  - id: tone1.filter.type
+    index: 2
+    block: tone1
+    role: filter_type
+    label: "Tone 1 TVF Filter Type"
+    short_label: "Type"
+    value_type: enum
+    range: [0, 4]
+    default: 1
+    enum_values: ["Off", "LPF", "BPF", "HPF", "PKG"]
+    codec_ref: dt1_write
+    layer_context: 0
+    addr_4b: [0x03, 0x00, 0x10, 0x39]
+    automatable_priority: 2
+  - id: tone1.filter.cutoff
+    index: 3
+    block: tone1
+    role: cutoff
+    label: "Tone 1 TVF Cutoff"
+    short_label: "Cutoff"
+    value_type: int
+    range: [0, 127]
+    default: 88
+    codec_ref: dt1_write
+    layer_context: 0
+    addr_4b: [0x03, 0x00, 0x10, 0x3A]
+    automatable_priority: 1
+  - id: tone1.filter.resonance
+    index: 4
+    block: tone1
+    role: resonance
+    label: "Tone 1 TVF Resonance"
+    short_label: "Reso"
+    value_type: int
+    range: [0, 127]
+    default: 32
+    codec_ref: dt1_write
+    layer_context: 0
+    addr_4b: [0x03, 0x00, 0x10, 0x3C]
+    automatable_priority: 1
+  - id: tone2.filter.cutoff
+    index: 5
+    block: tone2
+    role: cutoff
+    label: "Tone 2 TVF Cutoff"
+    short_label: "T2 Cut"
+    value_type: int
+    range: [0, 127]
+    default: 64
+    codec_ref: dt1_write
+    layer_context: 1
+    addr_4b: [0x03, 0x00, 0x12, 0x3A]
+    automatable_priority: 1
+
+storage:
+  tier: slot_read_write_with_names
+  verification: official_beta
+  preserve_unknown_bytes: true
+  banks:
+    - id: user
+      label: "User Bank (RAM)"
+      wire_id: 0x11
+      slot_start: 0
+      slot_end: 127
+      writable: true
+      medium: ram
+      reserved_slots: []
+      select_cc0: 80
+      select_cc32: 0
+    - id: preset_a
+      label: "Preset A (ROM)"
+      wire_id: 0x12
+      slot_start: 0
+      slot_end: 127
+      writable: false
+      medium: rom
+      reserved_slots: []
+      select_cc0: 81
+      select_cc32: 0
+    - id: preset_b
+      label: "Preset B (ROM)"
+      wire_id: 0x13
+      slot_start: 0
+      slot_end: 127
+      writable: false
+      medium: rom
+      reserved_slots: []
+      select_cc0: 81
+      select_cc32: 1
+    - id: preset_c
+      label: "Preset C (ROM)"
+      wire_id: 0x14
+      slot_start: 0
+      slot_end: 127
+      writable: false
+      medium: rom
+      reserved_slots: []
+      select_cc0: 81
+      select_cc32: 2
+  transfer:
+    kind: multi_block_addressed
+    request_frame: [0xF0, 0x41, "$device_id", 0x6A, 0x11, "$addr_4b", "$size_4b", "$checksum", 0xF7]
+    write_frame: [0xF0, 0x41, "$device_id", 0x6A, 0x12, "$addr_4b", "$data", "$checksum", 0xF7]
+    blocks:
+      - { id: common, addr_base_4b: [0x11, 0x00, 0x00, 0x00], size_4b: [0x00, 0x00, 0x00, 0x48], payload_offset: 9 }
+      - { id: tone1,  addr_base_4b: [0x11, 0x00, 0x10, 0x00], size_4b: [0x00, 0x00, 0x01, 0x01], payload_offset: 9 }
+      - { id: tone2,  addr_base_4b: [0x11, 0x00, 0x12, 0x00], size_4b: [0x00, 0x00, 0x01, 0x01], payload_offset: 9 }
+      - { id: tone3,  addr_base_4b: [0x11, 0x00, 0x14, 0x00], size_4b: [0x00, 0x00, 0x01, 0x01], payload_offset: 9 }
+      - { id: tone4,  addr_base_4b: [0x11, 0x00, 0x16, 0x00], size_4b: [0x00, 0x00, 0x01, 0x01], payload_offset: 9 }
+  packing:
+    codec: raw_7bit
+    payload_offset: 9
+    unpacked_len: 588
+  checksum:
+    hook: roland_mod128_checksum
+    over: wire
+    start_offset: 5
+    end_offset_from_end: 2
+  name_query:
+    request_frame: [0xF0, 0x41, "$device_id", 0x6A, 0x11, "$bank", "$slot", 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, "$checksum", 0xF7]
+    response_match: [0xF0, 0x41, "$device_id", 0x6A, 0x12]
+    name_offset: 9
+    name_len: 12
+    category_separator: ":"
+  name_format:
+    offset: 0
+    length: 12
+    encoding: ascii_fixed
+  field_map:
+    - { param_id: tone1.switch,           offset: 72,  encoding: u7 }
+    - { param_id: tone1.level,            offset: 75,  encoding: u7 }
+    - { param_id: tone1.filter.type,      offset: 129, encoding: u7 }
+    - { param_id: tone1.filter.cutoff,    offset: 130, encoding: u7 }
+    - { param_id: tone1.filter.resonance, offset: 132, encoding: u7 }
+    - { param_id: tone2.filter.cutoff,    offset: 259, encoding: u7 }
+  quirks:
+    pause_after_write_ms: 40
+    inter_packet_pause_ms: 20
+    post_write_action: none
+    requires_memory_protect_off: true
+
+golden_tests:
+  - name: "JV-1080 DT1: Performance Part 1 Rx Switch = Off"
+    direction: encode
+    inputs: { codec: dt1_write, device_id: 0x10, addr_4b: [0x01, 0x00, 0x10, 0x00], data: [0x00] }
+    expected_hex: "F0 41 10 6A 12 01 00 10 00 00 6F F7"
+  - name: "JV-1080 DT1: Temp Patch Tone 1 Cutoff = 88"
+    direction: encode
+    inputs: { codec: dt1_write, device_id: 0x10, addr_4b: [0x03, 0x00, 0x10, 0x3A], data: [0x58] }
+    # sum = 03 + 00 + 10 + 3A + 58 = A5 (165); 165 % 128 = 37; 128 - 37 = 91 = 0x5B
+    expected_hex: "F0 41 10 6A 12 03 00 10 3A 58 5B F7"
+
+storage_golden_tests:
+  - name: "JV-1080 5-block (Common + Tone 1-4) multi_block_addressed round-trip"
+    bank_id: user
+    slot: 0
+    dump_hex:
+      - "F0 41 10 6A 12 11 00 00 00 73 79 6E 3A 4A 56 20 4C 65 61 64 20 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 3B F7"
+      - "F0 41 10 6A 12 11 00 10 00 01 02 09 64 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69 70 77 7E 05 0C 13 1A 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 03 01 58 18 20 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 0B F7"
+      - "F0 41 10 6A 12 11 00 12 00 02 09 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69 70 77 7E 05 0C 13 1A 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 03 0A 11 40 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 02 73 F7"
+      - "F0 41 10 6A 12 11 00 14 00 09 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69 70 77 7E 05 0C 13 1A 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 03 0A 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 02 09 12 F7"
+      - "F0 41 10 6A 12 11 00 16 00 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69 70 77 7E 05 0C 13 1A 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 03 0A 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 02 09 10 09 F7"
+    expected_name: "syn:JV Lead"
+    expected_params:
+      tone1.switch: 1
+      tone1.level: 100
+      tone1.filter.type: 1
+      tone1.filter.cutoff: 88
+      tone1.filter.resonance: 32
+      tone2.filter.cutoff: 64
+    mutate_params:
+      tone1.filter.cutoff: 112
+      tone1.filter.resonance: 56
+    expected_mutated_hex:
+      - "F0 41 10 6A 12 11 00 00 00 73 79 6E 3A 4A 56 20 4C 65 61 64 20 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 3B F7"
+      - "F0 41 10 6A 12 11 00 10 00 01 02 09 64 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69 70 77 7E 05 0C 13 1A 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 03 01 70 18 38 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 5B F7"
+      - "F0 41 10 6A 12 11 00 12 00 02 09 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69 70 77 7E 05 0C 13 1A 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 03 0A 11 40 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 02 73 F7"
+      - "F0 41 10 6A 12 11 00 14 00 09 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69 70 77 7E 05 0C 13 1A 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 03 0A 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 02 09 12 F7"
+      - "F0 41 10 6A 12 11 00 16 00 10 17 1E 25 2C 33 3A 41 48 4F 56 5D 64 6B 72 79 00 07 0E 15 1C 23 2A 31 38 3F 46 4D 54 5B 62 69 70 77 7E 05 0C 13 1A 21 28 2F 36 3D 44 4B 52 59 60 67 6E 75 7C 03 0A 11 18 1F 26 2D 34 3B 42 49 50 57 5E 65 6C 73 7A 01 08 0F 16 1D 24 2B 32 39 40 47 4E 55 5C 63 6A 71 78 7F 06 0D 14 1B 22 29 30 37 3E 45 4C 53 5A 61 68 6F 76 7D 04 0B 12 19 20 27 2E 35 3C 43 4A 51 58 5F 66 6D 74 7B 02 09 10 09 F7"

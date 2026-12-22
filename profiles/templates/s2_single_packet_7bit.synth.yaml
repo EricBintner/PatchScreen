@@ -1,0 +1,156 @@
+# Clean-room starter template: S2 Single-Packet 7-bit SysEx Slot Read/Write
+# Copy to profiles/<manufacturer>_<model>.synth.yaml and replace manufacturer ID / offsets.
+# Uses non-commercial manufacturer ID 0x7D for synthetic clean-room golden tests.
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.1
+meta:
+  id: template.s2_single_packet_7bit
+  manufacturer: Generic
+  model: Single-Packet 7-bit Template (S2)
+  family: generic_sysex_7bit
+  profile_version: 0.1.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 1
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: single_part
+  user_storage_type: flash
+  sysex_device_id:
+    min: 0x00
+    max: 0x7E
+    default: 0x00
+    broadcast: 0x7F
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 20, safe_fallback: 50 }
+  supports_running_status: true
+
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+
+codecs:
+  cc_fast:
+    kind: midi_cc
+  sum_ck:
+    kind: sysex
+    frame: [0xF0, 0x7D, "$device_id", 0x10, "$data", "$checksum", 0xF7]
+    checksum: { hook: sum_mod128, range: ["$data"] }
+
+semantic_blocks:
+  - { id: filter, type: filter, label: "Filter" }
+  - { id: lib,    type: patch_browser, label: "Patch Library" }
+
+parameters:
+  - id: filter.cutoff
+    index: 0
+    block: filter
+    role: cutoff
+    label: "Filter Cutoff"
+    short_label: "Cutoff"
+    value_type: int
+    range: [0, 127]
+    default: 64
+    codec_ref: cc_fast
+    layer_context: -1
+    fast_path_cc: 74
+    automatable_priority: 1
+
+  - id: filter.resonance
+    index: 1
+    block: filter
+    role: resonance
+    label: "Filter Resonance"
+    short_label: "Reso"
+    value_type: int
+    range: [0, 127]
+    default: 16
+    codec_ref: cc_fast
+    layer_context: -1
+    fast_path_cc: 71
+    automatable_priority: 1
+
+# Additive v0.2 hardware patch storage spec (S2: single-slot R/W, no fast name query)
+storage:
+  tier: slot_read_write
+  verification: draft
+  preserve_unknown_bytes: true
+  edit_buffer:
+    bank_wire_id: 0x7F
+    slot_wire_id: 0x00
+  banks:
+    - id: user_a
+      label: "User Bank A"
+      wire_id: 0x00
+      slot_start: 0
+      slot_end: 127
+      writable: true
+      medium: flash
+      reserved_slots: []
+      select_cc0: 0
+      select_cc32: 0
+    - id: factory_rom
+      label: "Factory ROM (Read-Only)"
+      wire_id: 0x01
+      slot_start: 0
+      slot_end: 127
+      writable: false
+      medium: rom
+      reserved_slots: []
+  transfer:
+    kind: single_packet
+    request_frame: [0xF0, 0x7D, "$device_id", 0x00, "$bank", "$slot", 0xF7]
+    write_frame: [0xF0, 0x7D, "$device_id", 0x10, "$bank", "$slot", "$data", "$checksum", 0xF7]
+    expected_bytes: 20
+  packing:
+    codec: raw_7bit
+    payload_offset: 6
+    unpacked_len: 12
+  checksum:
+    hook: sum_mod128
+    accept_7f_wildcard: false
+    over: wire
+    start_offset: 6
+    end_offset_from_end: 2
+  name_format:
+    offset: 0
+    length: 8
+    encoding: ascii_fixed
+    uppercase: false
+  field_map:
+    - { param_id: filter.cutoff,    offset: 8, encoding: u7 }
+    - { param_id: filter.resonance, offset: 9, encoding: u7 }
+    # Offsets 10..11 intentionally left unmapped to verify preserve_unknown_bytes: true
+  quirks:
+    pause_after_write_ms: 80
+    inter_packet_pause_ms: 0
+    post_write_action: request_edit_buffer
+    requires_memory_protect_off: false
+
+golden_tests: []
+
+storage_golden_tests:
+  - name: "Synthetic single-packet 7-bit round-trip (preserves unknown bytes 0x5A 0x33)"
+    bank_id: user_a
+    slot: 0
+    # Payload (12 B): "INIT    " + cutoff=0x40 + reso=0x10 + unknown[0x5A, 0x33]
+    # sum_mod128 = 0x11 -> mutated cutoff=0x64 (+0x24) -> checksum 0x35
+    dump_hex: "F0 7D 00 10 00 00 49 4E 49 54 20 20 20 20 40 10 5A 33 11 F7"
+    expected_name: "INIT"
+    expected_params:
+      filter.cutoff: 64
+      filter.resonance: 16
+    mutate_params:
+      filter.cutoff: 100
+    expected_mutated_hex: "F0 7D 00 10 00 00 49 4E 49 54 20 20 20 20 64 10 5A 33 35 F7"

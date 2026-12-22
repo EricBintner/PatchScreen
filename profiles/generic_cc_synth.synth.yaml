@@ -1,0 +1,97 @@
+# Clean-room Generic CC Synth profile (S0: software-only library, no hardware dumps)
+# Official Beta starter profile for CC-only synthesizers and community contributors.
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.2
+meta:
+  id: generic.cc_synth
+  manufacturer: Generic
+  model: CC Synth (Software Library Only)
+  family: generic_cc
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: false
+  multitimbral_parts: 1
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: live_ram
+  edit_buffer_scope: single_part
+  user_storage_type: none
+  sysex_device_id:
+    min: 0x00
+    max: 0x7E
+    default: 0x00
+    broadcast: 0x7F
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 0, safe_fallback: 20 }
+  supports_running_status: true
+
+setup_checklist:
+  - { id: midi_ch, label: "MIDI Receive Channel", required: "1", why: "Match the instrument channel configured in Hub settings." }
+
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+
+codecs:
+  cc_fast:
+    kind: midi_cc
+
+semantic_blocks:
+  - { id: filter, type: filter, label: "Filter" }
+  - { id: envs,   type: envelope_adsr, label: "Amplitude Envelope", count: 1 }
+  - { id: ctrl,   type: knob_bank, label: "Expression & Volume" }
+  - { id: lib,    type: patch_browser, label: "Software Library" }
+
+parameters:
+  - { id: filter.cutoff,    index: 0, block: filter, role: cutoff,    label: "Filter Cutoff",    short_label: "Cutoff", value_type: int, range: [0, 127], default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 74, automatable_priority: 1 }
+  - { id: filter.resonance, index: 1, block: filter, role: resonance, label: "Filter Resonance", short_label: "Reso",   value_type: int, range: [0, 127], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 71, automatable_priority: 1 }
+  - { id: amp.attack,       index: 2, block: envs,   role: attack,    label: "Amp Attack",       short_label: "Atk",    value_type: int, range: [0, 127], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 73, automatable_priority: 1 }
+  - { id: amp.decay,        index: 3, block: envs,   role: decay,     label: "Amp Decay",        short_label: "Dec",    value_type: int, range: [0, 127], default: 40,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 75, automatable_priority: 1 }
+  - { id: amp.release,      index: 4, block: envs,   role: release,   label: "Amp Release",      short_label: "Rel",    value_type: int, range: [0, 127], default: 32,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 72, automatable_priority: 1 }
+  - { id: ctrl.mod_wheel,   index: 5, block: ctrl,   role: mod_wheel, label: "Mod Wheel",        short_label: "Mod",    value_type: int, range: [0, 127], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 1,  automatable_priority: 1 }
+  - { id: ctrl.volume,      index: 6, block: ctrl,   role: volume,    label: "Channel Volume",   short_label: "Vol",    value_type: int, range: [0, 127], default: 100, codec_ref: cc_fast, layer_context: -1, fast_path_cc: 7,  automatable_priority: 1 }
+  - { id: ctrl.pan,         index: 7, block: ctrl,   role: pan,       label: "Channel Pan",      short_label: "Pan",    value_type: int, range: [0, 127], default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 10, automatable_priority: 2 }
+
+storage:
+  tier: none
+  verification: official_beta
+  preserve_unknown_bytes: true
+  banks: []
+  transfer:
+    kind: single_packet
+    request_frame: []
+    write_frame: []
+  packing:
+    codec: raw_7bit
+    payload_offset: 0
+    unpacked_len: 0
+  checksum:
+    hook: none
+    over: wire
+  name_format:
+    offset: 0
+    length: 0
+    encoding: ascii_fixed
+  field_map: []
+  quirks:
+    post_write_action: none
+
+golden_tests:
+  - name: "Generic CC Synth checksum=none identity check"
+    direction: encode
+    inputs:
+      checksum: none
+      payload_hex: "40 7F"
+    expected_hex: "00"
+
+storage_golden_tests: []

@@ -1,0 +1,181 @@
+# Clean-room Waldorf Blofeld profile (synthmod.profile/v0.2)
+# Adapted from eclab/edisyn WaldorfBlofeld (d17e899, Apache-2.0, Copyright 2022 Sean Luke)
+# and endlesscoil/hapax-instruments (fd4d9df, CC0-1.0).
+# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.2
+meta:
+  id: waldorf.blofeld
+  manufacturer: Waldorf
+  model: Blofeld
+  family: waldorf_blofeld
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 16
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: single_shared
+  user_storage_type: flash
+  sysex_device_id:
+    min: 0x00
+    max: 0x7E
+    default: 0x00
+    broadcast: 0x7F
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 20, safe_fallback: 75 }
+  supports_running_status: true
+
+setup_checklist:
+  - { id: device_id, label: "Device ID", required: "0", why: "Match Hub SysEx device ID." }
+  - { id: send_ctrl, label: "Ctrl Send", required: "Ctrl+SysEx", why: "Allows two-way live editing and dump requests." }
+
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+
+codecs:
+  cc_fast:
+    kind: midi_cc
+  sum_ck:
+    kind: sysex
+    frame: [0xF0, 0x3E, 0x13, "$device_id", 0x10, "$data", "$checksum", 0xF7]
+    checksum: { hook: sum_mod128, range: ["$data"] }
+
+semantic_blocks:
+  - { id: osc,  type: oscillator, label: "Oscillator 1" }
+  - { id: filt, type: filter, label: "Filters 1 & 2" }
+  - { id: envs, type: envelope_adsr, label: "Filter & Amp Envelopes", count: 2 }
+  - { id: lfo,  type: lfo, label: "LFO 1" }
+  - { id: lib,  type: patch_browser, label: "Banks A-H (1,024 Slots)" }
+
+parameters:
+  - { id: osc1.semitone,      index: 0,  block: osc,  role: pitch,       label: "Osc 1 Semitone",      short_label: "Semi",   value_type: int, range: [0, 127], default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 28,  automatable_priority: 2 }
+  - { id: osc1.detune,        index: 1,  block: osc,  role: detune,      label: "Osc 1 Detune",        short_label: "Detune", value_type: int, range: [0, 127], default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 29,  automatable_priority: 2 }
+  - { id: osc1.shape,         index: 2,  block: osc,  role: shape,       label: "Osc 1 Shape",         short_label: "Shape",  value_type: int, range: [0, 127], default: 2,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 31,  automatable_priority: 2 }
+  - { id: osc1.level,         index: 3,  block: osc,  role: level,       label: "Osc 1 Level",         short_label: "Lvl",    value_type: int, range: [0, 127], default: 110, codec_ref: cc_fast, layer_context: -1, fast_path_cc: 52,  automatable_priority: 1 }
+  - { id: filter1.type,       index: 4,  block: filt, role: filter_type, label: "Filter 1 Type",       short_label: "F1 Type",value_type: int, range: [0, 13],  default: 1,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 68,  automatable_priority: 2 }
+  - { id: filter1.cutoff,     index: 5,  block: filt, role: cutoff,      label: "Filter 1 Cutoff",     short_label: "Cutoff", value_type: int, range: [0, 127], default: 84,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 69,  automatable_priority: 1 }
+  - { id: filter1.resonance,  index: 6,  block: filt, role: resonance,   label: "Filter 1 Resonance",  short_label: "Reso",   value_type: int, range: [0, 127], default: 36,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 70,  automatable_priority: 1 }
+  - { id: filter1.drive,      index: 7,  block: filt, role: drive,       label: "Filter 1 Drive",      short_label: "Drive",  value_type: int, range: [0, 127], default: 12,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 71,  automatable_priority: 1 }
+  - { id: filter1.env_amount, index: 8,  block: filt, role: env_amt,     label: "Filter 1 Env Amount", short_label: "EnvAmt", value_type: int, range: [0, 127], default: 90,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 73,  automatable_priority: 1 }
+  - { id: filter2.cutoff,     index: 9,  block: filt, role: cutoff,      label: "Filter 2 Cutoff",     short_label: "F2 Cut", value_type: int, range: [0, 127], default: 127, codec_ref: cc_fast, layer_context: -1, fast_path_cc: 80,  automatable_priority: 2 }
+  - { id: filter2.resonance,  index: 10, block: filt, role: resonance,   label: "Filter 2 Resonance",  short_label: "F2 Res", value_type: int, range: [0, 127], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 81,  automatable_priority: 2 }
+  - { id: amp.volume,         index: 11, block: envs, role: volume,      label: "Amp Volume",          short_label: "Vol",    value_type: int, range: [0, 127], default: 105, codec_ref: cc_fast, layer_context: -1, fast_path_cc: 90,  automatable_priority: 1 }
+  - { id: lfo1.shape,         index: 12, block: lfo,  role: shape,       label: "LFO 1 Shape",         short_label: "Shape",  value_type: int, range: [0, 5],   default: 0,   codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
+  - { id: lfo1.speed,         index: 13, block: lfo,  role: rate,        label: "LFO 1 Speed",         short_label: "Rate",   value_type: int, range: [0, 127], default: 48,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: env1.attack,        index: 14, block: envs, role: attack,      label: "Filter Env Attack",   short_label: "F Atk",  value_type: int, range: [0, 127], default: 10,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 95,  automatable_priority: 1 }
+  - { id: env1.decay,         index: 15, block: envs, role: decay,       label: "Filter Env Decay",    short_label: "F Dec",  value_type: int, range: [0, 127], default: 40,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 96,  automatable_priority: 1 }
+  - { id: env1.sustain,       index: 16, block: envs, role: sustain,     label: "Filter Env Sustain",  short_label: "F Sus",  value_type: int, range: [0, 127], default: 80,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 97,  automatable_priority: 1 }
+  - { id: env1.release,       index: 17, block: envs, role: release,     label: "Filter Env Release",  short_label: "F Rel",  value_type: int, range: [0, 127], default: 35,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 100, automatable_priority: 1 }
+  - { id: env2.attack,        index: 18, block: envs, role: attack,      label: "Amp Env Attack",      short_label: "A Atk",  value_type: int, range: [0, 127], default: 4,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 101, automatable_priority: 1 }
+  - { id: env2.decay,         index: 19, block: envs, role: decay,       label: "Amp Env Decay",       short_label: "A Dec",  value_type: int, range: [0, 127], default: 52,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 102, automatable_priority: 1 }
+  - { id: env2.sustain,       index: 20, block: envs, role: sustain,     label: "Amp Env Sustain",     short_label: "A Sus",  value_type: int, range: [0, 127], default: 96,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 103, automatable_priority: 1 }
+  - { id: env2.release,       index: 21, block: envs, role: release,     label: "Amp Env Release",     short_label: "A Rel",  value_type: int, range: [0, 127], default: 44,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 106, automatable_priority: 1 }
+
+storage:
+  tier: slot_read_write
+  verification: official_beta
+  preserve_unknown_bytes: true
+  edit_buffer:
+    bank_wire_id: 0x7F
+    slot_wire_id: 0x00
+    request: [0xF0, 0x3E, 0x13, "$device_id", 0x00, 0x7F, 0x00, 0x00, 0xF7]
+  banks:
+    - { id: bank_a, label: "Bank A", wire_id: 0, slot_start: 0, slot_end: 127, writable: true, medium: flash, select_cc0: 0, select_cc32: 0 }
+    - { id: bank_b, label: "Bank B", wire_id: 1, slot_start: 0, slot_end: 127, writable: true, medium: flash, select_cc0: 0, select_cc32: 1 }
+    - { id: bank_c, label: "Bank C", wire_id: 2, slot_start: 0, slot_end: 127, writable: true, medium: flash, select_cc0: 0, select_cc32: 2 }
+    - { id: bank_d, label: "Bank D", wire_id: 3, slot_start: 0, slot_end: 127, writable: true, medium: flash, select_cc0: 0, select_cc32: 3 }
+    - { id: bank_e, label: "Bank E", wire_id: 4, slot_start: 0, slot_end: 127, writable: true, medium: flash, select_cc0: 0, select_cc32: 4 }
+    - { id: bank_f, label: "Bank F", wire_id: 5, slot_start: 0, slot_end: 127, writable: true, medium: flash, select_cc0: 0, select_cc32: 5 }
+    - { id: bank_g, label: "Bank G", wire_id: 6, slot_start: 0, slot_end: 127, writable: true, medium: flash, select_cc0: 0, select_cc32: 6 }
+    - { id: bank_h, label: "Bank H", wire_id: 7, slot_start: 0, slot_end: 127, writable: true, medium: flash, select_cc0: 0, select_cc32: 7 }
+  transfer:
+    kind: single_packet
+    request_frame: [0xF0, 0x3E, 0x13, "$device_id", 0x00, "$bank", "$slot", 0x00, 0xF7]
+    write_frame: [0xF0, 0x3E, 0x13, "$device_id", 0x10, "$bank", "$slot", "$data", "$checksum", 0xF7]
+    expected_bytes: 392
+  packing:
+    codec: raw_7bit
+    payload_offset: 7
+    unpacked_len: 383
+  checksum:
+    hook: sum_mod128
+    accept_7f_wildcard: true
+    over: wire
+    start_offset: 7
+    end_offset_from_end: 2
+  name_format:
+    offset: 363
+    length: 16
+    encoding: ascii_fixed
+  field_map:
+    - { param_id: osc1.semitone,      offset: 2,   encoding: u7 }
+    - { param_id: osc1.detune,        offset: 3,   encoding: u7 }
+    - { param_id: osc1.shape,         offset: 8,   encoding: u7 }
+    - { param_id: osc1.level,         offset: 61,  encoding: u7 }
+    - { param_id: filter1.type,       offset: 77,  encoding: u7 }
+    - { param_id: filter1.cutoff,     offset: 78,  encoding: u7 }
+    - { param_id: filter1.resonance,  offset: 80,  encoding: u7 }
+    - { param_id: filter1.drive,      offset: 81,  encoding: u7 }
+    - { param_id: filter1.env_amount, offset: 87,  encoding: u7 }
+    - { param_id: filter2.cutoff,     offset: 98,  encoding: u7 }
+    - { param_id: filter2.resonance,  offset: 100, encoding: u7 }
+    - { param_id: amp.volume,         offset: 121, encoding: u7 }
+    - { param_id: lfo1.shape,         offset: 160, encoding: u7 }
+    - { param_id: lfo1.speed,         offset: 161, encoding: u7 }
+    - { param_id: env1.attack,        offset: 199, encoding: u7 }
+    - { param_id: env1.decay,         offset: 201, encoding: u7 }
+    - { param_id: env1.sustain,       offset: 202, encoding: u7 }
+    - { param_id: env1.release,       offset: 205, encoding: u7 }
+    - { param_id: env2.attack,        offset: 211, encoding: u7 }
+    - { param_id: env2.decay,         offset: 213, encoding: u7 }
+    - { param_id: env2.sustain,       offset: 214, encoding: u7 }
+    - { param_id: env2.release,       offset: 217, encoding: u7 }
+  quirks:
+    pause_after_write_ms: 75
+    inter_packet_pause_ms: 0
+    post_write_action: request_edit_buffer
+    requires_memory_protect_off: false
+
+golden_tests:
+  - name: "Blofeld sum_mod128 checksum test"
+    direction: encode
+    inputs:
+      checksum: sum_mod128
+      cases:
+        - { payload_hex: "01 02 7F", expected_checksum_hex: "02" }
+        - { payload_hex: "40 40",    expected_checksum_hex: "00" }
+    expected_hex: "02 00"
+
+storage_golden_tests:
+  - name: "Blofeld 392B single-packet dump round-trip (sum_mod128, preserves unmapped bytes)"
+    bank_id: bank_a
+    slot: 0
+    dump_hex: "F0 3E 13 00 10 00 00 01 06 40 40 15 1A 1F 24 02 2E 33 38 3D 42 47 4C 51 56 5B 60 65 6A 6F 74 79 7E 03 08 0D 12 17 1C 21 26 2B 30 35 3A 3F 44 49 4E 53 58 5D 62 67 6C 71 76 7B 00 05 0A 0F 14 19 1E 23 28 2D 6E 37 3C 41 46 4B 50 55 5A 5F 64 69 6E 73 78 7D 01 54 0C 24 0C 1B 20 25 2A 2F 5A 39 3E 43 48 4D 52 57 5C 61 66 7F 70 00 7A 7F 04 09 0E 13 18 1D 22 27 2C 31 36 3B 40 45 4A 4F 54 59 69 63 68 6D 72 77 7C 01 06 0B 10 15 1A 1F 24 29 2E 33 38 3D 42 47 4C 51 56 5B 60 65 6A 6F 74 79 7E 03 08 0D 12 17 1C 00 30 2B 30 35 3A 3F 44 49 4E 53 58 5D 62 67 6C 71 76 7B 00 05 0A 0F 14 19 1E 23 28 2D 32 37 3C 41 46 4B 50 55 5A 5F 0A 69 28 50 78 7D 23 07 0C 11 16 1B 04 25 34 60 34 39 2C 43 48 4D 52 57 5C 61 66 6B 70 75 7A 7F 04 09 0E 13 18 1D 22 27 2C 31 36 3B 40 45 4A 4F 54 59 5E 63 68 6D 72 77 7C 01 06 0B 10 15 1A 1F 24 29 2E 33 38 3D 42 47 4C 51 56 5B 60 65 6A 6F 74 79 7E 03 08 0D 12 17 1C 21 26 2B 30 35 3A 3F 44 49 4E 53 58 5D 62 67 6C 71 76 7B 00 05 0A 0F 14 19 1E 23 28 2D 32 37 3C 41 46 4B 50 55 5A 5F 64 69 6E 73 78 7D 02 07 0C 11 16 1B 20 25 2A 2F 34 39 3E 43 48 4D 52 57 5C 61 66 6B 70 75 7A 7F 04 09 0E 13 49 6E 69 74 20 57 61 76 65 74 61 62 6C 65 20 20 68 6D 72 77 6E F7"
+    expected_name: "Init Wavetable"
+    expected_params:
+      osc1.semitone: 64
+      osc1.level: 110
+      filter1.type: 1
+      filter1.cutoff: 84
+      filter1.resonance: 36
+      filter1.drive: 12
+      amp.volume: 105
+      env1.attack: 10
+      env2.release: 44
+    mutate_params:
+      filter1.cutoff: 110
+      filter1.resonance: 64
+    expected_mutated_hex: "F0 3E 13 00 10 00 00 01 06 40 40 15 1A 1F 24 02 2E 33 38 3D 42 47 4C 51 56 5B 60 65 6A 6F 74 79 7E 03 08 0D 12 17 1C 21 26 2B 30 35 3A 3F 44 49 4E 53 58 5D 62 67 6C 71 76 7B 00 05 0A 0F 14 19 1E 23 28 2D 6E 37 3C 41 46 4B 50 55 5A 5F 64 69 6E 73 78 7D 01 6E 0C 40 0C 1B 20 25 2A 2F 5A 39 3E 43 48 4D 52 57 5C 61 66 7F 70 00 7A 7F 04 09 0E 13 18 1D 22 27 2C 31 36 3B 40 45 4A 4F 54 59 69 63 68 6D 72 77 7C 01 06 0B 10 15 1A 1F 24 29 2E 33 38 3D 42 47 4C 51 56 5B 60 65 6A 6F 74 79 7E 03 08 0D 12 17 1C 00 30 2B 30 35 3A 3F 44 49 4E 53 58 5D 62 67 6C 71 76 7B 00 05 0A 0F 14 19 1E 23 28 2D 32 37 3C 41 46 4B 50 55 5A 5F 0A 69 28 50 78 7D 23 07 0C 11 16 1B 04 25 34 60 34 39 2C 43 48 4D 52 57 5C 61 66 6B 70 75 7A 7F 04 09 0E 13 18 1D 22 27 2C 31 36 3B 40 45 4A 4F 54 59 5E 63 68 6D 72 77 7C 01 06 0B 10 15 1A 1F 24 29 2E 33 38 3D 42 47 4C 51 56 5B 60 65 6A 6F 74 79 7E 03 08 0D 12 17 1C 21 26 2B 30 35 3A 3F 44 49 4E 53 58 5D 62 67 6C 71 76 7B 00 05 0A 0F 14 19 1E 23 28 2D 32 37 3C 41 46 4B 50 55 5A 5F 64 69 6E 73 78 7D 02 07 0C 11 16 1B 20 25 2A 2F 34 39 3E 43 48 4D 52 57 5C 61 66 6B 70 75 7A 7F 04 09 0E 13 49 6E 69 74 20 57 61 76 65 74 61 62 6C 65 20 20 68 6D 72 77 24 F7"

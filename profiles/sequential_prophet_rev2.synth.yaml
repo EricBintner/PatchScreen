@@ -1,0 +1,160 @@
+# Clean-room Sequential / DSI Prophet Rev2 profile (synthmod.profile/v0.2)
+# Adapted from:
+# - QutritLogic/P12-Librarian pack.rs (19a13cb, MIT, Copyright (c) 2026 Daniel Sandberg)
+# - eclab/edisyn SequentialProphetRev2 (d17e899, Apache-2.0, Copyright 2022 Sean Luke)
+# - endlesscoil/hapax-instruments (fd4d9df, CC0-1.0)
+# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.2
+meta:
+  id: sequential.prophet_rev2
+  manufacturer: Sequential
+  model: Prophet Rev2
+  family: sequential_dsi_packed
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 2
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: single_shared
+  user_storage_type: flash
+  sysex_device_id:
+    min: 0x00
+    max: 0x7E
+    default: 0x00
+    broadcast: 0x7F
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 20, safe_fallback: 50 }
+  supports_running_status: true
+
+setup_checklist:
+  - { id: midi_sysex, label: "MIDI SysEx Enable", required: "On", why: "Required for program dump requests and backup/restore." }
+  - { id: param_send, label: "MIDI Param Send", required: "NRPN", why: "Supports full 164-step filter resolution and live sync." }
+
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+
+codecs:
+  nrpn_fast:
+    kind: midi_nrpn
+  cc_fast:
+    kind: midi_cc
+
+semantic_blocks:
+  - { id: osc,  type: oscillator, label: "DCO 1 & 2" }
+  - { id: filt, type: filter, label: "Curtis Low-Pass Filter" }
+  - { id: amp,  type: vca, label: "VCA & Pan Spread" }
+  - { id: envs, type: envelope_adsr, label: "Filter & Amp Envelopes", count: 2 }
+  - { id: lib,  type: patch_browser, label: "User U1-U4 / Factory F1-F4" }
+
+parameters:
+  - { id: osc1.freq,        index: 0,  block: osc,  role: pitch,     label: "Osc 1 Frequency",     short_label: "O1 Frq", value_type: int, range: [0, 127], default: 24,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 20,  fast_path_nrpn: 0,  automatable_priority: 2 }
+  - { id: osc2.freq,        index: 1,  block: osc,  role: pitch,     label: "Osc 2 Frequency",     short_label: "O2 Frq", value_type: int, range: [0, 127], default: 24,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 24,  fast_path_nrpn: 5,  automatable_priority: 2 }
+  - { id: osc1.fine,        index: 2,  block: osc,  role: detune,    label: "Osc 1 Fine Tune",     short_label: "O1 Fine",value_type: int, range: [0, 255], default: 127, codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 21,  fast_path_nrpn: 1,  automatable_priority: 2 }
+  - { id: osc1.shape,       index: 3,  block: osc,  role: shape,     label: "Osc 1 Shape",         short_label: "O1 Shp", value_type: int, range: [0, 4],   default: 1,   codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 22,  fast_path_nrpn: 2,  automatable_priority: 2 }
+  - { id: osc.mix,          index: 4,  block: osc,  role: mix,       label: "Osc Mix",             short_label: "Mix",    value_type: int, range: [0, 127], default: 64,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 28,  fast_path_nrpn: 13, automatable_priority: 1 }
+  - { id: osc.sub,          index: 5,  block: osc,  role: sub,       label: "Sub Osc Level",       short_label: "Sub",    value_type: int, range: [0, 127], default: 30,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 8,   automatable_priority: 1 }
+  - { id: osc.noise,        index: 6,  block: osc,  role: noise,     label: "Noise Level",         short_label: "Noise",  value_type: int, range: [0, 127], default: 0,   codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 29,  fast_path_nrpn: 14, automatable_priority: 1 }
+  - { id: osc.slop,         index: 7,  block: osc,  role: slop,      label: "Osc Slop",            short_label: "Slop",   value_type: int, range: [0, 127], default: 18,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 9,   fast_path_nrpn: 12, automatable_priority: 1 }
+  - { id: filter.cutoff,    index: 8,  block: filt, role: cutoff,    label: "Filter Cutoff",       short_label: "Cutoff", value_type: int, range: [0, 164], default: 96,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 102, fast_path_nrpn: 15, automatable_priority: 1 }
+  - { id: filter.resonance, index: 9,  block: filt, role: resonance, label: "Filter Resonance",    short_label: "Reso",   value_type: int, range: [0, 127], default: 45,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 103, fast_path_nrpn: 16, automatable_priority: 1 }
+  - { id: filter.key_amt,   index: 10, block: filt, role: keytrack,  label: "Filter Key Track",    short_label: "KeyTrk", value_type: int, range: [0, 127], default: 64,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 104, fast_path_nrpn: 17, automatable_priority: 2 }
+  - { id: filter.poles,     index: 11, block: filt, role: mode,      label: "Filter 2/4-Pole",     short_label: "Poles",  value_type: bool,range: [0, 1],   default: 1,   codec_ref: nrpn_fast, layer_context: -1, fast_path_nrpn: 19, automatable_priority: 2 }
+  - { id: amp.volume,       index: 12, block: amp,  role: volume,    label: "Voice Volume",        short_label: "Vol",    value_type: int, range: [0, 127], default: 120, codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 37,  fast_path_nrpn: 29, automatable_priority: 1 }
+  - { id: amp.pan_spread,   index: 13, block: amp,  role: spread,    label: "Pan Spread",          short_label: "Spread", value_type: int, range: [0, 127], default: 40,  codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 114, fast_path_nrpn: 28, automatable_priority: 1 }
+  - { id: fenv.amount,      index: 14, block: envs, role: env_amt,   label: "Filter Env Amount",   short_label: "F Amt",  value_type: int, range: [0, 254], default: 180, codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 106, fast_path_nrpn: 20, automatable_priority: 1 }
+  - { id: fenv.attack,      index: 15, block: envs, role: attack,    label: "Filter Env Attack",   short_label: "F Atk",  value_type: int, range: [0, 127], default: 8,   codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 109, fast_path_nrpn: 23, automatable_priority: 1 }
+  - { id: aenv.attack,      index: 16, block: envs, role: attack,    label: "Amp Env Attack",      short_label: "A Atk",  value_type: int, range: [0, 127], default: 4,   codec_ref: nrpn_fast, layer_context: -1, fast_path_cc: 118, fast_path_nrpn: 33, automatable_priority: 1 }
+
+storage:
+  tier: slot_read_write
+  verification: official_beta
+  preserve_unknown_bytes: true
+  edit_buffer:
+    request: [0xF0, 0x01, 0x2F, 0x06, 0xF7]
+  banks:
+    - { id: u1, label: "User U1",    wire_id: 0, slot_start: 0, slot_end: 127, writable: true,  medium: flash, select_cc32: 0 }
+    - { id: u2, label: "User U2",    wire_id: 1, slot_start: 0, slot_end: 127, writable: true,  medium: flash, select_cc32: 1 }
+    - { id: u3, label: "User U3",    wire_id: 2, slot_start: 0, slot_end: 127, writable: true,  medium: flash, select_cc32: 2 }
+    - { id: u4, label: "User U4",    wire_id: 3, slot_start: 0, slot_end: 127, writable: true,  medium: flash, select_cc32: 3 }
+    - { id: f1, label: "Factory F1", wire_id: 4, slot_start: 0, slot_end: 127, writable: false, medium: rom,   select_cc32: 4 }
+    - { id: f2, label: "Factory F2", wire_id: 5, slot_start: 0, slot_end: 127, writable: false, medium: rom,   select_cc32: 5 }
+    - { id: f3, label: "Factory F3", wire_id: 6, slot_start: 0, slot_end: 127, writable: false, medium: rom,   select_cc32: 6 }
+    - { id: f4, label: "Factory F4", wire_id: 7, slot_start: 0, slot_end: 127, writable: false, medium: rom,   select_cc32: 7 }
+  transfer:
+    kind: single_packet
+    request_frame: [0xF0, 0x01, 0x2F, 0x05, "$bank", "$slot", 0xF7]
+    write_frame: [0xF0, 0x01, 0x2F, 0x02, "$bank", "$slot", "$data", 0xF7]
+    expected_bytes: 2346
+  packing:
+    codec: packed_7to8_lsb
+    payload_offset: 6
+    unpacked_len: 2046
+  checksum:
+    hook: none
+    over: wire
+  name_format:
+    offset: 235
+    length: 20
+    encoding: ascii_fixed
+  field_map:
+    - { param_id: osc1.freq,        offset: 0,  encoding: u8 }
+    - { param_id: osc2.freq,        offset: 1,  encoding: u8 }
+    - { param_id: osc1.fine,        offset: 2,  encoding: u8 }
+    - { param_id: osc1.shape,       offset: 4,  encoding: u8 }
+    - { param_id: osc.mix,          offset: 14, encoding: u8 }
+    - { param_id: osc.sub,          offset: 15, encoding: u8 }
+    - { param_id: osc.noise,        offset: 16, encoding: u8 }
+    - { param_id: osc.slop,         offset: 21, encoding: u8 }
+    - { param_id: filter.cutoff,    offset: 22, encoding: u8 }
+    - { param_id: filter.resonance, offset: 23, encoding: u8 }
+    - { param_id: filter.key_amt,   offset: 24, encoding: u8 }
+    - { param_id: filter.poles,     offset: 26, encoding: u8 }
+    - { param_id: amp.volume,       offset: 28, encoding: u8 }
+    - { param_id: amp.pan_spread,   offset: 29, encoding: u8 }
+    - { param_id: fenv.amount,      offset: 32, encoding: u8 }
+    - { param_id: fenv.attack,      offset: 41, encoding: u8 }
+    - { param_id: aenv.attack,      offset: 42, encoding: u8 }
+  quirks:
+    pause_after_write_ms: 50
+    inter_packet_pause_ms: 0
+    post_write_action: none
+    requires_memory_protect_off: false
+
+golden_tests:
+  - name: "Rev2 checksum hook=none returns 0x00"
+    direction: encode
+    inputs:
+      checksum: none
+      payload_hex: "01 02 03"
+    expected_hex: "00"
+
+storage_golden_tests:
+  - name: "Prophet Rev2 2346B packed_7to8_lsb round-trip (preserves 8-bit unmapped bytes)"
+    bank_id: u1
+    slot: 0
+    dump_hex: "F0 01 2F 02 00 00 68 18 18 7F 3C 01 62 75 00 08 1B 2E 41 54 67 7A 78 40 1E 00 46 59 6C 7F 40 12 60 2D 40 5E 01 04 3C 78 28 3D 50 34 76 09 00 1C 2F 42 55 68 7B 08 1E 04 34 47 5A 6D 00 13 60 26 39 4C 5F 72 05 18 1F 2B 3E 51 64 77 0A 1D 60 30 43 56 69 7C 0F 22 0F 35 48 5B 6E 01 14 27 70 3A 4D 60 73 06 19 2C 0F 3F 52 65 78 0B 1E 31 70 44 57 6A 7D 10 23 36 07 49 5C 6F 02 15 28 3B 78 4E 61 74 07 1A 2D 40 07 53 66 79 0C 1F 32 45 78 58 6B 7E 11 24 37 4A 03 5D 70 03 16 29 3C 4F 7C 62 75 08 1B 2E 41 54 03 67 7A 0D 20 33 46 59 7C 6C 7F 12 25 38 4B 5E 01 71 04 17 2A 3D 50 63 7E 76 09 1C 2F 42 55 68 01 7B 0E 21 34 47 5A 6D 7F 00 13 26 39 4C 5F 72 00 05 18 2B 3E 51 64 77 7F 0A 1D 30 43 56 69 7C 40 0F 22 35 48 5B 6E 01 3F 14 27 3A 4D 60 73 06 40 19 2C 3F 52 65 78 0B 3F 1E 31 44 57 6A 7D 10 60 23 36 49 5C 6F 02 15 0F 28 3B 4E 61 52 65 76 00 32 20 57 61 72 6D 20 00 41 6E 61 6C 6F 67 20 70 20 20 20 70 03 16 29 0F 3C 4F 62 75 08 1B 2E 70 41 54 67 7A 0D 20 33 0F 46 59 6C 7F 12 25 38 78 4B 5E 71 04 17 2A 3D 07 50 63 76 09 1C 2F 42 78 55 68 7B 0E 21 34 47 03 5A 6D 00 13 26 39 4C 7C 5F 72 05 18 2B 3E 51 03 64 77 0A 1D 30 43 56 7C 69 7C 0F 22 35 48 5B 01 6E 01 14 27 3A 4D 60 7E 73 06 19 2C 3F 52 65 01 78 0B 1E 31 44 57 6A 7E 7D 10 23 36 49 5C 6F 00 02 15 28 3B 4E 61 74 7F 07 1A 2D 40 53 66 79 00 0C 1F 32 45 58 6B 7E 3F 11 24 37 4A 5D 70 03 40 16 29 3C 4F 62 75 08 3F 1B 2E 41 54 67 7A 0D 40 20 33 46 59 6C 7F 12 1F 25 38 4B 5E 71 04 17 60 2A 3D 50 63 76 09 1C 1F 2F 42 55 68 7B 0E 21 70 34 47 5A 6D 00 13 26 0F 39 4C 5F 72 05 18 2B 70 3E 51 64 77 0A 1D 30 0F 43 56 69 7C 0F 22 35 78 48 5B 6E 01 14 27 3A 07 4D 60 73 06 19 2C 3F 78 52 65 78 0B 1E 31 44 07 57 6A 7D 10 23 36 49 7C 5C 6F 02 15 28 3B 4E 03 61 74 07 1A 2D 40 53 7C 66 79 0C 1F 32 45 58 03 6B 7E 11 24 37 4A 5D 7E 70 03 16 29 3C 4F 62 01 75 08 1B 2E 41 54 67 7E 7A 0D 20 33 46 59 6C 01 7F 12 25 38 4B 5E 71 7F 04 17 2A 3D 50 63 76 00 09 1C 2F 42 55 68 7B 3F 0E 21 34 47 5A 6D 00 40 13 26 39 4C 5F 72 05 3F 18 2B 3E 51 64 77 0A 40 1D 30 43 56 69 7C 0F 1F 22 35 48 5B 6E 01 14 60 27 3A 4D 60 73 06 19 1F 2C 3F 52 65 78 0B 1E 60 31 44 57 6A 7D 10 23 0F 36 49 5C 6F 02 15 28 70 3B 4E 61 74 07 1A 2D 0F 40 53 66 79 0C 1F 32 70 45 58 6B 7E 11 24 37 07 4A 5D 70 03 16 29 3C 78 4F 62 75 08 1B 2E 41 07 54 67 7A 0D 20 33 46 78 59 6C 7F 12 25 38 4B 03 5E 71 04 17 2A 3D 50 7C 63 76 09 1C 2F 42 55 03 68 7B 0E 21 34 47 5A 7E 6D 00 13 26 39 4C 5F 01 72 05 18 2B 3E 51 64 7E 77 0A 1D 30 43 56 69 01 7C 0F 22 35 48 5B 6E 7F 01 14 27 3A 4D 60 73 00 06 19 2C 3F 52 65 78 7F 0B 1E 31 44 57 6A 7D 40 10 23 36 49 5C 6F 02 3F 15 28 3B 4E 61 74 07 40 1A 2D 40 53 66 79 0C 3F 1F 32 45 58 6B 7E 11 60 24 37 4A 5D 70 03 16 1F 29 3C 4F 62 75 08 1B 60 2E 41 54 67 7A 0D 20 1F 33 46 59 6C 7F 12 25 70 38 4B 5E 71 04 17 2A 0F 3D 50 63 76 09 1C 2F 70 42 55 68 7B 0E 21 34 07 47 5A 6D 00 13 26 39 78 4C 5F 72 05 18 2B 3E 07 51 64 77 0A 1D 30 43 78 56 69 7C 0F 22 35 48 03 5B 6E 01 14 27 3A 4D 7C 60 73 06 19 2C 3F 52 03 65 78 0B 1E 31 44 57 7C 6A 7D 10 23 36 49 5C 01 6F 02 15 28 3B 4E 61 7E 74 07 1A 2D 40 53 66 01 79 0C 1F 32 45 58 6B 7E 7E 11 24 37 4A 5D 70 00 03 16 29 3C 4F 62 75 7F 08 1B 2E 41 54 67 7A 00 0D 20 33 46 59 6C 7F 3F 12 25 38 4B 5E 71 04 40 17 2A 3D 50 63 76 09 3F 1C 2F 42 55 68 7B 0E 60 21 34 47 5A 6D 00 13 1F 26 39 4C 5F 72 05 18 60 2B 3E 51 64 77 0A 1D 1F 30 43 56 69 7C 0F 22 70 35 48 5B 6E 01 14 27 0F 3A 4D 60 73 06 19 2C 70 3F 52 65 78 0B 1E 31 0F 44 57 6A 7D 10 23 36 78 49 5C 6F 02 15 28 3B 07 4E 61 74 07 1A 2D 40 78 53 66 79 0C 1F 32 45 07 58 6B 7E 11 24 37 4A 7C 5D 70 03 16 29 3C 4F 03 62 75 08 1B 2E 41 54 7C 67 7A 0D 20 33 46 59 03 6C 7F 12 25 38 4B 5E 7E 71 04 17 2A 3D 50 63 01 76 09 1C 2F 42 55 68 7E 7B 0E 21 34 47 5A 6D 00 00 13 26 39 4C 5F 72 7F 05 18 2B 3E 51 64 77 00 0A 1D 30 43 56 69 7C 3F 0F 22 35 48 5B 6E 01 40 14 27 3A 4D 60 73 06 3F 19 2C 3F 52 65 78 0B 40 1E 31 44 57 6A 7D 10 1F 23 36 49 5C 6F 02 15 60 28 3B 4E 61 74 07 1A 1F 2D 40 53 66 79 0C 1F 60 32 45 58 6B 7E 11 24 0F 37 4A 5D 70 03 16 29 70 3C 4F 62 75 08 1B 2E 0F 41 54 67 7A 0D 20 33 70 46 59 6C 7F 12 25 38 07 4B 5E 71 04 17 2A 3D 78 50 63 76 09 1C 2F 42 07 55 68 7B 0E 21 34 47 7C 5A 6D 00 13 26 39 4C 03 5F 72 05 18 2B 3E 51 7C 64 77 0A 1D 30 43 56 03 69 7C 0F 22 35 48 5B 7E 6E 01 14 27 3A 4D 60 01 73 06 19 2C 3F 52 65 7E 78 0B 1E 31 44 57 6A 01 7D 10 23 36 49 5C 6F 7F 02 15 28 3B 4E 61 74 00 07 1A 2D 40 53 66 79 7F 0C 1F 32 45 58 6B 7E 40 11 24 37 4A 5D 70 03 3F 16 29 3C 4F 62 75 08 40 1B 2E 41 54 67 7A 0D 3F 20 33 46 59 6C 7F 12 60 25 38 4B 5E 71 04 17 1F 2A 3D 50 63 76 09 1C 60 2F 42 55 68 7B 0E 21 0F 34 47 5A 6D 00 13 26 70 39 4C 5F 72 05 18 2B 0F 3E 51 64 77 0A 1D 30 70 43 56 69 7C 0F 22 35 07 48 5B 6E 01 14 27 3A 78 4D 60 73 06 19 2C 3F 07 52 65 78 0B 1E 31 44 78 57 6A 7D 10 23 36 49 03 5C 6F 02 15 28 3B 4E 7C 61 74 07 1A 2D 40 53 03 66 79 0C 1F 32 45 58 7C 6B 7E 11 24 37 4A 5D 01 70 03 16 29 3C 4F 62 7E 75 08 1B 2E 41 54 67 01 7A 0D 20 33 46 59 6C 7E 7F 12 25 38 4B 5E 71 00 04 17 2A 3D 50 63 76 7F 09 1C 2F 42 55 68 7B 40 0E 21 34 47 5A 6D 00 3F 13 26 39 4C 5F 72 05 40 18 2B 3E 51 64 77 0A 3F 1D 30 43 56 69 7C 0F 60 22 35 48 5B 6E 01 14 1F 27 3A 4D 60 73 06 19 60 2C 3F 52 65 78 0B 1E 1F 31 44 57 6A 7D 10 23 70 36 49 5C 6F 02 15 28 0F 3B 4E 61 74 07 1A 2D 70 40 53 66 79 0C 1F 32 0F 45 58 6B 7E 11 24 37 78 4A 5D 70 03 16 29 3C 07 4F 62 75 08 1B 2E 41 78 54 67 7A 0D 20 33 46 07 59 6C 7F 12 25 38 4B 7C 5E 71 04 17 2A 3D 50 03 63 76 09 1C 2F 42 55 7C 68 7B 0E 21 34 47 5A 01 6D 00 13 26 39 4C 5F 7E 72 05 18 2B 3E 51 64 01 77 0A 1D 30 43 56 69 7E 7C 0F 22 35 48 5B 6E 00 01 14 27 3A 4D 60 73 7F 06 19 2C 3F 52 65 78 00 0B 1E 31 44 57 6A 7D 3F 10 23 36 49 5C 6F 02 40 15 28 3B 4E 61 74 07 3F 1A 2D 40 53 66 79 0C 40 1F 32 45 58 6B 7E 11 1F 24 37 4A 5D 70 03 16 60 29 3C 4F 62 75 08 1B 1F 2E 41 54 67 7A 0D 20 60 33 46 59 6C 7F 12 25 0F 38 4B 5E 71 04 17 2A 70 3D 50 63 76 09 1C 2F 0F 42 55 68 7B 0E 21 34 78 47 5A 6D 00 13 26 39 07 4C 5F 72 05 18 2B 3E 78 51 64 77 0A 1D 30 43 07 56 69 7C 0F 22 35 48 7C 5B 6E 01 14 27 3A 4D 03 60 73 06 19 2C 3F 52 7C 65 78 0B 1E 31 44 57 03 6A 7D 10 23 36 49 5C 7E 6F 02 15 28 3B 4E 61 01 74 07 1A 2D 40 53 66 7E 79 0C 1F 32 45 58 6B 01 7E 11 24 37 4A 5D 70 7F 03 16 29 3C 4F 62 75 00 08 1B 2E 41 54 67 7A 7F 0D 20 33 46 59 6C 7F 40 12 25 38 4B 5E 71 04 3F 17 2A 3D 50 63 76 09 40 1C 2F 42 55 68 7B 0E 1F 21 34 47 5A 6D 00 13 60 26 39 4C 5F 72 05 18 1F 2B 3E 51 64 77 0A 1D 60 30 43 56 69 7C 0F 22 0F 35 48 5B 6E 01 14 27 70 3A 4D 60 73 06 19 2C 0F 3F 52 65 78 0B 1E 31 70 44 57 6A 7D 10 23 36 07 49 5C 6F 02 15 28 3B 78 4E 61 74 07 1A 2D 40 07 53 66 79 0C 1F 32 45 78 58 6B 7E 11 24 37 4A 03 5D 70 03 16 29 3C 4F 7C 62 75 08 1B 2E 41 54 03 67 7A 0D 20 33 46 59 7C 6C 7F 12 25 38 4B 5E 01 71 04 17 2A 3D 50 63 7E 76 09 1C 2F 42 55 68 01 7B 0E 21 34 47 5A 6D 7F 00 13 26 39 4C 5F 72 00 05 18 2B 3E 51 64 77 7F 0A 1D 30 43 56 69 7C 40 0F 22 35 48 5B 6E 01 3F 14 27 3A 4D 60 73 06 40 19 2C 3F 52 65 78 0B 3F 1E 31 44 57 6A 7D 10 60 23 36 49 5C 6F 02 15 1F 28 3B 4E 61 74 07 1A 60 2D 40 53 66 79 0C 1F 1F 32 45 58 6B 7E 11 24 00 37 4A F7"
+    expected_name: "Rev2 Warm Analog"
+    expected_params:
+      osc1.freq: 24
+      filter.cutoff: 96
+      filter.resonance: 45
+      amp.volume: 120
+      fenv.amount: 180
+    mutate_params:
+      filter.cutoff: 140
+      fenv.amount: 200
+    expected_mutated_hex: "F0 01 2F 02 00 00 68 18 18 7F 3C 01 62 75 00 08 1B 2E 41 54 67 7A 78 40 1E 00 46 59 6C 7F 42 12 0C 2D 40 5E 01 04 3C 78 28 3D 50 48 76 09 00 1C 2F 42 55 68 7B 08 1E 04 34 47 5A 6D 00 13 60 26 39 4C 5F 72 05 18 1F 2B 3E 51 64 77 0A 1D 60 30 43 56 69 7C 0F 22 0F 35 48 5B 6E 01 14 27 70 3A 4D 60 73 06 19 2C 0F 3F 52 65 78 0B 1E 31 70 44 57 6A 7D 10 23 36 07 49 5C 6F 02 15 28 3B 78 4E 61 74 07 1A 2D 40 07 53 66 79 0C 1F 32 45 78 58 6B 7E 11 24 37 4A 03 5D 70 03 16 29 3C 4F 7C 62 75 08 1B 2E 41 54 03 67 7A 0D 20 33 46 59 7C 6C 7F 12 25 38 4B 5E 01 71 04 17 2A 3D 50 63 7E 76 09 1C 2F 42 55 68 01 7B 0E 21 34 47 5A 6D 7F 00 13 26 39 4C 5F 72 00 05 18 2B 3E 51 64 77 7F 0A 1D 30 43 56 69 7C 40 0F 22 35 48 5B 6E 01 3F 14 27 3A 4D 60 73 06 40 19 2C 3F 52 65 78 0B 3F 1E 31 44 57 6A 7D 10 60 23 36 49 5C 6F 02 15 0F 28 3B 4E 61 52 65 76 00 32 20 57 61 72 6D 20 00 41 6E 61 6C 6F 67 20 70 20 20 20 70 03 16 29 0F 3C 4F 62 75 08 1B 2E 70 41 54 67 7A 0D 20 33 0F 46 59 6C 7F 12 25 38 78 4B 5E 71 04 17 2A 3D 07 50 63 76 09 1C 2F 42 78 55 68 7B 0E 21 34 47 03 5A 6D 00 13 26 39 4C 7C 5F 72 05 18 2B 3E 51 03 64 77 0A 1D 30 43 56 7C 69 7C 0F 22 35 48 5B 01 6E 01 14 27 3A 4D 60 7E 73 06 19 2C 3F 52 65 01 78 0B 1E 31 44 57 6A 7E 7D 10 23 36 49 5C 6F 00 02 15 28 3B 4E 61 74 7F 07 1A 2D 40 53 66 79 00 0C 1F 32 45 58 6B 7E 3F 11 24 37 4A 5D 70 03 40 16 29 3C 4F 62 75 08 3F 1B 2E 41 54 67 7A 0D 40 20 33 46 59 6C 7F 12 1F 25 38 4B 5E 71 04 17 60 2A 3D 50 63 76 09 1C 1F 2F 42 55 68 7B 0E 21 70 34 47 5A 6D 00 13 26 0F 39 4C 5F 72 05 18 2B 70 3E 51 64 77 0A 1D 30 0F 43 56 69 7C 0F 22 35 78 48 5B 6E 01 14 27 3A 07 4D 60 73 06 19 2C 3F 78 52 65 78 0B 1E 31 44 07 57 6A 7D 10 23 36 49 7C 5C 6F 02 15 28 3B 4E 03 61 74 07 1A 2D 40 53 7C 66 79 0C 1F 32 45 58 03 6B 7E 11 24 37 4A 5D 7E 70 03 16 29 3C 4F 62 01 75 08 1B 2E 41 54 67 7E 7A 0D 20 33 46 59 6C 01 7F 12 25 38 4B 5E 71 7F 04 17 2A 3D 50 63 76 00 09 1C 2F 42 55 68 7B 3F 0E 21 34 47 5A 6D 00 40 13 26 39 4C 5F 72 05 3F 18 2B 3E 51 64 77 0A 40 1D 30 43 56 69 7C 0F 1F 22 35 48 5B 6E 01 14 60 27 3A 4D 60 73 06 19 1F 2C 3F 52 65 78 0B 1E 60 31 44 57 6A 7D 10 23 0F 36 49 5C 6F 02 15 28 70 3B 4E 61 74 07 1A 2D 0F 40 53 66 79 0C 1F 32 70 45 58 6B 7E 11 24 37 07 4A 5D 70 03 16 29 3C 78 4F 62 75 08 1B 2E 41 07 54 67 7A 0D 20 33 46 78 59 6C 7F 12 25 38 4B 03 5E 71 04 17 2A 3D 50 7C 63 76 09 1C 2F 42 55 03 68 7B 0E 21 34 47 5A 7E 6D 00 13 26 39 4C 5F 01 72 05 18 2B 3E 51 64 7E 77 0A 1D 30 43 56 69 01 7C 0F 22 35 48 5B 6E 7F 01 14 27 3A 4D 60 73 00 06 19 2C 3F 52 65 78 7F 0B 1E 31 44 57 6A 7D 40 10 23 36 49 5C 6F 02 3F 15 28 3B 4E 61 74 07 40 1A 2D 40 53 66 79 0C 3F 1F 32 45 58 6B 7E 11 60 24 37 4A 5D 70 03 16 1F 29 3C 4F 62 75 08 1B 60 2E 41 54 67 7A 0D 20 1F 33 46 59 6C 7F 12 25 70 38 4B 5E 71 04 17 2A 0F 3D 50 63 76 09 1C 2F 70 42 55 68 7B 0E 21 34 07 47 5A 6D 00 13 26 39 78 4C 5F 72 05 18 2B 3E 07 51 64 77 0A 1D 30 43 78 56 69 7C 0F 22 35 48 03 5B 6E 01 14 27 3A 4D 7C 60 73 06 19 2C 3F 52 03 65 78 0B 1E 31 44 57 7C 6A 7D 10 23 36 49 5C 01 6F 02 15 28 3B 4E 61 7E 74 07 1A 2D 40 53 66 01 79 0C 1F 32 45 58 6B 7E 7E 11 24 37 4A 5D 70 00 03 16 29 3C 4F 62 75 7F 08 1B 2E 41 54 67 7A 00 0D 20 33 46 59 6C 7F 3F 12 25 38 4B 5E 71 04 40 17 2A 3D 50 63 76 09 3F 1C 2F 42 55 68 7B 0E 60 21 34 47 5A 6D 00 13 1F 26 39 4C 5F 72 05 18 60 2B 3E 51 64 77 0A 1D 1F 30 43 56 69 7C 0F 22 70 35 48 5B 6E 01 14 27 0F 3A 4D 60 73 06 19 2C 70 3F 52 65 78 0B 1E 31 0F 44 57 6A 7D 10 23 36 78 49 5C 6F 02 15 28 3B 07 4E 61 74 07 1A 2D 40 78 53 66 79 0C 1F 32 45 07 58 6B 7E 11 24 37 4A 7C 5D 70 03 16 29 3C 4F 03 62 75 08 1B 2E 41 54 7C 67 7A 0D 20 33 46 59 03 6C 7F 12 25 38 4B 5E 7E 71 04 17 2A 3D 50 63 01 76 09 1C 2F 42 55 68 7E 7B 0E 21 34 47 5A 6D 00 00 13 26 39 4C 5F 72 7F 05 18 2B 3E 51 64 77 00 0A 1D 30 43 56 69 7C 3F 0F 22 35 48 5B 6E 01 40 14 27 3A 4D 60 73 06 3F 19 2C 3F 52 65 78 0B 40 1E 31 44 57 6A 7D 10 1F 23 36 49 5C 6F 02 15 60 28 3B 4E 61 74 07 1A 1F 2D 40 53 66 79 0C 1F 60 32 45 58 6B 7E 11 24 0F 37 4A 5D 70 03 16 29 70 3C 4F 62 75 08 1B 2E 0F 41 54 67 7A 0D 20 33 70 46 59 6C 7F 12 25 38 07 4B 5E 71 04 17 2A 3D 78 50 63 76 09 1C 2F 42 07 55 68 7B 0E 21 34 47 7C 5A 6D 00 13 26 39 4C 03 5F 72 05 18 2B 3E 51 7C 64 77 0A 1D 30 43 56 03 69 7C 0F 22 35 48 5B 7E 6E 01 14 27 3A 4D 60 01 73 06 19 2C 3F 52 65 7E 78 0B 1E 31 44 57 6A 01 7D 10 23 36 49 5C 6F 7F 02 15 28 3B 4E 61 74 00 07 1A 2D 40 53 66 79 7F 0C 1F 32 45 58 6B 7E 40 11 24 37 4A 5D 70 03 3F 16 29 3C 4F 62 75 08 40 1B 2E 41 54 67 7A 0D 3F 20 33 46 59 6C 7F 12 60 25 38 4B 5E 71 04 17 1F 2A 3D 50 63 76 09 1C 60 2F 42 55 68 7B 0E 21 0F 34 47 5A 6D 00 13 26 70 39 4C 5F 72 05 18 2B 0F 3E 51 64 77 0A 1D 30 70 43 56 69 7C 0F 22 35 07 48 5B 6E 01 14 27 3A 78 4D 60 73 06 19 2C 3F 07 52 65 78 0B 1E 31 44 78 57 6A 7D 10 23 36 49 03 5C 6F 02 15 28 3B 4E 7C 61 74 07 1A 2D 40 53 03 66 79 0C 1F 32 45 58 7C 6B 7E 11 24 37 4A 5D 01 70 03 16 29 3C 4F 62 7E 75 08 1B 2E 41 54 67 01 7A 0D 20 33 46 59 6C 7E 7F 12 25 38 4B 5E 71 00 04 17 2A 3D 50 63 76 7F 09 1C 2F 42 55 68 7B 40 0E 21 34 47 5A 6D 00 3F 13 26 39 4C 5F 72 05 40 18 2B 3E 51 64 77 0A 3F 1D 30 43 56 69 7C 0F 60 22 35 48 5B 6E 01 14 1F 27 3A 4D 60 73 06 19 60 2C 3F 52 65 78 0B 1E 1F 31 44 57 6A 7D 10 23 70 36 49 5C 6F 02 15 28 0F 3B 4E 61 74 07 1A 2D 70 40 53 66 79 0C 1F 32 0F 45 58 6B 7E 11 24 37 78 4A 5D 70 03 16 29 3C 07 4F 62 75 08 1B 2E 41 78 54 67 7A 0D 20 33 46 07 59 6C 7F 12 25 38 4B 7C 5E 71 04 17 2A 3D 50 03 63 76 09 1C 2F 42 55 7C 68 7B 0E 21 34 47 5A 01 6D 00 13 26 39 4C 5F 7E 72 05 18 2B 3E 51 64 01 77 0A 1D 30 43 56 69 7E 7C 0F 22 35 48 5B 6E 00 01 14 27 3A 4D 60 73 7F 06 19 2C 3F 52 65 78 00 0B 1E 31 44 57 6A 7D 3F 10 23 36 49 5C 6F 02 40 15 28 3B 4E 61 74 07 3F 1A 2D 40 53 66 79 0C 40 1F 32 45 58 6B 7E 11 1F 24 37 4A 5D 70 03 16 60 29 3C 4F 62 75 08 1B 1F 2E 41 54 67 7A 0D 20 60 33 46 59 6C 7F 12 25 0F 38 4B 5E 71 04 17 2A 70 3D 50 63 76 09 1C 2F 0F 42 55 68 7B 0E 21 34 78 47 5A 6D 00 13 26 39 07 4C 5F 72 05 18 2B 3E 78 51 64 77 0A 1D 30 43 07 56 69 7C 0F 22 35 48 7C 5B 6E 01 14 27 3A 4D 03 60 73 06 19 2C 3F 52 7C 65 78 0B 1E 31 44 57 03 6A 7D 10 23 36 49 5C 7E 6F 02 15 28 3B 4E 61 01 74 07 1A 2D 40 53 66 7E 79 0C 1F 32 45 58 6B 01 7E 11 24 37 4A 5D 70 7F 03 16 29 3C 4F 62 75 00 08 1B 2E 41 54 67 7A 7F 0D 20 33 46 59 6C 7F 40 12 25 38 4B 5E 71 04 3F 17 2A 3D 50 63 76 09 40 1C 2F 42 55 68 7B 0E 1F 21 34 47 5A 6D 00 13 60 26 39 4C 5F 72 05 18 1F 2B 3E 51 64 77 0A 1D 60 30 43 56 69 7C 0F 22 0F 35 48 5B 6E 01 14 27 70 3A 4D 60 73 06 19 2C 0F 3F 52 65 78 0B 1E 31 70 44 57 6A 7D 10 23 36 07 49 5C 6F 02 15 28 3B 78 4E 61 74 07 1A 2D 40 07 53 66 79 0C 1F 32 45 78 58 6B 7E 11 24 37 4A 03 5D 70 03 16 29 3C 4F 7C 62 75 08 1B 2E 41 54 03 67 7A 0D 20 33 46 59 7C 6C 7F 12 25 38 4B 5E 01 71 04 17 2A 3D 50 63 7E 76 09 1C 2F 42 55 68 01 7B 0E 21 34 47 5A 6D 7F 00 13 26 39 4C 5F 72 00 05 18 2B 3E 51 64 77 7F 0A 1D 30 43 56 69 7C 40 0F 22 35 48 5B 6E 01 3F 14 27 3A 4D 60 73 06 40 19 2C 3F 52 65 78 0B 3F 1E 31 44 57 6A 7D 10 60 23 36 49 5C 6F 02 15 1F 28 3B 4E 61 74 07 1A 60 2D 40 53 66 79 0C 1F 1F 32 45 58 6B 7E 11 24 00 37 4A F7"

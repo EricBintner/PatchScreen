@@ -1,0 +1,143 @@
+# Clean-room starter template: S2-Bank Container Splice-Write (Yamaha VMEM style)
+# Demonstrates bank_container: pull entire bank -> backup -> splice 1 slot -> recompute checksum -> write bank.
+# Synthetic 2-slot mini-bank for clean-room golden verification; replace with real bank geometry (e.g. 32 slots).
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.1
+meta:
+  id: template.s2_bank_container
+  manufacturer: Generic
+  model: Bank-Container Splice Template (S2-Bank)
+  family: yamaha_vmem_style
+  profile_version: 0.1.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 1
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: single_part
+  user_storage_type: ram
+  sysex_device_id:
+    min: 0x00
+    max: 0x0F
+    default: 0x00
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 20, safe_fallback: 50 }
+  supports_running_status: true
+
+setup_checklist:
+  - { id: mem_protect, label: "Memory Protect", required: "Off", why: "Required to write user bank containers back to hardware." }
+
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+
+codecs:
+  cc_fast:
+    kind: midi_cc
+
+semantic_blocks:
+  - { id: filter, type: filter, label: "Operator / Tone" }
+  - { id: lib,    type: patch_browser, label: "Bank Library" }
+
+parameters:
+  - id: op1.level
+    index: 0
+    block: filter
+    role: cutoff
+    label: "OP1 Output Level"
+    short_label: "OP1 Lvl"
+    value_type: int
+    range: [0, 127]
+    default: 64
+    codec_ref: cc_fast
+    layer_context: -1
+    automatable_priority: 1
+
+  - id: op2.level
+    index: 1
+    block: filter
+    role: resonance
+    label: "OP2 Output Level"
+    short_label: "OP2 Lvl"
+    value_type: int
+    range: [0, 127]
+    default: 10
+    codec_ref: cc_fast
+    layer_context: -1
+    automatable_priority: 1
+
+# Additive v0.2 hardware patch storage spec (S2-Bank: whole-bank splice-write)
+storage:
+  tier: bank_container
+  verification: draft
+  preserve_unknown_bytes: true
+  banks:
+    - id: internal_ram
+      label: "Internal Bank (VMEM)"
+      wire_id: 0x00
+      slot_start: 0
+      slot_end: 1
+      writable: true
+      medium: ram
+      reserved_slots: []
+  transfer:
+    kind: bank_container
+    request_frame: [0xF0, 0x43, 0x20, 0x04, 0xF7]
+    write_frame: [0xF0, 0x43, 0x00, 0x04, 0x00, 0x18, "$data", "$checksum", 0xF7]
+    expected_bytes: 32
+    bank_container:
+      slots_per_bank: 2
+      slot_stride_bytes: 12
+      header_bytes: 6
+      footer_bytes: 2
+  packing:
+    codec: raw_7bit
+    payload_offset: 6
+    unpacked_len: 24
+  checksum:
+    hook: yamaha_twos_comp_7bit
+    over: wire
+    start_offset: 6
+    end_offset_from_end: 2
+  name_format:
+    offset: 0
+    length: 8
+    encoding: ascii_fixed
+  field_map:
+    - { param_id: op1.level, offset: 8, encoding: u7 }
+    - { param_id: op2.level, offset: 9, encoding: u7 }
+  quirks:
+    pause_after_write_ms: 100
+    inter_packet_pause_ms: 0
+    post_write_action: none
+    requires_memory_protect_off: true
+
+golden_tests: []
+
+storage_golden_tests:
+  - name: "Synthetic 2-slot bank_container splice-write (slot 0 mutated, slot 1 intact)"
+    bank_id: internal_ram
+    slot: 0
+    # Header: F0 43 00 04 00 18 (6 B)
+    # Slot 0: "INIT 01 " + op1=0x40 + op2=0x0A + unknown[0x11, 0x22]
+    # Slot 1: "BASS 02 " + op1=0x5A + op2=0x28 + unknown[0x33, 0x44]
+    # yamaha_twos_comp_7bit: 0x6A -> after op1=0x64 (+0x24): 0x46
+    dump_hex: "F0 43 00 04 00 18 49 4E 49 54 20 30 31 20 40 0A 11 22 42 41 53 53 20 30 32 20 5A 28 33 44 6A F7"
+    expected_name: "INIT 01"
+    expected_params:
+      op1.level: 64
+      op2.level: 10
+    mutate_params:
+      op1.level: 100
+    expected_mutated_hex: "F0 43 00 04 00 18 49 4E 49 54 20 30 31 20 64 0A 11 22 42 41 53 53 20 30 32 20 5A 28 33 44 46 F7"

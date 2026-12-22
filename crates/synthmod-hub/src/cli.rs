@@ -1,0 +1,795 @@
+//! Unified `synthmod` CLI (`clap`): `hub`, `profile test`, `profile sim`, `token`, `dump`, `midi`.
+
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
+
+use clap::{Parser, Subcommand};
+use synthmod_core::golden::run_golden_tests;
+use synthmod_core::profile::Profile;
+use synthmod_core::storage::{StorageTier, run_storage_golden_tests};
+use synthmod_engine::{
+    EngineDb, HwWriteRequest, InstrumentPrefsRecord, LibrarianEngine, UpsertPatchInput,
+    VirtualSynthSim,
+};
+
+use crate::auth::{HostAllowlist, default_token_path, load_or_create_token};
+use crate::mdns::MdnsAdvertiser;
+use crate::midi_io::{
+    DEFAULT_VIRTUAL_PORT_NAME, MidiBridge, MidiRxEvent, list_hardware_ports, now_epoch_ms,
+};
+use crate::server::{DEFAULT_PORT, HubState, bind_and_prepare, build_router};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "synthmod",
+    version,
+    about = "PatchScreen / SynthMod open studio hub daemon & CLI"
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Commands,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Commands {
+    /// Start the HTTP + WebSocket Hub daemon (:48100).
+    Hub(HubArgs),
+    /// Synth profile validation and golden byte test commands.
+    Profile {
+        #[command(subcommand)]
+        action: ProfileCommands,
+    },
+    /// Initialize or print the local Hub pairing token (~/.synthmod/hub.token, 0600).
+    Token(TokenArgs),
+    /// Inspect or capture MIDI SysEx bulk dumps (.syx).
+    Dump(DumpArgs),
+    /// List or inspect MIDI hardware ports.
+    Midi(MidiArgs),
+}
+
+#[derive(Debug, clap::Args)]
+pub struct HubArgs {
+    /// TCP port to bind.
+    #[arg(long, default_value_t = DEFAULT_PORT)]
+    pub port: u16,
+    /// IP address to bind (default loopback).
+    #[arg(long, default_value = "127.0.0.1")]
+    pub host: String,
+    /// Extra allowed Host/Origin names or LAN IPs (repeatable).
+    #[arg(long = "lan-host")]
+    pub lan_hosts: Vec<String>,
+    /// SQLite+FTS5 database path.
+    #[arg(long)]
+    pub db: Option<PathBuf>,
+    /// Pairing token file path (default ~/.synthmod/hub.token, mode 0600).
+    #[arg(long = "token-file")]
+    pub token_file: Option<PathBuf>,
+    /// Synth profile YAML path(s) to load (repeatable; defaults to profiles/emu_xl7.synth.yaml).
+    #[arg(long = "profile")]
+    pub profiles: Vec<PathBuf>,
+    /// Load all *.synth.yaml profiles found in this directory.
+    #[arg(long = "profiles-dir")]
+    pub profiles_dir: Option<PathBuf>,
+    /// Managed instrument id for a single loaded profile.
+    #[arg(long, default_value = "xl7")]
+    pub inst_id: String,
+    /// Static UI directory containing shell/, components/, stages/.
+    #[arg(long = "ui-dir", default_value = "ui")]
+    pub ui_dir: PathBuf,
+    /// List available MIDI hardware ports and exit.
+    #[arg(long = "list-midi")]
+    pub list_midi: bool,
+    /// Preferred physical MIDI In port name substring.
+    #[arg(long = "midi-in")]
+    pub midi_in: Option<String>,
+    /// Preferred physical MIDI Out port name substring.
+    #[arg(long = "midi-out")]
+    pub midi_out: Option<String>,
+    /// Open the browser pairing URL (#token=...) automatically on startup.
+    #[arg(long)]
+    pub open: bool,
+    /// Disable CoreMIDI/ALSA hardware & virtual port opening (mock-DIN mode).
+    #[arg(long = "no-midi")]
+    pub no_midi: bool,
+    /// Disable mDNS (_synthmod._tcp.local.) advertisement.
+    #[arg(long = "no-mdns")]
+    pub no_mdns: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProfileCommands {
+    /// Validate .synth.yaml profile(s) (+ CSV) and run all golden_tests[] and storage_golden_tests[].
+    Test {
+        /// Path to a .synth.yaml file or directory of profiles.
+        path: Option<PathBuf>,
+        /// Scan profiles/*.synth.yaml and profiles/templates/*.synth.yaml.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Run full VirtualSynthSim E2E cycle (scan → pull → mutate → dry-run → write → re-pull → restore).
+    Sim {
+        /// Path to a .synth.yaml file or directory of profiles.
+        path: Option<PathBuf>,
+        /// Scan profiles/*.synth.yaml and profiles/templates/*.synth.yaml.
+        #[arg(long)]
+        all: bool,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct TokenArgs {
+    /// Token file path (default ~/.synthmod/hub.token).
+    #[arg(long = "token-file")]
+    pub token_file: Option<PathBuf>,
+    /// Print full browser pairing URL with #token= fragment instead of bare token.
+    #[arg(long)]
+    pub url: bool,
+    /// Target instrument id when used with --url.
+    #[arg(long, default_value = "xl7")]
+    pub inst: String,
+    /// Hub host when used with --url.
+    #[arg(long, default_value = "127.0.0.1")]
+    pub host: String,
+    /// Hub port when used with --url.
+    #[arg(long, default_value_t = DEFAULT_PORT)]
+    pub port: u16,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct DumpArgs {
+    /// Optional .syx file to inspect (counts SysEx messages and checks E-MU headers).
+    #[arg(long)]
+    pub inspect: Option<PathBuf>,
+    /// List available MIDI input/output port names via midir.
+    #[arg(long)]
+    pub list_ports: bool,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct MidiArgs {
+    #[command(subcommand)]
+    pub action: MidiCommands,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MidiCommands {
+    /// List available hardware MIDI input/output ports (excluding SynthMod virtual port).
+    List,
+}
+
+/// Formats a ready-to-click browser pairing URL using the `#token=` fragment (never `?token=`).
+pub fn format_pairing_url(host: &str, port: u16, inst: &str, token: &str) -> String {
+    let display_host = match host.trim() {
+        "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
+        other => other,
+    };
+    if display_host.contains(':') && !display_host.starts_with('[') {
+        format!("http://[{display_host}]:{port}/screen/{inst}#token={token}")
+    } else {
+        format!("http://{display_host}:{port}/screen/{inst}#token={token}")
+    }
+}
+
+fn print_midi_ports() {
+    let (inputs, outputs) = list_hardware_ports(DEFAULT_VIRTUAL_PORT_NAME);
+    println!("MIDI Inputs:");
+    if inputs.is_empty() {
+        println!("  (none)");
+    } else {
+        for name in inputs {
+            println!("  - {name}");
+        }
+    }
+    println!("MIDI Outputs:");
+    if outputs.is_empty() {
+        println!("  (none)");
+    } else {
+        for name in outputs {
+            println!("  - {name}");
+        }
+    }
+}
+
+pub fn run_midi_cmd(args: MidiArgs) -> Result<(), String> {
+    match args.action {
+        MidiCommands::List => {
+            print_midi_ports();
+            Ok(())
+        }
+    }
+}
+
+fn collect_synth_yaml_in_dir(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && let Some(name) = p.file_name().and_then(|n| n.to_str())
+            && name.ends_with(".synth.yaml")
+        {
+            found.push(p);
+        }
+    }
+    found.sort();
+    out.extend(found);
+}
+
+pub fn resolve_profile_paths(path: Option<&Path>, all: bool) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    if all {
+        collect_synth_yaml_in_dir(Path::new("profiles"), &mut out);
+        collect_synth_yaml_in_dir(Path::new("profiles/templates"), &mut out);
+        if out.is_empty() {
+            return Err("no *.synth.yaml files found in profiles/ or profiles/templates/".into());
+        }
+        return Ok(out);
+    }
+    match path {
+        Some(p) if p.is_dir() => {
+            collect_synth_yaml_in_dir(p, &mut out);
+            if out.is_empty() {
+                return Err(format!("no *.synth.yaml files found in {}", p.display()));
+            }
+            Ok(out)
+        }
+        Some(p) => Ok(vec![p.to_path_buf()]),
+        None => Err("provide a profile path or pass --all".into()),
+    }
+}
+
+pub fn derive_inst_id(profile: &Profile, index: usize) -> String {
+    let id = profile.meta.id.as_str();
+    match id {
+        "emu.xl7_command_station" => "xl7".into(),
+        "emu.proteus_2000" => "p2000".into(),
+        "roland.jv1080" => "jv1080".into(),
+        "oberheim.matrix1000" => "m1000".into(),
+        "waldorf.blofeld" => "blofeld".into(),
+        "sequential.prophet_rev2" => "rev2".into(),
+        "yamaha.tx81z" => "tx81z".into(),
+        "generic.cc_synth" => "generic-cc".into(),
+        _ => id
+            .rsplit('.')
+            .next()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.replace('_', "-"))
+            .unwrap_or_else(|| format!("synth-{index}")),
+    }
+}
+
+pub fn run_profile_test(path: &Path) -> Result<(), String> {
+    let profile = Profile::load_from_path(path).map_err(|e| format!("profile load error: {e}"))?;
+    let report = run_golden_tests(&profile).map_err(|e| format!("golden test error: {e}"))?;
+    let storage_report =
+        run_storage_golden_tests(&profile).map_err(|e| format!("storage golden error: {e}"))?;
+    println!(
+        "PASS {} ({}) — {} params | golden: {}/{} | storage_golden: {}/{}",
+        path.display(),
+        profile.meta.id,
+        profile.parameters.len(),
+        report.passed,
+        report.total,
+        storage_report.passed,
+        storage_report.total
+    );
+    if !report.is_ok() {
+        for f in &report.failures {
+            eprintln!("  FAIL golden [{}]: {}", f.name, f.reason);
+        }
+        return Err(format!("{} golden test(s) failed", report.failures.len()));
+    }
+    if !storage_report.is_ok() {
+        for f in &storage_report.failures {
+            eprintln!("  FAIL storage_golden [{}]: {}", f.name, f.reason);
+        }
+        return Err(format!(
+            "{} storage golden test(s) failed",
+            storage_report.failures.len()
+        ));
+    }
+    Ok(())
+}
+
+pub fn run_profile_test_cmd(path: Option<&Path>, all: bool) -> Result<(), String> {
+    let paths = resolve_profile_paths(path, all)?;
+    let mut passed = 0usize;
+    let mut failed = Vec::new();
+    for p in &paths {
+        match run_profile_test(p) {
+            Ok(()) => passed += 1,
+            Err(e) => {
+                eprintln!("FAIL {}: {e}", p.display());
+                failed.push(format!("{}: {e}", p.display()));
+            }
+        }
+    }
+    if paths.len() > 1 {
+        println!(
+            "Profile test summary: {passed}/{} passed ({} failed)",
+            paths.len(),
+            failed.len()
+        );
+    }
+    if !failed.is_empty() {
+        return Err(format!("{} profile(s) failed validation", failed.len()));
+    }
+    Ok(())
+}
+
+pub fn run_profile_sim_one(path: &Path) -> Result<(), String> {
+    let profile = Profile::load_from_path(path).map_err(|e| format!("profile load error: {e}"))?;
+    let Some(storage) = &profile.storage else {
+        println!("SKIP {} ({}) — no storage section (S0)", path.display(), profile.meta.id);
+        return Ok(());
+    };
+    if storage.tier == StorageTier::None || storage.banks.is_empty() {
+        println!("SKIP {} ({}) — software-only (tier=none)", path.display(), profile.meta.id);
+        return Ok(());
+    }
+
+    let writable_bank = storage
+        .banks
+        .iter()
+        .find(|b| b.writable && (b.slot_start..=b.slot_end).any(|s| b.is_slot_writable(s)))
+        .ok_or_else(|| format!("profile {} has no writable slots", profile.meta.id))?;
+    let target_slot = (writable_bank.slot_start..=writable_bank.slot_end)
+        .find(|&s| writable_bank.is_slot_writable(s))
+        .ok_or_else(|| format!("profile {} has no writable slot", profile.meta.id))?;
+
+    let db = EngineDb::open_in_memory().map_err(|e| e.to_string())?;
+    let mut sim = VirtualSynthSim::from_profile(&profile);
+    let inst_id = derive_inst_id(&profile, 0);
+    let dev_id = profile.capabilities.sysex_device_id.default.min(126);
+
+    // 1. Scan bank (cap to 4 slots for crisp sim speed).
+    let scan = LibrarianEngine::scan_bank(
+        &profile,
+        &db,
+        &mut sim,
+        &inst_id,
+        dev_id,
+        Some(&writable_bank.id),
+        "names",
+        Some(4),
+    )
+    .map_err(|e| format!("scan failed: {e}"))?;
+    if scan.scanned == 0 {
+        return Err("scan returned 0 slots".into());
+    }
+
+    // 2. Pull target slot & capture untouched baseline.
+    let pulled = LibrarianEngine::pull_slot(
+        &profile,
+        &db,
+        &mut sim,
+        &inst_id,
+        dev_id,
+        &writable_bank.id,
+        target_slot,
+        true,
+    )
+    .map_err(|e| format!("pull failed: {e}"))?;
+    let orig_unpacked = sim
+        .slot_unpacked(&profile, writable_bank, target_slot)
+        .map_err(|e| format!("sim read orig failed: {e}"))?;
+
+    // 3. Mutate first mapped parameter (and name if supported).
+    let mut mutated_params: BTreeMap<String, serde_json::Value> = pulled.patch.params.clone();
+    let mut mutated_field: Option<(String, i32)> = None;
+    if let Some(field) = storage.field_map.first()
+        && let Some(pdef) = profile.parameters.iter().find(|p| p.id == field.param_id)
+    {
+        let cur = mutated_params
+            .get(&field.param_id)
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32)
+            .unwrap_or(pdef.range[0]);
+        let next_val = if let Some(table) = &field.value_table {
+            table
+                .iter()
+                .copied()
+                .find(|&v| v != cur)
+                .unwrap_or(cur)
+        } else if cur < pdef.range[1] {
+            cur + 1
+        } else if cur > pdef.range[0] {
+            cur - 1
+        } else {
+            cur
+        };
+        mutated_params.insert(field.param_id.clone(), serde_json::json!(next_val));
+        mutated_field = Some((field.param_id.clone(), next_val));
+    }
+
+    let edited = db
+        .upsert_patch(
+            &inst_id,
+            &profile.meta.id,
+            &UpsertPatchInput {
+                preset_id: Some(pulled.patch.preset_id.clone()),
+                name: pulled.patch.name.clone(),
+                category: pulled.patch.category.clone(),
+                source_bank: pulled.patch.source_bank.clone(),
+                tags: pulled.patch.tags.clone(),
+                params: mutated_params,
+                custom_labels: BTreeMap::new(),
+                is_favorite: false,
+                as_copy: false,
+                hw_link: pulled.patch.hw_link.clone(),
+                raw_blob: None,
+            },
+        )
+        .map_err(|e| format!("mutate upsert failed: {e}"))?;
+
+    // 4. Dry-run write (must transmit 0 bytes).
+    let tx_before_dry = sim.total_bytes_written;
+    let dry_req = HwWriteRequest {
+        inst_id: inst_id.clone(),
+        preset_id: edited.preset_id.clone(),
+        bank_id: writable_bank.id.clone(),
+        slot: target_slot,
+        device_id: dev_id,
+        allow_hw_write: false,
+        experimental_hw_write: false,
+        params_override: None,
+        name_override: None,
+    };
+    let dry = LibrarianEngine::dry_run_write(&profile, &db, &dry_req)
+        .map_err(|e| format!("dry-run failed: {e}"))?;
+    if sim.total_bytes_written != tx_before_dry {
+        return Err("dry-run unexpectedly transmitted bytes".into());
+    }
+
+    // 5. Guard check: live write MUST fail when disabled.
+    if LibrarianEngine::live_write(&profile, &db, &mut sim, &dry_req).is_ok() {
+        return Err("live_write must fail when experimental_hw_write/allow_hw_write are false".into());
+    }
+
+    // 6. Live write enabled.
+    let live_req = HwWriteRequest {
+        allow_hw_write: true,
+        experimental_hw_write: true,
+        ..dry_req
+    };
+    let live = LibrarianEngine::live_write(&profile, &db, &mut sim, &live_req)
+        .map_err(|e| format!("live write failed: {e}"))?;
+
+    // 7. Re-pull and verify mutated param persisted on virtual synth.
+    let repulled = LibrarianEngine::pull_slot(
+        &profile,
+        &db,
+        &mut sim,
+        &inst_id,
+        dev_id,
+        &writable_bank.id,
+        target_slot,
+        false,
+    )
+    .map_err(|e| format!("re-pull failed: {e}"))?;
+    if let Some((pid, exp)) = mutated_field {
+        let got = repulled
+            .patch
+            .params
+            .get(&pid)
+            .and_then(|v| v.as_i64())
+            .map(|n| n as i32);
+        if got != Some(exp) {
+            return Err(format!("re-pull mismatch for '{pid}': expected {exp}, got {got:?}"));
+        }
+    }
+
+    // 8. Restore pre-overwrite backup and verify byte-exact restoration.
+    let restored = LibrarianEngine::restore_backup(
+        &profile,
+        &db,
+        &mut sim,
+        &inst_id,
+        dev_id,
+        &live.backup_id,
+        true,
+        true,
+    )
+    .map_err(|e| format!("restore_backup failed: {e}"))?;
+    let after_restore = sim
+        .slot_unpacked(&profile, writable_bank, target_slot)
+        .map_err(|e| format!("sim read restored failed: {e}"))?;
+    if after_restore != orig_unpacked {
+        return Err("restored slot bytes do not match original pre-write bytes".into());
+    }
+
+    println!(
+        "SIM PASS {} ({}) — scanned={} dry_bytes={} live_bytes={} restore_bytes={}",
+        path.display(),
+        profile.meta.id,
+        scan.scanned,
+        dry.bytes_to_send,
+        live.bytes_sent,
+        restored.bytes_sent
+    );
+    Ok(())
+}
+
+pub fn run_profile_sim_cmd(path: Option<&Path>, all: bool) -> Result<(), String> {
+    let paths = resolve_profile_paths(path, all)?;
+    let mut passed = 0usize;
+    let mut failed = Vec::new();
+    for p in &paths {
+        match run_profile_sim_one(p) {
+            Ok(()) => passed += 1,
+            Err(e) => {
+                eprintln!("SIM FAIL {}: {e}", p.display());
+                failed.push(format!("{}: {e}", p.display()));
+            }
+        }
+    }
+    if paths.len() > 1 {
+        println!(
+            "Profile sim summary: {passed}/{} passed ({} failed)",
+            paths.len(),
+            failed.len()
+        );
+    }
+    if !failed.is_empty() {
+        return Err(format!("{} profile sim(s) failed", failed.len()));
+    }
+    Ok(())
+}
+
+pub fn run_token_cmd(args: TokenArgs) -> Result<(), String> {
+    let path = args.token_file.unwrap_or_else(default_token_path);
+    let token = load_or_create_token(&path).map_err(|e| e.to_string())?;
+    if args.url {
+        println!("{}", format_pairing_url(&args.host, args.port, &args.inst, &token));
+    } else {
+        println!("{token}");
+    }
+    Ok(())
+}
+
+pub fn run_dump_cmd(args: DumpArgs) -> Result<(), String> {
+    if args.list_ports {
+        print_midi_ports();
+        return Ok(());
+    }
+    if let Some(syx_path) = args.inspect {
+        let bytes = std::fs::read(&syx_path)
+            .map_err(|e| format!("failed to read {}: {e}", syx_path.display()))?;
+        let mut asm = synthmod_engine::SysexAssembler::new();
+        let mut frames = Vec::new();
+        asm.feed(&bytes, |f| frames.push(f));
+        let emu_count = frames
+            .iter()
+            .filter(|f| synthmod_engine::is_emu_sysex(f))
+            .count();
+        println!(
+            "{}: {} bytes, {} SysEx frame(s) ({} E-MU 18 0F)",
+            syx_path.display(),
+            bytes.len(),
+            frames.len(),
+            emu_count
+        );
+        return Ok(());
+    }
+    println!("Use --list-ports or --inspect <file.syx>");
+    Ok(())
+}
+
+pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
+    if args.list_midi {
+        print_midi_ports();
+        return Ok(());
+    }
+
+    let mut profile_paths: Vec<PathBuf> = args.profiles.clone();
+    if let Some(dir) = &args.profiles_dir {
+        collect_synth_yaml_in_dir(dir, &mut profile_paths);
+    }
+    if profile_paths.is_empty() {
+        profile_paths.push(PathBuf::from("profiles/emu_xl7.synth.yaml"));
+    }
+
+    let mut loaded_profiles = Vec::with_capacity(profile_paths.len());
+    let single = profile_paths.len() == 1;
+    for (idx, p) in profile_paths.iter().enumerate() {
+        let profile = Profile::load_from_path(p)
+            .map_err(|e| format!("failed to load profile {}: {e}", p.display()))?;
+        let report = run_golden_tests(&profile).map_err(|e| format!("golden test error: {e}"))?;
+        if !report.is_ok() {
+            return Err(format!(
+                "profile {} failed {}/{} golden tests",
+                profile.meta.id,
+                report.failures.len(),
+                report.total
+            ));
+        }
+        let inst_id = if single {
+            args.inst_id.clone()
+        } else {
+            derive_inst_id(&profile, idx)
+        };
+        let display_name = format!("{} {}", profile.meta.manufacturer, profile.meta.model);
+        let device_id = profile.capabilities.sysex_device_id.default.min(126);
+        loaded_profiles.push((inst_id, display_name, device_id, profile));
+    }
+
+    let primary_inst_id = loaded_profiles[0].0.clone();
+    let primary_profile_id = loaded_profiles[0].3.meta.id.clone();
+    let primary_display_name = loaded_profiles[0].1.clone();
+    let primary_device_id = loaded_profiles[0].2;
+    let primary_default_delay = loaded_profiles[0].3.capabilities.packet_delay_ms.default;
+
+    let token_path = args.token_file.unwrap_or_else(default_token_path);
+    let token = load_or_create_token(&token_path).map_err(|e| e.to_string())?;
+
+    let db = match args.db {
+        Some(path) => EngineDb::open(&path).map_err(|e| e.to_string())?,
+        None => {
+            let default_db = default_token_path()
+                .parent()
+                .map(|p| p.join("synthmod.db"))
+                .unwrap_or_else(|| PathBuf::from("synthmod.db"));
+            EngineDb::open(&default_db).map_err(|e| e.to_string())?
+        }
+    };
+
+    let saved_prefs = db.get_instrument_prefs(&primary_inst_id).ok().flatten();
+    let preferred_in = args
+        .midi_in
+        .as_deref()
+        .or_else(|| saved_prefs.as_ref().and_then(|p| p.midi_in_port.as_deref()));
+    let preferred_out = args
+        .midi_out
+        .as_deref()
+        .or_else(|| saved_prefs.as_ref().and_then(|p| p.midi_out_port.as_deref()));
+
+    let (midi_rx_tx, mut midi_rx) = tokio::sync::mpsc::unbounded_channel::<MidiRxEvent>();
+    let midi = if args.no_midi {
+        MidiBridge::mock(DEFAULT_VIRTUAL_PORT_NAME)
+    } else {
+        MidiBridge::open_or_mock(
+            DEFAULT_VIRTUAL_PORT_NAME,
+            preferred_in,
+            preferred_out,
+            midi_rx_tx,
+        )
+    };
+
+    if args.midi_in.is_some() || args.midi_out.is_some() {
+        let now = now_epoch_ms() as i64;
+        let mut prefs = saved_prefs.unwrap_or_else(|| InstrumentPrefsRecord {
+            inst_id: primary_inst_id.clone(),
+            inst_profile_id: primary_profile_id,
+            display_name: primary_display_name,
+            midi_in_port: None,
+            midi_out_port: None,
+            sysex_device_id: primary_device_id,
+            packet_delay_ms: primary_default_delay,
+            soft_thru: "auto".to_string(),
+            tier2b_enabled: false,
+            default_view_id: None,
+            checklist_ack_json: "{}".to_string(),
+            updated_at: now,
+        });
+        if let Some(in_arg) = &args.midi_in {
+            prefs.midi_in_port = Some(
+                midi.hardware_in_port
+                    .clone()
+                    .unwrap_or_else(|| in_arg.clone()),
+            );
+        }
+        if let Some(out_arg) = &args.midi_out {
+            prefs.midi_out_port = Some(
+                midi.hardware_out_port
+                    .clone()
+                    .unwrap_or_else(|| out_arg.clone()),
+            );
+        }
+        prefs.updated_at = now;
+        if let Err(err) = db.upsert_instrument_prefs(&prefs) {
+            eprintln!("[synthmod] warning: failed to save MIDI port prefs: {err}");
+        }
+    }
+
+    let mut extra_hosts = args.lan_hosts.clone();
+    extra_hosts.push(args.host.clone());
+    let allowlist = HostAllowlist::new(args.port, extra_hosts);
+
+    let state = HubState::new(
+        "studio-hub-01",
+        token.clone(),
+        allowlist,
+        args.ui_dir.clone(),
+        db,
+        midi.clone(),
+        loaded_profiles,
+    );
+
+    let ip: IpAddr = args
+        .host
+        .parse()
+        .map_err(|e| format!("invalid --host '{}': {e}", args.host))?;
+    let bind_addr = SocketAddr::new(ip, args.port);
+    let (listener, local_addr, state) =
+        bind_and_prepare(bind_addr, state).await.map_err(|e| e.to_string())?;
+
+    let _mdns = if args.no_mdns {
+        MdnsAdvertiser::disabled()
+    } else {
+        MdnsAdvertiser::start("studio-hub-01", "synthmod.local", local_addr.port())
+    };
+
+    // Spawn live MIDI RX -> PriorityMux / ShadowState + WS broadcast task.
+    let rx_state = state.clone();
+    tokio::spawn(async move {
+        while let Some(ev) = midi_rx.recv().await {
+            match ev {
+                MidiRxEvent::HardwareDin { bytes, ts_ms } => {
+                    rx_state.handle_raw_din_in(&bytes, ts_ms);
+                }
+                MidiRxEvent::DawVirtualIn { bytes, ts_ms } => {
+                    rx_state.handle_daw_virtual_in(&bytes, ts_ms);
+                }
+            }
+        }
+    });
+
+    // Periodic MUX pump (flushes paced Q2/Q3 packets while running).
+    let tx_state = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(2));
+        loop {
+            tick.tick().await;
+            tx_state.flush_mux_tx(now_epoch_ms());
+        }
+    });
+
+    let app = build_router(state);
+    let display_host = local_addr.ip().to_string();
+    let pair_inst_url = format_pairing_url(&display_host, local_addr.port(), &primary_inst_id, &token);
+    let pair_follow_url = format_pairing_url(&display_host, local_addr.port(), "follow", &token);
+    let midi_summary = if midi.mock_mode {
+        "mock (no physical DIN interface detected)".to_string()
+    } else {
+        format!(
+            "in={} | out={}",
+            midi.hardware_in_port.as_deref().unwrap_or("(none)"),
+            midi.hardware_out_port.as_deref().unwrap_or("(none)")
+        )
+    };
+    eprintln!(
+        "[synthmod] listening on http://{local_addr} | midi virtual: {} | hw: {midi_summary}",
+        midi.virtual_port_name
+    );
+    eprintln!("[synthmod] pair {}: {pair_inst_url}", primary_inst_id);
+    eprintln!("[synthmod] pair follow: {pair_follow_url}");
+    eprintln!(
+        "[synthmod] daw bridge: auto-reads {} (zero config in Logic Pro / Reason)",
+        token_path.display()
+    );
+
+    if args.open {
+        #[cfg(target_os = "macos")]
+        let opener = "/usr/bin/open";
+        #[cfg(not(target_os = "macos"))]
+        let opener = "xdg-open";
+        if let Err(err) = std::process::Command::new(opener)
+            .arg(&pair_inst_url)
+            .spawn()
+        {
+            eprintln!("[synthmod] warning: failed to launch browser via {opener}: {err}");
+        }
+    }
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+    Ok(())
+}

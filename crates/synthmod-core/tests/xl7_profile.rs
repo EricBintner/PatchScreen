@@ -1,0 +1,224 @@
+use std::path::PathBuf;
+
+use synthmod_core::{
+    BinaryEncoding, GoldenDirection, LayerScope, ParamDefault, Profile, ProfileError, RxContext,
+    ValueType, run_golden_tests,
+};
+
+fn xl7_yaml_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../profiles/emu_xl7.synth.yaml")
+}
+
+#[test]
+fn loads_xl7_profile_and_passes_all_golden_vectors() {
+    let profile = Profile::load_from_path(&xl7_yaml_path()).expect("XL-7 profile must load & pass");
+    assert_eq!(profile.meta.id, "emu.xl7_command_station");
+    assert!(profile.schema_hash.starts_with("sha256:"));
+    assert_eq!(profile.schema_hash.len(), 7 + 64);
+
+    let report = run_golden_tests(&profile).unwrap();
+    assert!(report.is_ok(), "failures: {:?}", report.failures);
+    assert!(report.total >= 12);
+    assert_eq!(report.passed, report.total);
+
+    // Ensure both encode and decode golden tests exist
+    assert!(profile.golden_tests.iter().any(|t| t.direction == GoldenDirection::Encode));
+    assert!(profile.golden_tests.iter().any(|t| t.direction == GoldenDirection::Decode));
+
+    // Verify all 4 layers exist with shared wire IDs (1538/1539) and distinct indices/contexts
+    let expected_indices = [10u16, 12, 14, 16];
+    for (i, &idx) in expected_indices.iter().enumerate() {
+        let p = profile
+            .param_by_id(&format!("layer{}.filter.cutoff", i + 1))
+            .expect("layer filter cutoff must exist");
+        assert_eq!(p.index, idx);
+        assert_eq!(p.layer_context, Some(i as i8));
+        assert_eq!(p.param_id_wire.as_deref(), Some(&[0x02, 0x0C][..]));
+        assert_eq!(p.range, [0, 255]);
+        assert_eq!(p.fast_path_cc, None, "Layer SysEx must NOT carry Quick-Edit CC");
+        assert_eq!(p.binary_encoding(), BinaryEncoding::U16Le);
+    }
+
+    // Quick-Edit Knobs A-P strictly separated with 7-bit CCs
+    let qe_a = profile.param_by_id("quick_edit.knob_a").unwrap();
+    let qe_b = profile.param_by_id("quick_edit.knob_b").unwrap();
+    assert_eq!(qe_a.fast_path_cc, Some(74));
+    assert_eq!(qe_b.fast_path_cc, Some(71));
+    assert_eq!(qe_a.range, [0, 127]);
+    assert_eq!(qe_b.range, [0, 127]);
+
+    // Arp note wire 1..19 & preset select signed i16_le
+    let arp_note = profile.param_by_id("arp.note").unwrap();
+    assert_eq!(arp_note.index, 2);
+    assert_eq!(arp_note.range, [1, 19]);
+    let preset_sel = profile.param_by_id("edit.preset_select").unwrap();
+    assert_eq!(preset_sel.binary_encoding(), BinaryEncoding::I16Le);
+
+    // Unlock footer preserves device ID & ROM ID param 0A 01
+    let dump = &profile.dumps["preset_edit_buffer"];
+    assert_eq!(dump.upload_inter_packet_pause_ms, Some(150));
+    let footer = dump.unlock_footer.as_ref().unwrap();
+    assert_eq!(footer.param_id_wire, vec![0x0A, 0x01]);
+    assert!(footer.restore_channel_rom_id);
+    assert!(footer.use_profile_device_id);
+    assert_eq!(profile.capabilities.packet_delay_ms.dump_upload_min_ms, Some(150));
+
+    // All 4 layers have 24 PatchCords, 3 envelopes, 2 LFOs, and 51 filter types
+    for l in 1..=4 {
+        let ft = profile.param_by_id(&format!("layer{l}.filter.type")).unwrap();
+        assert_eq!(ft.enum_values.len(), 51);
+        assert!(profile.param_by_id(&format!("layer{l}.cord24.amount")).is_some());
+        assert!(profile.param_by_id(&format!("layer{l}.lfo2.sync")).is_some());
+        assert!(profile.param_by_id(&format!("layer{l}.aux_env.repeat")).is_some());
+    }
+}
+
+#[test]
+fn compiled_schema_strips_sysex_internals() {
+    let profile = Profile::load_from_path(&xl7_yaml_path()).unwrap();
+    let compiled = profile.to_compiled_schema();
+    let val = serde_json::to_value(&compiled).unwrap();
+    let obj = val.as_object().unwrap();
+
+    for forbidden in ["codecs", "dumps", "addressing", "golden_tests", "param_table_csv"] {
+        assert!(!obj.contains_key(forbidden), "compiled schema must strip '{forbidden}'");
+    }
+    for param in obj["parameters"].as_array().unwrap() {
+        let p = param.as_object().unwrap();
+        assert!(!p.contains_key("param_id_wire"));
+        assert!(!p.contains_key("param_id_ref"));
+        assert!(!p.contains_key("codec_ref"));
+        assert!(!p.contains_key("addr_4b"));
+    }
+    assert_eq!(compiled.schema_hash, profile.schema_hash);
+
+    // Deterministic across reloads
+    let profile2 = Profile::load_from_path(&xl7_yaml_path()).unwrap();
+    assert_eq!(profile.schema_hash, profile2.schema_hash);
+}
+
+#[test]
+fn refuses_broadcast_device_id_7f() {
+    let profile = Profile::load_from_path(&xl7_yaml_path()).unwrap();
+    let res = profile.encode_param_edit("param_edit", 0x7F, &[(vec![0x04, 0x08], 5)]);
+    assert!(matches!(res, Err(ProfileError::BroadcastIdRefused)));
+    let res2 = profile.encode_param_request("param_request", 0x7F, &[vec![0x02, 0x07]]);
+    assert!(matches!(res2, Err(ProfileError::BroadcastIdRefused)));
+}
+
+#[test]
+fn unknown_context_fails_safe_and_layer_all_fans_out() {
+    let profile = Profile::load_from_path(&xl7_yaml_path()).unwrap();
+
+    // Layer-scoped cutoff (02 0C) with all-null context must NOT guess channel 1 or layer 1
+    let mut ctx = RxContext::default();
+    let frame = [0xF0, 0x18, 0x0F, 0x00, 0x55, 0x01, 0x02, 0x02, 0x0C, 0x54, 0x00, 0xF7];
+    let report = profile.decode_sysex_frame(&frame, &mut ctx).unwrap();
+    assert!(report.values.is_empty());
+    assert!(!report.warnings.is_empty());
+
+    // Channel-scoped enable (07 01) with active_channel=None must NOT guess
+    let frame_ch = [0xF0, 0x18, 0x0F, 0x00, 0x55, 0x01, 0x02, 0x07, 0x01, 0x00, 0x00, 0xF7];
+    let report_ch = profile.decode_sysex_frame(&frame_ch, &mut ctx).unwrap();
+    assert!(report_ch.values.is_empty());
+    assert!(!report_ch.warnings.is_empty());
+
+    // active_layer = -1 broadcasts to all 4 layers with LayerScope::All
+    let mut ctx_all = RxContext {
+        active_channel: Some(0),
+        active_preset: Some(-1),
+        active_layer: Some(-1),
+        last_ctx_ts_ms: 0,
+    };
+    let report_all = profile.decode_sysex_frame(&frame, &mut ctx_all).unwrap();
+    assert_eq!(report_all.values.len(), 4);
+    for (i, v) in report_all.values.iter().enumerate() {
+        assert_eq!(v.param_id, format!("layer{}.filter.cutoff", i + 1));
+        assert_eq!(v.part, 1);
+        assert_eq!(v.layer_scope, LayerScope::All);
+        assert_eq!(v.value, 84);
+    }
+}
+
+#[test]
+fn rejects_csv_path_traversal_in_profile_yaml() {
+    let yaml = r#"
+schema: synthmod.profile/v0.1
+meta:
+  id: test.bad
+  manufacturer: Test
+  model: Bad
+  family: test
+  profile_version: 0.1.0
+  license: MIT
+param_table_csv: ../escape.csv
+capabilities:
+  two_way: false
+  multitimbral_parts: 1
+  edit_buffer_mode: live_ram
+  sysex_device_id: { min: 0, max: 126, default: 0 }
+  batch_edit: { enabled: false, max_pairs_playing: 1, max_pairs_idle: 1, spec_hard_max_pairs: 1 }
+  packet_delay_ms: { min: 0, max: 100, default: 0, safe_fallback: 10 }
+addressing:
+  strategy: single_part
+codecs:
+  cc_fast: { kind: midi_cc }
+semantic_blocks:
+  - { id: b, type: knob_bank, label: "Knobs" }
+parameters: []
+golden_tests: []
+"#;
+    let res = Profile::load_from_str(yaml, Some("param_id_ref,param_id_dec,param_id_wire_hex,spec_name,min,max,default,signed,scope,layer_context\n"));
+    assert!(matches!(res, Err(ProfileError::InvalidCsvPath { .. })));
+}
+
+#[test]
+fn roland_jv1080_portability_golden_vector() {
+    let yaml = r#"
+schema: synthmod.profile/v0.1
+meta:
+  id: roland.jv1080
+  manufacturer: Roland
+  model: JV-1080
+  family: jv_xp_super
+  profile_version: 0.1.0
+  license: MIT OR Apache-2.0
+capabilities:
+  two_way: true
+  multitimbral_parts: 16
+  edit_buffer_mode: temp_memory_area
+  sysex_device_id: { min: 0x10, max: 0x1F, default: 0x10 }
+  batch_edit: { enabled: false, max_pairs_playing: 1, max_pairs_idle: 1, spec_hard_max_pairs: 1 }
+  packet_delay_ms: { min: 0, max: 500, default: 20, safe_fallback: 40 }
+addressing:
+  strategy: hierarchical_4byte_addr
+codecs:
+  dt1_write:
+    kind: sysex
+    frame: [0xF0, 0x41, "$device_id", 0x6A, 0x12, "$addr_4b", "$data", "$checksum", 0xF7]
+    checksum: { hook: roland_mod128_checksum, range: ["$addr_4b", "$data"] }
+semantic_blocks:
+  - { id: parts, type: track_strip, label: "Parts" }
+parameters:
+  - id: part1.name
+    index: 0
+    block: parts
+    label: "Name"
+    value_type: str
+    range: [0, 12]
+    default: "Init"
+    codec_ref: dt1_write
+    automatable_priority: 0
+golden_tests:
+  - name: "DT1: Performance Part 1 Rx Switch = Off"
+    direction: encode
+    inputs: { codec: dt1_write, device_id: 0x10, addr_4b: [0x01, 0x00, 0x10, 0x00], data: [0x00] }
+    expected_hex: "F0 41 10 6A 12 01 00 10 00 00 6F F7"
+"#;
+    let profile = Profile::load_from_str(yaml, None).expect("Roland DT1 golden must pass");
+    let name_param = profile.param_by_id("part1.name").unwrap();
+    assert_eq!(name_param.value_type, ValueType::Str);
+    assert_eq!(name_param.default, ParamDefault::Str("Init".into()));
+    assert_eq!(name_param.binary_encoding(), BinaryEncoding::JsonOnly);
+}

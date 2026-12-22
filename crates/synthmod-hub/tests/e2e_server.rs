@@ -1,0 +1,1650 @@
+//! End-to-end integration tests for `synthmod-hub` (`M1A.3`).
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use synthmod_core::profile::{BinaryEncoding, Profile};
+use synthmod_core::wire::{
+    BinaryFrame, BinaryFrameType, ClaimMode, ClientKind, ErrorCode, RecallPartState, RecallStatus,
+    RecallTier, WireEnvelope, WireMessage,
+};
+use synthmod_engine::{EngineDb, PresetRecord, sha256_hex};
+use synthmod_hub::auth::{HostAllowlist, load_or_create_token};
+use synthmod_hub::midi_io::{DEFAULT_VIRTUAL_PORT_NAME, MidiBridge};
+use synthmod_hub::server::{HubState, bind_and_prepare, build_router};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+fn load_xl7_profile() -> Profile {
+    Profile::load_from_path(&repo_root().join("profiles/emu_xl7.synth.yaml"))
+        .expect("emu_xl7.synth.yaml must load cleanly")
+}
+
+/// Minimal valid profile containing a signed `i16` (`-1`), unsigned `u16` (`50000`), and `str` param.
+fn load_binary_edge_profile() -> Profile {
+    let yaml = r#"
+schema: synthmod.profile/v0.1
+meta:
+  id: test.binary_edge
+  manufacturer: Test
+  model: BinaryEdge
+  family: test
+  profile_version: 0.1.0
+  license: MIT
+  rom_disclaimer: "test fixture"
+capabilities:
+  two_way: true
+  multitimbral_parts: 16
+  edit_buffer_mode: live_ram
+  sysex_device_id: { min: 0, max: 126, default: 0 }
+  batch_edit: { enabled: false, max_pairs_playing: 1, max_pairs_idle: 1, spec_hard_max_pairs: 1 }
+  packet_delay_ms: { min: 0, max: 500, default: 0, safe_fallback: 20 }
+addressing:
+  strategy: stateful_context_select
+  part_base_offset: 1
+  channel_select_param_id_wire: [0x01, 0x01]
+  preset_select_param_id_wire: [0x01, 0x07]
+  layer_select_param_id_wire: [0x02, 0x07]
+codecs:
+  param_edit:
+    kind: sysex
+    frame: [0xF0, 0x18, 0x0F, "$device_id", 0x55, 0x01, "$pair_count_2xK", "$pairs", 0xF7]
+    id_encoding: u14_le
+    val_encoding: i14_twos_comp_le
+semantic_blocks:
+  - { id: main, type: filter, label: "Main" }
+parameters:
+  - id: test.signed_val
+    index: 1
+    block: main
+    label: "Signed"
+    value_type: int
+    range: [-100, 100]
+    default: 0
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_wire: [0x01, 0x07]
+    automatable_priority: 1
+  - id: test.unsigned_wide
+    index: 2
+    block: main
+    label: "Unsigned 16"
+    value_type: int
+    range: [0, 60000]
+    default: 0
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_wire: [0x02, 0x0C]
+    automatable_priority: 1
+  - id: test.patch_name
+    index: 3
+    block: main
+    label: "Patch Name"
+    value_type: str
+    range: [0, 0]
+    default: "Init"
+    codec_ref: param_edit
+    layer_context: -1
+    param_id_wire: [0x03, 0x0C]
+    automatable_priority: 0
+golden_tests:
+  - name: "signed encode"
+    direction: encode
+    inputs:
+      codec: param_edit
+      device_id: 0
+      pairs:
+        - { param_id_wire: [0x01, 0x07], value: -1 }
+    expected_hex: "F0 18 0F 00 55 01 02 01 07 7F 7F F7"
+  - name: "dummy decode"
+    direction: decode
+    initial_context: { active_channel: 0, active_preset: -1, active_layer: 0 }
+    input_hex: "F0 18 0F 00 55 01 02 01 07 7F 7F F7"
+    expected_context: { active_channel: 0, active_preset: -1, active_layer: 0 }
+    expected_values:
+      - { param_id: test.signed_val, part: 0, value: -1 }
+"#;
+    Profile::load_from_str(yaml, None).expect("binary edge test profile must load")
+}
+
+struct TestServer {
+    addr: SocketAddr,
+    token: String,
+    state: HubState,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl TestServer {
+    async fn start(profiles: Vec<(String, String, u8, Profile)>, seed_presets: bool) -> Self {
+        let token = synthmod_hub::auth::generate_token_hex();
+        let db = EngineDb::open_in_memory().expect("in-memory sqlite db");
+        if seed_presets {
+            let blob = vec![0xF0, 0x18, 0x0F, 0x00, 0x55, 0x10, 0x03, 0xF7];
+            db.insert_preset(&PresetRecord {
+                preset_id: "p-acid-01".into(),
+                inst_profile_id: "emu.xl7_command_station".into(),
+                name: "Acid Lead ZPlane".into(),
+                category: "Lead".into(),
+                source_bank: "user".into(),
+                tags: "resonant bassline squelch".into(),
+                rom_id: Some(14),
+                sha256: sha256_hex(&blob),
+                raw_blob: blob,
+                is_favorite: true,
+                created_at: 1,
+                updated_at: 1,
+            })
+            .expect("seed preset 1");
+            let blob2 = vec![0xF0, 0x18, 0x0F, 0x00, 0x55, 0x10, 0x03, 0x01, 0xF7];
+            db.insert_preset(&PresetRecord {
+                preset_id: "p-pad-02".into(),
+                inst_profile_id: "emu.xl7_command_station".into(),
+                name: "Warm Glass Pad".into(),
+                category: "Pad".into(),
+                source_bank: "user".into(),
+                tags: "ambient lush stereo".into(),
+                rom_id: Some(14),
+                sha256: sha256_hex(&blob2),
+                raw_blob: blob2,
+                is_favorite: false,
+                created_at: 2,
+                updated_at: 2,
+            })
+            .expect("seed preset 2");
+        }
+
+        let ui_dir = repo_root().join("ui");
+        let midi = MidiBridge::mock(DEFAULT_VIRTUAL_PORT_NAME);
+        let allowlist = HostAllowlist::new(0, vec![]);
+        let state = HubState::new("test-hub", token.clone(), allowlist, ui_dir, db, midi, profiles);
+        let (listener, addr, state) =
+            bind_and_prepare("127.0.0.1:0".parse().unwrap(), state)
+                .await
+                .expect("bind :0");
+        let app = build_router(state.clone());
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Self {
+            addr,
+            token,
+            state,
+            handle,
+        }
+    }
+
+    fn ws_url(&self) -> String {
+        format!("ws://{}/v1/ws", self.addr)
+    }
+
+    async fn raw_http_get(&self, path: &str, extra_headers: &[(&str, &str)]) -> (u16, String, String) {
+        self.raw_http_req("GET", path, extra_headers, None).await
+    }
+
+    async fn raw_http_req(
+        &self,
+        method: &str,
+        path: &str,
+        extra_headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> (u16, String, String) {
+        let mut stream = TcpStream::connect(self.addr).await.unwrap();
+        let has_host = extra_headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("host"));
+        let mut req = format!("{method} {path} HTTP/1.1\r\n");
+        if !has_host {
+            req.push_str(&format!("Host: {}\r\n", self.addr));
+        }
+        for (k, v) in extra_headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if let Some(b) = body {
+            req.push_str("Content-Type: application/json\r\n");
+            req.push_str(&format!("Content-Length: {}\r\n", b.len()));
+        }
+        req.push_str("Connection: close\r\n\r\n");
+        if let Some(b) = body {
+            req.push_str(b);
+        }
+        stream.write_all(req.as_bytes()).await.unwrap();
+
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.unwrap();
+        let raw = String::from_utf8_lossy(&buf).into_owned();
+        let (head, resp_body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+        let status_line = head.lines().next().unwrap_or("");
+        let code: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        (code, head.to_string(), resp_body.to_string())
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
+
+fn extract_html_refs(html: &str) -> Vec<String> {
+    let mut refs = Vec::new();
+    for attr in ["href=\"", "src=\""] {
+        let mut rest = html;
+        while let Some(pos) = rest.find(attr) {
+            let after = &rest[pos + attr.len()..];
+            if let Some(end) = after.find('"') {
+                refs.push(after[..end].to_string());
+                rest = &after[end + 1..];
+            } else {
+                break;
+            }
+        }
+    }
+    refs
+}
+
+fn resolve_relative(base_path: &str, rel: &str) -> String {
+    if rel.starts_with('/') {
+        return rel.to_string();
+    }
+    let dir = match base_path.rfind('/') {
+        Some(idx) => &base_path[..=idx],
+        None => "/",
+    };
+    let mut segs: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    for part in rel.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                segs.pop();
+            }
+            other => segs.push(other),
+        }
+    }
+    format!("/{}", segs.join("/"))
+}
+
+async fn connect_authed_ws(
+    url: &str,
+    token: &str,
+    kind: ClientKind,
+    name: &str,
+) -> (
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>,
+    WireEnvelope,
+) {
+    let (mut ws, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .expect("ws connect");
+    let hello = WireEnvelope::new(
+        Some(1),
+        WireMessage::Hello {
+            client_kind: kind,
+            client_name: name.into(),
+            token: token.into(),
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&hello).unwrap().into()))
+        .await
+        .unwrap();
+    let msg = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .expect("welcome timeout")
+        .expect("welcome stream")
+        .expect("welcome frame");
+    let txt = msg.into_text().expect("welcome text");
+    let env: WireEnvelope = serde_json::from_str(&txt).expect("welcome json");
+    assert!(matches!(env.message, WireMessage::Welcome { .. }));
+    (ws, env)
+}
+
+#[test]
+fn token_file_enforces_0600_and_rejects_insecure_mode() {
+    let dir = std::env::temp_dir().join(format!("synthmod-tok-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("hub.token");
+    let tok1 = load_or_create_token(&path).expect("create token");
+    assert_eq!(tok1.len(), 64);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        // Reload works when 0600.
+        let tok2 = load_or_create_token(&path).expect("reload token");
+        assert_eq!(tok1, tok2);
+
+        // Group/world readable MUST be rejected.
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(load_or_create_token(&path).is_err());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn security_rejects_bad_host_query_token_origin_and_unauth_ws() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+
+    // 1. Public /v1/hub works and carries mandatory security headers.
+    let (code, headers, body) = srv.raw_http_get("/v1/hub", &[]).await;
+    assert_eq!(code, 200);
+    let h_lower = headers.to_ascii_lowercase();
+    assert!(h_lower.contains("referrer-policy: no-referrer"));
+    assert!(h_lower.contains("x-content-type-options: nosniff"));
+    assert!(!h_lower.contains("access-control-allow-origin: *"));
+    assert!(body.contains("\"wire_version\":\"0.1\""));
+
+    // 2. Bad Host header rejected (421 Misdirected Request).
+    let (bad_host_code, _, _) = srv
+        .raw_http_get("/v1/hub", &[("Host", "evil.example:48100")])
+        .await;
+    assert!(bad_host_code == 403 || bad_host_code == 421);
+
+    // 3. ?token= query authentication rejected (400 Bad Request).
+    let (qtok_code, _, _) = srv.raw_http_get("/screen/xl7?token=secret", &[]).await;
+    assert_eq!(qtok_code, 400);
+    let (qtok_ws, _, _) = srv.raw_http_get("/v1/ws?token=secret", &[]).await;
+    assert_eq!(qtok_ws, 400);
+
+    // 4. Protected REST endpoints require Bearer token.
+    let (unauth_inst, _, _) = srv.raw_http_get("/v1/instruments", &[]).await;
+    assert_eq!(unauth_inst, 401);
+    let bearer = format!("Bearer {}", srv.token);
+    let (auth_inst, _, inst_body) = srv
+        .raw_http_get("/v1/instruments", &[("Authorization", &bearer)])
+        .await;
+    assert_eq!(auth_inst, 200);
+    assert!(inst_body.contains("\"inst_id\":\"xl7\""));
+
+    let (auth_schema, _, schema_body) = srv
+        .raw_http_get("/v1/instruments/xl7/schema", &[("Authorization", &bearer)])
+        .await;
+    assert_eq!(auth_schema, 200);
+    assert!(!schema_body.contains("codecs"));
+
+    // 5. Origin: null and foreign Origin rejected on /v1/ws upgrade (403).
+    let mut null_req = srv.ws_url().into_client_request().unwrap();
+    null_req
+        .headers_mut()
+        .insert("Origin", HeaderValue::from_static("null"));
+    let null_err = tokio_tungstenite::connect_async(null_req)
+        .await
+        .expect_err("Origin: null must be rejected");
+    assert!(format!("{null_err}").contains("403"));
+
+    let mut evil_req = srv.ws_url().into_client_request().unwrap();
+    evil_req
+        .headers_mut()
+        .insert("Origin", HeaderValue::from_static("http://evil.example"));
+    let evil_err = tokio_tungstenite::connect_async(evil_req)
+        .await
+        .expect_err("foreign Origin must be rejected");
+    assert!(format!("{evil_err}").contains("403"));
+
+    // 6. Unauthenticated loopback WS closed with 4401.
+    let (mut ws, _) = tokio_tungstenite::connect_async(srv.ws_url())
+        .await
+        .expect("loopback ws upgrades before hello deadline");
+    let bad_hello = WireEnvelope::new(
+        Some(1),
+        WireMessage::Hello {
+            client_kind: ClientKind::Screen,
+            client_name: "Evil Tab".into(),
+            token: "wrong-token".into(),
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&bad_hello).unwrap().into()))
+        .await
+        .unwrap();
+    let close = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .expect("close timeout")
+        .expect("close item")
+        .expect("close frame");
+    match close {
+        WsMessage::Close(Some(frame)) => {
+            assert_eq!(u16::from(frame.code), 4401);
+        }
+        other => panic!("expected close 4401, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn static_ui_routes_resolve_every_index_html_asset() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+
+    for entry in ["/screen/xl7", "/screen/follow", "/shell/", "/ui/shell/"] {
+        let (code, headers, html) = srv.raw_http_get(entry, &[]).await;
+        assert_eq!(code, 200, "entry route {entry} must return 200");
+        assert!(headers.to_ascii_lowercase().contains("text/html"));
+
+        let refs = extract_html_refs(&html);
+        assert!(
+            refs.len() >= 15,
+            "expected all index.html css/js references, got {}",
+            refs.len()
+        );
+        for rel in refs {
+            let resolved = resolve_relative(entry, &rel);
+            let (acode, ahead, _) = srv.raw_http_get(&resolved, &[]).await;
+            assert_eq!(
+                acode, 200,
+                "asset {rel} resolved from {entry} -> {resolved} returned {acode}"
+            );
+            let hl = ahead.to_ascii_lowercase();
+            if rel.ends_with(".css") {
+                assert!(hl.contains("text/css"), "expected text/css for {resolved}");
+            } else if rel.ends_with(".js") {
+                assert!(
+                    hl.contains("javascript"),
+                    "expected javascript MIME for {resolved}"
+                );
+            }
+        }
+    }
+
+    // Also verify direct /ui/components/dom.js and /ui/stages/custom-grid.js return 200.
+    for extra in [
+        "/ui/components/dom.js",
+        "/ui/stages/custom-grid.js",
+        "/components/dom.js",
+        "/stages/custom-grid.js",
+    ] {
+        let (c, _, _) = srv.raw_http_get(extra, &[]).await;
+        assert_eq!(c, 200, "{extra} must return 200");
+    }
+}
+
+#[tokio::test]
+async fn binary_0x53_signed_unsigned_and_unsupported_str_error() {
+    let srv = TestServer::start(
+        vec![("edge".into(), "Edge Test".into(), 0, load_binary_edge_profile())],
+        false,
+    )
+    .await;
+
+    let (mut ws, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Test Screen").await;
+
+    // Subscribe so deltas come back to us.
+    let sub = WireEnvelope::new(
+        Some(2),
+        WireMessage::Subscribe {
+            inst_id: "edge".into(),
+            parts: Default::default(),
+            follow_hw_touch: false,
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+        .await
+        .unwrap();
+    let snap = ws.next().await.unwrap().unwrap();
+    assert!(snap.into_text().unwrap().contains("state_snapshot"));
+
+    // 1. Signed -1 round-trip (index 1, i16_le -> FF FF).
+    let neg_frame = BinaryFrame {
+        frame_type: BinaryFrameType::ParamSet,
+        inst_slot: 0,
+        part: 1,
+        param_index: 1,
+        raw_value: -1,
+        rev: 0,
+    }
+    .encode(BinaryEncoding::I16Le)
+    .unwrap();
+    ws.send(WsMessage::Binary(neg_frame.to_vec().into()))
+        .await
+        .unwrap();
+    let delta_neg = ws.next().await.unwrap().unwrap().into_data();
+    let decoded_neg = BinaryFrame::decode(&delta_neg, BinaryEncoding::I16Le).unwrap();
+    assert_eq!(decoded_neg.frame_type, BinaryFrameType::ParamDelta);
+    assert_eq!(decoded_neg.raw_value, -1);
+
+    // 2. Unsigned 50000 round-trip (index 2, u16_le).
+    let big_frame = BinaryFrame {
+        frame_type: BinaryFrameType::ParamSet,
+        inst_slot: 0,
+        part: 1,
+        param_index: 2,
+        raw_value: 50_000,
+        rev: 0,
+    }
+    .encode(BinaryEncoding::U16Le)
+    .unwrap();
+    ws.send(WsMessage::Binary(big_frame.to_vec().into()))
+        .await
+        .unwrap();
+    let delta_big = ws.next().await.unwrap().unwrap().into_data();
+    let decoded_big = BinaryFrame::decode(&delta_big, BinaryEncoding::U16Le).unwrap();
+    assert_eq!(decoded_big.frame_type, BinaryFrameType::ParamDelta);
+    assert_eq!(decoded_big.raw_value, 50_000);
+
+    // 3. String param (index 3, JsonOnly) MUST emit BINARY_UNSUPPORTED_TYPE without crashing.
+    let bad_str = [0x53, 0x01, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    ws.send(WsMessage::Binary(bad_str.to_vec().into()))
+        .await
+        .unwrap();
+    let err_txt = ws.next().await.unwrap().unwrap().into_text().unwrap();
+    let err_env: WireEnvelope = serde_json::from_str(&err_txt).unwrap();
+    match err_env.message {
+        WireMessage::Error { code, .. } => assert_eq!(code, ErrorCode::BinaryUnsupportedType),
+        other => panic!("expected BINARY_UNSUPPORTED_TYPE, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn fts5_search_multi_client_recall_broadcast_rename_and_sysex_strip() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        true,
+    )
+    .await;
+
+    let (mut screen1, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen 1").await;
+    let (mut screen2, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen 2").await;
+    let (mut bridge1, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::DawBridge, "Logic Master").await;
+    let (mut bridge2, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::DawBridge, "Other Track").await;
+
+    for ws in [&mut screen1, &mut screen2] {
+        let sub = WireEnvelope::new(
+            Some(2),
+            WireMessage::Subscribe {
+                inst_id: "xl7".into(),
+                parts: Default::default(),
+                follow_hw_touch: true,
+            },
+        );
+        ws.send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+            .await
+            .unwrap();
+        let _snap = ws.next().await.unwrap().unwrap();
+    }
+
+    // 1. FTS5 preset_search returns matching hit.
+    let search = WireEnvelope::new(
+        Some(10),
+        WireMessage::PresetSearch {
+            inst_id: "xl7".into(),
+            query: "ZPlane".into(),
+            category: None,
+            limit: Some(10),
+        },
+    );
+    screen1
+        .send(WsMessage::Text(serde_json::to_string(&search).unwrap().into()))
+        .await
+        .unwrap();
+    let res_env: WireEnvelope = serde_json::from_str(
+        &screen1.next().await.unwrap().unwrap().into_text().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(res_env.seq, Some(10));
+    match res_env.message {
+        WireMessage::PresetResults { hits } => {
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].preset_id, "p-acid-01");
+        }
+        other => panic!("expected preset_results, got {other:?}"),
+    }
+
+    // 2. DAW Bridge ownership claim + conflict check.
+    let claim1 = WireEnvelope::new(
+        Some(11),
+        WireMessage::PartClaim {
+            inst_id: "xl7".into(),
+            mode: ClaimMode::Multi,
+            part: None,
+            project_key: "proj-alpha".into(),
+            bridge_label: "Logic Master".into(),
+            force: false,
+        },
+    );
+    bridge1
+        .send(WsMessage::Text(serde_json::to_string(&claim1).unwrap().into()))
+        .await
+        .unwrap();
+    let ack1: WireEnvelope = serde_json::from_str(
+        &bridge1.next().await.unwrap().unwrap().into_text().unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        ack1.message,
+        WireMessage::PartClaimAck { accepted: true, .. }
+    ));
+
+    let claim2 = WireEnvelope::new(
+        Some(12),
+        WireMessage::PartClaim {
+            inst_id: "xl7".into(),
+            mode: ClaimMode::Part,
+            part: Some(1),
+            project_key: "proj-beta".into(),
+            bridge_label: "Other Track".into(),
+            force: false,
+        },
+    );
+    bridge2
+        .send(WsMessage::Text(serde_json::to_string(&claim2).unwrap().into()))
+        .await
+        .unwrap();
+    let ack2: WireEnvelope = serde_json::from_str(
+        &bridge2.next().await.unwrap().unwrap().into_text().unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        ack2.message,
+        WireMessage::PartClaimAck { accepted: false, .. }
+    ));
+    let err2: WireEnvelope = serde_json::from_str(
+        &bridge2.next().await.unwrap().unwrap().into_text().unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        err2.message,
+        WireMessage::Error {
+            code: ErrorCode::OwnershipConflict,
+            ..
+        }
+    ));
+
+    // 3. Simultaneous daw_bridge recall_snapshot -> updates screen1 & screen2 via 0x02 delta!
+    let recall = WireEnvelope::new(
+        Some(19),
+        WireMessage::RecallSnapshot {
+            inst_id: "xl7".into(),
+            project_key: "proj-alpha".into(),
+            tier: RecallTier::Tier1MultiMacro,
+            parts: vec![RecallPartState {
+                part: 1,
+                bank_cc0: Some(0),
+                bank_cc32: Some(0),
+                program: Some(14),
+                values: BTreeMap::from([("layer1.filter.cutoff".into(), serde_json::json!(84))]),
+                deep_blob_sha256: None,
+            }],
+            focused_edit_part: None,
+            allow_flash_writes: false,
+        },
+    );
+    bridge1
+        .send(WsMessage::Text(serde_json::to_string(&recall).unwrap().into()))
+        .await
+        .unwrap();
+
+    let rr_env: WireEnvelope = serde_json::from_str(
+        &bridge1.next().await.unwrap().unwrap().into_text().unwrap(),
+    )
+    .unwrap();
+    match rr_env.message {
+        WireMessage::RecallResult {
+            status,
+            flash_writes_count,
+            bytes_sent,
+            ..
+        } => {
+            assert_eq!(status, RecallStatus::Ok);
+            assert_eq!(flash_writes_count, 0);
+            assert!(bytes_sent > 0);
+        }
+        other => panic!("expected recall_result, got {other:?}"),
+    }
+
+    let s1_delta = tokio::time::timeout(Duration::from_secs(2), screen1.next())
+        .await
+        .expect("screen1 delta timeout")
+        .unwrap()
+        .unwrap()
+        .into_data();
+    let decoded_delta = BinaryFrame::decode(&s1_delta, BinaryEncoding::U16Le).unwrap();
+    assert_eq!(decoded_delta.frame_type, BinaryFrameType::ParamDelta);
+    assert_eq!(decoded_delta.part, 1);
+    assert_eq!(decoded_delta.raw_value, 84);
+
+    // Second identical recall hits diff-on-recall -> 0 B sent!
+    bridge1
+        .send(WsMessage::Text(serde_json::to_string(&recall).unwrap().into()))
+        .await
+        .unwrap();
+    let rr2_env: WireEnvelope = serde_json::from_str(
+        &bridge1.next().await.unwrap().unwrap().into_text().unwrap(),
+    )
+    .unwrap();
+    match rr2_env.message {
+        WireMessage::RecallResult { bytes_sent, .. } => assert_eq!(bytes_sent, 0),
+        other => panic!("expected recall_result 0 B, got {other:?}"),
+    }
+
+    // 4. control_rename broadcast from screen1 -> screen2.
+    let rename = WireEnvelope::new(
+        Some(20),
+        WireMessage::ControlRename {
+            inst_id: "xl7".into(),
+            part: Some(1),
+            param_id: "layer1.filter.cutoff".into(),
+            label: "Growl".into(),
+        },
+    );
+    screen1
+        .send(WsMessage::Text(serde_json::to_string(&rename).unwrap().into()))
+        .await
+        .unwrap();
+    // Drain screen2's recall delta first, then read rename.
+    let _s2_delta = screen2.next().await.unwrap().unwrap();
+    let s2_rename: WireEnvelope = serde_json::from_str(
+        &screen2.next().await.unwrap().unwrap().into_text().unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        s2_rename.message,
+        WireMessage::ControlRename { label, .. } if label == "Growl"
+    ));
+
+    // 5. E-MU F0 18 0F ... F7 SysEx stripped from DAW-facing Virtual MIDI Out.
+    srv.state.handle_raw_din_in(
+        &[0xF0, 0x18, 0x0F, 0x00, 0x55, 0x01, 0x02, 0x04, 0x08, 0x05, 0x00, 0xF7],
+        999_999,
+    );
+    assert!(srv.state.midi.mock_daw_out_log().is_empty());
+    assert_eq!(srv.state.midi.emu_sysex_stripped_count(), 1);
+}
+
+#[tokio::test]
+async fn ui_shell_live_wiring_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7-main".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+
+    // 1. Verify GET / redirects to /shell/ and /shell redirects to /shell/.
+    let (root_code, root_headers, _) = srv.raw_http_get("/", &[]).await;
+    assert_eq!(root_code, 307, "GET / must temporarily redirect to /shell/");
+    let root_loc = root_headers
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            if k.eq_ignore_ascii_case("location") {
+                Some(v.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .expect("GET / must include Location header");
+    assert_eq!(root_loc, "/shell/");
+
+    let (shell_noslash_code, shell_noslash_headers, _) = srv.raw_http_get("/shell", &[]).await;
+    assert!(
+        (300..400).contains(&shell_noslash_code),
+        "GET /shell must redirect cleanly to /shell/, got {shell_noslash_code}"
+    );
+    let shell_loc = shell_noslash_headers
+        .lines()
+        .find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            if k.eq_ignore_ascii_case("location") {
+                Some(v.trim().to_string())
+            } else {
+                None
+            }
+        })
+        .expect("GET /shell must include Location header");
+    assert_eq!(shell_loc, "/shell/");
+
+    // 2. Verify /shell/ and /screen/xl7-main return 200 and ALL 3 CSS + 15 JS assets resolve.
+    for entry in ["/shell/", "/screen/xl7-main"] {
+        let (code, headers, html) = srv.raw_http_get(entry, &[]).await;
+        assert_eq!(code, 200, "entry route {entry} must return 200");
+        assert!(headers.to_ascii_lowercase().contains("text/html"));
+
+        let refs = extract_html_refs(&html);
+        let css_refs: Vec<&String> = refs.iter().filter(|r| r.ends_with(".css")).collect();
+        let js_refs: Vec<&String> = refs.iter().filter(|r| r.ends_with(".js")).collect();
+        assert_eq!(
+            css_refs.len(),
+            3,
+            "expected 3 CSS stylesheets referenced by ui/shell/index.html, got {:?}",
+            css_refs
+        );
+        assert_eq!(
+            js_refs.len(),
+            15,
+            "expected 15 JS files referenced by ui/shell/index.html, got {:?}",
+            js_refs
+        );
+
+        for rel in &refs {
+            let resolved = resolve_relative(entry, rel);
+            let (acode, ahead, _) = srv.raw_http_get(&resolved, &[]).await;
+            assert_eq!(
+                acode, 200,
+                "asset {rel} resolved from {entry} -> {resolved} returned {acode}"
+            );
+            let hl = ahead.to_ascii_lowercase();
+            if rel.ends_with(".css") {
+                assert!(hl.contains("text/css"), "expected text/css for {resolved}");
+            } else if rel.ends_with(".js") {
+                assert!(
+                    hl.contains("javascript"),
+                    "expected javascript MIME for {resolved}"
+                );
+            }
+        }
+    }
+
+    // 3. Verify GET /v1/instruments/xl7-main/schema returns quick_edit.knob_a..p at indices 18..33.
+    let bearer = format!("Bearer {}", srv.token);
+    let (schema_code, _, schema_body) = srv
+        .raw_http_get(
+            "/v1/instruments/xl7-main/schema",
+            &[("Authorization", &bearer)],
+        )
+        .await;
+    assert_eq!(schema_code, 200);
+    let schema_json: serde_json::Value =
+        serde_json::from_str(&schema_body).expect("schema JSON must parse");
+    let params = schema_json["parameters"]
+        .as_array()
+        .expect("schema must contain parameters array");
+    for offset in 0..16u16 {
+        let letter = (b'a' + offset as u8) as char;
+        let expected_id = format!("quick_edit.knob_{letter}");
+        let expected_idx = 18 + offset;
+        let found = params
+            .iter()
+            .find(|p| p["id"].as_str() == Some(&expected_id))
+            .unwrap_or_else(|| panic!("missing parameter {expected_id} in schema"));
+        assert_eq!(
+            found["index"].as_u64(),
+            Some(expected_idx as u64),
+            "expected {expected_id} at index {expected_idx}"
+        );
+    }
+
+    // 4. Connect two WS screen clients and subscribe both to xl7-main.
+    let (mut client1, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen 1").await;
+    let (mut client2, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen 2").await;
+
+    for ws in [&mut client1, &mut client2] {
+        let sub = WireEnvelope::new(
+            Some(2),
+            WireMessage::Subscribe {
+                inst_id: "xl7-main".into(),
+                parts: Default::default(),
+                follow_hw_touch: false,
+            },
+        );
+        ws.send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+            .await
+            .unwrap();
+        let snap = tokio::time::timeout(Duration::from_secs(2), ws.next())
+            .await
+            .expect("state_snapshot timeout")
+            .expect("state_snapshot stream")
+            .expect("state_snapshot frame");
+        assert!(snap.into_text().unwrap().contains("state_snapshot"));
+    }
+
+    // Client 1 sends gesture_begin, 12-byte 0x53 ParamSet (18, 88), gesture_end, control_rename.
+    let gbegin = WireEnvelope::new(
+        Some(10),
+        WireMessage::GestureBegin {
+            inst_id: "xl7-main".into(),
+            part: 1,
+            param_id: "quick_edit.knob_a".into(),
+        },
+    );
+    client1
+        .send(WsMessage::Text(serde_json::to_string(&gbegin).unwrap().into()))
+        .await
+        .unwrap();
+
+    let pset = BinaryFrame {
+        frame_type: BinaryFrameType::ParamSet,
+        inst_slot: 0,
+        part: 1,
+        param_index: 18,
+        raw_value: 88,
+        rev: 0,
+    }
+    .encode(BinaryEncoding::U16Le)
+    .unwrap();
+    assert_eq!(pset.len(), 12);
+    assert_eq!(pset[0], 0x53);
+    client1
+        .send(WsMessage::Binary(pset.to_vec().into()))
+        .await
+        .unwrap();
+
+    let gend = WireEnvelope::new(
+        Some(11),
+        WireMessage::GestureEnd {
+            inst_id: "xl7-main".into(),
+            part: 1,
+            param_id: "quick_edit.knob_a".into(),
+            final_value: serde_json::json!(88),
+        },
+    );
+    client1
+        .send(WsMessage::Text(serde_json::to_string(&gend).unwrap().into()))
+        .await
+        .unwrap();
+
+    let rename = WireEnvelope::new(
+        Some(12),
+        WireMessage::ControlRename {
+            inst_id: "xl7-main".into(),
+            part: Some(1),
+            param_id: "quick_edit.knob_a".into(),
+            label: "Acid Bite".into(),
+        },
+    );
+    client1
+        .send(WsMessage::Text(serde_json::to_string(&rename).unwrap().into()))
+        .await
+        .unwrap();
+
+    // Verify client 2 receives 0x02 ParamDelta (param_index = 18, value = 88) and control_rename broadcast.
+    let mut saw_param_delta = false;
+    let mut saw_control_rename = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !(saw_param_delta && saw_control_rename) {
+        let msg = tokio::time::timeout_at(deadline, client2.next())
+            .await
+            .expect("client2 broadcast timeout")
+            .expect("client2 stream ended")
+            .expect("client2 frame error");
+        match msg {
+            WsMessage::Binary(bytes) => {
+                let decoded = BinaryFrame::decode(&bytes, BinaryEncoding::U16Le)
+                    .expect("valid 0x53 binary frame");
+                if decoded.frame_type == BinaryFrameType::ParamDelta
+                    && decoded.param_index == 18
+                    && decoded.raw_value == 88
+                {
+                    saw_param_delta = true;
+                }
+            }
+            WsMessage::Text(txt) => {
+                let env: WireEnvelope = serde_json::from_str(&txt).expect("valid wire JSON");
+                if let WireMessage::ControlRename {
+                    param_id, label, ..
+                } = env.message
+                    && param_id == "quick_edit.knob_a"
+                    && label == "Acid Bite"
+                {
+                    saw_control_rename = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_param_delta, "client2 must receive 0x02 ParamDelta");
+    assert!(
+        saw_control_rename,
+        "client2 must receive control_rename broadcast"
+    );
+
+    // 5. Verify Hub ShadowState stores value 88 at (1, 18) and custom label "Acid Bite" at (1, 18).
+    let guard = srv.state.inner.lock().unwrap();
+    let inst = guard
+        .instruments
+        .get("xl7-main")
+        .expect("xl7-main instrument");
+    assert_eq!(inst.shadow.values.get(&(1, 18)), Some(&88));
+    assert_eq!(
+        inst.shadow.custom_labels.get(&(1, 18)).map(String::as_str),
+        Some("Acid Bite")
+    );
+}
+
+#[test]
+fn daw_virtual_in_routes_through_priority_mux_and_throttles_q2() {
+    let db = EngineDb::open_in_memory().expect("in-memory sqlite db");
+    let midi = MidiBridge::mock(DEFAULT_VIRTUAL_PORT_NAME);
+    let allowlist = HostAllowlist::new(0, vec![]);
+    let state = HubState::new(
+        "test-hub",
+        synthmod_hub::auth::generate_token_hex(),
+        allowlist,
+        repo_root().join("ui"),
+        db,
+        midi.clone(),
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+    );
+
+    // Feed 0xFA Start + Note On [0x90, 60, 100] via DAW Virtual In.
+    state.handle_daw_virtual_in(&[0xFA, 0x90, 60, 100], 1_000);
+
+    let din_log = midi.mock_din_out_log();
+    assert!(
+        din_log.contains(&vec![0x90, 60, 100]),
+        "Note On must drain immediately to DIN out log, got {din_log:?}"
+    );
+    assert!(
+        din_log.contains(&vec![0xFA]),
+        "0xFA Start must drain immediately to DIN out log, got {din_log:?}"
+    );
+
+    let mut guard = state.inner.lock().unwrap();
+    let inst = guard.instruments.get_mut("xl7").unwrap();
+    assert!(inst.mux.transport_playing());
+    assert!(inst.mux.q1_idle_ms(1_005) < 10);
+
+    // Enqueue 2 Q2 SysEx edits -> must serialize as K=1 (not K=8) while transport playing & Q1 busy.
+    inst.mux
+        .enqueue_q2(
+            synthmod_engine::Q2EditItem {
+                device_id: inst.device_id,
+                part: 1,
+                param_index: 10,
+                value: 80,
+                preset_context: None,
+            },
+            1_005,
+        )
+        .unwrap();
+    inst.mux
+        .enqueue_q2(
+            synthmod_engine::Q2EditItem {
+                device_id: inst.device_id,
+                part: 1,
+                param_index: 11,
+                value: 45,
+                preset_context: None,
+            },
+            1_005,
+        )
+        .unwrap();
+    // Enqueue 2 Q2 SysEx edits -> must serialize in K=1 single-edit mode (not K=8 batch)
+    // while transport playing & Q1 busy. The first frame includes 3 context-prefix pairs
+    // from initial null tx_context plus 1 edit pair (q2_edits.len() == 1, q2_depth == 1 left).
+    let out = inst
+        .mux
+        .poll_tx(&inst.profile, 1_005)
+        .expect("Q2 edit should drain immediately");
+    assert_eq!(out.priority, synthmod_engine::TxPriority::Q2ParamEdit);
+    assert_eq!(
+        out.q2_edits.len(),
+        1,
+        "Q2 must throttle to single-edit mode (not K=8 batch) when DAW is playing/busy"
+    );
+    assert_eq!(inst.mux.q2_depth(), 1, "second Q2 edit must remain queued");
+    assert!(!inst.mux.q2_batch_allowed(&inst.profile, 1_005));
+
+    // Once tx_context is established, the next edit emits strictly 1 wire pair (K=1).
+    let out2 = inst
+        .mux
+        .poll_tx(&inst.profile, 1_100)
+        .expect("second Q2 edit should drain after rate-limit interval");
+    assert_eq!(out2.priority, synthmod_engine::TxPriority::Q2ParamEdit);
+    assert_eq!(out2.q2_edits.len(), 1);
+    assert_eq!(out2.q2_pair_count, 1, "second Q2 edit must serialize as K=1");
+}
+
+#[tokio::test]
+async fn physical_din_cc_updates_shadow_ui_and_follow_mode() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+
+    let (mut ws, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen Follow").await;
+    let sub = WireEnvelope::new(
+        Some(2),
+        WireMessage::Subscribe {
+            inst_id: "xl7".into(),
+            parts: Default::default(),
+            follow_hw_touch: true,
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+        .await
+        .unwrap();
+    let _snap = ws.next().await.unwrap().unwrap();
+
+    // Feed CC74=108 on ch1 + CC71=88 on ch2 with interleaved 0xF8 Clock byte.
+    srv.state
+        .handle_raw_din_in(&[0xB0, 74, 108, 0xB1, 71, 0xF8, 88], 50_000);
+
+    // Verify 0xF8 forwarded cleanly to Virtual Out alongside both CCs.
+    assert_eq!(
+        srv.state.midi.mock_daw_out_log(),
+        vec![vec![0xB0, 74, 108], vec![0xF8], vec![0xB1, 71, 88]]
+    );
+
+    // Verify ShadowState updated (1, 18) = 108 and (2, 19) = 88.
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        let inst = guard.instruments.get("xl7").unwrap();
+        assert_eq!(inst.shadow.values.get(&(1, 18)), Some(&108));
+        assert_eq!(inst.shadow.values.get(&(2, 19)), Some(&88));
+    }
+
+    // Verify subscribed WS screen receives both 0x53 0x02 deltas + hw_activity for knob_b on part 2.
+    let mut saw_18 = false;
+    let mut saw_19 = false;
+    let mut saw_hw_knob_b = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !(saw_18 && saw_19 && saw_hw_knob_b) {
+        let msg = tokio::time::timeout_at(deadline, ws.next())
+            .await
+            .expect("WS DIN CC broadcast timeout")
+            .unwrap()
+            .unwrap();
+        match msg {
+            WsMessage::Binary(bytes) => {
+                let decoded = BinaryFrame::decode(&bytes, BinaryEncoding::U16Le).unwrap();
+                if decoded.frame_type == BinaryFrameType::ParamDelta {
+                    if decoded.part == 1 && decoded.param_index == 18 && decoded.raw_value == 108 {
+                        saw_18 = true;
+                    }
+                    if decoded.part == 2 && decoded.param_index == 19 && decoded.raw_value == 88 {
+                        saw_19 = true;
+                    }
+                }
+            }
+            WsMessage::Text(txt) => {
+                let env: WireEnvelope = serde_json::from_str(&txt).unwrap();
+                if let WireMessage::HwActivity {
+                    part: 2,
+                    kind: synthmod_core::wire::HwActivityKind::Knob,
+                    param_id: Some(pid),
+                    ..
+                } = env.message
+                    && pid == "quick_edit.knob_b"
+                {
+                    saw_hw_knob_b = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_18 && saw_19 && saw_hw_knob_b);
+
+    // E-MU SysEx remains stripped from mock_daw_out_log.
+    let before = srv.state.midi.mock_daw_out_log().len();
+    srv.state.handle_raw_din_in(
+        &[0xF0, 0x18, 0x0F, 0x00, 0x55, 0x01, 0x02, 0x04, 0x08, 0x05, 0x00, 0xF7],
+        50_100,
+    );
+    assert_eq!(srv.state.midi.mock_daw_out_log().len(), before);
+    assert_eq!(srv.state.midi.emu_sysex_stripped_count(), 1);
+}
+
+#[tokio::test]
+async fn starter_presets_search_and_audition_emit_ram_midi_zero_flash() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+
+    let (mut ws, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen").await;
+
+    let search = WireEnvelope::new(
+        Some(10),
+        WireMessage::PresetSearch {
+            inst_id: "xl7".into(),
+            query: "Acid".into(),
+            category: None,
+            limit: Some(10),
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&search).unwrap().into()))
+        .await
+        .unwrap();
+    let res_env: WireEnvelope = serde_json::from_str(
+        &ws.next().await.unwrap().unwrap().into_text().unwrap(),
+    )
+    .unwrap();
+    match res_env.message {
+        WireMessage::PresetResults { hits } => {
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].preset_id, "xl7-acid-sweep");
+            assert_eq!(hits[0].name, "Z-Plane Acid Line");
+        }
+        other => panic!("expected preset_results, got {other:?}"),
+    }
+
+    let audition = WireEnvelope::new(
+        Some(11),
+        WireMessage::PresetAudition {
+            inst_id: "xl7".into(),
+            part: 1,
+            preset_id: "xl7-acid-sweep".into(),
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&audition).unwrap().into()))
+        .await
+        .unwrap();
+
+    // Wait briefly for server handler to enqueue and drain Q2 CC packet.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if !srv.state.midi.mock_din_out_log().is_empty() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expected Q2 CC bytes emitted on preset_audition"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let tx_log = srv.state.midi.mock_din_out_log();
+    assert!(!tx_log.is_empty());
+    assert!(
+        tx_log.iter().all(|p| !p.starts_with(&[0xF0, 0x18, 0x0F])),
+        "starter preset audition must emit RAM-only CC edits with 0 Flash writes, got {tx_log:?}"
+    );
+    assert_eq!(tx_log[0][0] & 0xF0, 0xB0, "first emitted packet must be MIDI CC");
+
+    let guard = srv.state.inner.lock().unwrap();
+    let inst = guard.instruments.get("xl7").unwrap();
+    assert_eq!(inst.mux.q3_packets_sent, 0);
+    assert_eq!(inst.mux.q3_packets_remaining(), 0);
+    assert_eq!(
+        inst.shadow.active_presets.get(&1).map(|p| p.name.as_str()),
+        Some("Z-Plane Acid Line")
+    );
+}
+
+#[test]
+fn token_cli_url_formatting() {
+    use clap::Parser;
+    use synthmod_hub::cli::{Cli, Commands, format_pairing_url};
+
+    let url = format_pairing_url("0.0.0.0", 48100, "xl7", "deadbeef");
+    assert_eq!(url, "http://127.0.0.1:48100/screen/xl7#token=deadbeef");
+    assert!(url.contains("#token="));
+    assert!(!url.contains("?token="));
+
+    let parsed = Cli::try_parse_from([
+        "synthmod", "token", "--url", "--inst", "xl7", "--host", "127.0.0.1", "--port", "48100",
+    ])
+    .expect("synthmod token --url should parse");
+    match parsed.command {
+        Commands::Token(args) => {
+            assert!(args.url);
+            assert_eq!(args.inst, "xl7");
+            assert_eq!(args.host, "127.0.0.1");
+            assert_eq!(args.port, 48100);
+        }
+        other => panic!("expected Commands::Token, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn rest_patches_settings_configs_export_import_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        true,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // 1. Auth required (401 without Bearer token).
+    let (code, _, _) = srv.raw_http_get("/v1/instruments/xl7/patches", &[]).await;
+    assert_eq!(code, 401);
+    let (code, _, _) = srv.raw_http_get("/v1/instruments/xl7/settings", &[]).await;
+    assert_eq!(code, 401);
+    let (code, _, _) = srv.raw_http_get("/v1/export", &[]).await;
+    assert_eq!(code, 401);
+
+    // 2. Patch CRUD + FTS5 ?q= and ?tag= + as_copy.
+    let save_body = serde_json::json!({
+        "preset_id": "sw-test-1",
+        "name": "Cyber Brass",
+        "category": "Brass",
+        "tags": ["synthwave", "punchy"],
+        "params": { "layer1.filter.cutoff": 95 },
+        "is_favorite": true
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/patches", &auth, Some(&save_body))
+        .await;
+    assert_eq!(code, 200, "save patch failed: {body}");
+    let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(saved["patch"]["preset_id"], "sw-test-1");
+    assert_eq!(saved["patch"]["params"]["layer1.filter.cutoff"], 95);
+
+    let (code, _, body) = srv
+        .raw_http_req(
+            "GET",
+            "/v1/instruments/xl7/patches?q=Cyber&tag=punchy",
+            &auth,
+            None,
+        )
+        .await;
+    assert_eq!(code, 200);
+    let list: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(list["patches"].as_array().unwrap().len(), 1);
+
+    let (code, _, body) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/patches/sw-test-1", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+    let got: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(got["patch"]["name"], "Cyber Brass");
+
+    let (code, _, body) = srv
+        .raw_http_req("DELETE", "/v1/instruments/xl7/patches/sw-test-1", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+    assert!(body.contains("\"deleted\":true"));
+
+    // Re-create patch for export/import test.
+    let (code, _, _) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/patches", &auth, Some(&save_body))
+        .await;
+    assert_eq!(code, 200);
+
+    // 3. Settings validation (400 on device ID >126 or invalid soft_thru) and persistence.
+    let (code, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/settings",
+            &auth,
+            Some("{\"sysex_device_id\":127}"),
+        )
+        .await;
+    assert_eq!(code, 400);
+    let (code, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/settings",
+            &auth,
+            Some("{\"soft_thru\":\"broken\"}"),
+        )
+        .await;
+    assert_eq!(code, 400);
+    let (code, _, body) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/settings",
+            &auth,
+            Some("{\"sysex_device_id\":5,\"soft_thru\":\"on\",\"experimental_hw_write\":false,\"theme_id\":\"midnight\"}"),
+        )
+        .await;
+    assert_eq!(code, 200, "put settings failed: {body}");
+    let (code, _, body) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/settings", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+    let s: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(s["sysex_device_id"], 5);
+    assert_eq!(s["soft_thru"], "on");
+    assert_eq!(s["theme_id"], "midnight");
+
+    // 4. Config immutability (403 on creating/deleting daw_recall).
+    let (code, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/configs",
+            &auth,
+            Some("{\"name\":\"Bad\",\"kind\":\"daw_recall\",\"owner_project_key\":\"p1\",\"readonly\":true}"),
+        )
+        .await;
+    assert_eq!(code, 403);
+
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        guard
+            .db
+            .save_config(&synthmod_engine::SavedConfigRecord {
+                config_id: "daw-locked".into(),
+                name: "Locked Song".into(),
+                kind: "daw_recall".into(),
+                owner_project_key: Some("proj-99".into()),
+                readonly: true,
+                inst_id: "xl7".into(),
+                part_scope: "all".into(),
+                view_id: None,
+                state_json: "{\"v\":1}".into(),
+                notes: String::new(),
+                updated_at: 1,
+            })
+            .unwrap();
+    }
+    let (code, _, _) = srv
+        .raw_http_req("DELETE", "/v1/instruments/xl7/configs/daw-locked", &auth, None)
+        .await;
+    assert_eq!(code, 403);
+
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/configs",
+            &auth,
+            Some("{\"config_id\":\"snap-1\",\"name\":\"Set A\",\"kind\":\"snapshot\",\"state\":{\"bpm\":124}}"),
+        )
+        .await;
+    assert_eq!(code, 200, "save snapshot config failed: {body}");
+    let (code, _, body) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/configs", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+    let cfgs: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(cfgs["configs"].as_array().unwrap().len(), 2);
+
+    // 5. Export / Import round-trip.
+    let (code, _, export_body) = srv
+        .raw_http_req("GET", "/v1/export?inst_id=xl7", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+    let bundle: serde_json::Value = serde_json::from_str(&export_body).unwrap();
+    assert_eq!(bundle["schema"], "synthmod.backup/v1");
+    assert!(bundle["patches"].as_array().unwrap().len() >= 1);
+
+    let (code, _, import_body) = srv
+        .raw_http_req("POST", "/v1/import", &auth, Some(&export_body))
+        .await;
+    assert_eq!(code, 200, "import failed: {import_body}");
+    let imp: serde_json::Value = serde_json::from_str(&import_body).unwrap();
+    assert!(imp["imported_patches"].as_u64().unwrap() >= 1);
+    assert_eq!(imp["imported_settings"], 1);
+    // daw_recall was skipped so only snap-1 imported.
+    assert_eq!(imp["imported_configs"], 1);
+}
+
+#[tokio::test]
+async fn rest_hw_storage_scan_pull_guards_write_and_restore_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // 1. Schema exposes safe storage summary with ZERO raw SysEx frames or byte offsets.
+    let (code, _, schema_body) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/schema", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+    assert!(schema_body.contains("\"storage\""));
+    assert!(!schema_body.contains("request_frame"));
+    assert!(!schema_body.contains("write_frame"));
+    assert!(!schema_body.contains("payload_offset"));
+    assert!(!schema_body.contains("field_map"));
+
+    // 2. Scan bank (fast names mode).
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/scan",
+            &auth,
+            Some("{\"bank_id\":\"user0\",\"mode\":\"names\",\"max_slots\":4}"),
+        )
+        .await;
+    assert_eq!(code, 200, "hw scan failed: {body}");
+    let scan: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(scan["scanned"], 4);
+    assert_eq!(scan["bank_id"], "user0");
+
+    // 3. List cached slots.
+    let (code, _, body) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/hw/slots?bank_id=user0", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+    let slots: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(slots["experimental_hw_write_enabled"], false);
+    assert_eq!(slots["slots"].as_array().unwrap().len(), 4);
+
+    // 4. Pull slot 0.
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/pull",
+            &auth,
+            Some("{\"bank_id\":\"user0\",\"slot\":0,\"save_to_library\":true}"),
+        )
+        .await;
+    assert_eq!(code, 200, "hw pull failed: {body}");
+    let pulled: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let preset_id = pulled["patch"]["preset_id"].as_str().unwrap().to_string();
+    assert!(pulled["bytes_received"].as_u64().unwrap() > 0);
+    assert!(!pulled["backup_id"].as_str().unwrap().is_empty());
+
+    // 5. Dry-run preview returns 200 without writing.
+    let dry_body = serde_json::json!({
+        "preset_id": preset_id,
+        "bank_id": "user0",
+        "slot": 0,
+        "dry_run": true
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/hw/write", &auth, Some(&dry_body))
+        .await;
+    assert_eq!(code, 200, "dry-run failed: {body}");
+    let dry: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(dry["dry_run"], true);
+    assert!(dry["bytes_to_send"].as_u64().unwrap() > 0);
+
+    // 6. Live write refused (403 HARDWARE_WRITE_DISABLED) while experimental_hw_write is false.
+    let live_body = serde_json::json!({
+        "preset_id": preset_id,
+        "bank_id": "user0",
+        "slot": 0,
+        "allow_hw_write": true
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/hw/write", &auth, Some(&live_body))
+        .await;
+    assert_eq!(code, 403, "expected 403 disabled, got {code}: {body}");
+    assert!(body.contains("HARDWARE_WRITE_DISABLED"));
+
+    // 7. Enable experimental_hw_write in settings.
+    let (code, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/settings",
+            &auth,
+            Some("{\"experimental_hw_write\":true}"),
+        )
+        .await;
+    assert_eq!(code, 200);
+
+    // 8. Read-only ROM bank refused (403 SLOT_READ_ONLY).
+    let rom_body = serde_json::json!({
+        "preset_id": preset_id,
+        "bank_id": "rom14",
+        "slot": 0,
+        "allow_hw_write": true
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/hw/write", &auth, Some(&rom_body))
+        .await;
+    assert_eq!(code, 403, "expected 403 ROM, got {code}: {body}");
+    assert!(body.contains("SLOT_READ_ONLY"));
+
+    // 9. Reserved Tier 2B scratch slot (user3:112) refused (403 SLOT_READ_ONLY).
+    let res_body = serde_json::json!({
+        "preset_id": preset_id,
+        "bank_id": "user3",
+        "slot": 112,
+        "allow_hw_write": true
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/hw/write", &auth, Some(&res_body))
+        .await;
+    assert_eq!(code, 403, "expected 403 reserved, got {code}: {body}");
+    assert!(body.contains("SLOT_READ_ONLY"));
+
+    // 10. Guarded live write succeeds and returns backup_id.
+    let write_body = serde_json::json!({
+        "preset_id": preset_id,
+        "bank_id": "user0",
+        "slot": 0,
+        "allow_hw_write": true,
+        "name": "API:TEST"
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/hw/write", &auth, Some(&write_body))
+        .await;
+    assert_eq!(code, 200, "live write failed: {body}");
+    let written: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(written["written"], true);
+    let backup_id = written["backup_id"].as_str().unwrap().to_string();
+
+    // 11. Restore pre-overwrite backup succeeds.
+    let restore_body = serde_json::json!({
+        "backup_id": backup_id,
+        "allow_hw_write": true
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/restore-backup",
+            &auth,
+            Some(&restore_body),
+        )
+        .await;
+    assert_eq!(code, 200, "restore-backup failed: {body}");
+    assert!(body.contains("\"restored\":true"));
+}

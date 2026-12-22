@@ -1,0 +1,163 @@
+# Clean-room starter template: S3 Roland 4-Byte Addressed RQ1/DT1 + Fast Name Scan
+# Demonstrates multi_block_addressed transfer, roland_mod128_checksum, and name_query (S3).
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.1
+meta:
+  id: template.s3_roland_4byte_dt1
+  manufacturer: Roland
+  model: 4-Byte RQ1/DT1 Template (S3)
+  family: jv_xp_super
+  profile_version: 0.1.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 16
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: per_part
+  user_storage_type: ram
+  sysex_device_id:
+    min: 0x10
+    max: 0x1F
+    default: 0x10
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 20, safe_fallback: 40 }
+  supports_running_status: true
+
+addressing:
+  strategy: hierarchical_4byte_addr
+  part_base_offset: 1
+
+codecs:
+  dt1_write:
+    kind: sysex
+    frame: [0xF0, 0x41, "$device_id", 0x6A, 0x12, "$addr_4b", "$data", "$checksum", 0xF7]
+    checksum: { hook: roland_mod128_checksum, range: ["$addr_4b", "$data"] }
+
+semantic_blocks:
+  - { id: filter, type: filter, label: "TVF Filter" }
+  - { id: lib,    type: patch_browser, label: "Patch Library" }
+
+parameters:
+  - id: tone1.filter.cutoff
+    index: 0
+    block: filter
+    role: cutoff
+    label: "Tone 1 Filter Cutoff"
+    short_label: "Cutoff"
+    value_type: int
+    range: [0, 127]
+    default: 64
+    codec_ref: dt1_write
+    layer_context: -1
+    automatable_priority: 1
+
+  - id: tone1.filter.resonance
+    index: 1
+    block: filter
+    role: resonance
+    label: "Tone 1 Filter Resonance"
+    short_label: "Reso"
+    value_type: int
+    range: [0, 127]
+    default: 24
+    codec_ref: dt1_write
+    layer_context: -1
+    automatable_priority: 1
+
+# Additive v0.2 hardware patch storage spec (S3: multi-block RQ1/DT1 + fast name scan)
+storage:
+  tier: slot_read_write_with_names
+  verification: draft
+  preserve_unknown_bytes: true
+  banks:
+    - id: user
+      label: "User Bank"
+      wire_id: 0x11
+      slot_start: 0
+      slot_end: 127
+      writable: true
+      medium: ram
+      reserved_slots: []
+      select_cc0: 80
+      select_cc32: 0
+    - id: preset_a
+      label: "Preset A (Read-Only)"
+      wire_id: 0x12
+      slot_start: 0
+      slot_end: 127
+      writable: false
+      medium: rom
+      reserved_slots: []
+  transfer:
+    kind: multi_block_addressed
+    request_frame: [0xF0, 0x41, "$device_id", 0x6A, 0x11, "$addr_4b", "$size_4b", "$checksum", 0xF7]
+    write_frame: [0xF0, 0x41, "$device_id", 0x6A, 0x12, "$addr_4b", "$data", "$checksum", 0xF7]
+    blocks:
+      - { id: common, addr_base_4b: [0x11, 0x00, 0x00, 0x00], size_4b: [0x00, 0x00, 0x00, 0x0A], payload_offset: 9 }
+      - { id: tone1,  addr_base_4b: [0x11, 0x00, 0x10, 0x00], size_4b: [0x00, 0x00, 0x00, 0x04], payload_offset: 9 }
+  packing:
+    codec: raw_7bit
+    payload_offset: 9
+    unpacked_len: 14
+  checksum:
+    hook: roland_mod128_checksum
+    over: wire
+    start_offset: 5
+    end_offset_from_end: 2
+  name_query:
+    request_frame: [0xF0, 0x41, "$device_id", 0x6A, 0x11, "$bank", "$slot", 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, "$checksum", 0xF7]
+    response_match: [0xF0, 0x41, "$device_id", 0x6A, 0x12]
+    name_offset: 9
+    name_len: 8
+    category_separator: ":"
+  name_format:
+    offset: 0
+    length: 8
+    encoding: ascii_fixed
+  field_map:
+    - { param_id: tone1.filter.cutoff,    offset: 10, encoding: u7 }
+    - { param_id: tone1.filter.resonance, offset: 11, encoding: u7 }
+    # Offsets 8..9 (common) and 12..13 (tone1) left unmapped to verify preserve_unknown_bytes: true
+  quirks:
+    pause_after_write_ms: 40
+    inter_packet_pause_ms: 20
+    post_write_action: none
+    requires_memory_protect_off: false
+
+golden_tests:
+  - name: "DT1: Performance Part 1 Rx Switch = Off"
+    direction: encode
+    inputs: { codec: dt1_write, device_id: 0x10, addr_4b: [0x01, 0x00, 0x10, 0x00], data: [0x00] }
+    # (01 + 00 + 10 + 00 + 00) = 0x11 (17); 128 - 17 = 111 = 0x6F
+    expected_hex: "F0 41 10 6A 12 01 00 10 00 00 6F F7"
+
+storage_golden_tests:
+  - name: "Synthetic 2-block Roland RQ1/DT1 round-trip (common + tone1)"
+    bank_id: user
+    slot: 0
+    # Block 0 (common @ 11 00 00 00): "INIT    " + unknown[0x12, 0x34] -> ck 0x75
+    # Block 1 (tone1  @ 11 00 10 00): cutoff=0x40 + reso=0x18 + unknown[0x05, 0x07] -> ck 0x7B
+    # Mutated cutoff=0x64 -> Block 1 ck 0x57 (Block 0 untouched)
+    dump_hex:
+      - "F0 41 10 6A 12 11 00 00 00 49 4E 49 54 20 20 20 20 12 34 75 F7"
+      - "F0 41 10 6A 12 11 00 10 00 40 18 05 07 7B F7"
+    expected_name: "INIT"
+    expected_params:
+      tone1.filter.cutoff: 64
+      tone1.filter.resonance: 24
+    mutate_params:
+      tone1.filter.cutoff: 100
+    expected_mutated_hex:
+      - "F0 41 10 6A 12 11 00 00 00 49 4E 49 54 20 20 20 20 12 34 75 F7"
+      - "F0 41 10 6A 12 11 00 10 00 64 18 05 07 57 F7"

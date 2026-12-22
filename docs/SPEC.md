@@ -525,6 +525,73 @@ golden_tests:
       - { param_id: arp.velocity,       part: 0, value: 100 }           # 0x64 = 100
 ```
 
+### 2.8 Additive Hardware Patch Storage Extension (`synthmod.profile/v0.2`)
+
+To support **software-first persistence** alongside **community-templatized hardware patch storage** without breaking existing `synthmod.profile/v0.1` profiles, conformant Hubs **MUST** accept two optional top-level fields on `Profile`: **`storage`** and **`storage_golden_tests`**. Hubs **MUST** accept both `schema: "synthmod.profile/v0.1"` (with or without `storage:`) and `schema: "synthmod.profile/v0.2"`.
+
+#### Additional Pure Hooks (`v0.2` Additive)
+| Hook Name | Category | Normative Encode & Decode Behavior |
+| :--- | :--- | :--- |
+| `none` | Checksum | No checksum byte emitted or verified. |
+| `sum_mod128` | Checksum | Enc: `sum(bytes) & 0x7F`. Dec valid iff `(rx <= 0x7F) && (rx == (sum(bytes) & 0x7F) \|\| (accept_7f_wildcard && rx == 0x7F))`. |
+| `packed_7to8_lsb` | Packing | Sequential/DSI MS-bit-stripped LSB-first: every 7 bytes become 1 high-bit byte (`0 G7 F7 E7 D7 C7 B7 A7`) + 7 masked bytes (`& 0x7F`); partial final group of `n` becomes `n + 1`. |
+| `packed_7to8_msb` | Packing | MSB-first variant of `packed_7to8_lsb`. |
+| `word_14bit_le` / `word_14bit_be` | Packing | Whole-payload 14-bit word packing matching `u14_le` / `u14_be`. |
+| `raw_7bit` | Packing | Identity pass-through validating every byte `<= 0x7F`. |
+
+#### `storage:` Declarative Schema Fields
+
+| Field | Type / Enum | Required | Normative Semantics |
+| :--- | :--- | :---: | :--- |
+| `tier` | `none` \| `edit_buffer_only` \| `slot_read_write` \| `slot_read_write_with_names` \| `bank_container` | Yes | Storage tier (`S0`, `S1`, `S2`, `S3`, `S2-Bank`). |
+| `verification` | `draft` \| `community_beta` \| `official_beta` \| `hardware_verified` | Yes | Verification badge ladder (see [CONTRIBUTING_PROFILES.md](CONTRIBUTING_PROFILES.md)). |
+| `preserve_unknown_bytes` | `bool` (default `true`) | No | When `true`, patch mutation copies the base unpacked dump and overwrites **only** offsets declared in `field_map[]` and `name_format`. All other bytes **MUST** remain bit-for-bit identical. |
+| `edit_buffer` | `{ bank_wire_id?, slot_wire_id?, rom_id?, request?, write? }` | No | Optional addressing/frame override for live RAM / Edit Buffer dump & write. |
+| `banks[]` | `[{ id, label, wire_id, rom_id?, slot_start, slot_end, writable, medium: ram\|flash\|eeprom\|rom, reserved_slots?, select_cc0?, select_cc32?, select_sysex? }]` | Yes | Bank topology. `reserved_slots` is an array of inclusive `[start, end]` ranges blocked from hardware writes (`SLOT_READ_ONLY`). |
+| `discovery` | `{ kind, request, response_match }` | No | Optional hardware config inquiry (e.g., E-MU P2K `0x0A`/`0x09` SIMM/ROM ID scan). |
+| `transfer` | `{ kind: single_packet\|multi_packet_chunked\|multi_block_addressed\|bank_container, request_frame, write_frame, expected_bytes?, max_packet_payload_bytes?, closed_loop?, blocks?, bank_container? }` | Yes | Wire framing templates using byte literals and `$device_id`, `$bank`, `$slot`, `$rom_id`, `$data`, `$checksum` tokens. `closed_loop` defaults to `{ ack: 0x7F, nak: 0x7E, wait: 0x7C, cancel: 0x7D, eof: 0x7B }`. `blocks[]` holds `{ id, addr_base_4b, size_4b, payload_offset }` (where `payload_offset` is the wire header byte offset for each block frame). `bank_container` holds `{ slots_per_bank, slot_stride_bytes, header_bytes, footer_bytes }`. |
+| `packing` | `{ codec: raw_7bit\|word_14bit_le\|word_14bit_be\|nibblize_le\|nibblize_be\|packed_7to8_lsb\|packed_7to8_msb, payload_offset, unpacked_len }` | Yes | Payload byte packing codec and unpacked buffer length. |
+| `checksum` | `{ hook: none\|emu_ones_comp_7f_skip\|roland_mod128_checksum\|yamaha_twos_comp_7bit\|sum_mod128, accept_7f_wildcard?, over: wire\|unpacked\|unpacked_to_wire, start_offset?, end_offset_from_end? }` | Yes | Checksum hook, scope (`wire`, `unpacked`, or `unpacked_to_wire` — sums `unpacked[start_offset..]` and reads/writes checksum at wire `frame[len - end_offset_from_end]`, e.g., Oberheim Matrix-1000), and slice offsets. |
+| `name_query` | `{ request_frame, response_match, name_offset, name_len, category_separator? }` | No | Fast per-slot name query enabling `S3` (`slot_read_write_with_names`) scanning without full patch dumps. |
+| `name_format` | `{ offset, length, encoding: ascii_fixed, uppercase?, fixed_chars?, ascii_offset? }` | Yes | Fixed-width patch name layout inside the unpacked buffer. |
+| `field_map[]` | `[{ param_id, offset, encoding?: u7\|i7_offset64\|u8\|i8\|u14_le\|i14_twos_comp_le\|u14_be\|bitfield, bit_offset?, bit_width?, signed?, value_table?, value_offset? }]` | No | Maps canonical `parameters[].id` entries to byte/bit offsets inside the unpacked buffer. |
+| `quirks` | `{ pause_after_write_ms?, inter_packet_pause_ms?, post_write_action?: none\|emu_unlock_footer\|request_edit_buffer, requires_memory_protect_off? }` | No | Hardware timing, post-write unlock/refresh actions, and Memory Protect requirement. |
+
+#### `storage_golden_tests[]` Schema
+```yaml
+storage_golden_tests:
+  - name: "Clean-room round-trip"
+    bank_id: user_a
+    slot: 0
+    rom_id: 0                  # optional
+    dump_hex: "F0 ... F7"      # string OR string[] (multi-packet / multi-block)
+    expected_name: "INIT"
+    expected_params:
+      filter.cutoff: 64
+    mutate_params:             # optional
+      filter.cutoff: 100
+    expected_mutated_hex: "F0 ... F7"  # optional; string OR string[]
+```
+Conformant Hubs **MUST** run all `storage_golden_tests[]` during profile validation, verifying checksums, unpacking, name/param decoding, `preserve_unknown_bytes` mutation fidelity, and re-encoded wire bytes.
+
+#### Safe UI Projection: `CompiledSchema.storage`
+To uphold the Strict Decoupling Rule (§1.2), `GET /v1/instruments/{inst_id}/schema` **MUST NOT** leak raw SysEx templates, byte offsets, or `field_map[]` internals. When `storage:` is present, it projects **only** this safe summary:
+```json
+{
+  "storage": {
+    "tier": "slot_read_write_with_names",
+    "verification": "official_beta",
+    "preserve_unknown_bytes": true,
+    "supports_fast_name_scan": true,
+    "requires_memory_protect_off": true,
+    "name_max_len": 16,
+    "banks": [
+      { "id": "user_0", "label": "User Bank 0", "writable": true, "medium": "flash", "slot_start": 0, "slot_end": 127, "reserved_slots": [] }
+    ]
+  }
+}
+```
+
 ### 2.7 Portability Proof Excerpts
 
 #### A. Roland JV-1080 (`hierarchical_4byte_addr` + mod-128 checksum)
@@ -600,6 +667,28 @@ When `two_way: false`, the Hub marks parameters `confirmed: false` after power-o
 | `/v1/uis` | `GET` | Bearer token | Installed UI packages: `[{ ui_id, name, targets[], form_factors[], entry_url, bundle_hash }]`. |
 | `/screen/{inst_id}` | `GET` | Public HTML bootstrap | Serves the selected (`?ui=<ui_id>`) or best-matching UI package pinned to `inst_id`. *(UI obtains token via `#token=` or prompt before WS auth.)* |
 | `/screen/follow` | `GET` | Public HTML bootstrap | Serves the portable multi-instrument screen defaulting to Follow Physical Touch mode. |
+
+#### 3.2.1 Additive Software Library, Settings & Hardware Memory Endpoints (`v0.2` Extension)
+All endpoints below **MUST** require `Authorization: Bearer <token>` and enforce the same `Host` allowlist and security headers as §3.1.
+
+| Endpoint | Method | Purpose & Response Shape |
+| :--- | :---: | :--- |
+| `/v1/instruments/{inst_id}/patches?q=&tag=` | `GET` | Searches local SQLite Software Library. Returns `{ patches: [PatchDto] }`. |
+| `/v1/instruments/{inst_id}/patches` | `POST` | Saves or updates a software patch (`{ preset_id?, name, category?, source_bank?, tags?, params, custom_labels?, is_favorite?, as_copy?, hw_link? }`). Returns `{ patch }`. Never writes hardware memory. |
+| `/v1/instruments/{inst_id}/patches/{preset_id}` | `GET` | Fetches one saved patch (`{ patch }`). |
+| `/v1/instruments/{inst_id}/patches/{preset_id}` | `DELETE` | Deletes a user patch from SQLite (`{ deleted: true }`). |
+| `/v1/instruments/{inst_id}/settings` | `GET` / `PUT` | Reads/persists per-instrument settings (`SettingsDto`: `inst_id`, `display_name`, `midi_in_port`, `midi_out_port`, `sysex_device_id`, `packet_delay_ms`, `soft_thru`, `tier2b_enabled`, `experimental_hw_write`, `default_view_id`, `theme_id`, `layout_id`, `complexity`, `midi_learn_bindings`, `custom_labels`, `checklist_ack`, `updated_at`). `PUT` returns `{ settings }`. |
+| `/v1/instruments/{inst_id}/configs` | `GET` / `POST` | Lists or saves named instrument rig/setup snapshots in SQLite. |
+| `/v1/instruments/{inst_id}/configs/{config_id}` | `DELETE` | Deletes a saved configuration snapshot. |
+| `/v1/export?inst_id=...` | `GET` | Exports portable JSON backup `{ schema: "synthmod.backup/v1", exported_at, patches, settings, configs, views }`. |
+| `/v1/import` | `POST` | Imports a `synthmod.backup/v1` JSON payload. Returns `{ imported_patches, imported_settings, imported_configs }`. |
+| `/v1/instruments/{inst_id}/hw/slots?bank_id=` | `GET` | Lists bank topology and cached slot state: `{ storage_tier, verification, experimental_hw_write_enabled, requires_memory_protect_off, banks, slots }`. Returns `STORAGE_UNSUPPORTED` on `S0` profiles. |
+| `/v1/instruments/{inst_id}/hw/scan` | `POST` | Body `{ bank_id?, mode?: "names"\|"full" }`. Runs fast `name_query` scan (`S3`) or full dump scan (`S2`/`S2-Bank`). Returns `{ scanned, bank_id, elapsed_ms, slots }`. |
+| `/v1/instruments/{inst_id}/hw/pull` | `POST` | Body `{ bank_id, slot, save_to_library? }`. Pulls raw `.syx` dump from hardware, stores raw backup, decodes params, and optionally saves to Software Library. Returns `{ patch, backup_id, bytes_received }`. |
+| `/v1/instruments/{inst_id}/hw/write` | `POST` | Body `{ preset_id, bank_id, slot, dry_run?, allow_hw_write? }`. With `dry_run: true`, returns preview without transmitting MIDI. Otherwise requires `experimental_hw_write: true` + `allow_hw_write: true` (else `HARDWARE_WRITE_DISABLED`), rejects read-only/reserved slots (`SLOT_READ_ONLY`), performs **Backup-Before-Write**, preserves unmapped bytes when `preserve_unknown_bytes: true`, and returns `{ written: true, backup_id, hw_name, bytes_sent, elapsed_ms, verified, warnings }`. |
+| `/v1/instruments/{inst_id}/hw/restore-backup` | `POST` | Body `{ backup_id, allow_hw_write: true }`. Re-uploads the captured pre-write raw `.syx` backup for `backup_id` back to hardware. |
+
+> **Additive `ErrorCode` Values (`v0.2`):** In addition to the v0.1 canonical codes listed in §3.3, Hubs implementing §3.2.1 emit `SLOT_READ_ONLY`, `HARDWARE_WRITE_DISABLED`, and `STORAGE_UNSUPPORTED`.
 
 ### 3.3 WebSocket Control & State Messages (`ws://<host>:48100/v1/ws`)
 
@@ -766,7 +855,7 @@ Because DAW host automation lane names are static in `nih-plug` / AUv2 / VST3 (e
   "recoverable": true
 }
 ```
-Canonical `code` values: `UNAUTHORIZED`, `FORBIDDEN_ORIGIN`, `INVALID_HOST`, `INVALID_SCHEMA`, `UNKNOWN_INSTRUMENT`, `UNKNOWN_PARAM`, `VALUE_OUT_OF_RANGE`, `BINARY_UNSUPPORTED_TYPE`, `OWNERSHIP_CONFLICT`, `GESTURE_LOCKED`, `BROADCAST_ID_REFUSED`, `FLASH_WRITE_DENIED`, `RECALL_PARTIAL`, `RECALL_FAILED`, `HARDWARE_OFFLINE`, `QUEUE_SATURATED`, `DUMP_TIMEOUT`, `INTERNAL_ERROR`.
+Canonical `code` values: `UNAUTHORIZED`, `FORBIDDEN_ORIGIN`, `INVALID_HOST`, `INVALID_SCHEMA`, `UNKNOWN_INSTRUMENT`, `UNKNOWN_PARAM`, `VALUE_OUT_OF_RANGE`, `BINARY_UNSUPPORTED_TYPE`, `OWNERSHIP_CONFLICT`, `GESTURE_LOCKED`, `BROADCAST_ID_REFUSED`, `FLASH_WRITE_DENIED`, `RECALL_PARTIAL`, `RECALL_FAILED`, `HARDWARE_OFFLINE`, `QUEUE_SATURATED`, `DUMP_TIMEOUT`, `INTERNAL_ERROR`. Additive `v0.2` storage codes: `SLOT_READ_ONLY`, `HARDWARE_WRITE_DISABLED`, `STORAGE_UNSUPPORTED`.
 
 ### 3.4 Compact 12-Byte Binary Parameter Frame
 For **60/120 fps knob sweeps** and dense incoming updates, clients and Hubs **SHOULD** use this fixed 12-byte little-endian binary WebSocket frame to avoid JSON allocation/GC overhead on older tablets and laptops:

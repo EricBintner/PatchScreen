@@ -1,0 +1,31 @@
+[advisories]
+db-path = "~/.cargo/advisory-db"
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2024-0375", reason = "atty 0.2.14 pulled transitively by pinned nih_plug (rev de42101) -> nih_log 0.3.1; no upstream upgrade available" },
+]
+
+[licenses]
+allow = [
+    "CC0-1.0",
+    "Unlicense",
+    "ISC",
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    # Documented permissive OSI-approved transitive deps:
+    "Unicode-3.0", # unicode-ident (proc-macro2)
+    "Zlib",        # foldhash (hashbrown -> hashlink -> rusqlite)
+]
+confidence-threshold = 0.8
+
+[bans]
+multiple-versions = "warn"
+deny = [
+    { name = "serde_yaml", reason = "Archived upstream; use yaml_serde or serde-saphyr" },
+    { name = "serde_yml", reason = "Deprecated + RUSTSEC-2025-0068; use yaml_serde or serde-saphyr" },
+    { name = "rtpmidi", reason = "GPL-3.0-or-later; use zmidi-net (MIT) or clean-room UDP in Phase 3" },
+    { name = "vst3-sys", reason = "Legacy GPLv3 exposure; set nih-plug default-features = false" },
+]

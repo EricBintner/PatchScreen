@@ -3,46 +3,73 @@
 
   var SynthMod = window.SynthMod = window.SynthMod || {};
   var Components = SynthMod.Components = SynthMod.Components || {};
+  var Dom = SynthMod.Dom || {};
 
   var START_DEG = -135;
   var SWEEP_DEG = 270;
+  var gradSeq = 0;
+
+  function normalizeTheme(themeId) {
+    var t = String(themeId || '').toLowerCase();
+    if (t === 'metal' || t === 'braun') {
+      return 'metal';
+    }
+    if (t === 'vector') {
+      return 'vector';
+    }
+    return 'hardware';
+  }
 
   var THEME_KNOB_STYLE = {
-    braun: {
-      track: '#CFC8BC',
-      body: '#E2DDD3',
-      bodyStroke: '#C8C0B2',
-      pointer: '#1C1B18',
-      ghost: '#8C6D46',
-      mod: '#3D6B82'
-    },
-    swiss: {
-      track: '#2A2D34',
-      body: '#131519',
-      bodyStroke: '#2A2D34',
-      pointer: '#F4F3EF',
-      ghost: '#C98B4A',
-      mod: '#F0A500'
-    },
-    console: {
-      track: '#2D343E',
-      body: '#13171C',
-      bodyStroke: '#38414E',
-      pointer: '#E8EDF2',
-      ghost: '#E05A47',
-      mod: '#4E9AF1'
-    },
-    fluid: {
-      track: '#2C2A32',
-      body: '#16151A',
-      bodyStroke: '#3A3742',
+    hardware: {
+      track: '#2B2E36',
+      tick: '#595E6A',
+      tickMajor: '#EAB308',
+      capTop: '#2B2E36',
+      capBot: '#14161B',
+      rim: '#0A0B0E',
+      ring: '#3C404B',
       pointer: '#FAF8F5',
       ghost: '#F2B84B',
-      mod: '#4EA8DE'
+      mod: '#4EA8DE',
+      accent: '#EAB308',
+      shadow: 'rgba(0,0,0,0.46)'
+    },
+    metal: {
+      track: '#8D95A0',
+      tick: '#58606B',
+      tickMajor: '#1E2228',
+      skirtLight: '#E6EAF0',
+      skirtMid: '#8F97A2',
+      skirtEnd: '#CFD5DD',
+      capTop: '#2A2F37',
+      capBot: '#171A1F',
+      rim: '#626A75',
+      ring: '#454C56',
+      pointer: '#D94E28',
+      ghost: '#B36F2E',
+      mod: '#2F6F8F',
+      accent: '#D94E28',
+      shadow: 'rgba(0,0,0,0.32)'
+    },
+    vector: {
+      track: '#1C6B3A',
+      tick: '#1C6B3A',
+      tickMajor: '#39E575',
+      ring: '#39E575',
+      pointer: '#39E575',
+      node: '#8AFFB0',
+      ghost: '#8AFFB0',
+      mod: '#8AFFB0',
+      accent: '#39E575',
+      bg: '#050806'
     }
   };
 
   function escapeHtml(value) {
+    if (typeof Dom.escapeHtml === 'function') {
+      return Dom.escapeHtml(value);
+    }
     if (value === null || value === undefined) {
       return '';
     }
@@ -55,6 +82,9 @@
   }
 
   function clampVal(v) {
+    if (typeof Dom.clamp === 'function') {
+      return Math.round(Dom.clamp(v, 0, 127));
+    }
     var n = Math.round(Number(v));
     if (isNaN(n)) {
       return 0;
@@ -103,6 +133,11 @@
       ' A' + fmt(r) + ',' + fmt(r) + ' 0 ' + largeArc + ' 1 ' + fmt(p1.x) + ',' + fmt(p1.y);
   }
 
+  function getKnobStyle(themeId) {
+    var norm = normalizeTheme(themeId);
+    return THEME_KNOB_STYLE[norm] || THEME_KNOB_STYLE.hardware;
+  }
+
   function getAccentColor(themeId, role, explicitAccent) {
     if (explicitAccent) {
       return explicitAccent;
@@ -110,39 +145,83 @@
     if (Components.getRoleColor) {
       return Components.getRoleColor(themeId, role || 'tone');
     }
-    return '#D94E28';
+    return getKnobStyle(themeId).accent;
   }
 
-  function getKnobStyle(themeId) {
-    if (themeId && THEME_KNOB_STYLE[themeId]) {
-      return THEME_KNOB_STYLE[themeId];
+  function renderTicks(cx, cy, size, style, isVector) {
+    var tickOuterR = (size / 2) - 1.2;
+    var tickInnerMinor = tickOuterR - (size <= 54 ? 2.8 : 3.4);
+    var tickInnerMajor = tickOuterR - (size <= 54 ? 4.4 : 5.2);
+    var html = '';
+    var ti;
+    var tDeg;
+    var isMajor;
+    var tp0;
+    var tp1;
+    for (ti = 0; ti <= 10; ti++) {
+      tDeg = START_DEG + (ti / 10) * SWEEP_DEG;
+      isMajor = (ti === 0 || ti === 5 || ti === 10);
+      tp0 = polar(cx, cy, isMajor ? tickInnerMajor : tickInnerMinor, tDeg);
+      tp1 = polar(cx, cy, tickOuterR, tDeg);
+      html += '<line x1="' + fmt(tp0.x) + '" y1="' + fmt(tp0.y) + '" ' +
+        'x2="' + fmt(tp1.x) + '" y2="' + fmt(tp1.y) + '" ' +
+        'stroke="' + (isMajor ? style.tickMajor : style.tick) + '" ' +
+        'stroke-width="' + (isVector ? '1' : (isMajor ? '1.4' : '1')) + '" ' +
+        'stroke-linecap="' + (isVector ? 'butt' : 'round') + '" />';
     }
-    return THEME_KNOB_STYLE.braun;
+    return { html: html, tickInnerMajor: tickInnerMajor };
   }
 
   function renderKnobSvg(val, opts) {
     var o = opts || {};
     var v = clampVal(val);
     var size = o.size || 64;
-    var stroke = o.stroke || 4.5;
-    var themeId = o.themeId || 'braun';
-    var style = getKnobStyle(themeId);
-    var accent = getAccentColor(themeId, o.role || 'tone', o.accent);
+    var themeNorm = normalizeTheme(o.themeId);
+    var style = getKnobStyle(themeNorm);
+    var stroke = o.stroke || (themeNorm === 'vector' ? 1.6 : (size <= 54 ? 3.2 : 3.8));
+    var accent = themeNorm === 'vector' ? style.accent : getAccentColor(themeNorm, o.role || 'tone', o.accent);
     var modAmt = Number(o.modAmt || 0);
     var ghostVal = (o.ghostVal === null || o.ghostVal === undefined) ? -1 : Number(o.ghostVal);
 
     var cx = size / 2;
     var cy = size / 2;
-    var showMod = !isNaN(modAmt) && Math.abs(modAmt) > 0 && (themeId === 'fluid' || themeId === 'console');
-    var outerOffset = showMod ? (stroke + 3) : (stroke * 0.85 + 2);
-    var trackR = (size / 2) - outerOffset;
-    if (trackR < 8) {
-      trackR = 8;
-    }
-    var bodyR = Math.max(5, trackR - stroke * 1.15);
-
     var endDeg = START_DEG + SWEEP_DEG;
     var valDeg = START_DEG + (v / 127) * SWEEP_DEG;
+    var ticks = renderTicks(cx, cy, size, style, themeNorm === 'vector');
+
+    // === Skin 3: Retro Vector (Tektronix P31 hollow wireframe dial) ===
+    if (themeNorm === 'vector') {
+      var vOuterR = ticks.tickInnerMajor - 2;
+      if (vOuterR < 10) { vOuterR = 10; }
+      var vArcR = vOuterR;
+      var vTrackPath = describeArc(cx, cy, vArcR, START_DEG, endDeg);
+      var vValPath = v > 0 ? describeArc(cx, cy, vArcR, START_DEG, valDeg) : '';
+      var vHubR = Math.max(2.6, size * 0.055);
+      var vp0 = polar(cx, cy, vHubR, valDeg);
+      var vp1 = polar(cx, cy, vOuterR, valDeg);
+      var vGhostHtml = '';
+      if (!isNaN(ghostVal) && ghostVal >= 0 && Math.abs(ghostVal - v) > 2) {
+        var vgp = polar(cx, cy, vArcR, START_DEG + (clampVal(ghostVal) / 127) * SWEEP_DEG);
+        vGhostHtml = '<circle cx="' + fmt(vgp.x) + '" cy="' + fmt(vgp.y) + '" r="2.6" fill="' + style.bg + '" stroke="' + style.node + '" stroke-width="1" />';
+      }
+      return '' +
+        '<svg class="sm-knob-svg sm-knob-vector" data-sm-knob-svg="1" width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' +
+        ticks.html +
+        '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy) + '" r="' + fmt(vOuterR) + '" fill="none" stroke="' + style.track + '" stroke-width="1" />' +
+        '<path d="' + vTrackPath + '" fill="none" stroke="' + style.track + '" stroke-width="1" />' +
+        (vValPath ? '<path d="' + vValPath + '" fill="none" stroke="' + style.accent + '" stroke-width="1.6" />' : '') +
+        '<line x1="' + fmt(vp0.x) + '" y1="' + fmt(vp0.y) + '" x2="' + fmt(vp1.x) + '" y2="' + fmt(vp1.y) + '" stroke="' + style.pointer + '" stroke-width="1.5" />' +
+        '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy) + '" r="' + fmt(vHubR) + '" fill="' + style.bg + '" stroke="' + style.ring + '" stroke-width="1" />' +
+        '<circle cx="' + fmt(vp1.x) + '" cy="' + fmt(vp1.y) + '" r="2.1" fill="' + style.node + '" />' +
+        vGhostHtml +
+        '</svg>';
+    }
+
+    var showMod = !isNaN(modAmt) && Math.abs(modAmt) > 0 && themeNorm === 'hardware';
+    var trackR = ticks.tickInnerMajor - (stroke * 0.65) - (showMod ? 2.6 : 1.5);
+    if (trackR < 10) { trackR = 10; }
+    var capR = Math.max(6, trackR - stroke * 0.95 - 1.8);
+    var innerRingR = Math.max(3, capR - (size <= 54 ? 2.8 : 3.5));
 
     var trackPath = describeArc(cx, cy, trackR, START_DEG, endDeg);
     var valPath = v > 0 ? describeArc(cx, cy, trackR, START_DEG, valDeg) : '';
@@ -152,16 +231,13 @@
       var targetVal = clampVal(v + modAmt);
       if (targetVal !== v) {
         var modEndDeg = START_DEG + (targetVal / 127) * SWEEP_DEG;
-        var modR = Math.min((size / 2) - 2, trackR + stroke * 0.95);
+        var modR = trackR + stroke * 0.85 + 0.8;
         var modD = describeArc(cx, cy, modR, valDeg, modEndDeg);
         if (modD) {
-          modPathHtml = '<path d="' + modD + '" fill="none" stroke="' + style.mod + '" stroke-width="2" stroke-linecap="round" opacity="0.72" />';
+          modPathHtml = '<path d="' + modD + '" fill="none" stroke="' + style.mod + '" stroke-width="1.8" stroke-linecap="round" opacity="0.78" />';
         }
       }
     }
-
-    var pInner = polar(cx, cy, Math.max(1.5, bodyR * 0.24), valDeg);
-    var pOuter = polar(cx, cy, Math.max(3, bodyR - 1.5), valDeg);
 
     var ghostHtml = '';
     if (!isNaN(ghostVal) && ghostVal >= 0 && Math.abs(ghostVal - v) > 2) {
@@ -169,20 +245,70 @@
       var ghostDeg = START_DEG + (clampedGhost / 127) * SWEEP_DEG;
       var gp = polar(cx, cy, trackR, ghostDeg);
       ghostHtml = '' +
-        '<circle cx="' + fmt(gp.x) + '" cy="' + fmt(gp.y) + '" r="4.2" fill="' + style.ghost + '" fill-opacity="0.28" />' +
-        '<circle cx="' + fmt(gp.x) + '" cy="' + fmt(gp.y) + '" r="2.7" fill="' + style.ghost + '" stroke="' + style.body + '" stroke-width="1" />';
+        '<circle cx="' + fmt(gp.x) + '" cy="' + fmt(gp.y) + '" r="4" fill="' + style.ghost + '" fill-opacity="0.32" />' +
+        '<circle cx="' + fmt(gp.x) + '" cy="' + fmt(gp.y) + '" r="2.4" fill="' + style.ghost + '" stroke="' + style.rim + '" stroke-width="0.9" />';
     }
 
-    var bodyHtml = '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy) + '" r="' + fmt(bodyR) + '" fill="' + style.body + '" stroke="' + style.bodyStroke + '" stroke-width="1" />';
-    var pointerHtml = '<line x1="' + fmt(pInner.x) + '" y1="' + fmt(pInner.y) + '" x2="' + fmt(pOuter.x) + '" y2="' + fmt(pOuter.y) + '" stroke="' + style.pointer + '" stroke-width="' + (size < 52 ? '1.8' : '2.2') + '" stroke-linecap="round" />';
+    gradSeq = (gradSeq + 1) % 1000000;
+
+    // === Skin 2: Brushed Metal (Lathe-turned brushed aluminum knob) ===
+    if (themeNorm === 'metal') {
+      var skirtGradId = 'sm-kskirt-' + gradSeq;
+      var mCapGradId = 'sm-kmcap-' + gradSeq;
+      var centerCapR = Math.max(4, capR * 0.72);
+      var mpInner = polar(cx, cy, Math.max(1.5, centerCapR * 0.28), valDeg);
+      var mpOuter = polar(cx, cy, Math.max(3, capR - 0.8), valDeg);
+
+      var mDefs = '<defs>' +
+        '<linearGradient id="' + skirtGradId + '" x1="0%" y1="0%" x2="100%" y2="100%">' +
+        '<stop offset="0%" stop-color="' + style.skirtLight + '" />' +
+        '<stop offset="48%" stop-color="' + style.skirtMid + '" />' +
+        '<stop offset="100%" stop-color="' + style.skirtEnd + '" />' +
+        '</linearGradient>' +
+        '<radialGradient id="' + mCapGradId + '" cx="38%" cy="30%" r="72%">' +
+        '<stop offset="0%" stop-color="' + style.capTop + '" />' +
+        '<stop offset="100%" stop-color="' + style.capBot + '" />' +
+        '</radialGradient>' +
+        '</defs>';
+
+      return '' +
+        '<svg class="sm-knob-svg sm-knob-metal" data-sm-knob-svg="1" width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' +
+        mDefs +
+        ticks.html +
+        '<path d="' + trackPath + '" fill="none" stroke="' + style.track + '" stroke-width="' + fmt(Math.max(2.2, stroke - 0.6)) + '" stroke-linecap="round" opacity="0.55" />' +
+        (valPath ? '<path d="' + valPath + '" fill="none" stroke="' + accent + '" stroke-width="' + fmt(Math.max(2.4, stroke - 0.4)) + '" stroke-linecap="round" />' : '') +
+        '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy + (size <= 54 ? 1.8 : 2.2)) + '" r="' + fmt(capR + 0.8) + '" fill="' + style.shadow + '" />' +
+        '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy) + '" r="' + fmt(capR + 0.7) + '" fill="url(#' + skirtGradId + ')" stroke="' + style.rim + '" stroke-width="0.9" />' +
+        '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy) + '" r="' + fmt(centerCapR) + '" fill="url(#' + mCapGradId + ')" stroke="' + style.ring + '" stroke-width="0.8" />' +
+        '<line x1="' + fmt(mpInner.x) + '" y1="' + fmt(mpInner.y) + '" x2="' + fmt(mpOuter.x) + '" y2="' + fmt(mpOuter.y) + '" stroke="' + style.pointer + '" stroke-width="' + (size <= 54 ? '2' : '2.4') + '" stroke-linecap="round" />' +
+        ghostHtml +
+        '</svg>';
+    }
+
+    // === Skin 1: Classic Hardware (Dark anodized rubberized cap) ===
+    var gradId = 'sm-kcap-' + gradSeq;
+    var pInner = polar(cx, cy, Math.max(1.5, capR * 0.28), valDeg);
+    var pOuter = polar(cx, cy, Math.max(3, capR - 1.2), valDeg);
+
+    var defsHtml = '<defs>' +
+      '<radialGradient id="' + gradId + '" cx="38%" cy="30%" r="72%">' +
+      '<stop offset="0%" stop-color="' + style.capTop + '" />' +
+      '<stop offset="100%" stop-color="' + style.capBot + '" />' +
+      '</radialGradient>' +
+      '</defs>';
 
     return '' +
-      '<svg class="sm-knob-svg" data-sm-knob-svg="1" width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' +
+      '<svg class="sm-knob-svg sm-knob-hardware" data-sm-knob-svg="1" width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" aria-hidden="true">' +
+      defsHtml +
+      ticks.html +
       '<path d="' + trackPath + '" fill="none" stroke="' + style.track + '" stroke-width="' + fmt(stroke) + '" stroke-linecap="round" />' +
       (valPath ? '<path d="' + valPath + '" fill="none" stroke="' + accent + '" stroke-width="' + fmt(stroke) + '" stroke-linecap="round" />' : '') +
       modPathHtml +
-      bodyHtml +
-      pointerHtml +
+      '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy + (size <= 54 ? 1.8 : 2.2)) + '" r="' + fmt(capR + 0.6) + '" fill="' + style.shadow + '" />' +
+      '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy) + '" r="' + fmt(capR + 0.8) + '" fill="' + style.rim + '" />' +
+      '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy) + '" r="' + fmt(capR) + '" fill="url(#' + gradId + ')" stroke="' + style.ring + '" stroke-width="0.8" />' +
+      '<circle cx="' + fmt(cx) + '" cy="' + fmt(cy) + '" r="' + fmt(innerRingR) + '" fill="none" stroke="' + style.ring + '" stroke-width="0.7" opacity="0.6" />' +
+      '<line x1="' + fmt(pInner.x) + '" y1="' + fmt(pInner.y) + '" x2="' + fmt(pOuter.x) + '" y2="' + fmt(pOuter.y) + '" stroke="' + style.pointer + '" stroke-width="' + (size <= 54 ? '1.9' : '2.3') + '" stroke-linecap="round" />' +
       ghostHtml +
       '</svg>';
   }
@@ -229,16 +355,17 @@
     var role = o.role || 'tone';
     var modAmt = Number(o.modAmt || 0);
     var ghostVal = (o.ghostVal === null || o.ghostVal === undefined) ? -1 : Number(o.ghostVal);
-    var themeId = o.themeId || 'braun';
+    var themeId = o.themeId || 'hardware';
+    var themeNorm = normalizeTheme(themeId);
     var size = o.size || 64;
-    var stroke = o.stroke || (size <= 54 ? 4 : 4.5);
+    var stroke = o.stroke || (themeNorm === 'vector' ? 1.6 : (size <= 54 ? 3.2 : 3.8));
     var isEditing = Boolean(o.isEditing);
     var boundCC = (o.boundCC === null || o.boundCC === undefined || o.boundCC === '') ? null : Number(o.boundCC);
     var isLearnActive = Boolean(o.isLearnActive);
     var isLearnTarget = Boolean(o.isLearnTarget);
     var isRenamed = label !== defaultLabel;
     var isConsole = themeId === 'console';
-    var accent = getAccentColor(themeId, role, o.accent);
+    var accent = getAccentColor(themeNorm, role, o.accent);
     var hasGhost = !isNaN(ghostVal) && ghostVal >= 0 && Math.abs(ghostVal - value) > 2;
 
     var cardClasses = ['sm-knob-card', 'role-' + role];
@@ -283,12 +410,14 @@
       ghostVal: ghostVal
     });
 
+    var subMetaHtml = (badgesHtml || addrHtml || hasGhost)
+      ? '<div class="sm-knob-badges">' + ghostBadgeHtml + badgesHtml + addrHtml + '</div>'
+      : ghostBadgeHtml;
+
     var metaHtml = '' +
       '<div class="sm-knob-meta">' +
       '<span class="sm-knob-val" data-sm-knob-val="' + index + '">' + value + '</span>' +
-      ghostBadgeHtml +
-      badgesHtml +
-      addrHtml +
+      subMetaHtml +
       '</div>';
 
     var dialHtml = '' +
@@ -323,10 +452,10 @@
     var valEl = cardEl.querySelector('[data-sm-knob-val="' + index + '"]');
     var ghostBadge = cardEl.querySelector('[data-sm-ghost-badge="' + index + '"]');
 
-    var themeId = cardEl.getAttribute('data-sm-theme') || 'braun';
+    var themeId = cardEl.getAttribute('data-sm-theme') || 'hardware';
     var role = cardEl.getAttribute('data-sm-role') || 'tone';
     var size = parseInt(cardEl.getAttribute('data-sm-size') || '64', 10) || 64;
-    var stroke = parseFloat(cardEl.getAttribute('data-sm-stroke') || '4.5') || 4.5;
+    var stroke = parseFloat(cardEl.getAttribute('data-sm-stroke') || '3.8') || 3.8;
     var accent = cardEl.getAttribute('data-sm-accent') || '';
     var modAmt = parseFloat(cardEl.getAttribute('data-sm-mod-amt') || '0') || 0;
     var ghostVal = parseFloat(cardEl.getAttribute('data-sm-ghost-val') || '-1');

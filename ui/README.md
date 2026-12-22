@@ -1,4 +1,4 @@
-# SynthMod UI Scaffold
+# SynthMod UI Scaffold (`U1` Demo + `U2` Live Hub `:48100`)
 
 Zero-bundler, zero-Node, Safari 12-safe ES2017 hardware synthesizer control surface.
 
@@ -10,24 +10,63 @@ From the repository root:
 python3 -m http.server --directory ui 8080
 ```
 
-Then open [http://localhost:8080/shell/](http://localhost:8080/shell/) in a browser.
+- **Full App Shell (Demo Mode):** [http://localhost:8080/shell/](http://localhost:8080/shell/)
+- **Component Workbench:** [http://localhost:8080/showcase/](http://localhost:8080/showcase/)
 
-By default, the UI runs in offline **Demo** mode with clean-room mock data for the 3-synth reference triad (`xl7`, `p2000`, `m1000`). To connect to a live SynthMod Hub WebSocket, append `?ws=ws://127.0.0.1:48100/v1/ws`.
+## Live Hub `:48100` Binding (`U2`)
 
-## File Map
+Start the live Rust Hub:
 
-- `ui/shell/` — Permanent app shell, design tokens, reactive store, and reference synth data:
+```bash
+cargo run -p synthmod-hub -- hub
+```
+
+Then open the live control surface (pairing token passed via `#token=` URL fragment only, never `?token=`):
+
+```text
+http://127.0.0.1:48100/screen/xl7-main#token=$(cat ~/.synthmod/hub.token)
+http://127.0.0.1:48100/screen/follow#token=$(cat ~/.synthmod/hub.token)
+http://localhost:8080/shell/?ws=ws://127.0.0.1:48100/v1/ws#token=<secret>
+http://localhost:8080/shell/?demo=1
+```
+
+When served by `synthmod-hub` (`/screen/{inst_id}` or `/screen/follow`) or paired with a `#token=` fragment, `ui/shell/transport.js` speaks normative `synthmod.wire/v0.1` and `ui/shell/store.js` maps UI slots (`0..15`) cleanly to real Hub wire indices (e.g., `18..33` / `quick_edit.knob_a..p` on XL-7).
+
+- **Fragment-only token pairing (`#token=`):** Extracted from `window.location.hash`, persisted to `sessionStorage` and `localStorage` inside `try/catch`, and immediately stripped with `window.history.replaceState`. Query-string token parameters are strictly ignored.
+- **Smart WS URL resolution:** Uses `?ws=`/`?hub=` if provided; else on `http:`/`https:` when `?demo=1` is unset and either served under `/screen/*` or a pairing token is present, connects to `ws(s)://<window.location.host>/v1/ws` with exponential reconnect backoff (`1000 ms` → `15 s`, stops on `4401`) and clean offline Demo Mode fallback.
+- **12-byte `0x53` binary frames:** `0x01` outbound throttled at `50 Hz` (`30–60 Hz` spec window) paired with `gesture_begin`/`gesture_end`; inbound `0x02` (`param_delta` with `200 ms` post-gesture echo suppression), `0x03` (`hw_knob_ghost`), and `0x04` (`param_unconfirmed`). Signedness strictly checks `opts && opts.min < 0` (or `opts.signed`) → `i16_le`, else `u16_le`.
+- **Follow Physical Touch:** Defaults `true` on `/screen/follow`, `false` (Pinned) on `/screen/{inst_id}`. Auto-switches strictly on `hw_activity` (never DAW origin) with `500 ms` debounce and active-drag lockout.
+- **Utility (`Synths & MIDI` / `Diagnostics` / `Patches`):** Token pairing status & Clear Token control, Pin/Follow toggle, `soft_thru` and `daw_ownership` pills, live Tier 2B `recall_progress` bar with Cancel button, and live Hub FTS5 `preset_search` / `preset_results`.
+
+## Verification (`jsc`)
+
+Run the headless JavaScriptCore smoke + protocol + Safari 12 syntax audit:
+
+```bash
+/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc ui/tests/smoke-jsc.js
+```
+
+## File Map (15-Script Load Order)
+
+- `ui/shell/` — Permanent app shell, design tokens, backend transport seam, reactive store (`U1` + `U2`), and reference synth data:
   - `tokens.css` — 4 visual themes (`braun`, `swiss`, `console`, `fluid`) as CSS custom properties.
-  - `shell.css` — 1-line `44px` identity header, responsive layouts, Safari 12-safe CSS (no Flexbox `gap`, no `:where()`).
+  - `shell.css` — 1-line `44px` identity header, Demo/Hub status pill, responsive layouts, Safari 12-safe CSS.
   - `synths.js` — `window.SynthMod.THEMES` and `window.SynthMod.SYNTHS` (`xl7`, `p2000`, `m1000`).
-  - `store.js` — `window.SynthMod.Stages` registry and `window.SynthMod.createStore()` (StageHost typed arrays, 12-byte `0x53` little-endian binary codec matching `docs/SPEC.md` §3.4, 30-step Undo, A/B compare, bounded ±15% mutate, save/copy with tags, custom control rename + broadcast log, MIDI-Learn CC bindings, `localStorage` persistence).
-  - `index.html` — Entry page loading scripts in strict deterministic order.
-  - `app.js` — Permanent shell chrome and active stage lifecycle controller.
-- `ui/components/` — Reusable UI primitives (`curves.js`, `knob.js`, `patch-bar.js`, `utility-tabs.js`).
-- `ui/stages/` — Pluggable main surfaces (`custom-grid.js`, `xl7-hardware-map.js`).
+  - `transport.js` — `window.SynthMod.Transport` (single source of truth for Hub WebSocket, Bearer HTTP, `0x53` codec, `#token=` pairing, reconnect backoff, echo suppression, and 30–60 Hz throttling).
+  - `store.js` — `window.SynthMod.Stages` registry and `window.SynthMod.createStore()` delegating wire I/O to `SM.Transport` with schema-driven UI-slot (`0..15`) ↔ Hub wire-index (`18..33` on XL-7) translation, offline `U1` Demo Mode, 30-step Undo, A/B compare, ±15% mutate, save/copy with tags, inline rename + broadcast log, and MIDI-Learn CC bindings.
+  - `index.html` — Entry page loading 3 stylesheets and all 15 scripts in strict order.
+  - `app.js` — Permanent shell chrome, Demo/Hub connection pill, and stage lifecycle controller.
+- `ui/components/` — Reusable UI primitives & shared stylesheet:
+  - `dom.js` — `window.SynthMod.Dom` (`escapeHtml`, `clamp`, `pad2`, `slugify`, `findParamIndex`, `formatHz`).
+  - `components.css` — Extracted styles for stages and shared primitives.
+  - `curves.js`, `knob.js`, `part-strip.js`, `mod-matrix.js`, `midi-learn.js`, `broadcast-bar.js`, `patch-bar.js`, `utility-tabs.js`.
+- `ui/stages/` — Pluggable main surfaces composing `ui/components/*`:
+  - `custom-grid.js`, `xl7-hardware-map.js`.
+- `ui/showcase/` — Zero-Node Component Workbench (`index.html`, `showcase.js`).
+- `ui/tests/smoke-jsc.js` — Headless JavaScriptCore verification suite (Demo Mode, mocked `U2` WebSocket, `0x53` signed/unsigned round-trips, echo suppression, `#token=` stripping, `hw_activity` debounce, and Safari 12 syntax gate).
 
 ## Runtime Constraints
 
-- Strict ES2017 classic IIFEs on `window.SynthMod` (no ES module `import`/`export`, no `?.`, no `??`, no `#private` fields, no `ResizeObserver`).
-- Zero external CDNs, zero web fonts, zero build step.
+- Strict ES2017 classic IIFEs on `window.SynthMod` (no ES module `import`/`export`, no optional chaining, no nullish coalescing, no private class fields, no `ResizeObserver`, no Flexbox `gap`, no `:where()`, no external CDNs).
+- All `localStorage` and `sessionStorage` calls wrapped in `try/catch`; all user strings HTML-escaped.
 - Minimum `44px` interactive touch targets where practical, `>= 12px` labels, `font-variant-numeric: tabular-nums` on numeric readouts.

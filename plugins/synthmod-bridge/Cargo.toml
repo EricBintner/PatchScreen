@@ -1,0 +1,20 @@
+[package]
+name = "synthmod-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLAP/AUv2/VST3 DAW Bridge plugin (zero tokio, zero vst3-sys)."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# STRICT ISOLATION: default-features = false on nih_plug; NO tokio / axum / rusqlite / midir.
+[dependencies]
+synthmod-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rtrb.workspace = true
+tungstenite.workspace = true
+atomic_float.workspace = true
+clap-wrapper.workspace = true
+nih_plug = { workspace = true, default-features = false }

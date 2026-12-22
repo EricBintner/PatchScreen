@@ -1,0 +1,56 @@
+//! Headless, virtual-clock-testable engine for Synth Modernizer (`M1A.2` + `M1B.2`).
+//!
+//! Exports:
+//! - [`clock`]: [`EngineClock`], [`StdClock`], [`ManualClock`]
+//! - [`sysex_asm`]: [`SysexAssembler`], [`AssembledEvent`], E-MU & `0x7F` helpers
+//! - [`q2_serializer`]: [`Q2Serializer`], [`Q2EditItem`], [`TxContext`], [`SerializedFrame`]
+//! - [`mux`]: [`PriorityMux`], [`MuxOutput`], [`MuxStats`], [`TxPriority`], [`BulkDumpJob`],
+//!   [`RunningStatusEncoder`], USB-MIDI 3-byte rounding & `0A 01` unlock footer helpers
+//! - [`soft_thru`]: [`SoftThruRouter`], [`SoftThruMode`], [`DinRouteResult`]
+//! - [`shadow_state`]: [`ShadowState`], [`WriteOutcome`], [`HwUpdateOutcome`], [`CurrentSetupDump`]
+//! - [`recall`]: [`RecallEngine`], [`RecallRequest`], [`RecallPlan`]
+//! - [`db`]: [`EngineDb`], canonical SQLite+FTS5 store, migrations, backups & SHA-256 helpers
+//! - [`librarian`]: [`LibrarianEngine`], declarative hardware patch librarian
+//! - [`storage_sim`]: [`VirtualSynthSim`], [`HwTransport`], deterministic in-memory wire simulator
+//! - [`error`]: [`EngineError`]
+
+pub mod clock;
+pub mod db;
+pub mod error;
+pub mod librarian;
+pub mod mux;
+pub mod q2_serializer;
+pub mod recall;
+pub mod shadow_state;
+pub mod soft_thru;
+pub mod storage_sim;
+pub mod sysex_asm;
+
+pub use clock::{EngineClock, ManualClock, StdClock};
+pub use db::{
+    BACKUP_SCHEMA_V1, BackupBundle, EngineDb, HwSlotBackupRecord, HwSlotRecord,
+    ImportBundleResult, InstrumentPrefsRecord, PresetRecord, SavedConfigRecord, SlotLeaseRecord,
+    UiViewRecord, UpsertPatchInput, sha256_hex,
+};
+pub use error::EngineError;
+pub use librarian::{
+    HwWriteRequest, LibrarianEngine, PullSlotResult, RestoreBackupResult, ScanBankResult,
+};
+pub use mux::{
+    BulkDumpJob, DEFAULT_DUMP_UPLOAD_MIN_MS, DEFAULT_IDLE_BPS, DEFAULT_PLAYING_BPS,
+    MIDI_ACTIVE_SENSING, MIDI_CLOCK, MIDI_CONTINUE, MIDI_START, MIDI_STOP, MuxOutput, MuxStats,
+    PriorityMux, Q1_IDLE_FOR_K8_BATCH_MS, Q1_IDLE_FOR_Q2_BOOST_MS, RunningStatusEncoder,
+    TxPriority, build_unlock_footer, chunk_sysex_for_usb_midi, round_usb_midi_chunk,
+};
+pub use q2_serializer::{Q2EditItem, Q2Serializer, SerializedFrame, TxContext};
+pub use recall::{RecallEngine, RecallPlan, RecallRequest};
+pub use shadow_state::{
+    CurrentSetupDump, DEFAULT_GESTURE_TTL_MS, DEFAULT_HW_ECHO_WINDOW_MS, HwUpdateOutcome,
+    SetupChannelParams, ShadowState, WriteOutcome,
+};
+pub use soft_thru::{DinRouteResult, SoftThruMode, SoftThruRouter};
+pub use storage_sim::{HwTransport, VirtualSynthSim};
+pub use sysex_asm::{
+    AssembledEvent, SYSEX_END, SYSEX_START, SysexAssembler, is_emu_sysex,
+    is_universal_identity_inquiry, validate_sysex_device_id, validate_unicast_device_id,
+};

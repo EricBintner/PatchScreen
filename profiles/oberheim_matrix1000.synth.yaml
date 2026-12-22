@@ -1,0 +1,158 @@
+# Clean-room Oberheim Matrix-1000 profile (synthmod.profile/v0.2)
+# Adapted from eclab/edisyn OberheimMatrix1000 (d17e899, Apache-2.0, Copyright 2022 Sean Luke).
+# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Single-packet 275 B nibblize_le dump; sum_mod128 over 134 unpacked bytes stored at wire byte 273.
+# No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.2
+meta:
+  id: oberheim.matrix_1000
+  manufacturer: Oberheim
+  model: Matrix-1000
+  family: oberheim_matrix
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: false
+  multitimbral_parts: 1
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: single_part
+  user_storage_type: ram
+  sysex_device_id:
+    min: 0x00
+    max: 0x7E
+    default: 0x00
+    broadcast: 0x7F
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 1000, default: 50, safe_fallback: 100, dump_upload_min_ms: 300 }
+  supports_running_status: false
+
+setup_checklist:
+  - { id: midi_ch,    label: "MIDI Channel", required: "1", why: "Matrix-1000 listens on one global MIDI channel (no device ID byte)." }
+  - { id: mem_protect, label: "Write Protect", required: "Off (for User Banks 0-1)", why: "Allows User RAM writes when explicitly opted in." }
+
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+
+codecs:
+  cc_fast:
+    kind: midi_cc
+
+semantic_blocks:
+  - { id: dco,  type: oscillator, label: "DCO 1 & 2" }
+  - { id: vcf,  type: filter, label: "VCF / VCA" }
+  - { id: env1, type: envelope_adsr, label: "Envelope 1 (Filter)", count: 1 }
+  - { id: lfo,  type: lfo, label: "LFO 1" }
+  - { id: lib,  type: patch_browser, label: "User 0-1 (200) / ROM 2-9 (800)" }
+
+parameters:
+  - { id: dco1.freq,       index: 0,  block: dco,  role: pitch,     label: "DCO 1 Frequency",     short_label: "DCO1 Frq", value_type: int,  range: [0, 63],  default: 24, codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
+  - { id: dco1.pulse_en,   index: 1,  block: dco,  role: shape,     label: "DCO 1 Pulse Enable",  short_label: "D1 Pulse", value_type: bool, range: [0, 1],   default: 1,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
+  - { id: dco1.wave_en,    index: 2,  block: dco,  role: shape,     label: "DCO 1 Wave Enable",   short_label: "D1 Wave",  value_type: bool, range: [0, 1],   default: 1,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
+  - { id: dco2.freq,       index: 3,  block: dco,  role: pitch,     label: "DCO 2 Frequency",     short_label: "DCO2 Frq", value_type: int,  range: [0, 63],  default: 24, codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
+  - { id: vcf.cutoff,      index: 4,  block: vcf,  role: cutoff,    label: "VCF Frequency",       short_label: "Cutoff",   value_type: int,  range: [0, 127], default: 80, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: vcf.resonance,   index: 5,  block: vcf,  role: resonance, label: "VCF Resonance",       short_label: "Reso",     value_type: int,  range: [0, 63],  default: 20, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: vca.volume,      index: 6,  block: vcf,  role: volume,    label: "VCA 1 Volume",        short_label: "Vol",      value_type: int,  range: [0, 63],  default: 60, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: lfo1.speed,      index: 7,  block: lfo,  role: rate,      label: "LFO 1 Speed",         short_label: "Rate",     value_type: int,  range: [0, 63],  default: 40, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: env1.attack,     index: 8,  block: env1, role: attack,    label: "Env 1 Attack",        short_label: "Atk",      value_type: int,  range: [0, 63],  default: 10, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: env1.decay,      index: 9,  block: env1, role: decay,     label: "Env 1 Decay",         short_label: "Dec",      value_type: int,  range: [0, 63],  default: 32, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: env1.sustain,    index: 10, block: env1, role: sustain,   label: "Env 1 Sustain",       short_label: "Sus",      value_type: int,  range: [0, 63],  default: 48, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: env1.release,    index: 11, block: env1, role: release,   label: "Env 1 Release",       short_label: "Rel",      value_type: int,  range: [0, 63],  default: 28, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+
+storage:
+  tier: slot_read_write
+  verification: official_beta
+  preserve_unknown_bytes: true
+  edit_buffer:
+    bank_wire_id: 0x00
+    slot_wire_id: 0x00
+    write: [0xF0, 0x10, 0x06, 0x0D, 0x00, "$data", "$checksum", 0xF7]
+  banks:
+    - { id: user_0, label: "User Bank 0 (000-099)", wire_id: 0, slot_start: 0, slot_end: 99, writable: true,  medium: ram, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x00, 0xF7] }
+    - { id: user_1, label: "User Bank 1 (100-199)", wire_id: 1, slot_start: 0, slot_end: 99, writable: true,  medium: ram, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x01, 0xF7] }
+    - { id: rom_2,  label: "ROM Bank 2 (200-299)",  wire_id: 2, slot_start: 0, slot_end: 99, writable: false, medium: rom, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x02, 0xF7] }
+    - { id: rom_3,  label: "ROM Bank 3 (300-399)",  wire_id: 3, slot_start: 0, slot_end: 99, writable: false, medium: rom, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x03, 0xF7] }
+    - { id: rom_4,  label: "ROM Bank 4 (400-499)",  wire_id: 4, slot_start: 0, slot_end: 99, writable: false, medium: rom, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x04, 0xF7] }
+    - { id: rom_5,  label: "ROM Bank 5 (500-599)",  wire_id: 5, slot_start: 0, slot_end: 99, writable: false, medium: rom, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x05, 0xF7] }
+    - { id: rom_6,  label: "ROM Bank 6 (600-699)",  wire_id: 6, slot_start: 0, slot_end: 99, writable: false, medium: rom, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x06, 0xF7] }
+    - { id: rom_7,  label: "ROM Bank 7 (700-799)",  wire_id: 7, slot_start: 0, slot_end: 99, writable: false, medium: rom, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x07, 0xF7] }
+    - { id: rom_8,  label: "ROM Bank 8 (800-899)",  wire_id: 8, slot_start: 0, slot_end: 99, writable: false, medium: rom, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x08, 0xF7] }
+    - { id: rom_9,  label: "ROM Bank 9 (900-999)",  wire_id: 9, slot_start: 0, slot_end: 99, writable: false, medium: rom, select_sysex: [0xF0, 0x10, 0x06, 0x0A, 0x09, 0xF7] }
+  transfer:
+    kind: single_packet
+    request_frame: [0xF0, 0x10, 0x06, 0x04, 0x01, "$slot", 0xF7]
+    write_frame: [0xF0, 0x10, 0x06, 0x01, "$slot", "$data", "$checksum", 0xF7]
+    expected_bytes: 275
+  packing:
+    codec: nibblize_le
+    payload_offset: 5
+    unpacked_len: 134
+  checksum:
+    hook: sum_mod128
+    over: unpacked_to_wire
+    start_offset: 0
+    end_offset_from_end: 2
+  name_format:
+    offset: 0
+    length: 8
+    encoding: ascii_fixed
+    uppercase: true
+  field_map:
+    - { param_id: dco1.freq,     offset: 9,  encoding: u7 }
+    - { param_id: dco1.pulse_en, offset: 13, encoding: bitfield, bit_offset: 0, bit_width: 1 }
+    - { param_id: dco1.wave_en,  offset: 13, encoding: bitfield, bit_offset: 1, bit_width: 1 }
+    - { param_id: dco2.freq,     offset: 14, encoding: u7 }
+    - { param_id: vcf.cutoff,    offset: 26, encoding: u7 }
+    - { param_id: vcf.resonance, offset: 27, encoding: u7 }
+    - { param_id: vca.volume,    offset: 31, encoding: u7 }
+    - { param_id: lfo1.speed,    offset: 35, encoding: u7 }
+    - { param_id: env1.attack,   offset: 51, encoding: u7 }
+    - { param_id: env1.decay,    offset: 52, encoding: u7 }
+    - { param_id: env1.sustain,  offset: 53, encoding: u7 }
+    - { param_id: env1.release,  offset: 54, encoding: u7 }
+  quirks:
+    pause_after_write_ms: 300
+    inter_packet_pause_ms: 0
+    post_write_action: none
+    requires_memory_protect_off: true
+
+golden_tests:
+  - name: "Matrix-1000 sum_mod128 checksum check"
+    direction: encode
+    inputs:
+      checksum: sum_mod128
+      cases:
+        - { payload_hex: "01 02 03", expected_checksum_hex: "06" }
+        - { payload_hex: "7F 01",    expected_checksum_hex: "00" }
+    expected_hex: "06 00"
+
+storage_golden_tests:
+  - name: "Matrix-1000 275B nibblize_le round-trip (sum_mod128 unpacked_to_wire, bitfields)"
+    bank_id: user_0
+    slot: 0
+    dump_hex: "F0 10 06 01 00 09 04 0E 04 09 04 04 05 00 02 0D 04 01 03 0B 04 09 01 08 01 0F 01 02 02 05 02 03 00 08 01 0E 02 01 03 04 03 07 03 0A 03 0D 03 00 04 03 04 06 04 09 04 0C 04 00 05 04 01 05 05 08 05 0B 05 0C 03 01 06 04 06 07 06 08 02 0D 06 00 07 03 07 06 07 09 07 0C 07 0F 07 02 00 05 00 08 00 0B 00 0E 00 01 01 04 01 07 01 0A 00 00 02 00 03 0C 01 06 02 09 02 0C 02 0F 02 02 03 05 03 08 03 0B 03 0E 03 01 04 04 04 07 04 0A 04 0D 04 00 05 03 05 06 05 09 05 0C 05 0F 05 02 06 05 06 08 06 0B 06 0E 06 01 07 04 07 07 07 0A 07 0D 07 00 00 03 00 06 00 09 00 0C 00 0F 00 02 01 05 01 08 01 0B 01 0E 01 01 02 04 02 07 02 0A 02 0D 02 00 03 03 03 06 03 09 03 0C 03 0F 03 02 04 05 04 08 04 0B 04 0E 04 01 05 04 05 07 05 0A 05 0D 05 00 06 03 06 06 06 09 06 0C 06 0F 06 02 07 05 07 08 07 0B 07 0E 07 01 00 04 00 07 00 0A 00 0D 00 00 01 53 F7"
+    expected_name: "INIT M1K"
+    expected_params:
+      dco1.freq: 24
+      dco1.pulse_en: 1
+      dco1.wave_en: 1
+      vcf.cutoff: 80
+      vcf.resonance: 20
+      vca.volume: 60
+      lfo1.speed: 40
+      env1.attack: 10
+    mutate_params:
+      vcf.cutoff: 112
+      vcf.resonance: 44
+    expected_mutated_hex: "F0 10 06 01 00 09 04 0E 04 09 04 04 05 00 02 0D 04 01 03 0B 04 09 01 08 01 0F 01 02 02 05 02 03 00 08 01 0E 02 01 03 04 03 07 03 0A 03 0D 03 00 04 03 04 06 04 09 04 0C 04 00 07 0C 02 05 05 08 05 0B 05 0C 03 01 06 04 06 07 06 08 02 0D 06 00 07 03 07 06 07 09 07 0C 07 0F 07 02 00 05 00 08 00 0B 00 0E 00 01 01 04 01 07 01 0A 00 00 02 00 03 0C 01 06 02 09 02 0C 02 0F 02 02 03 05 03 08 03 0B 03 0E 03 01 04 04 04 07 04 0A 04 0D 04 00 05 03 05 06 05 09 05 0C 05 0F 05 02 06 05 06 08 06 0B 06 0E 06 01 07 04 07 07 07 0A 07 0D 07 00 00 03 00 06 00 09 00 0C 00 0F 00 02 01 05 01 08 01 0B 01 0E 01 01 02 04 02 07 02 0A 02 0D 02 00 03 03 03 06 03 09 03 0C 03 0F 03 02 04 05 04 08 04 0B 04 0E 04 01 05 04 05 07 05 0A 05 0D 05 00 06 03 06 06 06 09 06 0C 06 0F 06 02 07 05 07 08 07 0B 07 0E 07 01 00 04 00 07 00 0A 00 0D 00 00 01 0B F7"
