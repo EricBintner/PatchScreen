@@ -2,8 +2,8 @@
 
 use clap::Parser;
 use synthmod_hub::cli::{
-    Cli, Commands, ProfileCommands, run_dump_cmd, run_hub_cmd, run_midi_cmd, run_profile_sim_cmd,
-    run_profile_test_cmd, run_token_cmd,
+    Cli, Commands, PanelCommands, ProfileCommands, run_dump_cmd, run_hub_cmd, run_midi_cmd,
+    run_panel_test_cmd, run_profile_sim_cmd, run_profile_test_cmd, run_token_cmd,
 };
 
 #[tokio::main]
@@ -17,6 +17,15 @@ async fn main() {
         Commands::Profile {
             action: ProfileCommands::Sim { path, all },
         } => run_profile_sim_cmd(path.as_deref(), all),
+        Commands::Panel {
+            action:
+                PanelCommands::Test {
+                    path,
+                    profile,
+                    all,
+                    markdown_summary,
+                },
+        } => run_panel_test_cmd(path.as_deref(), profile.as_deref(), all, markdown_summary),
         Commands::Token(args) => run_token_cmd(args),
         Commands::Dump(args) => run_dump_cmd(args),
         Commands::Midi(args) => run_midi_cmd(args),

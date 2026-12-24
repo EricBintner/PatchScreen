@@ -12,7 +12,7 @@ use crate::csv_table::{CsvParamRow, ParamScope, load_param_table_csv, parse_para
 use crate::golden::{GoldenTest, run_golden_tests};
 use crate::hooks::{HookError, compute_checksum, decode_id, decode_value, encode_id, encode_value};
 use crate::storage::{
-    CompiledStorageSummary, StorageGoldenTest, StorageSpec, run_storage_golden_tests,
+    CompiledStorageSummary, StorageGoldenTest, StorageSpec, StorageTier, run_storage_golden_tests,
 };
 
 pub const PROFILE_SCHEMA: &str = "synthmod.profile/v0.1";
@@ -80,6 +80,15 @@ pub struct Profile {
     pub csv_rows: BTreeMap<String, CsvParamRow>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileReadiness {
+    Full,
+    StorageStub,
+    #[default]
+    Draft,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfileMeta {
     pub id: String,
@@ -90,6 +99,8 @@ pub struct ProfileMeta {
     pub license: String,
     #[serde(default)]
     pub rom_disclaimer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readiness: Option<ProfileReadiness>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -803,6 +814,26 @@ impl Profile {
         }
     }
 
+    /// Returns the explicit `meta.readiness` override, or derives readiness from parameter count
+    /// and declared storage tier (`full` when `>= 25` params, `storage_stub` when `< 25` with
+    /// storage tier != `none`, else `draft`).
+    pub fn readiness(&self) -> ProfileReadiness {
+        if let Some(explicit) = self.meta.readiness {
+            return explicit;
+        }
+        if self.parameters.len() >= 25 {
+            ProfileReadiness::Full
+        } else if self
+            .storage
+            .as_ref()
+            .is_some_and(|s| s.tier != StorageTier::None)
+        {
+            ProfileReadiness::StorageStub
+        } else {
+            ProfileReadiness::Draft
+        }
+    }
+
     /// Finds a parameter definition by canonical string `id`.
     pub fn param_by_id(&self, id: &str) -> Option<&ParameterDef> {
         self.parameters.iter().find(|p| p.id == id)
@@ -1201,4 +1232,149 @@ fn hex_lower(bytes: &[u8]) -> String {
         s.push_str(&format!("{b:02x}"));
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub_profile(param_count: usize, storage_tier: Option<StorageTier>, override_r: Option<ProfileReadiness>) -> Profile {
+        let mut params = Vec::new();
+        for i in 0..param_count {
+            params.push(ParameterDef {
+                id: format!("p.{i}"),
+                index: i as u16,
+                block: "main".into(),
+                role: None,
+                label: format!("P{i}"),
+                short_label: None,
+                value_type: ValueType::Int,
+                range: [0, 127],
+                default: ParamDefault::Int(0),
+                unit: None,
+                enum_values: Vec::new(),
+                display_map: None,
+                codec_ref: "cc".into(),
+                layer_context: Some(-1),
+                param_id_ref: None,
+                param_id_wire: None,
+                addr_4b: None,
+                fast_path_cc: Some((i % 120) as u8),
+                fast_path_nrpn: None,
+                scope: None,
+                automatable_priority: 1,
+            });
+        }
+        let storage = storage_tier.map(|tier| StorageSpec {
+            tier,
+            verification: crate::storage::VerificationTier::Draft,
+            preserve_unknown_bytes: true,
+            edit_buffer: None,
+            banks: Vec::new(),
+            discovery: None,
+            transfer: crate::storage::StorageTransfer::default(),
+            packing: crate::storage::StoragePacking {
+                codec: crate::storage::PackingCodec::NibblizeLe,
+                payload_offset: 0,
+                unpacked_len: 0,
+            },
+            checksum: crate::storage::StorageChecksum {
+                hook: "sum_mod128".into(),
+                accept_7f_wildcard: false,
+                over: crate::storage::ChecksumOver::Wire,
+                start_offset: 0,
+                end_offset_from_end: 0,
+            },
+            name_query: None,
+            name_format: crate::storage::NameFormatSpec::default(),
+            field_map: Vec::new(),
+            quirks: crate::storage::StorageQuirks::default(),
+        });
+        Profile {
+            schema: PROFILE_SCHEMA.into(),
+            meta: ProfileMeta {
+                id: "test.readiness".into(),
+                manufacturer: "Test".into(),
+                model: "R".into(),
+                family: "test".into(),
+                profile_version: "0.1.0".into(),
+                license: "MIT".into(),
+                rom_disclaimer: String::new(),
+                readiness: override_r,
+            },
+            param_table_csv: None,
+            capabilities: Capabilities {
+                two_way: false,
+                multitimbral_parts: 1,
+                midi_inputs: 1,
+                midi_outputs: 1,
+                edit_buffer_mode: "live_ram".into(),
+                edit_buffer_scope: "single_shared".into(),
+                user_storage_type: "ram".into(),
+                scratch_user_slots: None,
+                sysex_device_id: SysexDeviceId {
+                    min: 0,
+                    max: 126,
+                    default: 0,
+                    broadcast: None,
+                    allow_broadcast_writes: false,
+                    allow_broadcast_dump_requests: false,
+                    identity_inquiry_only: true,
+                },
+                batch_edit: BatchEdit {
+                    enabled: false,
+                    max_pairs_playing: 1,
+                    max_pairs_idle: 1,
+                    spec_hard_max_pairs: 1,
+                },
+                packet_delay_ms: PacketDelayMs {
+                    min: 0,
+                    max: 500,
+                    default: 0,
+                    safe_fallback: 20,
+                    dump_upload_min_ms: None,
+                },
+                max_sysex_bps_playing: 625,
+                max_sysex_bps_idle: 1250,
+                supports_running_status: false,
+            },
+            setup_checklist: Vec::new(),
+            addressing: Addressing {
+                strategy: AddressingStrategy::SinglePart,
+                part_base_offset: 1,
+                channel_select_param_id_wire: None,
+                preset_select_param_id_wire: None,
+                layer_select_param_id_wire: None,
+                edit_buffer_preset_value: None,
+                all_layers_value: None,
+            },
+            codecs: BTreeMap::new(),
+            dumps: BTreeMap::new(),
+            semantic_blocks: Vec::new(),
+            parameters: params,
+            golden_tests: Vec::new(),
+            storage,
+            storage_golden_tests: Vec::new(),
+            schema_hash: String::new(),
+            csv_rows: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn readiness_derivation_and_override() {
+        assert_eq!(stub_profile(25, None, None).readiness(), ProfileReadiness::Full);
+        assert_eq!(
+            stub_profile(10, Some(StorageTier::SlotReadWrite), None).readiness(),
+            ProfileReadiness::StorageStub
+        );
+        assert_eq!(
+            stub_profile(10, Some(StorageTier::None), None).readiness(),
+            ProfileReadiness::Draft
+        );
+        assert_eq!(stub_profile(10, None, None).readiness(), ProfileReadiness::Draft);
+        assert_eq!(
+            stub_profile(2, None, Some(ProfileReadiness::Full)).readiness(),
+            ProfileReadiness::Full
+        );
+    }
 }

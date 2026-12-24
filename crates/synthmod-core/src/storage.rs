@@ -2136,6 +2136,7 @@ mod tests {
                 profile_version: "0.2.0".into(),
                 license: "MIT".into(),
                 rom_disclaimer: String::new(),
+                readiness: None,
             },
             param_table_csv: None,
             capabilities: Capabilities {

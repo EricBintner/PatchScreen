@@ -13,11 +13,12 @@ use axum::extract::{Path as AxumPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Redirect, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use synthmod_core::profile::{BinaryEncoding, CompiledSchema, Profile};
+use synthmod_core::panel::{PanelSpec, validate_panel};
+use synthmod_core::profile::{BinaryEncoding, CompiledSchema, Profile, ProfileReadiness};
 use synthmod_core::storage::{StorageMedium, StorageTier, VerificationTier};
 use synthmod_core::wire::{
     ActivePresetInfo, BinaryFrame, BinaryFrameType, ClaimMode, ClientKind, DawOwnerInfo,
@@ -51,6 +52,29 @@ pub struct HubInfoResponse {
     pub features: Vec<String>,
 }
 
+/// Authenticated response for `GET /v1/midi/ports`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MidiPortsResponse {
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+    pub active_in: Option<String>,
+    pub active_out: Option<String>,
+    pub virtual_port: String,
+    pub mock_mode: bool,
+}
+
+/// Authenticated response for `GET /v1/hub/pairing`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HubPairingResponse {
+    pub hub_id: String,
+    pub bind_host: String,
+    pub port: u16,
+    pub lan_enabled: bool,
+    pub lan_hosts: Vec<String>,
+    pub local_url: String,
+    pub lan_urls: Vec<String>,
+}
+
 /// Authenticated response entry for `GET /v1/instruments`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstrumentStatusDto {
@@ -65,6 +89,10 @@ pub struct InstrumentStatusDto {
     pub active_presets: BTreeMap<String, ActivePresetInfo>,
     pub last_hw_activity_ms: Option<u64>,
     pub daw_owners: BTreeMap<String, DawOwnerInfo>,
+    #[serde(default)]
+    pub readiness: ProfileReadiness,
+    #[serde(default)]
+    pub parameter_count: usize,
 }
 
 /// Authenticated response entry for `GET /v1/uis`.
@@ -103,6 +131,7 @@ struct ConnectedClient {
 
 pub struct HubInner {
     pub hub_id: String,
+    pub bind_host: String,
     pub ui_bundle_hash: String,
     pub db: EngineDb,
     pub instruments: BTreeMap<String, ManagedInstrument>,
@@ -177,6 +206,7 @@ impl HubState {
         Self {
             inner: Arc::new(Mutex::new(HubInner {
                 hub_id: hub_id.into(),
+                bind_host: "127.0.0.1".to_string(),
                 ui_bundle_hash,
                 db,
                 instruments,
@@ -432,16 +462,40 @@ impl HubState {
     }
 
     /// Processes a raw incoming DAW Virtual In byte chunk through `MidiBridge::parse_daw_in`,
-    /// routes realtime (`0xF8..=0xFF`) to `Q0` and channel-voice/system-common to `Q1`
-    /// (ignoring SysEx), drains `PriorityMux` immediately, and sends packets outside the lock.
+    /// routing strictly to the single primary port-owning instrument (`inst_slot == 0`).
     pub fn handle_daw_virtual_in(&self, raw_bytes: &[u8], now_ms: u64) {
+        self.handle_daw_virtual_in_for(None, raw_bytes, now_ms);
+    }
+
+    /// Processes a raw incoming DAW Virtual In byte chunk through `MidiBridge::parse_daw_in`,
+    /// routing realtime (`0xF8..=0xFF`) to `Q0` and channel-voice/system-common to `Q1`
+    /// (ignoring SysEx) strictly on `target_inst_id` (or the single primary instrument with
+    /// `inst_slot == 0` when `None`), draining `PriorityMux` immediately outside the lock.
+    pub fn handle_daw_virtual_in_for(
+        &self,
+        target_inst_id: Option<&str>,
+        raw_bytes: &[u8],
+        now_ms: u64,
+    ) {
         let msgs = self.midi.parse_daw_in(raw_bytes, now_ms);
         if msgs.is_empty() {
             return;
         }
         let mut tx_packets = Vec::new();
         if let Ok(mut guard) = self.inner.lock() {
-            for inst in guard.instruments.values_mut() {
+            let resolved_id = match target_inst_id {
+                Some(id) => Some(id.to_string()),
+                None => guard.slot_to_inst.get(&0).cloned().or_else(|| {
+                    guard
+                        .instruments
+                        .values()
+                        .find(|i| i.inst_slot == 0)
+                        .map(|i| i.inst_id.clone())
+                }),
+            };
+            if let Some(id) = resolved_id
+                && let Some(inst) = guard.instruments.get_mut(&id)
+            {
                 for msg in &msgs {
                     if msg.is_empty() {
                         continue;
@@ -644,8 +698,15 @@ pub fn build_router(state: HubState) -> Router {
         .route("/screen/follow", get(serve_screen_index))
         .route("/screen/{name}", get(serve_screen_or_shell_asset))
         .route("/v1/hub", get(get_hub_info))
+        .route("/v1/hub/pairing", get(get_hub_pairing_handler))
+        .route("/v1/midi/ports", get(get_midi_ports_handler))
         .route("/v1/instruments", get(get_instruments))
         .route("/v1/instruments/{inst_id}/schema", get(get_instrument_schema))
+        .route("/v1/instruments/{inst_id}/panels", get(get_instrument_panels))
+        .route(
+            "/v1/instruments/{inst_id}/panels/{panel_id}",
+            put(put_instrument_panel).delete(delete_instrument_panel),
+        )
         .route(
             "/v1/instruments/{inst_id}/patches",
             get(list_patches_handler).post(save_patch_handler),
@@ -702,6 +763,9 @@ pub async fn bind_and_prepare(
 ) -> std::io::Result<(tokio::net::TcpListener, SocketAddr, HubState)> {
     let listener = tokio::net::TcpListener::bind(bind_addr).await?;
     let local_addr = listener.local_addr()?;
+    if let Ok(mut guard) = state.inner.lock() {
+        guard.bind_host = local_addr.ip().to_string();
+    }
     let updated_allowlist = state.allowlist.with_port(local_addr.port());
     let updated_state = state.with_allowlist(updated_allowlist);
     Ok((listener, local_addr, updated_state))
@@ -923,6 +987,68 @@ async fn get_hub_info(State(state): State<HubState>) -> Json<HubInfoResponse> {
     })
 }
 
+async fn get_midi_ports_handler(State(state): State<HubState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let (inputs, outputs) = state.midi.list_available_ports();
+    Json(MidiPortsResponse {
+        inputs,
+        outputs,
+        active_in: state.midi.hardware_in_port(),
+        active_out: state.midi.hardware_out_port(),
+        virtual_port: state.midi.virtual_port_name.clone(),
+        mock_mode: state.midi.is_mock_mode(),
+    })
+    .into_response()
+}
+
+async fn get_hub_pairing_handler(State(state): State<HubState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let (hub_id, bind_host, primary_inst) = state
+        .inner
+        .lock()
+        .map(|g| {
+            let inst = g
+                .instruments
+                .keys()
+                .next()
+                .cloned()
+                .unwrap_or_else(|| "xl7".to_string());
+            (g.hub_id.clone(), g.bind_host.clone(), inst)
+        })
+        .unwrap_or_else(|_| ("synthmod-hub".to_string(), "127.0.0.1".to_string(), "xl7".to_string()));
+    let port = state.allowlist.port();
+    let lan_hosts = state.allowlist.lan_hosts();
+    let lan_enabled = bind_host == "0.0.0.0"
+        || bind_host == "::"
+        || (!bind_host.starts_with("127.") && bind_host != "::1" && bind_host != "localhost");
+    let local_url = format!(
+        "http://127.0.0.1:{port}/screen/{primary_inst}#token={}",
+        state.token
+    );
+    let lan_urls = if lan_enabled {
+        lan_hosts
+            .iter()
+            .map(|h| format!("http://{h}:{port}/screen/{primary_inst}#token={}", state.token))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Json(HubPairingResponse {
+        hub_id,
+        bind_host,
+        port,
+        lan_enabled,
+        lan_hosts,
+        local_url,
+        lan_urls,
+    })
+    .into_response()
+}
+
 async fn get_instruments(State(state): State<HubState>, headers: HeaderMap) -> Response {
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
@@ -969,6 +1095,8 @@ async fn get_instruments(State(state): State<HubState>, headers: HeaderMap) -> R
                         active_presets,
                         last_hw_activity_ms: inst.last_hw_activity_ms,
                         daw_owners,
+                        readiness: inst.profile.readiness(),
+                        parameter_count: inst.compiled_schema.parameters.len(),
                     }
                 })
                 .collect()
@@ -997,6 +1125,335 @@ async fn get_instrument_schema(
             ErrorCode::UnknownInstrument,
             format!("unknown instrument '{inst_id}'"),
         ),
+    }
+}
+
+fn resolve_panels_dir(ui_dir: &Path) -> Option<PathBuf> {
+    if let Some(parent) = ui_dir.parent() {
+        let candidate = parent.join("panels");
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    let fallback = PathBuf::from("panels");
+    if fallback.is_dir() {
+        return Some(fallback);
+    }
+    None
+}
+
+async fn get_instrument_panels(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let (profile_id, profile_opt, ui_views) = match state.inner.lock() {
+        Ok(guard) => {
+            let Some(inst) = guard.instruments.get(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
+            };
+            let views = guard.db.list_ui_views().unwrap_or_default();
+            (inst.profile.meta.id.clone(), inst.profile.clone(), views)
+        }
+        Err(_) => {
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
+                "state lock poisoned",
+            );
+        }
+    };
+
+    let mut ordered_ids: Vec<String> = Vec::new();
+    let mut by_id: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    let mut official_ids: BTreeSet<String> = BTreeSet::new();
+
+    // 1. Load official panels/*.panel.yaml matching profile_id.
+    if let Some(panels_dir) = resolve_panels_dir(&state.ui_dir)
+        && let Ok(entries) = std::fs::read_dir(&panels_dir)
+    {
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".panel.yaml"))
+            })
+            .collect();
+        paths.sort();
+
+        for path in paths {
+            let Ok(spec) = PanelSpec::load_from_path(&path) else {
+                continue;
+            };
+            if spec.profile_id != profile_id {
+                continue;
+            }
+            let report = validate_panel(&spec, Some(&profile_opt));
+            if let Ok(mut val) = serde_json::to_value(&spec) {
+                if let Some(obj) = val.as_object_mut() {
+                    obj.insert("_source".into(), serde_json::json!("panel_file"));
+                    obj.insert(
+                        "_validation".into(),
+                        serde_json::to_value(&report).unwrap_or_default(),
+                    );
+                }
+                let pid = spec.id;
+                official_ids.insert(pid.clone());
+                if !by_id.contains_key(&pid) {
+                    ordered_ids.push(pid.clone());
+                }
+                by_id.insert(pid, val);
+            }
+        }
+    }
+
+    // 2. Merge SQLite ui_views targeting profile_id, inst_id, or "*".
+    //    Non-builtin user views override official .panel.yaml entries sharing the same id.
+    for view in ui_views {
+        let targets: Vec<String> = serde_json::from_str(&view.targets_json).unwrap_or_default();
+        let matches = targets
+            .iter()
+            .any(|t| t == "*" || t == &profile_id || t == &inst_id);
+        if !matches {
+            continue;
+        }
+        let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&view.view_json) else {
+            continue;
+        };
+        let panel_id = val
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&view.view_id)
+            .to_string();
+        let has_official = official_ids.contains(&panel_id);
+        // Only override an official file when the ui_view is a non-builtin user panel.
+        if has_official && view.is_builtin {
+            continue;
+        }
+        let validation_json = serde_json::from_value::<PanelSpec>(val.clone())
+            .ok()
+            .map(|spec| validate_panel(&spec, Some(&profile_opt)))
+            .and_then(|rep| serde_json::to_value(&rep).ok());
+        if let Some(obj) = val.as_object_mut() {
+            obj.entry("id".to_string())
+                .or_insert_with(|| serde_json::json!(view.view_id));
+            obj.entry("name".to_string())
+                .or_insert_with(|| serde_json::json!(view.name));
+            obj.entry("profile_id".to_string())
+                .or_insert_with(|| serde_json::json!(profile_id));
+            obj.insert("_source".into(), serde_json::json!("ui_view"));
+            obj.insert("has_official_base".into(), serde_json::json!(has_official));
+            obj.insert("is_builtin".into(), serde_json::json!(view.is_builtin));
+            if let Some(vjson) = validation_json {
+                obj.insert("_validation".into(), vjson);
+            }
+        }
+        if !by_id.contains_key(&panel_id) {
+            ordered_ids.push(panel_id.clone());
+        }
+        by_id.insert(panel_id, val);
+    }
+
+    let panels: Vec<serde_json::Value> = ordered_ids
+        .into_iter()
+        .filter_map(|id| by_id.remove(&id))
+        .collect();
+
+    Json(serde_json::json!({
+        "inst_id": inst_id,
+        "profile_id": profile_id,
+        "panels": panels,
+    }))
+    .into_response()
+}
+
+async fn put_instrument_panel(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath((inst_id, panel_id)): AxumPath<(String, String)>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+
+    // Accept either raw PanelSpec JSON OR `{ "panel": PanelSpec, "set_default"?: bool }`.
+    let (panel_raw, set_default) = match body.get("panel") {
+        Some(inner) => (
+            inner.clone(),
+            body.get("set_default").and_then(|v| v.as_bool()).unwrap_or(false),
+        ),
+        None => (body, false),
+    };
+
+    let spec: PanelSpec = match serde_json::from_value(panel_raw) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "invalid_panel",
+                    "message": format!("failed to parse PanelSpec: {e}")
+                })),
+            )
+                .into_response();
+        }
+    };
+
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let Some(inst) = guard.instruments.get(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    let profile_id = inst.profile.meta.id.clone();
+
+    if spec.id != panel_id {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "invalid_panel",
+                "message": format!("panel.id '{}' does not match URL panel_id '{panel_id}'", spec.id)
+            })),
+        )
+            .into_response();
+    }
+    if spec.profile_id != profile_id {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "invalid_panel",
+                "message": format!("panel.profile_id '{}' does not match instrument profile '{profile_id}'", spec.profile_id)
+            })),
+        )
+            .into_response();
+    }
+
+    let report = validate_panel(&spec, Some(&inst.profile));
+    if !report.ok {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "invalid_panel",
+                "validation": report
+            })),
+        )
+            .into_response();
+    }
+
+    let view_json = match serde_json::to_string(&spec) {
+        Ok(s) => s,
+        Err(e) => return json_error_response(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError, e.to_string()),
+    };
+    let targets_json = match serde_json::to_string(&vec![profile_id.clone(), inst_id.clone()]) {
+        Ok(s) => s,
+        Err(e) => return json_error_response(StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::InternalError, e.to_string()),
+    };
+    let rec = synthmod_engine::UiViewRecord {
+        view_id: panel_id.clone(),
+        name: spec.name.clone(),
+        targets_json,
+        view_json,
+        is_builtin: false,
+        updated_at: now_epoch_ms() as i64,
+    };
+    if let Err(e) = guard.db.upsert_ui_view(&rec) {
+        return engine_err_response(e);
+    }
+
+    if set_default
+        && let Ok(mut settings) = guard.db.get_settings(
+            &inst_id,
+            &profile_id,
+            &inst.display_name,
+            inst.device_id,
+            inst.profile.capabilities.packet_delay_ms.default,
+        )
+    {
+        settings.default_view_id = Some(panel_id.clone());
+        let _ = guard.db.put_settings(&profile_id, &settings);
+    }
+
+    let has_official_base = resolve_panels_dir(&state.ui_dir)
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .is_some_and(|entries| {
+            entries.flatten().any(|e| {
+                let p = e.path();
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".panel.yaml"))
+                    && PanelSpec::load_from_path(&p).is_ok_and(|s| s.id == panel_id && s.profile_id == profile_id)
+            })
+        });
+
+    let mut panel_val = serde_json::to_value(&spec).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(obj) = panel_val.as_object_mut() {
+        obj.insert("_source".into(), serde_json::json!("ui_view"));
+        obj.insert("has_official_base".into(), serde_json::json!(has_official_base));
+        obj.insert("_validation".into(), serde_json::to_value(&report).unwrap_or_default());
+    }
+
+    Json(serde_json::json!({
+        "saved": true,
+        "panel": panel_val,
+        "validation": report,
+    }))
+    .into_response()
+}
+
+async fn delete_instrument_panel(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath((inst_id, panel_id)): AxumPath<(String, String)>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    if !guard.instruments.contains_key(&inst_id) {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    }
+    match guard.db.delete_ui_view(&panel_id) {
+        Ok(true) => Json(serde_json::json!({
+            "deleted": true,
+            "panel_id": panel_id,
+        }))
+        .into_response(),
+        Ok(false) => json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidSchema,
+            format!("user panel '{panel_id}' not found"),
+        ),
+        Err(e) => engine_err_response(e),
     }
 }
 
@@ -1284,16 +1741,40 @@ async fn put_settings_handler(
         }
     };
 
-    match guard.db.put_settings(&prof_id, &next) {
+    let saved = match guard.db.put_settings(&prof_id, &next) {
         Ok(saved) => {
             if let Some(inst) = guard.instruments.get_mut(&inst_id) {
                 inst.device_id = saved.sysex_device_id;
                 inst.display_name = saved.display_name.clone();
             }
-            Json(serde_json::json!({ "settings": saved })).into_response()
+            saved
         }
-        Err(e) => engine_err_response(e),
+        Err(e) => return engine_err_response(e),
+    };
+    drop(guard);
+
+    let ports_changed = body.get("midi_in_port").is_some() || body.get("midi_out_port").is_some();
+    if ports_changed {
+        let pref_in = saved
+            .midi_in_port
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let pref_out = saved
+            .midi_out_port
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        state.midi.rebind_hardware_ports(pref_in, pref_out);
     }
+
+    Json(serde_json::json!({
+        "settings": saved,
+        "active_midi_in": state.midi.hardware_in_port(),
+        "active_midi_out": state.midi.hardware_out_port(),
+        "midi_mock_mode": state.midi.is_mock_mode(),
+    }))
+    .into_response()
 }
 
 async fn list_configs_handler(
@@ -1946,6 +2427,8 @@ async fn handle_ws_client(state: HubState, socket: WebSocket) {
                 display_name: inst.display_name.clone(),
                 two_way: inst.profile.capabilities.two_way,
                 online: inst.online,
+                readiness: inst.profile.readiness(),
+                parameter_count: inst.compiled_schema.parameters.len(),
             })
             .collect();
         let welcome = WireEnvelope::new(

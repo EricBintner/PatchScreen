@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 use synthmod_core::golden::run_golden_tests;
+use synthmod_core::panel::{PanelSpec, validate_panel};
 use synthmod_core::profile::Profile;
 use synthmod_core::storage::{StorageTier, run_storage_golden_tests};
 use synthmod_engine::{
@@ -39,6 +40,11 @@ pub enum Commands {
     Profile {
         #[command(subcommand)]
         action: ProfileCommands,
+    },
+    /// Declarative hardware faceplate (.panel.yaml) validation commands.
+    Panel {
+        #[command(subcommand)]
+        action: PanelCommands,
     },
     /// Initialize or print the local Hub pairing token (~/.synthmod/hub.token, 0600).
     Token(TokenArgs),
@@ -114,6 +120,24 @@ pub enum ProfileCommands {
         /// Scan profiles/*.synth.yaml and profiles/templates/*.synth.yaml.
         #[arg(long)]
         all: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PanelCommands {
+    /// Validate .panel.yaml faceplate spec(s) against Contract A and matching synth profile(s).
+    Test {
+        /// Path to a .panel.yaml file or directory of panels.
+        path: Option<PathBuf>,
+        /// Explicit .synth.yaml profile path for referential integrity checking.
+        #[arg(long)]
+        profile: Option<PathBuf>,
+        /// Validate every panels/*.panel.yaml, auto-resolving profiles/*.synth.yaml by profile_id.
+        #[arg(long)]
+        all: bool,
+        /// Output a GitHub-Flavored Markdown table + ASCII section layout map (for GITHUB_STEP_SUMMARY).
+        #[arg(long = "markdown-summary")]
+        markdown_summary: bool,
     },
 }
 
@@ -539,6 +563,219 @@ pub fn run_profile_sim_cmd(path: Option<&Path>, all: bool) -> Result<(), String>
     Ok(())
 }
 
+fn collect_panel_yaml_in_dir(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && let Some(name) = p.file_name().and_then(|n| n.to_str())
+            && (name.ends_with(".panel.yaml") || name.ends_with(".panel.json"))
+        {
+            found.push(p);
+        }
+    }
+    found.sort();
+    out.extend(found);
+}
+
+pub fn resolve_panel_paths(path: Option<&Path>, all: bool) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    if all {
+        collect_panel_yaml_in_dir(Path::new("panels"), &mut out);
+        if out.is_empty() {
+            return Err("no *.panel.yaml files found in panels/".into());
+        }
+        return Ok(out);
+    }
+    match path {
+        Some(p) if p.is_dir() => {
+            collect_panel_yaml_in_dir(p, &mut out);
+            if out.is_empty() {
+                return Err(format!("no *.panel.yaml files found in {}", p.display()));
+            }
+            Ok(out)
+        }
+        Some(p) => Ok(vec![p.to_path_buf()]),
+        None => Err("provide a panel path or pass --all".into()),
+    }
+}
+
+fn build_profile_index() -> BTreeMap<String, Profile> {
+    let mut paths = Vec::new();
+    collect_synth_yaml_in_dir(Path::new("profiles"), &mut paths);
+    collect_synth_yaml_in_dir(Path::new("profiles/templates"), &mut paths);
+    let mut by_id = BTreeMap::new();
+    for p in paths {
+        if let Ok(prof) = Profile::load_from_path(&p) {
+            by_id.insert(prof.meta.id.clone(), prof);
+        }
+    }
+    by_id
+}
+
+pub fn render_panel_markdown_summary(
+    entries: &[(PathBuf, PanelSpec, synthmod_core::panel::PanelValidationReport)],
+) -> String {
+    let mut out = String::new();
+    out.push_str("### PatchScreen Panel Validation Summary\n\n");
+    out.push_str("| Panel | ID | Profile | Fidelity | Params Mapped | Status |\n");
+    out.push_str("| :--- | :--- | :--- | :--- | :---: | :---: |\n");
+    for (path, spec, rep) in entries {
+        let status = if rep.ok {
+            "PASS".to_string()
+        } else {
+            format!("FAIL ({} error(s))", rep.errors.len())
+        };
+        out.push_str(&format!(
+            "| `{}` | `{}` | `{}` | `{}` | {}/{} ({}%) | {} |\n",
+            path.display(),
+            rep.panel_id,
+            rep.profile_id,
+            spec.verification.panel_fidelity,
+            rep.mapped_params,
+            rep.total_params,
+            rep.coverage_pct,
+            status
+        ));
+    }
+    for (_path, spec, rep) in entries {
+        out.push_str(&format!(
+            "\n#### `{}` (`{}` cols)\n\n```text\n",
+            rep.panel_id, spec.chassis.columns
+        ));
+        for sec in &spec.sections {
+            let col_start = sec.col.unwrap_or(1);
+            let col_end = col_start.saturating_add(sec.col_span.saturating_sub(1));
+            let row = sec.row.unwrap_or(1);
+            if sec.section_type == "tab_group" {
+                let tab_labels: Vec<String> = sec
+                    .tabs
+                    .iter()
+                    .map(|t| format!("{} ({} sec)", t.label, t.sections.len()))
+                    .collect();
+                out.push_str(&format!(
+                    "[r{} c{}-{}] {} (tab_group): {}\n",
+                    row,
+                    col_start,
+                    col_end,
+                    sec.title,
+                    tab_labels.join(" | ")
+                ));
+            } else {
+                let g = sec
+                    .grid
+                    .as_ref()
+                    .map(|g| format!("{}x{}", g.cols, g.rows))
+                    .unwrap_or_else(|| "?".into());
+                out.push_str(&format!(
+                    "[r{} c{}-{}] {} (grid {}, {} ctrl)\n",
+                    row,
+                    col_start,
+                    col_end,
+                    sec.title,
+                    g,
+                    sec.controls.len()
+                ));
+            }
+        }
+        out.push_str("```\n");
+    }
+    out
+}
+
+pub fn run_panel_test_cmd(
+    path: Option<&Path>,
+    explicit_profile: Option<&Path>,
+    all: bool,
+    markdown_summary: bool,
+) -> Result<(), String> {
+    let paths = resolve_panel_paths(path, all)?;
+    let loaded_explicit = match explicit_profile {
+        Some(prof_path) => Some(
+            Profile::load_from_path(prof_path)
+                .map_err(|e| format!("failed to load --profile {}: {e}", prof_path.display()))?,
+        ),
+        None => None,
+    };
+    let profile_index = if loaded_explicit.is_none() {
+        build_profile_index()
+    } else {
+        BTreeMap::new()
+    };
+
+    let mut passed = 0usize;
+    let mut failed = Vec::new();
+    let mut summary_entries = Vec::new();
+
+    for p in &paths {
+        let spec = match PanelSpec::load_from_path(p) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("FAIL {}: {e}", p.display());
+                failed.push(format!("{}: {e}", p.display()));
+                continue;
+            }
+        };
+        let profile_ref = loaded_explicit
+            .as_ref()
+            .or_else(|| profile_index.get(&spec.profile_id));
+        if profile_ref.is_none() {
+            let msg = format!(
+                "no matching profile found for profile_id '{}' (pass --profile <YAML>)",
+                spec.profile_id
+            );
+            eprintln!("FAIL {}: {msg}", p.display());
+            failed.push(format!("{}: {msg}", p.display()));
+            continue;
+        }
+        let report = validate_panel(&spec, profile_ref);
+        if report.ok {
+            if !markdown_summary {
+                println!(
+                    "PASS {} ({}) -> {} | params: {}/{} ({}%) | fidelity: {}",
+                    p.display(),
+                    report.panel_id,
+                    report.profile_id,
+                    report.mapped_params,
+                    report.total_params,
+                    report.coverage_pct,
+                    spec.verification.panel_fidelity
+                );
+            }
+            passed += 1;
+        } else {
+            eprintln!(
+                "FAIL {} ({}) — {} error(s):",
+                p.display(),
+                report.panel_id,
+                report.errors.len()
+            );
+            for err in &report.errors {
+                eprintln!("  [{}] {}: {}", err.code, err.path, err.message);
+            }
+            failed.push(format!("{}: {} error(s)", p.display(), report.errors.len()));
+        }
+        summary_entries.push((p.clone(), spec, report));
+    }
+
+    if markdown_summary {
+        print!("{}", render_panel_markdown_summary(&summary_entries));
+    } else if paths.len() > 1 {
+        println!(
+            "Panel test summary: {passed}/{} passed ({} failed)",
+            paths.len(),
+            failed.len()
+        );
+    }
+    if !failed.is_empty() {
+        return Err(format!("{} panel(s) failed validation", failed.len()));
+    }
+    Ok(())
+}
+
 pub fn run_token_cmd(args: TokenArgs) -> Result<(), String> {
     let path = args.token_file.unwrap_or_else(default_token_path);
     let token = load_or_create_token(&path).map_err(|e| e.to_string())?;
@@ -676,15 +913,13 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         });
         if let Some(in_arg) = &args.midi_in {
             prefs.midi_in_port = Some(
-                midi.hardware_in_port
-                    .clone()
+                midi.hardware_in_port()
                     .unwrap_or_else(|| in_arg.clone()),
             );
         }
         if let Some(out_arg) = &args.midi_out {
             prefs.midi_out_port = Some(
-                midi.hardware_out_port
-                    .clone()
+                midi.hardware_out_port()
                     .unwrap_or_else(|| out_arg.clone()),
             );
         }
@@ -751,13 +986,13 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
     let display_host = local_addr.ip().to_string();
     let pair_inst_url = format_pairing_url(&display_host, local_addr.port(), &primary_inst_id, &token);
     let pair_follow_url = format_pairing_url(&display_host, local_addr.port(), "follow", &token);
-    let midi_summary = if midi.mock_mode {
+    let midi_summary = if midi.is_mock_mode() {
         "mock (no physical DIN interface detected)".to_string()
     } else {
         format!(
             "in={} | out={}",
-            midi.hardware_in_port.as_deref().unwrap_or("(none)"),
-            midi.hardware_out_port.as_deref().unwrap_or("(none)")
+            midi.hardware_in_port().as_deref().unwrap_or("(none)"),
+            midi.hardware_out_port().as_deref().unwrap_or("(none)")
         )
     };
     eprintln!(

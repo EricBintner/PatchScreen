@@ -187,6 +187,25 @@ impl HostAllowlist {
         self.port
     }
 
+    /// Returns sorted LAN-reachable hostnames/IPs allowed by this allowlist (excluding loopback).
+    pub fn lan_hosts(&self) -> Vec<String> {
+        self.bare_hosts
+            .iter()
+            .filter(|h| {
+                let s = h.as_str();
+                if matches!(s, "127.0.0.1" | "::1" | "[::1]" | "localhost") {
+                    return false;
+                }
+                // Keep bracketed IPv6 form `[addr]` for URL safety; skip unbracketed raw IPv6.
+                if s.contains(':') && !s.starts_with('[') {
+                    return false;
+                }
+                true
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Returns a copy with an updated bound port (used when binding `:0` in tests).
     pub fn with_port(&self, port: u16) -> Self {
         Self {
@@ -338,5 +357,29 @@ mod tests {
         assert!(constant_time_eq_token(&tok, &tok));
         assert!(!constant_time_eq_token("wrong", &tok));
         assert!(!constant_time_eq_token("", &tok));
+    }
+
+    #[test]
+    fn lan_hosts_excludes_loopback_and_unbracketed_ipv6() {
+        let allow = HostAllowlist::new(
+            48100,
+            vec![
+                "127.0.0.1".into(),
+                "0.0.0.0".into(),
+                "192.168.1.42".into(),
+                "fd00::1".into(),
+                "imac.local".into(),
+            ],
+        );
+        let hosts = allow.lan_hosts();
+        assert!(hosts.contains(&"192.168.1.42".to_string()));
+        assert!(hosts.contains(&"imac.local".to_string()));
+        assert!(hosts.contains(&"synthmod.local".to_string()));
+        assert!(hosts.contains(&"[fd00::1]".to_string()));
+        assert!(!hosts.contains(&"127.0.0.1".to_string()));
+        assert!(!hosts.contains(&"localhost".to_string()));
+        assert!(!hosts.contains(&"::1".to_string()));
+        assert!(!hosts.contains(&"[::1]".to_string()));
+        assert!(!hosts.contains(&"fd00::1".to_string()));
     }
 }

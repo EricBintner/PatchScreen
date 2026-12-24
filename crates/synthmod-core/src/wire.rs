@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::profile::BinaryEncoding;
+use crate::profile::{BinaryEncoding, ProfileReadiness};
 use crate::storage::StorageMedium;
 
 pub const WIRE_VERSION: &str = "0.1";
@@ -206,6 +206,10 @@ pub struct InstrumentSummary {
     pub display_name: String,
     pub two_way: bool,
     pub online: bool,
+    #[serde(default)]
+    pub readiness: ProfileReadiness,
+    #[serde(default)]
+    pub parameter_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

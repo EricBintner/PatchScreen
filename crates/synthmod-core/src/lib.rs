@@ -5,6 +5,7 @@
 pub mod csv_table;
 pub mod golden;
 pub mod hooks;
+pub mod panel;
 pub mod profile;
 pub mod storage;
 pub mod wire;
@@ -22,13 +23,18 @@ pub use hooks::{
     verify_emu_ones_comp_7f_skip, verify_roland_mod128_checksum, verify_sum_mod128,
     verify_yamaha_twos_comp_7bit, write_bitfield, yamaha_twos_comp_7bit,
 };
+pub use panel::{
+    ALLOWED_ICON_IDS, ControlSpec, GridSpec, PANEL_SCHEMA, PanelChassis, PanelError, PanelSpec,
+    PanelValidationIssue, PanelValidationReport, PanelVerification, RESERVED_META_PARAMS,
+    SectionOrTabGroup, TabSpec, validate_panel,
+};
 pub use profile::{
     Addressing, AddressingStrategy, BatchEdit, BinaryEncoding, Capabilities, ChecksumSpec,
     CodecDef, CodecKind, CompiledCapabilities, CompiledParameter, CompiledSchema, DecodeReport,
     DecodedParamValue, DumpDef, DumpHeaderField, DumpMode, FrameToken, LayerScope, PROFILE_SCHEMA,
     PROFILE_SCHEMA_V02, PacketDelayMs, ParamDefault, ParameterDef, Profile, ProfileError,
-    ProfileMeta, RxContext, ScratchUserSlots, SemanticBlock, SetupChecklistItem, SysexDeviceId,
-    UnlockFooter, ValueType,
+    ProfileMeta, ProfileReadiness, RxContext, ScratchUserSlots, SemanticBlock, SetupChecklistItem,
+    SysexDeviceId, UnlockFooter, ValueType,
 };
 pub use storage::{
     AddressBlockDef, BankContainerDef, ChecksumOver, ClosedLoopBytes, CompiledStorageBank,

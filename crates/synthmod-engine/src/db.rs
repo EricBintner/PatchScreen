@@ -911,6 +911,36 @@ impl EngineDb {
         Ok(out)
     }
 
+    pub fn get_ui_view(&self, view_id: &str) -> Result<Option<UiViewRecord>, EngineError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT view_id, name, targets_json, view_json, is_builtin, updated_at
+             FROM ui_views WHERE view_id = ?1",
+        )?;
+        let mut rows = stmt.query_map([view_id], |r| {
+            Ok(UiViewRecord {
+                view_id: r.get(0)?,
+                name: r.get(1)?,
+                targets_json: r.get(2)?,
+                view_json: r.get(3)?,
+                is_builtin: r.get::<_, i64>(4)? != 0,
+                updated_at: r.get(5)?,
+            })
+        })?;
+        match rows.next() {
+            Some(row) => Ok(Some(row?)),
+            None => Ok(None),
+        }
+    }
+
+    /// Deletes a non-builtin `ui_views` row (`is_builtin = 0`), returning `true` if deleted.
+    pub fn delete_ui_view(&self, view_id: &str) -> Result<bool, EngineError> {
+        let deleted = self.conn.execute(
+            "DELETE FROM ui_views WHERE view_id = ?1 AND is_builtin = 0",
+            [view_id],
+        )?;
+        Ok(deleted > 0)
+    }
+
     // ---- v0.2 Software-First Patch CRUD (PatchDto) ----
 
     /// Lists or searches patches for `inst_profile_id`, returning `PatchDto` tagged with `inst_id`.

@@ -1,0 +1,160 @@
+# Clean-room declarative faceplate for E-MU XL-7 Command Station.
+# Dual-licensed MIT OR Apache-2.0.
+# Layout truth only — all MIDI/SysEx definitions live in profiles/emu_xl7.synth.yaml.
+schema: synthmod.panel/v1
+id: official.emu_xl7.hardware
+profile_id: emu.xl7_command_station
+name: "E-MU XL-7 Command Station Hardware Map"
+description: "Physical 4x4 Quick Edit knob matrix (A-P) paired with the tabbed Vector OLED (Z-Plane Filter, Envelope, PatchCords, Deep Layer 1) and 16-channel track strip."
+author: "PatchScreen Team"
+verification:
+  panel_fidelity: visual_verified
+  notes: "Matches XL-7 physical 4x4 Quick Edit knob bank (A-P) and OLED inspector pages against profiles/emu_xl7.synth.yaml."
+
+chassis:
+  columns: 12
+  default_skin: hardware
+  show_part_strip: true
+  part_strip_mode: tracks
+
+sections:
+  # ── Left Half: 4×4 Quick Edit Knob Matrix (A–P) ────────────────────────────
+  - id: quick_edit_matrix
+    title: "QUICK EDIT KNOBS (A - P)"
+    type: section
+    col: 1
+    row: 1
+    colSpan: 6
+    rowSpan: 1
+    accent: tone
+    grid: { cols: 4, rows: 4 }
+    controls:
+      # Row 1: A - D
+      - { type: knob, style: skirted, size: md, col: 1, row: 1, param: "quick_edit.knob_a", label: "A · CUTOFF",  subLabel: "CC 74", role: tone }
+      - { type: knob, style: skirted, size: md, col: 2, row: 1, param: "quick_edit.knob_b", label: "B · RESO",    subLabel: "CC 71", role: tone }
+      - { type: knob, style: skirted, size: md, col: 3, row: 1, param: "quick_edit.knob_c", label: "C · CTRL",    subLabel: "CC 25", role: mod }
+      - { type: knob, style: skirted, size: md, col: 4, row: 1, param: "quick_edit.knob_d", label: "D · CTRL",    subLabel: "CC 26", role: mod }
+      # Row 2: E - H
+      - { type: knob, style: skirted, size: md, col: 1, row: 2, param: "quick_edit.knob_e", label: "E · ATTACK",  subLabel: "CC 73", role: mod }
+      - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "quick_edit.knob_f", label: "F · DECAY",   subLabel: "CC 75", role: mod }
+      - { type: knob, style: skirted, size: md, col: 3, row: 2, param: "quick_edit.knob_g", label: "G · CTRL",    subLabel: "CC 85", role: mod }
+      - { type: knob, style: skirted, size: md, col: 4, row: 2, param: "quick_edit.knob_h", label: "H · RELEASE", subLabel: "CC 72", role: mod }
+      # Row 3: I - L
+      - { type: knob, style: skirted, size: md, col: 1, row: 3, param: "quick_edit.knob_i", label: "I · CTRL",    subLabel: "CC 78", role: space }
+      - { type: knob, style: skirted, size: md, col: 2, row: 3, param: "quick_edit.knob_j", label: "J · CTRL",    subLabel: "CC 77", role: space }
+      - { type: knob, style: skirted, size: md, col: 3, row: 3, param: "quick_edit.knob_k", label: "K · CTRL",    subLabel: "CC 27", role: space }
+      - { type: knob, style: skirted, size: md, col: 4, row: 3, param: "quick_edit.knob_l", label: "L · CTRL",    subLabel: "CC 28", role: space }
+      # Row 4: M - P
+      - { type: knob, style: skirted, size: md, col: 1, row: 4, param: "quick_edit.knob_m", label: "M · MOD",     subLabel: "CC 1",  role: neutral }
+      - { type: knob, style: skirted, size: md, col: 2, row: 4, param: "quick_edit.knob_n", label: "N · CTRL",    subLabel: "CC 3",  role: neutral }
+      - { type: knob, style: skirted, size: md, col: 3, row: 4, param: "quick_edit.knob_o", label: "O · CTRL",    subLabel: "CC 82", role: neutral }
+      - { type: knob, style: skirted, size: md, col: 4, row: 4, param: "quick_edit.knob_p", label: "P · CTRL",    subLabel: "CC 83", role: neutral }
+
+  # ── Right Half: Tabbed Vector OLED & Deep Layer Controls ───────────────────
+  - id: oled_inspector
+    title: "VECTOR OLED / DEEP EDIT"
+    type: tab_group
+    col: 7
+    row: 1
+    colSpan: 6
+    rowSpan: 1
+    accent: neutral
+    tabs:
+      - id: zplane_filter
+        label: "Z-Plane Filter"
+        sections:
+          - id: xl7_zplane_sec
+            title: "Z-PLANE FILTER (LAYERS 1-4)"
+            colSpan: 12
+            grid: { cols: 4, rows: 3 }
+            controls:
+              - type: display
+                style: curve_filter
+                col: 1
+                row: 1
+                colSpan: 4
+                title: "Z-PLANE RESPONSE"
+                params:
+                  cutoff: "layer1.filter.cutoff"
+                  resonance: "layer1.filter.resonance"
+                  type: "layer1.filter.type"
+              - { type: knob, style: skirted, size: lg, col: 1, row: 2, param: "layer1.filter.cutoff",    label: "L1 CUTOFF", role: tone }
+              - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "layer1.filter.resonance", label: "L1 RESO Q", role: tone }
+              - { type: selector, style: rotary_detent, col: 3, row: 2, param: "layer1.filter.type",      label: "TYPE (0-50)", role: tone }
+              - { type: selector, style: segmented,     col: 4, row: 2, param: "edit.layer_select",       label: "LAYER", options: ["ALL", "L1", "L2", "L3", "L4"], role: neutral }
+              - { type: knob, style: miniknob, size: sm, col: 1, row: 3, param: "layer2.filter.cutoff",    label: "L2 CUT",  role: tone }
+              - { type: knob, style: miniknob, size: sm, col: 2, row: 3, param: "layer2.filter.resonance", label: "L2 RESO", role: tone }
+              - { type: knob, style: miniknob, size: sm, col: 3, row: 3, param: "layer3.filter.cutoff",    label: "L3 CUT",  role: tone }
+              - { type: knob, style: miniknob, size: sm, col: 4, row: 3, param: "layer4.filter.cutoff",    label: "L4 CUT",  role: tone }
+
+      - id: envelope
+        label: "Envelope"
+        sections:
+          - id: xl7_env_sec
+            title: "LAYER 1 VOL & FILTER ENVELOPES"
+            colSpan: 12
+            grid: { cols: 4, rows: 3 }
+            controls:
+              - type: display
+                style: curve_env
+                col: 1
+                row: 1
+                colSpan: 4
+                title: "VOL ENV 1 SHAPE"
+                params:
+                  attack: "layer1.vol_env.atk1_rate"
+                  decay: "layer1.vol_env.dcy1_rate"
+                  sustain: "layer1.vol_env.dcy1_level"
+                  release: "layer1.vol_env.rls1_rate"
+              - { type: fader, style: vertical, capStyle: led_slit, col: 1, row: 2, param: "layer1.vol_env.atk1_rate",  label: "ATK1", unit: "", role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "layer1.vol_env.dcy1_rate",  label: "DCY1", unit: "", role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 3, row: 2, param: "layer1.vol_env.dcy1_level", label: "SUS1", unit: "%", role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 4, row: 2, param: "layer1.vol_env.rls1_rate",  label: "RLS1", unit: "", role: mod }
+              - { type: knob, style: miniknob, size: sm, col: 1, row: 3, param: "layer1.filter_env.atk1_rate",  label: "F ATK", role: mod }
+              - { type: knob, style: miniknob, size: sm, col: 2, row: 3, param: "layer1.filter_env.dcy1_rate",  label: "F DCY", role: mod }
+              - { type: knob, style: miniknob, size: sm, col: 3, row: 3, mode: bipolar, param: "layer1.filter_env.dcy1_level", label: "F LVL", role: mod }
+              - { type: knob, style: miniknob, size: sm, col: 4, row: 3, param: "layer1.filter_env.rls1_rate",  label: "F RLS", role: mod }
+
+      - id: patchcords
+        label: "PatchCords"
+        sections:
+          - id: xl7_cords_sec
+            title: "PRESET PATCHCORDS (LIVE MATRIX)"
+            colSpan: 12
+            grid: { cols: 3, rows: 3 }
+            controls:
+              - type: display
+                style: mod_matrix
+                col: 1
+                row: 1
+                colSpan: 3
+                title: "ACTIVE PATCHCORDS"
+                params:
+                  routes: "meta.mod_routes"
+              - { type: knob, style: miniknob, size: sm, mode: stepped, col: 1, row: 2, param: "preset.cord1.source", label: "C1 SRC", role: mod }
+              - { type: knob, style: miniknob, size: sm, mode: stepped, col: 2, row: 2, param: "preset.cord1.dest",   label: "C1 DST", role: mod }
+              - { type: knob, style: pointer,  size: sm, mode: bipolar, col: 3, row: 2, param: "preset.cord1.amount", label: "C1 AMT", unit: "%", role: mod }
+              - { type: knob, style: miniknob, size: sm, mode: stepped, col: 1, row: 3, param: "preset.cord2.source", label: "C2 SRC", role: mod }
+              - { type: knob, style: miniknob, size: sm, mode: stepped, col: 2, row: 3, param: "preset.cord2.dest",   label: "C2 DST", role: mod }
+              - { type: knob, style: pointer,  size: sm, mode: bipolar, col: 3, row: 3, param: "preset.cord2.amount", label: "C2 AMT", unit: "%", role: mod }
+
+      - id: deep_layer1
+        label: "Deep Layer 1"
+        sections:
+          - id: xl7_layer1_sec
+            title: "LAYER 1 OSC / AMP / LFO 1 / ARP"
+            colSpan: 12
+            grid: { cols: 4, rows: 3 }
+            controls:
+              - { type: knob, style: encoder,  size: md, col: 1, row: 1, param: "layer1.osc.instrument",  label: "INSTRUMENT", role: neutral }
+              - { type: knob, style: skirted,  size: md, col: 2, row: 1, mode: bipolar, param: "layer1.amp.volume", label: "VOLUME", unit: "dB", role: neutral }
+              - { type: knob, style: pointer,  size: md, col: 3, row: 1, mode: bipolar, param: "layer1.amp.pan",    label: "PAN",    role: space }
+              - { type: selector, style: segmented,      col: 4, row: 1, param: "layer1.amp.submix", label: "SUBMIX", options: ["MAIN", "SUB1", "SUB2"], role: space }
+              - { type: knob, style: miniknob, size: sm, col: 1, row: 2, mode: bipolar, param: "layer1.osc.coarse_tune", label: "COARSE", unit: "st", role: tone }
+              - { type: knob, style: miniknob, size: sm, col: 2, row: 2, mode: bipolar, param: "layer1.osc.fine_tune",   label: "FINE",   role: tone }
+              - { type: knob, style: miniknob, size: sm, col: 3, row: 2, mode: stepped, param: "layer1.lfo1.shape",      label: "LFO1 SHP", role: mod }
+              - { type: knob, style: miniknob, size: sm, col: 4, row: 2, mode: bipolar, param: "layer1.lfo1.rate",       label: "LFO1 RATE", role: mod }
+              - { type: toggle, style: bat_vertical, positions: 2, col: 1, row: 3, param: "layer1.lfo1.sync", label: "LFO SYNC", positionLabels: ["FREE", "SYNC"], role: mod }
+              - { type: knob, style: miniknob, size: sm, col: 2, row: 3, mode: bipolar, param: "layer1.lfo1.delay", label: "LFO DLY", role: mod }
+              - { type: knob, style: miniknob, size: sm, col: 3, row: 3, param: "layer1.osc.glide_rate", label: "GLIDE", role: tone }
+              - { type: button, style: latching, ledColor: amber, col: 4, row: 3, param: "arp.status", label: "ARP", activeValue: 1, inactiveValue: 0, role: neutral }

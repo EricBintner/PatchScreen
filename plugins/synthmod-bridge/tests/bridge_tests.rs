@@ -160,6 +160,8 @@ fn rtrb_and_mock_sync_ws_handshake_and_binary_roundtrip() {
                     display_name: "E-MU XL-7".to_string(),
                     two_way: true,
                     online: true,
+                    readiness: Default::default(),
+                    parameter_count: 0,
                 }],
             },
         );
@@ -547,6 +549,8 @@ fn welcome_resolves_legacy_inst_id_hydrates_state_and_replays_on_reload() {
                     display_name: "E-MU XL-7".to_string(),
                     two_way: true,
                     online: true,
+                    readiness: Default::default(),
+                    parameter_count: 0,
                 }],
             },
         );

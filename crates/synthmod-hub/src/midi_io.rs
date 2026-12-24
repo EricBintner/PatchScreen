@@ -191,6 +191,71 @@ fn select_port_index(names: &[String], exclude_virtual: &str, preferred: Option<
     eligible.first().map(|(idx, _)| *idx)
 }
 
+fn open_hardware_connections(
+    virtual_port_name: &str,
+    preferred_in: Option<&str>,
+    preferred_out: Option<&str>,
+    rx_tx: &mpsc::UnboundedSender<MidiRxEvent>,
+) -> (
+    Option<String>,
+    Option<MidiInputConnection<()>>,
+    Option<String>,
+    Option<MidiOutputConnection>,
+) {
+    let mut hw_in_name = None;
+    let mut hw_in_conn = None;
+    let mut hw_out_name = None;
+    let mut hw_out_conn = None;
+
+    // 1. Optional physical DIN In (Ignore::None so SysEx is never dropped!)
+    if let Ok(mut midi_in) = MidiInput::new("SynthMod Hub DIN In") {
+        midi_in.ignore(Ignore::None);
+        let ports = midi_in.ports();
+        let names: Vec<String> = ports
+            .iter()
+            .map(|p| midi_in.port_name(p).unwrap_or_default())
+            .collect();
+        if let Some(idx) = select_port_index(&names, virtual_port_name, preferred_in) {
+            let port = &ports[idx];
+            let name = names[idx].clone();
+            let tx = rx_tx.clone();
+            if let Ok(conn) = midi_in.connect(
+                port,
+                "synthmod-din-in",
+                move |_, bytes, _| {
+                    let _ = tx.send(MidiRxEvent::HardwareDin {
+                        bytes: bytes.to_vec(),
+                        ts_ms: now_epoch_ms(),
+                    });
+                },
+                (),
+            ) {
+                hw_in_name = Some(name);
+                hw_in_conn = Some(conn);
+            }
+        }
+    }
+
+    // 2. Optional physical DIN Out
+    if let Ok(midi_out) = MidiOutput::new("SynthMod Hub DIN Out") {
+        let ports = midi_out.ports();
+        let names: Vec<String> = ports
+            .iter()
+            .map(|p| midi_out.port_name(p).unwrap_or_default())
+            .collect();
+        if let Some(idx) = select_port_index(&names, virtual_port_name, preferred_out) {
+            let port = &ports[idx];
+            let name = names[idx].clone();
+            if let Ok(conn) = midi_out.connect(port, "synthmod-din-out") {
+                hw_out_name = Some(name);
+                hw_out_conn = Some(conn);
+            }
+        }
+    }
+
+    (hw_in_name, hw_in_conn, hw_out_name, hw_out_conn)
+}
+
 /// Events emitted by the MIDI I/O layer to the Hub broker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MidiRxEvent {
@@ -205,9 +270,6 @@ pub enum MidiRxEvent {
 pub struct MidiBridge {
     inner: Arc<Mutex<MidiBridgeInner>>,
     pub virtual_port_name: String,
-    pub mock_mode: bool,
-    pub hardware_in_port: Option<String>,
-    pub hardware_out_port: Option<String>,
 }
 
 struct MidiBridgeInner {
@@ -220,6 +282,11 @@ struct MidiBridgeInner {
     soft_thru: SoftThruRouter,
     din_parser: MidiStreamParser,
     daw_parser: MidiStreamParser,
+    allow_hw_open: bool,
+    rx_tx: Option<mpsc::UnboundedSender<MidiRxEvent>>,
+    mock_mode: bool,
+    hardware_in_port: Option<String>,
+    hardware_out_port: Option<String>,
     /// Captured outbound packets (used in mock-DIN mode and diagnostics).
     mock_din_out_log: Vec<Vec<u8>>,
     mock_daw_out_log: Vec<Vec<u8>>,
@@ -237,13 +304,15 @@ impl MidiBridge {
                 soft_thru: SoftThruRouter::new(SoftThruMode::Auto),
                 din_parser: MidiStreamParser::new(),
                 daw_parser: MidiStreamParser::new(),
+                allow_hw_open: false,
+                rx_tx: None,
+                mock_mode: true,
+                hardware_in_port: None,
+                hardware_out_port: None,
                 mock_din_out_log: Vec::new(),
                 mock_daw_out_log: Vec::new(),
             })),
             virtual_port_name: virtual_port_name.into(),
-            mock_mode: true,
-            hardware_in_port: None,
-            hardware_out_port: None,
         }
     }
 
@@ -255,67 +324,21 @@ impl MidiBridge {
         preferred_out: Option<&str>,
         rx_tx: mpsc::UnboundedSender<MidiRxEvent>,
     ) -> Self {
-        let mut hw_in_name = None;
-        let mut hw_out_name = None;
-        let mut hw_in_conn = None;
-        let mut hw_out_conn = None;
         let mut virt_in_conn = None;
         let mut virt_out_conn = None;
 
-        // 1. Optional physical DIN In (Ignore::None so SysEx is never dropped!)
-        if let Ok(mut midi_in) = MidiInput::new("SynthMod Hub DIN In") {
-            midi_in.ignore(Ignore::None);
-            let ports = midi_in.ports();
-            let names: Vec<String> = ports
-                .iter()
-                .map(|p| midi_in.port_name(p).unwrap_or_default())
-                .collect();
-            if let Some(idx) = select_port_index(&names, virtual_port_name, preferred_in) {
-                let port = &ports[idx];
-                let name = names[idx].clone();
-                let tx = rx_tx.clone();
-                if let Ok(conn) = midi_in.connect(
-                    port,
-                    "synthmod-din-in",
-                    move |_, bytes, _| {
-                        let _ = tx.send(MidiRxEvent::HardwareDin {
-                            bytes: bytes.to_vec(),
-                            ts_ms: now_epoch_ms(),
-                        });
-                    },
-                    (),
-                ) {
-                    hw_in_name = Some(name);
-                    hw_in_conn = Some(conn);
-                }
-            }
-        }
+        // 1. Optional physical DIN In/Out
+        let (hw_in_name, hw_in_conn, hw_out_name, hw_out_conn) =
+            open_hardware_connections(virtual_port_name, preferred_in, preferred_out, &rx_tx);
 
-        // 2. Optional physical DIN Out
-        if let Ok(midi_out) = MidiOutput::new("SynthMod Hub DIN Out") {
-            let ports = midi_out.ports();
-            let names: Vec<String> = ports
-                .iter()
-                .map(|p| midi_out.port_name(p).unwrap_or_default())
-                .collect();
-            if let Some(idx) = select_port_index(&names, virtual_port_name, preferred_out) {
-                let port = &ports[idx];
-                let name = names[idx].clone();
-                if let Ok(conn) = midi_out.connect(port, "synthmod-din-out") {
-                    hw_out_name = Some(name);
-                    hw_out_conn = Some(conn);
-                }
-            }
-        }
-
-        // 3. Bidirectional virtual port pair on Unix (CoreMIDI / ALSA)
+        // 2. Bidirectional virtual port pair on Unix (CoreMIDI / ALSA)
         #[cfg(unix)]
         {
             use midir::ext::{VirtualInput, VirtualOutput};
 
             if let Ok(mut virt_in) = MidiInput::new("SynthMod Virtual In") {
                 virt_in.ignore(Ignore::None);
-                let tx = rx_tx;
+                let tx = rx_tx.clone();
                 if let Ok(conn) = virt_in.create_virtual(
                     virtual_port_name,
                     move |_, bytes, _| {
@@ -348,14 +371,93 @@ impl MidiBridge {
                 soft_thru: SoftThruRouter::new(SoftThruMode::Auto),
                 din_parser: MidiStreamParser::new(),
                 daw_parser: MidiStreamParser::new(),
+                allow_hw_open: true,
+                rx_tx: Some(rx_tx),
+                mock_mode,
+                hardware_in_port: hw_in_name,
+                hardware_out_port: hw_out_name,
                 mock_din_out_log: Vec::new(),
                 mock_daw_out_log: Vec::new(),
             })),
             virtual_port_name: virtual_port_name.to_string(),
-            mock_mode,
-            hardware_in_port: hw_in_name,
-            hardware_out_port: hw_out_name,
         }
+    }
+
+    pub fn is_mock_mode(&self) -> bool {
+        self.inner.lock().map(|g| g.mock_mode).unwrap_or(true)
+    }
+
+    pub fn hardware_in_port(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.hardware_in_port.clone())
+    }
+
+    pub fn hardware_out_port(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.hardware_out_port.clone())
+    }
+
+    /// Lists available hardware MIDI `(inputs, outputs)` when hardware access is enabled.
+    /// Returns empty vectors in mock mode so headless tests never touch OS MIDI subsystems.
+    pub fn list_available_ports(&self) -> (Vec<String>, Vec<String>) {
+        let allow = self
+            .inner
+            .lock()
+            .map(|g| g.allow_hw_open)
+            .unwrap_or(false);
+        if !allow {
+            return (Vec::new(), Vec::new());
+        }
+        list_hardware_ports(&self.virtual_port_name)
+    }
+
+    /// Hot-rebinds the physical DIN In/Out ports at runtime without restarting the Hub.
+    /// Returns `(active_in, active_out, mock_mode)`.
+    pub fn rebind_hardware_ports(
+        &self,
+        preferred_in: Option<&str>,
+        preferred_out: Option<&str>,
+    ) -> (Option<String>, Option<String>, bool) {
+        let Ok(mut inner) = self.inner.lock() else {
+            return (None, None, true);
+        };
+        if !inner.allow_hw_open {
+            return (
+                inner.hardware_in_port.clone(),
+                inner.hardware_out_port.clone(),
+                inner.mock_mode,
+            );
+        }
+        let Some(tx) = inner.rx_tx.clone() else {
+            return (
+                inner.hardware_in_port.clone(),
+                inner.hardware_out_port.clone(),
+                inner.mock_mode,
+            );
+        };
+
+        // Drop old OS connections before opening replacements.
+        inner.hw_in_conn = None;
+        inner.hw_out_conn = None;
+
+        let (hw_in_name, hw_in_conn, hw_out_name, hw_out_conn) =
+            open_hardware_connections(&self.virtual_port_name, preferred_in, preferred_out, &tx);
+
+        inner.mock_mode = hw_out_conn.is_none();
+        inner.hardware_in_port = hw_in_name;
+        inner.hardware_out_port = hw_out_name;
+        inner.hw_in_conn = hw_in_conn;
+        inner.hw_out_conn = hw_out_conn;
+
+        (
+            inner.hardware_in_port.clone(),
+            inner.hardware_out_port.clone(),
+            inner.mock_mode,
+        )
     }
 
     /// Sends raw wire bytes to the physical DIN Out (or records them in mock log).
