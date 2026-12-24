@@ -1,0 +1,581 @@
+import {
+  BoxGeometry,
+  BufferGeometry,
+  CatmullRomCurve3,
+  CylinderGeometry,
+  DoubleSide,
+  Float32BufferAttribute,
+  Group,
+  LineSegments,
+  Mesh,
+  Quaternion,
+  RingGeometry,
+  ShaderMaterial,
+  TubeGeometry,
+  Vector3,
+} from 'three';
+import {
+  PALETTE,
+  createCableMaterial,
+  createCableOutlineMaterial,
+  createColor,
+  createFlatFillMaterial,
+  createOutlineMaterial,
+} from './materials.js';
+
+export const CABLE_IDS = Object.freeze([
+  'usb',
+  'dinOutToIn',
+  'dinInToOut',
+  'audioDirect',
+  'dawVirtual',
+]);
+
+const CABLE_SPECS = {
+  usb: {
+    from: { actor: 'interface', socket: 'usb' },
+    to: { actor: 'computer', socket: 'usb' },
+    radius: 0.028,
+    plugKind: 'usb',
+    routeKind: 'usb',
+    hasPlug: true,
+  },
+  dinOutToIn: {
+    from: { actor: 'interface', socket: 'dinOut' },
+    to: { actor: 'synth', socket: 'midiIn' },
+    radius: 0.032,
+    plugKind: 'din',
+    routeKind: 'dinOuter',
+    hasPlug: true,
+  },
+  dinInToOut: {
+    from: { actor: 'synth', socket: 'midiOut' },
+    to: { actor: 'interface', socket: 'dinIn' },
+    radius: 0.032,
+    plugKind: 'din',
+    routeKind: 'dinInner',
+    hasPlug: true,
+  },
+  audioDirect: {
+    from: { actor: 'synth', socket: 'audioOut' },
+    to: { actor: 'audio', socket: 'audioIn' },
+    radius: 0.026,
+    plugKind: 'trs',
+    routeKind: 'audio',
+    hasPlug: true,
+  },
+  dawVirtual: {
+    from: { actor: 'computer', socket: 'virtualPort' },
+    to: { actor: 'workstation', socket: 'audioLink' },
+    radius: 0.022,
+    plugKind: 'none',
+    routeKind: 'daw',
+    hasPlug: false,
+  },
+};
+
+function getToneColors(tone) {
+  switch (tone) {
+    case 'accent':
+      return {
+        core: PALETTE.accent,
+        pulse: PALETTE.ink,
+        halo: PALETTE.canvas,
+        plug: PALETTE.accent,
+      };
+    case 'ghost':
+      return {
+        core: PALETTE.hairlineStrong,
+        pulse: PALETTE.inkSecondary,
+        halo: PALETTE.canvas,
+        plug: PALETTE.hairlineStrong,
+      };
+    default:
+      return {
+        core: PALETTE.ink,
+        pulse: PALETTE.accent,
+        halo: PALETTE.canvas,
+        plug: PALETTE.ink,
+      };
+  }
+}
+
+function pulseModeToFloat(pulse) {
+  if (pulse === 'forward') return 1;
+  if (pulse === 'bidirectional') return 2;
+  return 0;
+}
+
+function createPlugCap(kind, sharedUniforms) {
+  const group = new Group();
+  if (kind === 'none') return { group, setColor() {}, setOpacity() {} };
+
+  const bodyMat = createFlatFillMaterial(PALETTE.ink, { opacity: 1 });
+  const hullMat = createOutlineMaterial(sharedUniforms, {
+    color: PALETTE.canvas,
+    outlinePx: 1.5,
+    opacity: 1,
+  });
+
+  if (kind === 'usb') {
+    const geo = new BoxGeometry(0.085, 0.056, 0.14);
+    const mesh = new Mesh(geo, bodyMat);
+    const hull = new Mesh(geo, hullMat);
+    group.add(hull, mesh);
+  } else if (kind === 'trs') {
+    const geo = new CylinderGeometry(0.036, 0.036, 0.16, 12);
+    geo.rotateX(Math.PI / 2);
+    const mesh = new Mesh(geo, bodyMat);
+    const hull = new Mesh(geo, hullMat);
+    group.add(hull, mesh);
+  } else {
+    // 5-pin DIN molded barrel plug
+    const geo = new CylinderGeometry(0.068, 0.06, 0.165, 16);
+    geo.rotateX(Math.PI / 2);
+    const mesh = new Mesh(geo, bodyMat);
+    const hull = new Mesh(geo, hullMat);
+    group.add(hull, mesh);
+  }
+
+  return {
+    group,
+    setColor(hex) {
+      bodyMat.color.set(hex);
+    },
+    setOpacity(op) {
+      bodyMat.opacity = op;
+      bodyMat.depthWrite = op > 0.12;
+      hullMat.uniforms.uOpacity.value = op * 0.85;
+      group.visible = op > 0.01;
+    },
+  };
+}
+
+/**
+ * Computes world-space position and outward normal for an actor socket without allocating.
+ */
+function getWorldSocket(actor, socketName, outPos, outNormal, tmpQuat) {
+  const sock = actor.sockets[socketName] || actor.sockets.top;
+  actor.root.updateMatrixWorld(false);
+  outPos.copy(sock.pos).applyMatrix4(actor.root.matrixWorld);
+  actor.root.getWorldQuaternion(tmpQuat);
+  outNormal.copy(sock.normal).applyQuaternion(tmpQuat).normalize();
+}
+
+function buildRoutePoints(kind, pA, nA, pB, nB) {
+  const pts = [];
+
+  if (kind === 'dinOuter') {
+    const backZ = Math.min(pA.z, pB.z) - 0.86;
+    const midX = (pA.x + pB.x) * 0.5;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.34),
+      new Vector3(pA.x - 0.08, 0.11, backZ + 0.12),
+      new Vector3(midX, 0.085, backZ),
+      new Vector3(pB.x + 0.08, 0.11, backZ + 0.12),
+      pB.clone().addScaledVector(nB, 0.34),
+      pB.clone()
+    );
+  } else if (kind === 'dinInner') {
+    const backZ = Math.min(pA.z, pB.z) - 0.44;
+    const midX = (pA.x + pB.x) * 0.5;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.24),
+      new Vector3(pA.x + 0.06, 0.18, backZ + 0.08),
+      new Vector3(midX, 0.21, backZ),
+      new Vector3(pB.x - 0.06, 0.18, backZ + 0.08),
+      pB.clone().addScaledVector(nB, 0.24),
+      pB.clone()
+    );
+  } else if (kind === 'usb') {
+    const midX = (pA.x + pB.x) * 0.5;
+    const midZ = (pA.z + pB.z) * 0.5;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.22),
+      new Vector3(midX, 0.055, midZ + 0.04),
+      pB.clone().addScaledVector(nB, 0.22),
+      pB.clone()
+    );
+  } else if (kind === 'audio') {
+    const midX = (pA.x + pB.x) * 0.5;
+    const midZ = (pA.z + pB.z) * 0.5;
+    const bendX = pA.x > pB.x ? pA.x + 0.12 : pB.x + 0.12;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.24),
+      new Vector3(midX + 0.16, 0.08, midZ + (bendX - midX) * 0.02),
+      pB.clone().addScaledVector(nB, 0.24),
+      pB.clone()
+    );
+  } else {
+    // dawVirtual: smooth right-side architectural curve hugging the studio lane cleanly
+    // while keeping the wireless tablet open air completely clear.
+    const swingX = Math.max(pA.x, pB.x) + 0.42;
+    const midZ = (pA.z + pB.z) * 0.5;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.2),
+      new Vector3(swingX, 0.065, midZ + 0.3),
+      new Vector3(swingX, 0.065, midZ - 0.3),
+      pB.clone().addScaledVector(nB, 0.2),
+      pB.clone()
+    );
+  }
+
+  return pts;
+}
+
+const WIFI_ARC_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const WIFI_ARC_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  uniform float uPhase;
+
+  varying vec2 vUv;
+
+  void main() {
+    if (uOpacity <= 0.005) discard;
+    // Clean whole-dash count along arc angle with crisp end margins (no half-clipped dashes).
+    if (vUv.x < 0.02 || vUv.x > 0.98) discard;
+    float dash = fract(vUv.x * 9.0);
+    if (dash > 0.58) discard;
+    gl_FragColor = vec4(uColor, uOpacity * (0.48 + 0.52 * uPhase));
+    #include <colorspace_fragment>
+  }
+`;
+
+function createWifiLink() {
+  const group = new Group();
+  group.name = 'effect:wifiLink';
+  group.visible = false;
+
+  const arcCount = 4;
+  const arcs = [];
+  for (let i = 0; i < arcCount; i++) {
+    // Base unit ring sector (-36°..+36° facing local +X)
+    const geo = new RingGeometry(0.94, 1.0, 32, 1, -Math.PI * 0.22, Math.PI * 0.44);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new ShaderMaterial({
+      vertexShader: WIFI_ARC_VERT,
+      fragmentShader: WIFI_ARC_FRAG,
+      uniforms: {
+        uColor: { value: createColor(PALETTE.accent) },
+        uOpacity: { value: 0 },
+        uPhase: { value: 1 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+      toneMapped: false,
+    });
+    const mesh = new Mesh(geo, mat);
+    mesh.renderOrder = 6;
+    group.add(mesh);
+    arcs.push({ mesh, mat, index: i });
+  }
+
+  // Subtle origin signal dot (sits in open air slightly clear of hub edge, never on tablet)
+  const dotMat = createFlatFillMaterial(PALETTE.accent, { opacity: 0, depthWrite: false });
+  const dot = new Mesh(new RingGeometry(0.01, 0.075, 16), dotMat);
+  dot.rotation.x = -Math.PI / 2;
+  dot.renderOrder = 6;
+  group.add(dot);
+
+  const tmpFrom = new Vector3();
+  const tmpTo = new Vector3();
+  const tmpDir = new Vector3();
+
+  return {
+    group,
+    update(time, { active, fromActor, toActor, tone = 'accent', opacity = 1, reducedMotion = false }) {
+      const targetOp = active ? opacity : 0;
+      if (targetOp <= 0.008 || !fromActor || !toActor) {
+        group.visible = false;
+        return;
+      }
+
+      fromActor.root.updateMatrixWorld(false);
+      toActor.root.updateMatrixWorld(false);
+      tmpFrom.copy(fromActor.root.position);
+      tmpTo.copy(toActor.root.position);
+      tmpDir.subVectors(tmpTo, tmpFrom);
+      tmpDir.y = 0;
+      const dist = tmpDir.length();
+      if (dist < 0.25) {
+        group.visible = false;
+        return;
+      }
+      tmpDir.divideScalar(dist);
+
+      // Keep wide open-air clearance away from both devices (especially the wireless tablet!)
+      const startDist = 0.92;
+      const usableSpan = Math.max(0.6, dist - 1.95);
+      group.visible = true;
+      group.position.set(
+        tmpFrom.x + tmpDir.x * startDist,
+        0.34,
+        tmpFrom.z + tmpDir.z * startDist
+      );
+      group.rotation.y = Math.atan2(-tmpDir.z, tmpDir.x);
+
+      const hex = tone === 'ink' ? PALETTE.ink : PALETTE.accent;
+      dotMat.color.set(hex);
+      dotMat.opacity = targetOp * 0.85;
+
+      for (const a of arcs) {
+        const phase = reducedMotion
+          ? (a.index + 0.5) / arcCount
+          : ((time * 0.55 + a.index / arcCount) % 1);
+        const radius = 0.26 + phase * usableSpan;
+        const fade = Math.sin(phase * Math.PI);
+        a.mesh.scale.set(radius, 1, radius);
+        a.mat.uniforms.uColor.value.set(hex);
+        a.mat.uniforms.uOpacity.value = targetOp * fade * 0.95;
+        a.mat.uniforms.uPhase.value = 1 - phase * 0.4;
+      }
+    },
+  };
+}
+
+/**
+ * Architectural drafting grid on desk plane y = -0.015 (fades in smoothly for overhead finale).
+ */
+export function createDraftingGrid() {
+  const group = new Group();
+  group.name = 'effect:draftingGrid';
+
+  const half = 9;
+  const minorStep = 0.5;
+  const majorStep = 2.0;
+
+  const minorVerts = [];
+  const majorVerts = [];
+
+  for (let v = -half; v <= half + 0.001; v += minorStep) {
+    const isMajor = Math.abs(Math.round(v / majorStep) * majorStep - v) < 0.01;
+    const target = isMajor ? majorVerts : minorVerts;
+    target.push(v, -0.015, -half, v, -0.015, half);
+    target.push(-half, -0.015, v, half, -0.015, v);
+  }
+
+  const minorGeo = new BufferGeometry();
+  minorGeo.setAttribute('position', new Float32BufferAttribute(minorVerts, 3));
+  const minorMat = createFlatFillMaterial(PALETTE.hairline, { opacity: 0, depthWrite: false });
+  // LineBasicMaterial equivalent for grid lines using simple ShaderMaterial for crisp pixel match
+  const gridLineVert = `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  const gridLineFrag = `
+    uniform vec3 uColor;
+    uniform float uOpacity;
+    void main() {
+      if (uOpacity <= 0.004) discard;
+      gl_FragColor = vec4(uColor, uOpacity);
+      #include <colorspace_fragment>
+    }
+  `;
+  minorMat.dispose();
+
+  const minorLineMat = new ShaderMaterial({
+    vertexShader: gridLineVert,
+    fragmentShader: gridLineFrag,
+    uniforms: {
+      uColor: { value: createColor(PALETTE.hairline) },
+      uOpacity: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+
+  const majorGeo = new BufferGeometry();
+  majorGeo.setAttribute('position', new Float32BufferAttribute(majorVerts, 3));
+  const majorLineMat = new ShaderMaterial({
+    vertexShader: gridLineVert,
+    fragmentShader: gridLineFrag,
+    uniforms: {
+      uColor: { value: createColor(PALETTE.hairlineStrong) },
+      uOpacity: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+
+  group.add(new LineSegments(minorGeo, minorLineMat));
+  group.add(new LineSegments(majorGeo, majorLineMat));
+  group.visible = false;
+
+  return {
+    group,
+    setOpacity(op) {
+      const clamped = Math.max(0, Math.min(1, op));
+      group.visible = clamped > 0.005;
+      minorLineMat.uniforms.uOpacity.value = clamped * 0.55;
+      majorLineMat.uniforms.uOpacity.value = clamped * 0.9;
+    },
+  };
+}
+
+export function createCables(actors, sharedUniforms) {
+  const group = new Group();
+  group.name = 'group:cables';
+
+  const wifiLink = createWifiLink();
+  group.add(wifiLink.group);
+
+  const tmpPosA = new Vector3();
+  const tmpNormA = new Vector3();
+  const tmpPosB = new Vector3();
+  const tmpNormB = new Vector3();
+  const tmpQuat = new Quaternion();
+  const tmpTip = new Vector3();
+  const tmpTan = new Vector3();
+
+  const entries = {};
+
+  for (const id of CABLE_IDS) {
+    const spec = CABLE_SPECS[id];
+    const coreMat = createCableMaterial({ color: PALETTE.ink, pulseColor: PALETTE.accent, opacity: 0 });
+    const haloMat = createCableOutlineMaterial(sharedUniforms, {
+      color: PALETTE.canvas,
+      outlinePx: 2.2,
+      opacity: 0,
+    });
+
+    const coreMesh = new Mesh(new BufferGeometry(), coreMat);
+    const haloMesh = new Mesh(new BufferGeometry(), haloMat);
+    coreMesh.renderOrder = 3;
+    haloMesh.renderOrder = 2;
+
+    const plug = createPlugCap(spec.plugKind, sharedUniforms);
+    plug.group.renderOrder = 4;
+
+    group.add(haloMesh, coreMesh, plug.group);
+
+    entries[id] = {
+      id,
+      spec,
+      coreMesh,
+      haloMesh,
+      coreMat,
+      haloMat,
+      plug,
+      curve: null,
+      length: 1,
+      lastSig: '',
+    };
+  }
+
+  function rebuildIfMoved(entry) {
+    const fromActor = actors[entry.spec.from.actor];
+    const toActor = actors[entry.spec.to.actor];
+    if (!fromActor || !toActor) return;
+
+    getWorldSocket(fromActor, entry.spec.from.socket, tmpPosA, tmpNormA, tmpQuat);
+    getWorldSocket(toActor, entry.spec.to.socket, tmpPosB, tmpNormB, tmpQuat);
+
+    const sig =
+      `${tmpPosA.x.toFixed(3)},${tmpPosA.y.toFixed(3)},${tmpPosA.z.toFixed(3)}|` +
+      `${tmpNormA.x.toFixed(2)},${tmpNormA.z.toFixed(2)}|` +
+      `${tmpPosB.x.toFixed(3)},${tmpPosB.y.toFixed(3)},${tmpPosB.z.toFixed(3)}|` +
+      `${tmpNormB.x.toFixed(2)},${tmpNormB.z.toFixed(2)}`;
+
+    if (sig === entry.lastSig && entry.curve) return;
+    entry.lastSig = sig;
+
+    const pts = buildRoutePoints(entry.spec.routeKind, tmpPosA, tmpNormA, tmpPosB, tmpNormB);
+    const curve = new CatmullRomCurve3(pts, false, 'catmullrom', 0.42);
+    const tubularSegs = entry.spec.routeKind === 'dinOuter' || entry.spec.routeKind === 'dinInner' ? 56 : 40;
+    const newGeo = new TubeGeometry(curve, tubularSegs, entry.spec.radius, 8, false);
+
+    entry.coreMesh.geometry.dispose();
+    entry.haloMesh.geometry.dispose();
+    entry.coreMesh.geometry = newGeo;
+    entry.haloMesh.geometry = newGeo.clone();
+
+    entry.curve = curve;
+    entry.length = curve.getLength();
+    entry.coreMat.uniforms.uLength.value = entry.length;
+    entry.haloMat.uniforms.uLength.value = entry.length;
+  }
+
+  return {
+    group,
+    update(time, cableStates, wifiState, { reducedMotion = false } = {}) {
+      const effectiveTime = reducedMotion ? 0 : time;
+
+      for (const id of CABLE_IDS) {
+        const entry = entries[id];
+        const st = cableStates[id];
+        if (!st) continue;
+
+        const opacity = Math.max(0, Math.min(1, st.opacity ?? 0));
+        const progress = Math.max(0, Math.min(1, st.progress ?? 0));
+        const visible = opacity > 0.008 && progress > 0.004;
+
+        entry.coreMesh.visible = visible;
+        entry.haloMesh.visible = visible;
+        entry.plug.group.visible = visible && entry.spec.hasPlug;
+
+        if (!visible) continue;
+
+        rebuildIfMoved(entry);
+        if (!entry.curve) continue;
+
+        const colors = getToneColors(st.tone);
+        entry.coreMat.uniforms.uColor.value.set(colors.core);
+        entry.coreMat.uniforms.uPulseColor.value.set(colors.pulse);
+        entry.coreMat.uniforms.uOpacity.value = opacity;
+        entry.coreMat.uniforms.uProgress.value = progress;
+        entry.coreMat.uniforms.uTime.value = effectiveTime;
+        entry.coreMat.uniforms.uDashed.value = st.dashed ? 1 : 0;
+        entry.coreMat.uniforms.uPulseMode.value = reducedMotion ? 0 : pulseModeToFloat(st.pulse);
+
+        entry.haloMat.uniforms.uColor.value.set(colors.halo);
+        entry.haloMat.uniforms.uOpacity.value = opacity * 0.92;
+        entry.haloMat.uniforms.uProgress.value = progress;
+        entry.haloMat.uniforms.uDashed.value = st.dashed ? 1 : 0;
+
+        if (entry.spec.hasPlug) {
+          entry.curve.getPointAt(progress, tmpTip);
+          entry.curve.getTangentAt(progress, tmpTan);
+          entry.plug.group.position.copy(tmpTip);
+          entry.plug.group.lookAt(
+            tmpTip.x + tmpTan.x,
+            tmpTip.y + tmpTan.y,
+            tmpTip.z + tmpTan.z
+          );
+          entry.plug.setColor(colors.plug);
+          entry.plug.setOpacity(opacity);
+        }
+      }
+
+      wifiLink.update(effectiveTime, {
+        active: Boolean(wifiState?.active),
+        fromActor: actors[wifiState?.fromActor || 'computer'],
+        toActor: actors[wifiState?.toActor || 'tablet'],
+        tone: wifiState?.tone || 'accent',
+        opacity: wifiState?.active ? 1 : 0,
+        reducedMotion,
+      });
+    },
+    dispose() {
+      for (const id of CABLE_IDS) {
+        const entry = entries[id];
+        entry.coreMesh.geometry.dispose();
+        entry.haloMesh.geometry.dispose();
+        entry.coreMat.dispose();
+        entry.haloMat.dispose();
+      }
+    },
+  };
+}

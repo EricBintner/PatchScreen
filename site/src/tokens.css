@@ -1,0 +1,37 @@
+@theme {
+  /* ===== World B — Machined Aluminum & Braun Industrial (1:1 match with ui/shell/tokens.css [data-theme="metal"]) ===== */
+  --color-canvas:            #D2D7DE;   /* satin bead-blasted anodized silver-aluminum */
+  --color-raised:            #C6CCD4;   /* slightly cooler chassis panel */
+  --color-well:              #B4BBC5;   /* inset track / recessed panel */
+  --color-hairline:          #9AA2AE;   /* crisp 1px machined seam */
+  --color-hairline-strong:   #737B87;   /* panel frame / stronger border */
+
+  /* ===== Engraved ink ===== */
+  --color-ink:               #1E2228;   /* deep graphite */
+  --color-ink-secondary:     #464E59;   /* muted engraved label */
+
+  /* ===== Signal accent (surgical — CTAs & active indicators only) ===== */
+  --color-accent:            #D94E28;   /* vermilion-orange */
+  --color-accent-ink:        #FFFFFF;
+
+  /* ===== Recessed OLED display window ===== */
+  --color-oled:              #0C0F13;   /* pitch-black glass */
+  --color-oled-border:       #383F49;
+  --color-oled-ink:          #EEF2F6;   /* crisp off-white readout */
+  --color-oled-muted:        #8E98A6;
+
+  /* ===== Functional status roles ===== */
+  --color-sync:              #1F6E56;
+  --color-mod:               #2E6F9E;
+
+  /* ===== Typography ===== */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, "SF Pro Text", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --tracking-display: -0.03em;
+  --tracking-eyebrow: 0.08em;
+
+  /* ===== Motion eases ===== */
+  --ease-enter:    cubic-bezier(0.33, 1, 0.68, 1);
+  --ease-hero:     cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-micro:    cubic-bezier(0.25, 0.46, 0.45, 0.94);
+}

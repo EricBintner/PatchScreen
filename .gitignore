@@ -20,10 +20,12 @@ cmake-build-*/
 *.component/
 *.dSYM/
 
-# UI / Node / esbuild (Phase 2)
+# UI / Node / esbuild / Marketing Site
 node_modules/
 ui/dist/
 ui/.cache/
+site/dist/
+site/.prerender-*/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
