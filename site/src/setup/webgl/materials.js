@@ -29,6 +29,8 @@ export const PALETTE = Object.freeze({
   inkSecondary: '#464E59',
   accent: '#D94E28',
   accentInk: '#FFFFFF',
+  cyan: '#1496B8',
+  oledCyan: '#29B6D8',
   oled: '#0C0F13',
   oledBorder: '#383F49',
   oledInk: '#EEF2F6',

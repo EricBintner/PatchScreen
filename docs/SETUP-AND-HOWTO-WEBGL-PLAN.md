@@ -1,444 +1,305 @@
-# PatchScreen — IKEA-Style WebGL Setup Guide & Future "How To" Section Plan
+# PatchScreen — IKEA-Style WebGL Setup Guide, Evolution & Future "How To" Plan
 
-> **Status:** Milestone 1 committed locally (`c5c95f1`); Milestone 2 (`02 · Two Synths + iPad`) implemented, QA-verified, and queued for local commit alongside this document. Further `/setup/` combinations are **intentionally paused here** so this visual engine can evolve cleanly into a dedicated, modular **How To** animation section.  
+> **Status:** Complete 6-Phase Evolution Documented — Phases 1–3 committed locally (`c5c95f1`, `1df01b5`, `d2d47af`); **Phases 4–6** (4-chapter marketing storytelling pivot + Dieter Rams anti-redundancy declutter pass + responsive large-screen spatial scaling) implemented in working tree, ready for user review before committing.  
 > **Date:** December 2026  
-> **Live Route:** `/setup/` (`site/setup/index.html`, deep-linkable via `?guide=dual-synth-ipad`)  
+> **Live Route:** `/setup/` (`site/setup/index.html`)  
+> **Git Template Snapshot:** Commit `1df01b5` preserves the earlier 2-guide wiring-manual state (`01 · Single Synth` + `02 · Two Synths + iPad`, `$5` cable check, rear `OUT → IN` crossover plumbing) as a parked starting template for future `/how-to/` recipes.  
 > **Companion Docs:** [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md) · [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md) · [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md) · [marketing-site-plan.md](marketing-site-plan.md) · [01-linguistics-and-terminology-audit.md](ux-review/01-linguistics-and-terminology-audit.md) · [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [../site/README.md](../site/README.md) · [../SYNTHS.md](../SYNTHS.md) · [../TODO.md](../TODO.md)
 
 ---
 
-## 1. Context, Current Status & Strategic Framing
+## 1. How We Got Here — The Complete 6-Phase Narrative
 
-### 1.1 What Is Built Right Now
-Over three tightly scoped build-and-QA iterations, the PatchScreen marketing site ([`site/`](../site/README.md)) gained a second Vite MPA entry — **`/setup/`** — delivering an oversimplified, IKEA-style interactive setup manual rendered inside **one continuous Three.js WebGL scene** themed in **World B (Machined Aluminum & Braun Industrial)**.
+Rather than arriving at the current `/setup/` page in one jump, the design evolved through six deliberate passes driven by seeing real WebGL frames in headless Chrome and live browser inspection:
 
-| Aspect | Shipped State | Evidence / Key Files |
-| :--- | :--- | :--- |
-| **MPA Route Isolation** | `/setup/` builds as its own HTML entry (`setup/index.html`). The landing page `/` loads **0 KB** of WebGL (`three@0.188.0` is dynamically imported only on `/setup/` inside `useEffect`). | [`site/vite.config.js`](../site/vite.config.js), [`site/src/prerender/pages.jsx`](../site/src/prerender/pages.jsx), [`site/src/setup/SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx) |
-| **Bundle Footprint** | Lazy `createSetupEngine-*.js` chunk ≈ `628 kB` raw / `159 kB` gzip (`three@0.188.0` core + procedural meshes + shaders + GSAP timeline hooks). Zero external `.glb`/`.gltf` models, zero Draco WASM, zero webfont downloads. | Verified in `vite build` output |
-| **SSR & Reduced-Motion Parity** | Node prerender (`scripts/prerender.mjs`) emits `<header>`, `<main>`, `<footer>` with full semantic copy and crisp 2-color inline SVG technical diagrams (`SetupStaticFallback.jsx`). Never emits `data-story-stage`. `prefers-reduced-motion: reduce` and WebGL failures degrade cleanly to the same interactive SVG fallback. | [`site/scripts/prerender.mjs`](../site/scripts/prerender.mjs), [`site/src/setup/SetupStaticFallback.jsx`](../site/src/setup/SetupStaticFallback.jsx) |
-| **Navigation Cross-Links** | Header (`Set Up`, `aria-current="page"` when active, visible on mobile & desktop), Footer (`Set Up` first in nav), Landing Hero (`Set Up Guide`), and Landing Closing Block (`Set Up Guide`). | [`site/src/components/Header.jsx`](../site/src/components/Header.jsx), [`site/src/components/Footer.jsx`](../site/src/components/Footer.jsx), [`site/src/story/landing/HeroColumn.jsx`](../site/src/story/landing/HeroColumn.jsx), [`site/src/story/landing/ClosingBlock.jsx`](../site/src/story/landing/ClosingBlock.jsx) |
-| **Shipped Combinations** | `01 · Single Synth` (`single-synth`) and `02 · Two Synths + iPad` (`dual-synth-ipad`), each with 5 steps, inline subsections, clickable & timeline-driven 3D detail views, synth form-factor switching (`Groovebox` / `19" Rack` / `Keyboard`), and a 90° top-down overhead finale with 2 scenarios (5 variations each). | [`site/src/setup/sections.js`](../site/src/setup/sections.js), [`site/src/setup/sceneState.js`](../site/src/setup/sceneState.js) |
-| **Automated Checks** | `npm test` (Vitest 4): **96/96 passed** (6 test files, including `sections.test.js` covering all pose configurations, matrix projection math, wireless iPad invariants, and banned internal jargon). `npm run lint` (ESLint 10): **0 errors, 0 warnings**. `npm run build`: clean Vite + SSR prerender. | [`site/src/setup/__tests__/sections.test.js`](../site/src/setup/__tests__/sections.test.js) |
+| Phase | Git State | What Changed | Key Insight / Decision |
+| :--- | :--- | :--- | :--- |
+| **Phase 1 — IKEA Proof of Concept** | Committed at `c5c95f1` | Added `/setup/` Vite MPA entry, lazy `three@0.188.0` engine (`0 KB` WebGL on `/`), flat matte HLR fills (`polygonOffset`), instanced screen-space `EdgesGeometry` + inverted-hull outlines, SSR prerender parity, `prefers-reduced-motion` SVG fallback, and initial 5-step single-synth guide. | Proved a single continuous Three.js scene can read like a razor-sharp 2D Braun/IKEA technical plate at 60 fps with zero PBR or post-FX. |
+| **Phase 2 — 3D Detail & Form Factors** | Included in `c5c95f1` | Added depth-matched `computeBlendedProjectionMatrix` (ortho ↔ perspective matrix lerp with zero framing jump), bounded drag-to-orbit (`±38°` / `±22°`), timeline + clickable 3D detail views (`02`, `03.c`, `04`), procedural `Groovebox` / `Rack` / `Keys` synth variants, and `/` Hero & Closing CTAs. | Pure orthographic carries the 2D graphic feel; perspective is strongest when unlocked on demand for inspecting recessed rear ports or studio depth. |
+| **Phase 3 — Dual-Synth + iPad & "Why Torn"** | Committed at `1df01b5` + `d2d47af` | Built `SETUP_GUIDES` switching between `01 · Single Synth` and `02 · Two Synths + iPad` (`2-PORT MIDI`, 4 nested zero-crossing DIN U-loops, twin direct ¼" audio, cable-free wireless iPad) and documented the full engine & `/how-to/` plan. | **Strategic realization:** Stacking more step-by-step wiring tabs onto `/setup/` would overwhelm first-time visitors. Preserved `1df01b5` in git as our **parked `/how-to/` wiring-manual template** and freed `/setup/` to focus on crisp storytelling. |
+| **Phase 4 — 4-Chapter Marketing Storytelling Pivot** | Working tree (uncommitted) | Streamlined `/setup/` into **one unified 4-chapter narrative**: `01` 1:1 Screen → `02` Dedicated 1:1 Screens (Filter vs. 4-stage ADSR readouts) → `03` One Central MIDI Hub (DAW recall + unobstructed symmetric rear DIN wings) → `04` Full Dual-Keyboard Rig (iPad slides out, dual 61-key master keyboards + optional overhead `+ Sidecar`). Added oscilloscope cyan (`#1496B8` / `#29B6D8`) and calm Braun signal restraint (`pulse: 'none'` on settled wires). | Replacing plumbing chores (`$5` dongle lecture, `OUT → IN` wiring quizzes) with **1:1 hardware-to-screen pairing** and **calm visual hierarchy** made the page immediately legible as product storytelling. |
+| **Phase 5 — Dieter Rams Anti-Redundancy & Declutter Pass** | Working tree (uncommitted) | Replaced passive `2D Ortho` / `3D Detail` badge with a single interactive **`2D | 3D`** toggle; removed color names from UI copy (`dot + role` legend only); stripped wordy stickers (`SYNTH`, `19" RACK`, `KEYS`, `MASTER KEYS`, `OLD USB`) from 3D meshes; converted all callout chips to **single-line (`sublabel: ''`)**; trimmed chapter cards down to `eyebrow` + `<h2>` + `<p>` + subsection pills; removed duplicate `Synth 2:` pickers, `checks`, `tip`, `summary` boxes, and per-card footers; cleaned closing CTA repetition. | `sections.js` shrank from `520 → 123` lines and `sceneState.js` from `2,317 → 947` lines. Every pixel on screen now earns its place. |
+| **Phase 6 — Responsive Large-Screen Spatial Scaling** | Working tree (uncommitted) | Added `computeStageSpread(stageWidthPx)` (`spread ∈ [0, 1.25]`, `0` on SSR/mobile `<= 560px`), uncapped full-width desktop split grid with fixed-measure story rail, instant-snap resize updates vs. GSAP chapter tweens, constant-weight Wi-Fi arcs, proportional `usb` corridor routing, and a `36 × 36` perimeter-fade drafting grid. | Preserves compact/mobile `390×844` layout 100% identically while giving desktop/ultrawide (`1280px → 2560px+`) generous desk breathing room without stretching hardware meshes. |
 
-### 1.2 Why We Parked Further `/setup/` Combinations Here ("Why Torn")
-After seeing `01 · Single Synth` and `02 · Two Synths + iPad` side-by-side live in the browser, the founder noted that they love the **style and storytelling**, yet felt genuinely **torn** about continuing to add more and more combinations directly onto `/setup/`.
-
-That intuition identifies a real UX and product-architecture boundary:
-
-1. **First-Time Onboarding Must Stay Unintimidating:** A musician holding a MIDI cable behind a vintage E-MU XL-7 or Roland JV-1080 wants `/setup/` to answer *"What do I plug into what so it turns on?"* in under 60 seconds. Adding a 3rd, 4th, 5th, and 6th combination tab (`MIDI Thru`, `Legacy FireWire`, `MIDI Learn Knob Box`, `DAW Port Fight Fix`, `SysEx Troubleshooting`) onto `/setup/` turns an intentionally oversimplified IKEA pamphlet into a dense configurator matrix.
-2. **The Engine Already Solves a Bigger Problem ("How To" Animations):** What we actually proved in `site/src/setup/` is a **general-purpose World B animated technical-plate renderer**. The same flat orthographic drafting look, procedural hardware cast, nested cable draw-on shader, Wi-Fi wave emitter, projected DOM callouts, and ortho→perspective detail morph can explain *any* focused PatchScreen task in 2–4 beats — far better than walls of prose or static screenshots.
-3. **Commit the Good Starting Point, Then Refactor Intentionally:** Rather than bolting more ad-hoc branches into `resolveSingleSynthPose` / `resolveDualSynthPose` inside `sceneState.js` (already ~2,317 lines across two guides), we should freeze `/setup/` at **2 crisp reference guides** (`Single Synth` and `Two Synths + iPad`), commit both code and full thinking, and when we pick this back up, extract the shared WebGL manual core to power a dedicated **`/how-to/`** section of short, modular, bite-sized animated recipes.
+### 1.1 Why `/setup/` Is Structured This Way (Current State)
+- **MPA Route Isolation:** `/setup/` builds as its own HTML entry (`setup/index.html`). The landing page `/` loads **0 KB** of WebGL (`three@0.188.0` is dynamically imported only inside `useEffect` in [`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx#L189-L227)).
+- **Bundle Footprint:** Lazy `createSetupEngine-*.js` chunk ≈ `634 kB` raw / `161 kB` gzip (`three@0.188.0` core + procedural meshes + shaders + GSAP hooks). Zero `.glb`/`.gltf` assets, zero Draco WASM, zero webfont downloads.
+- **SSR & Reduced-Motion Parity:** Node prerender (`scripts/prerender.mjs`) emits `<header>`, `<main>`, `<footer>` with full semantic HTML and minimal World B inline SVGs ([`SetupStaticFallback.jsx`](../site/src/setup/SetupStaticFallback.jsx)). Never emits `data-story-stage`. `prefers-reduced-motion: reduce` and WebGL failures degrade cleanly to the same interactive SVG fallback.
+- **Automated Quality Gate:** `npm test` (Vitest 4), `npm run lint` (ESLint 10), and `npm run build` all pass clean, including automated assertions for single-line callouts, banned internal jargon, banned color/projection terms (`vermilion`, `cyan`, `ortho`), matrix focus-plane invariance, and the wireless iPad zero-cable law ([`sections.test.js`](../site/src/setup/__tests__/sections.test.js)).
 
 ---
 
 ## 2. Visual Grammar — "World B IKEA Technical Plate in One WebGL Scene"
 
-### 2.1 Creative Synthesis
-The aesthetic merges three deliberate references documented alongside [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md):
-- **Braun / Dieter Rams & Teenage Engineering:** Satin bead-blasted anodized aluminum ground, machined hairline seams, deep graphite ink, zero chrome, zero decoration.
-- **Classic IKEA Assembly Manuals:** Oversimplified geometric hardware, wordless visual logic (`✓` / `✗`, numbered callout badges, one physical action per beat), zero photorealism distractions.
-- **Architectural Technical Plates:** Parallel orthographic drafting lines, subtle `0.5`-unit / `2.0`-unit blueprint grid fading in only for overhead layouts, crisp corner registration ticks framing the stage.
+### 2.1 Creative Synthesis & Anti-References
+The aesthetic fuses three references aligned with [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md):
+- **Braun / Dieter Rams & Teenage Engineering:** Satin bead-blasted anodized aluminum ground, machined hairline seams, deep graphite ink, zero chrome, zero redundant labels ("as little design as possible").
+- **Classic IKEA Assembly Manuals:** Oversimplified geometric hardware, wordless visual logic, numbered steps, clear silhouettes readable from front 3/4, rear 3/4, and top-down overhead.
+- **Architectural Drafting Plates:** Parallel orthographic rays, subtle `0.5`-unit / `2.0`-unit blueprint grid fading in only on overhead views, crisp corner registration ticks framing the stage.
 
-**Explicit Anti-References (Never Add):** PBR lighting/shadows, specular metal reflections, bloom/glow post-processing, dark-mode neon gradients, frosted glassmorphism, ambient floating dust, or photorealistic `.glb` textures.
+**Explicit Anti-References (Never Add):** PBR lighting/shadows, specular reflections, bloom/glow post-processing, dark-mode neon gradients, glassmorphism, floating dust particles, or photorealistic `.glb` textures.
 
-### 2.2 Locked World B Color Tokens
-Mirrored 1:1 between [`site/src/tokens.css`](../site/src/tokens.css) and `PALETTE` in [`site/src/setup/webgl/materials.js`](../site/src/setup/webgl/materials.js#L22-L36):
+### 2.2 World B + Strategic Signal Color Tokens
+Mirrored between [`site/src/tokens.css`](../site/src/tokens.css) and `PALETTE` in [`site/src/setup/webgl/materials.js`](../site/src/setup/webgl/materials.js#L22-L38):
 
-| Role | Hex | Token / `PALETTE` Key | Exact Usage Rule |
+| Role | Hex | Token / `PALETTE` Key | Usage Rule |
 | :--- | :---: | :--- | :--- |
-| **Page Ground & Primary Chassis Fill** | `#D2D7DE` | `--color-canvas` / `canvas` | Background behind transparent alpha canvas, primary matte faces of hardware boxes, cable gap-bridge halos. |
-| **Secondary Flat Plane** | `#C6CCD4` | `--color-raised` / `raised` | Subtle architectural contrast on side cheeks, recessed top bands, monitor cabinets, active control panels. |
-| **Recessed Well** | `#B4BBC5` | `--color-well` / `well` | Rear socket bays, keyboard beds, top vent slits, `$5` unbranded adapter body. |
-| **Minor Grid & Faint Seams** | `#9AA2AE` | `--color-hairline` / `hairline` | Minor overhead drafting grid lines (`0.5`-unit step), card borders, subtle corner dividers. |
-| **Major Grid & Ghosted Wires** | `#737B87` | `--color-hairline-strong` / `hairlineStrong` | Major overhead grid lines (`2.0`-unit step), dimmed/bypassed `audioDirect` cables, secondary guides. |
-| **Primary Ink Linework** | `#1E2228` | `--color-ink` / `ink` | Crease edges, inverted-hull silhouettes, settled cables, typography, active tab pills, `HOST` / `MIDI I/F` silkscreen. |
-| **Secondary Ink** | `#464E59` | `--color-ink-secondary` / `inkSecondary` | Secondary labels, muted captions, rear `AUDIO L/R` silkscreen, inactive status LEDs. |
-| **Surgical Signal Accent** | `#D94E28` | `--color-accent` / `accent` | **Strictly surgical:** active cable being plugged in, active port halo rings, live traveling MIDI ticks, active Wi-Fi wave arcs, active knob tick/ring, active `✗` warning marks, active UI pill/button fill. |
-| **Accent Foreground Ink** | `#FFFFFF` | `--color-accent-ink` / `accentInk` | High-contrast text on `#D94E28` buttons, active subsection pills, and `accent` callout chips. |
-| **Recessed OLED Glass** | `#0C0F13` | `--color-oled` / `oled` | Synth/laptop/tablet/DAW displays, recessed DIN socket bores, TRS jack holes, rack-ear mounting slots. |
-| **OLED Border / Frame** | `#383F49` | `--color-oled-border` / `oledBorder` | Bezel framing around OLEDs, USB port housings, DAW track lane dividers. |
-| **OLED Primary Readout** | `#EEF2F6` | `--color-oled-ink` / `oledInk` | Crisp off-white filter curves, DIN pin dots, piano white keybed top surface, DAW clip bars. |
-| **OLED Muted Readout** | `#8E98A6` | `--color-oled-muted` / `oledMuted` | Baseline grid line inside filter readouts, inactive OLED curve trace, alternating DAW clips. |
-| **OK Check Badge** | `#1F6E56` | `--color-sync` (UI CSS) | `✓` confirmation check squares in DOM checklist items and callout chip dots. |
+| **Ground & Primary Chassis Fill** | `#D2D7DE` | `--color-canvas` / `canvas` | Page ground behind transparent canvas, matte hardware faces, cable gap-bridge halos. |
+| **Secondary Flat Plane** | `#C6CCD4` | `--color-raised` / `raised` | Side cheeks, recessed top bands, monitor cabinets, raised panels. |
+| **Recessed Well** | `#B4BBC5` | `--color-well` / `well` | Rear socket bays, keyboard beds, top vent slits, `$5` dongle prop (when used). |
+| **Minor Grid & Hairlines** | `#9AA2AE` | `--color-hairline` / `hairline` | Minor overhead grid (`0.5`-unit step), card borders, subtle seams. |
+| **Major Grid & Ghosted Lines** | `#737B87` | `--color-hairline-strong` / `hairlineStrong` | Major overhead grid (`2.0`-unit step), bypassed/ghosted `audioDirect` leads. |
+| **Primary Ink Linework** | `#1E2228` | `--color-ink` / `ink` | Crease edges, inverted-hull silhouettes, settled physical cables (`pulse: 'none'`), typography, active `2D | 3D` and form-factor pills. |
+| **Secondary Ink** | `#464E59` | `--color-ink-secondary` / `inkSecondary` | Secondary copy, muted labels, inactive LEDs. |
+| **Hardware MIDI Accent** | `#D94E28` | `--color-accent` / `accent` | **Strategic only:** active hardware MIDI cables/port rings, Synth 1 Filter cutoff dot/bar, active knob ring, active chapter/subsection indicators, `✗` warnings. *(Never named `"vermilion"` in UI copy.)* |
+| **Accent Foreground Ink** | `#FFFFFF` | `--color-accent-ink` / `accentInk` | High-contrast text on `#D94E28` chips, pills, and CTAs. |
+| **Hub-Routed Routing Accent** | `#1496B8` | `PALETTE.cyan` *(light)* | **Strategic only:** wireless UI Wi-Fi arcs, outer-perimeter master keyboard controller cables (`keys1Hub`/`keys2Hub`), dashed DAW virtual MIDI link (`dawVirtual`), active controller dots, and `Wireless UI`/`Keys` chips. *(Never named `"cyan"` in UI copy.)* |
+| **OLED Cyan Readout Accent** | `#29B6D8` | `PALETTE.oledCyan` *(dark)* | High-contrast oscilloscope readout accent on `#0C0F13` dark glass for **Synth 2 & Screen 2 (iPad)** 4-stage ADSR envelope nodes and mod bars, giving unmistakable 1:1 visual pairing against Synth 1's `#D94E28` Filter Curve. |
+| **Recessed OLED Glass** | `#0C0F13` | `--color-oled` / `oled` | Synth/laptop/tablet/DAW displays, recessed DIN socket bores, jack holes, rack slots. |
+| **OLED Border / Frame** | `#383F49` | `--color-oled-border` / `oledBorder` | Display bezels, USB port frames, DAW track dividers. |
+| **OLED Primary Readout** | `#EEF2F6` | `--color-oled-ink` / `oledInk` | Crisp off-white curves, DIN pin dots, piano white keybeds, DAW clip blocks. |
+| **OLED Muted Readout** | `#8E98A6` | `--color-oled-muted` / `oledMuted` | Readout baselines, inactive traces, alternating DAW clips. |
+| **Check Indicator** | `#1F6E56` | `--color-sync` (CSS) | `✓` indicator dots when used in checklist recipes (`ok` chip tone). |
 
-> **Why "2-Color + Surgical Vermilion" won over strict pure monochrome:** Pure `#D2D7DE` + `#1E2228` looks classy, yet when a beginner stares at 4 rear MIDI cables behind two synths, surgical `#D94E28` instantly directs the eye to *which* cable is active right now and *which* direction data flows — staying ~95% monochrome while tying seamlessly into the landing page CTAs and World B brand mark.
+> **Calm Signal Restraint (Phase 4 Rule):** Settled physical cables sit in **solid graphite `#1E2228` with `pulse: 'none'`**. Never animate pulses on every cable simultaneously — reserve motion strictly for the active narrative signal so the page feels like a calm Dieter Rams instrument rather than a pinball machine.
 
 ### 2.3 Single-Pass Forward Rendering Recipe (Zero Post-FX)
 Configured in [`createSetupEngine.js`](../site/src/setup/webgl/createSetupEngine.js#L33-L41):
 - `new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' })`
-- `renderer.outputColorSpace = SRGBColorSpace`
-- `renderer.toneMapping = NoToneMapping` (critical — ACES/filmic tone mapping shifts `#D2D7DE` and `#D94E28` off-brand!)
-- `renderer.setClearColor(0x000000, 0)` (transparent canvas over CSS `bg-canvas` so `App.jsx`'s subtle `0.025` aluminum `NoiseOverlay` tooth sits harmoniously across both UI and 3D art!)
-- Every custom `ShaderMaterial` ends with `#include <colorspace_fragment>` and sets `toneMapped: false`.
-- **Native MSAA preserved:** Because we avoid multi-render-target Sobel edge-detection post-processing, hardware MSAA stays crisp even on older Intel integrated GPUs.
+- `outputColorSpace = SRGBColorSpace`, `toneMapping = NoToneMapping` (preserves exact `#D2D7DE`, `#D94E28`, `#1496B8` hexes), `setClearColor(0x000000, 0)` (transparent over CSS `bg-canvas` so `App.jsx`'s subtle `0.025` aluminum `NoiseOverlay` tooth unifies page and 3D stage).
+- Every custom `ShaderMaterial` sets `toneMapped: false` and ends with `#include <colorspace_fragment>`.
+- Native MSAA preserved (beats MRT Sobel post-processing on older Intel integrated GPUs).
 
-#### Hidden-Line Removal (HLR) via Flat Matte Fills
-`createFlatFillMaterial()` in [`materials.js`](../site/src/setup/webgl/materials.js#L46-L61):
-- Uses `MeshBasicMaterial` with `polygonOffset: true`, `polygonOffsetFactor: 1.5`, `polygonOffsetUnits: 1.5`, `side: options.side ?? FrontSide` (explicitly defaulted to `FrontSide` after QA caught ~150 `THREE.Material: parameter 'side' has value of undefined` warnings in Round 1!).
-- Pushing fills slightly back in the depth buffer lets the GPU depth buffer perform 60 fps hidden-line removal automatically without z-fighting against ink lines drawn directly on box corners.
-- When fading actors (`applyActorOpacity`), `depthWrite` switches dynamically to `next > 0.12` so ghosted/fading devices don't punch invisible holes through devices behind them.
+#### Flat Matte HLR Fills & Hybrid Crisp Ink Linework
+- **HLR Fills (`createFlatFillMaterial`, [`materials.js`](../site/src/setup/webgl/materials.js#L48-L60)):** `MeshBasicMaterial` with `polygonOffset: true` (`1.5, 1.5`), explicit `side: options.side ?? FrontSide`, and dynamic `depthWrite = next > 0.12` during actor fades so ghosted devices never punch depth holes.
+- **Boxy Creases (`createThickEdges`, [`materials.js`](../site/src/setup/webgl/materials.js#L128-L202)):** Bypasses WebGL's `1px` `gl.lineWidth` clamp on macOS/Metal by extracting `EdgesGeometry(geo, thresholdAngle)` segments into `InstancedBufferAttribute`s and expanding 2-triangle screen-space quads using shared `uResolution` (DPR-independent CSS px weights, `halfWidth * 0.42` end caps, `depthBias: 0.00045`).
+- **Curved Silhouettes (`createOutlineMaterial`, [`materials.js`](../site/src/setup/webgl/materials.js#L246-L276)):** `BackSide` inverted-hull extrusion scaling by `clipPos.w` so outline thickness stays exact in both orthographic (`w = 1`) and blended perspective (`w > 1`) projection matrices.
 
-#### Hybrid Crisp Ink Linework (Solving WebGL's `1px` Line Limit)
-WebGL on macOS/Metal clamps `gl.lineWidth` strictly to `1.0px`, making native `LineSegments` look wispy on Retina displays. We solve this cleanly with two lightweight shaders (zero `examples/jsm/lines` bloat):
-
-1. **Boxy Hardware Creases — Instanced Screen-Space Quad `EdgesGeometry` (`createThickEdges`, [`materials.js`](../site/src/setup/webgl/materials.js#L128-L202)):**
-   - Extracts hard creases via `new EdgesGeometry(sourceGeometry, thresholdAngle)` (default `24°`; `20°` for wedge/cheek profiles, `28°` for cylinders).
-   - Stores each segment's start/end in `InstancedBufferAttribute`s (`instanceStart`, `instanceEnd`) and expands a 2-triangle quad per segment in clip space along the screen-space perpendicular normal using shared `uResolution` (CSS pixels — DPR-independent weight!).
-   - Slight end-cap extension (`halfWidth * 0.42`) prevents notched corners where perpendicular edges meet; `clip.z -= uDepthBias * clip.w` (`0.00045`) keeps ink cleanly in front of matte fills.
-   - Disposes the temporary `EdgesGeometry` immediately after extracting attributes; sets `frustumCulled = false` to avoid instanced-attribute culling glitches.
-   - Typical weights: `1.85–2.0px` primary chassis silhouettes, `1.25–1.65px` secondary plates/buttons/knobs, `1.1–1.2px` subtle recessed details.
-
-2. **Curved Silhouettes — Inverted-Hull `BackSide` Outlines (`createOutlineMaterial`, [`materials.js`](../site/src/setup/webgl/materials.js#L246-L276)):**
-   - Extrudes back-facing vertices along clip-space normals (`vec2 ndcOffset = screenDir * (uOutlinePx * 2.0 / max(uResolution, vec2(1.0))); clipPos.xy += ndcOffset * clipPos.w;`).
-   - Multiplying by `clipPos.w` guarantees **exact constant CSS pixel thickness** in both pure orthographic (`w = 1`) and perspective/blended (`w > 1`) projection matrices!
-   - Used on cylindrical knobs, DIN collars, TRS jacks, molded plug barrels, `$5` dongle body, and `#D2D7DE` gap-bridge halos around cables.
-
-### 2.4 Pre-Allocated DOM Callout Chip Pool & Contrast Lessons
-All step callouts (`1 · Synth`, `MIDI OUT → IN`, `Wireless iPad`, `✓ 4 Cables Done`) render as **crisp DOM elements** projected from 3D world sockets in [`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx#L3-L161) — never as WebGL font atlases:
-- **Zero React Re-Renders per Frame:** `MAX_CHIPS = 10` DOM nodes are pre-allocated once. On each rendered frame, `createSetupEngine.js` projects `actor.sockets[callout.socket].pos + callout.offset` into CSS pixel coords, deduplicates via a string signature (`lastAnchorSig`), and mutates `el.style.transform = translate3d(x, y, 0) translate(-50%, -100%)` directly via refs.
-- **Accessibility & Sharpness:** Crisp subpixel system monospace text at any DPR, zero blurry canvas-scaled typography, `aria-hidden="true"` on the floating visual chips (all content is mirrored in the semantic step column).
-- **Round 1 QA Contrast Lesson:** Initially, `chipSubRefs` had a hardcoded `text-ink-secondary` (`#464E59`) class, making sublabels unreadable dark gray on vermilion `#D94E28` `tone: 'accent'` chips. `SetupCanvas.jsx` now dynamically switches sublabels to `text-accent-ink/90` on `accent` chips and `text-ink-secondary` otherwise.
-- **Round 1 QA Mobile Density Lesson (`390px`):** Full-size multi-line chips obscured hardware on `390×844` overhead views. Below Tailwind `sm` (`640px`), `SetupCanvas.jsx` hides chip sublabels (`hidden sm:block`) and tightens padding/font (`px-1.5 py-0.5 text-[9.5px] sm:px-2 sm:text-[11px]`), keeping hardware readable and unclipped.
+### 2.4 Pre-Allocated DOM Callout Pool & Minimal `2D | 3D` Stage Chrome
+- **Zero-React-Re-Render Chips ([`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx#L3-L167)):** `MAX_CHIPS = 10` pre-allocated DOM nodes mutated directly via refs (`translate3d`) and deduplicated by `lastAnchorSig`. Supports `ink`, `accent` (`#D94E28`), `cyan` (`#1496B8`), `ok`, and `ban` tones with white high-contrast foreground text on both `accent` and `cyan` chips (`text-white/90` sublabel fallback kept supported even though Phase 5 enforces `sublabel: ''` on `/setup/`).
+- **Minimal Top-Left Chrome ([`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx#L384-L430)):** Single compact **`2D | 3D`** segmented toggle wired directly to `onToggleDetail` (`onPointerDown` stops propagation so drag-orbit never hijacks button clicks). Renders as a quiet non-interactive `2D` pill during overhead subsections (`04.b` / `04.c`), and shows `Drag to orbit` on `sm:` and above only when `3D` is active.
 
 ---
 
-## 3. Camera Rig, Ortho-to-Perspective Matrix Blend & Responsive Framing Math
+## 3. Camera Rig, Ortho-to-Perspective Matrix Blend & Framing Math
 
-### 3.1 Why Orthographic Default + Blended Perspective Detail
-- **Default (`perspFactor = 0`):** Pure orthographic projection keeps parallel lines strictly parallel — zero perspective distortion, zero wide-angle warping across multi-device desk rows, and an unmistakable IKEA instruction-plate look. Subtle 3D arrives through axonometric angles (`azimuthDeg: 18°–28°`, `elevationDeg: 22°–28°` front 3/4; `164°–168°` rear 3/4) and smooth spherical rotations when flipping around to inspect rear 5-pin DIN ports.
-- **Overhead Pull-Up (`05 · Studio Layouts`):** Remains pure orthographic (`perspFactor = 0`), pitching smoothly to **`elevationDeg: 89.5`** (`azimuthDeg: 0`). Using `89.5°` instead of exact `90°` prevents `camera.lookAt()` gimbal-flip singularities when `camera.up = (0, 1, 0)` while looking visually dead-vertical top-down.
-- **3D Detail Views (`perspFactor = 0.88–0.9`):** Smoothly introduces real perspective convergence for close-up spatial inspection (e.g., recessed 5-pin DIN semicircle pinouts, USB plug seating, low studio-desk knob-to-screen depth).
+- **Default (`perspFactor = 0`):** Pure orthographic projection keeps parallel lines strictly parallel — zero wide-angle distortion across wide dual-column rigs.
+- **Overhead (`04.b` / `04.c`):** Pure orthographic at **`elevationDeg: 89.5`**, `azimuthDeg: 0` (avoids `camera.lookAt()` gimbal-flip singularity at exact `90°` while appearing visually dead-vertical).
+- **Depth-Matched Perspective Blend (`computeBlendedProjectionMatrix`, [`sceneState.js`](../site/src/setup/sceneState.js#L902-L947)):**
+  - Given `aspect`, `frustumHeight`, `distance` ($d$), `near` (`0.5`), `far` (`80`), and `perspFactor` ($t \in [0, 1]$):
+  - `halfH = frustumHeight / 2`, `halfW = halfH * aspect`, `depthRange = far - near`, focal scale `f = d / halfH` (equivalent to $\text{fov} = 2 \arctan(\text{halfH} / d)$).
+  - Orthographic matrix $O$ and perspective matrix $P$ are blended element-wise ($M_i = (1 - t) O_i + t P_i$), snapping strictly to $O$ for $t \le 0.0001$ and $P$ for $t \ge 0.9999$.
+  - **Why not dolly-zoom (`fov → 0.5°`)?** Collapses depth-buffer precision and z-fights fills/edges. Blending $O \leftrightarrow P$ keeps `near/far` constant and guarantees **exact NDC $(x, y)$ invariance at the focus plane $z = -d$** for every $t$ (verified in [`sections.test.js`](../site/src/setup/__tests__/sections.test.js#L315-L333)).
+- **Bounded Drag-to-Orbit:** Active when `detailActive === true`, clamped to `±38°` yaw / `±22°` pitch in `SetupCanvas.jsx` (`±40° / ±24°` engine clamp), auto-resetting to `{0, 0}` on exit. Shortest-angle interpolation (`shortestAngleTarget`) keeps front↔rear orbits smooth.
+- **Aspect-Ratio Auto-Scaling (`getEffectiveFrustumHeight`, [`createSetupEngine.js`](../site/src/setup/webgl/createSetupEngine.js#L127-L135)):** Uses `minAspect = miscState.isOverhead ? 1.28 : 1.65`, scaling `baseHeight * (minAspect / Math.max(aspect, 0.55))` on narrower desktop split panes (`aspect ≈ 1.17`) and `390px` mobile viewports (`aspect ≈ 1.08`) so wide rigs never clip horizontally while overhead blueprints still fill the frame cleanly.
 
-### 3.2 Depth-Matched Projection Matrix Blend (`computeBlendedProjectionMatrix`)
-Implemented as a pure, DOM-free function returning `Float32Array(16)` (column-major WebGL order) in [`site/src/setup/sceneState.js`](../site/src/setup/sceneState.js#L2272-L2317):
+### 3.1 Phase 6 — Responsive Large-Screen Spatial Scaling
+Rather than uniformly scaling meshes up on wide monitors (which makes hardware look chunky and wastes desk spacing), Phase 6 keeps hardware sizes locked and smoothly opens up world-space `X`/`Z` gaps and camera distances as the stage widens:
 
-Given `aspect`, `frustumHeight`, `distance` ($d$), `near` ($0.5$), `far` ($80$), and `perspFactor` ($t \in [0, 1]$):
+- **Spread Curve (`computeStageSpread(stageWidthPx)` in [`sceneState.js`](../site/src/setup/sceneState.js)):**
+  - `!Number.isFinite(stageWidthPx) || stageWidthPx <= 560` → `0` (SSR and compact/mobile `390×844` stay 100% identical to Phase 5).
+  - `560px..1160px` → linear ramp `0 → 1.0`.
+  - `> 1160px` → gentle ultrawide extension capped at `1.25` (`1 + ((w - 1160) / 560) * 0.25`).
+  - `resolveScenePose({ ..., spread = 0 })` interpolates actor `X`/`Z` positions and camera `target`/`distance`/`frustumHeight` across all 4 chapters and exposes `spread` on the pose object.
+- **Full-Width Desktop Split Grid ([`SetupGuide.jsx`](../site/src/setup/SetupGuide.jsx)):** Drops `lg:max-w-[1600px] lg:mx-auto` in favor of `w-full lg:grid lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_430px] 2xl:grid-cols-[minmax(0,1fr)_470px]`, pairing an uncapped stage canvas with a fixed-measure story rail (`max-w-[30rem]` prose). A `ResizeObserver` tracks the stage width (quantized & hysteresis-guarded) to feed `spread` without thrashing React state. Top-left `2D | 3D` and top-right form-factor pills align symmetrically at `lg:top-5` (`top-4` on mobile).
+- **Instant-Snap Resize vs. Smooth Chapter Tweens ([`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx)):** Tracks `poseKey` (`sectionId|subsectionId|detailActive|synthFormFactor|synth2FormFactor`). When only `pose.spread` changes during window resizing, the canvas calls `engine.setPose(pose, { immediate: true })` so devices track the window edge instantaneously; changing chapter, subsection, `2D | 3D`, or form factor still triggers smooth GSAP transitions.
+- **Scale-Safe Cables, Wi-Fi Arcs & Drafting Grid ([`cables.js`](../site/src/setup/webgl/cables.js)):**
+  - **Proportional `usb` corridor routing:** Replaces fixed `±Z` offsets with `0.36` / `0.56` interpolation along the `interface → computer` Z span so the lead stays centered across every spread.
+  - **Constant-weight `wifiLink` arcs:** Widens `RingGeometry` inner radius (`0.72..1.0`, `36` segs), passes polar `vRadius = length(position.xz)` in the vertex shader (leaving planar `vUv.x` intact for the 9-dash pattern), and updates `uInnerRatio = clamp(1 - 0.075 / radius, 0.72, 0.985)` each frame so arc stroke thickness stays visually constant as waves span wider desks.
+  - **`36 × 36` perimeter-fade drafting grid:** Expands `half` from `9 → 18` and multiplies `uOpacity` by `smoothstep(17.8, 12.5, max(abs(vWorldXZ.x), abs(vWorldXZ.y)))` so ultrawide overhead and 3D views never show a hard grid edge.
 
-- Let `halfH = frustumHeight / 2`, `halfW = halfH * aspect`, `depthRange = far - near`, and focal scale `f = d / halfH` (equivalent to vertical $\text{fov} = 2 \arctan(\text{halfH} / d)$).
-- **Orthographic matrix** $O$:
-  - $O_{0} = 1 / \text{halfW},\quad O_{5} = 1 / \text{halfH},\quad O_{10} = -2 / \text{depthRange},\quad O_{14} = -(\text{far} + \text{near}) / \text{depthRange},\quad O_{15} = 1$.
-- **Depth-matched perspective matrix** $P$:
-  - $P_{0} = f / \text{aspect},\quad P_{5} = f,\quad P_{10} = -(\text{far} + \text{near}) / \text{depthRange},\quad P_{11} = -1,\quad P_{14} = -(2 \cdot \text{far} \cdot \text{near}) / \text{depthRange},\quad P_{15} = 0$.
-- **Blend:**
-  - Snap strictly to $O$ when $t \le 0.0001$ (guarantees exact `ortho[11] === 0`, `ortho[15] === 1`).
-  - Snap strictly to $P$ when $t \ge 0.9999$.
-  - Otherwise lerp element-wise: $M_i = (1 - t) O_i + t P_i$.
+---
 
-**Why this beats dolly-zoom (`fov → 0.5°`):** Extreme low-FOV perspective cameras collapse 24-bit depth-buffer precision, causing catastrophic z-fighting between fills, `EdgesGeometry` ink lines, and rear silkscreen plaques. Lerping $O \leftrightarrow P$ keeps `near = 0.5, far = 80` constant and mathematically guarantees **exact NDC $(x, y)$ invariance at the focus plane $z = -d$** for every $t \in [0, 1]$ — zero framing jump during transition! (Asserted in [`sections.test.js`](../site/src/setup/__tests__/sections.test.js#L464-L514).)
+## 4. Live Codebase Reference — 9 Actors, 10 Cables & Dual Readouts
 
-### 3.3 Bounded Drag-to-Orbit & Auto-Reset
-- When `pose.detailActive === true`, `SetupCanvas.jsx` enables pointer capture (`touchAction: 'none'`), mapping pointer drag into `setOrbitOffset({ yawDeg, pitchDeg })` clamped strictly to **`±38°` yaw** and **`±22°` pitch** in UI (`±40° / ±24°` safety clamp inside engine).
-- `Drag to orbit` helper chip appears on `sm:` and up (hidden below `sm` so top-left `3D DETAIL` never collides with the top-right synth switcher on `390px` phones).
-- Leaving a detail view or switching sections/guides automatically resets `orbitRef` to `{ yawDeg: 0, pitchDeg: 0 }`.
-- Note: shortest-angle interpolation (`shortestAngleTarget` in [`createSetupEngine.js`](../site/src/setup/webgl/createSetupEngine.js#L18-L22)) ensures pivoting from front `24°` → rear `166°` → front `22°` never spins `340°` the long way around.
+Coordinate convention: desk floor is `y = 0`, **`+Z` faces front viewer** (azimuth `0°`), **`-Z` is rear** (all 5-pin DIN & ¼" audio jacks). Source files live under [`site/src/setup/`](../site/src/setup/):
 
-### 3.4 Aspect-Ratio Auto-Scaling (`getEffectiveFrustumHeight`)
-In [`createSetupEngine.js`](../site/src/setup/webgl/createSetupEngine.js#L125-L133):
-```js
-const minAspect = miscState.isOverhead ? 1.28 : 1.65;
-if (aspect < minAspect) {
-  return baseHeight * (minAspect / Math.max(aspect, 0.55));
-}
-return baseHeight;
+```text
+site/src/setup/
+├── sections.js                # 123 lines — 9 ACTOR_IDS, 10 CABLE_IDS, SYNTH_FORM_FACTORS, 4 SECTIONS
+├── sceneState.js              # 947 lines — Pure resolveScenePose() + computeBlendedProjectionMatrix()
+├── SetupGuide.jsx             # 464 lines — Split stage, 01–04 rail, dot-only legend, minimal cards, CTA
+├── SetupCanvas.jsx            # 433 lines — Lazy Three.js mount, 2D|3D toggle, drag-orbit, DOM chip pool
+├── SetupStaticFallback.jsx    # 451 lines — Minimal 2-color + signal SVG fallback (SSR/reduced-motion)
+├── webgl/
+│   ├── materials.js           # 501 lines — World B + cyan PALETTE, HLR fills, thick edges, hull/cable shaders
+│   ├── actors.js              # 2,627 lines — 9 procedural actors, dual OLED readouts, rear panel math
+│   ├── cables.js              # 732 lines — 10 CatmullRom routes, symmetric wings, cyan outer lanes, Wi-Fi arcs
+│   └── createSetupEngine.js   # 568 lines — GSAP tweens, aspect auto-fit, anchor projection, dispose()
+└── __tests__/
+    └── sections.test.js       # 393 lines — Full pose, matrix, wireless tablet, single-line & jargon lint
 ```
-- **Why two thresholds:** On desktop (`1440×900`), the split-pane WebGL stage sits around **`aspect ≈ 1.17`** (`~979×836` or narrower). Early Round 1 used `1.24`, which clipped wide 3/4 rigs horizontally (`synth` left edge / `laptop` right edge). Raising non-overhead `minAspect` to `1.65` gives generous horizontal margin for both 3/4 and `3D Detail` views. Meanwhile, using `1.28` for overhead (`isOverhead === true`) prevents top-down architectural blueprints from shrinking into tiny islands with giant empty side margins on `390×360` mobile (`aspect ≈ 1.08`).
 
----
+### 4.1 Complete 9-Actor Inventory (`ACTOR_IDS`)
 
-## 4. Procedural Hardware Cast, Variant System & Nested Zero-Crossing Cable Routing
-
-### 4.1 Why 100% Procedural Parametric Meshes Beat GLTF/GLB
-1. **Zero Asset Fetch / Spinner / Draco Overhead:** Instant first frame after `three` chunk loads; nothing extra to validate against `dist/assets` in `scripts/prerender.mjs`.
-2. **Exact Crease Angles:** Parametric boxes, extruded wedge profiles, and cylinders produce clean `EdgesGeometry` linework with zero stray triangulation creases.
-3. **Exact Mathematical Socket Anchors:** Every port exposes `{ pos: Vector3, normal: Vector3 }` in actor-local space. Changing a synth variant or moving an actor automatically recalculates world positions, outward strain-relief tangents, plug barrel orientations, and DOM callout coordinates with **zero misalignment**.
-4. **Live Parametric Swaps:** Switching `Groovebox` ↔ `19" Rack` ↔ `Keyboard` or `MIDI I/F` ↔ `2-PORT MIDI` or `laptop` ↔ `compact` swaps visible child groups and copies `activeSockets` in place inside the same scene graph.
-
-### 4.2 Complete Actor, Variant & Socket Inventory
-Coordinate convention: desk floor is `y = 0`, **`+Z` is front** (OLEDs, knobs, keys facing viewer at azimuth `0°`), **`-Z` is rear** (all 5-pin DIN and ¼" audio jacks). Source: [`site/src/setup/webgl/actors.js`](../site/src/setup/webgl/actors.js).
-
-| Actor ID | Variants & Approximate Dimensions (`W × H × D`) | Key Visual & Animated Features | Exposed Sockets (`local + normal`) |
+| Actor ID | Variants & Approx. Dimensions (`W × H × D`) | Key Visual Features & Minimal Markings *(Phase 5)* | Exposed Sockets |
 | :--- | :--- | :--- | :--- |
-| **`synth`** (`phaseOffset: 0`) & **`synth2`** (`phaseOffset: 1.65`) | • **`groovebox`** *(default, XL-7-inspired wedge)*: `2.6 × (0.24..0.62) × 1.65`, side cheeks `0.055`<br>• **`rack`** *(2U 19" rackmount)*: `2.38 × 0.50 × 1.18` + twin `0.17` rack ears & slots<br>• **`keyboard`** *(49-key style)*: `2.86 × 0.33 × 1.38`, 18 white key divisions + raised `2+3` black keys + pitch/mod wheels | Recessed dark OLED filter-curve readout (`createFilterCurveReadout`) animated with `time + phaseOffset` so two synths move distinctly; hero knob (`groovebox`/`keyboard` spin Y; `rack` rotary wheel spins Z) with vermilion halo ring when syncing; **rear `-Z` panel** (`buildSynthRearPanel`) with 5-pin DIN semicircle pinout (5 dots across upper 180° arc + bottom keyway notch), twin ¼" `AUDIO L/R` jacks, and `OLD USB` jack with bold vermilion `✗`. | `midiIn` (`-Z`), `midiOut` (`-Z`), `audioOut` (`-Z`), `legacyUsb` (`-Z`), `top` (`+Y`), `front` (`+Z`). Rear socket Z & Y update per variant! |
-| **`interface`** | • **`single`** (`MIDI I/F`): `0.88 × 0.24 × 0.54` (2 rear DIN)<br>• **`dual`** (`2-PORT MIDI`): `1.44 × 0.24 × 0.62` (4 rear DIN, `P2`/`P1` LEDs, rear divider) | Optional `badAdapter` child prop (`$5` unbranded teardrop puck + tangled lead + twin vermilion `✗` marks) and `okBadge` `✓` circle toggled by `badAdapterVisible`. Shifts `badAdapter` from `[0.95, 0, 0.06]` (`single`) to `[1.08, 0, 0.45]` (`dual`) so it clears the laptop corner cleanly in `01.b`. | `single`: `dinOut` (`-0.2`), `dinIn` (`+0.2`), `usb` (`+X`).<br>`dual`: `din2Out` (`-0.48`), `din2In` (`-0.18`), `dinOut` (`+0.18`), `dinIn` (`+0.48`), `usb` (`+X`). Plus `top`, `badAdapter`. |
-| **`computer`** | • **`laptop`**: base `1.62 × 0.072 × 1.10`, lid `1.62 × 1.04` tilted back `19.5°`<br>• **`compact`** (`HOST` — spare Mac mini / Pi): `0.92 × 0.24 × 0.92` | Laptop displays PatchScreen OLED filter curve when `screenActive`/`knobSyncActive`; right-side recessed port slot for `virtualPort`. Compact box uses minimalist `HOST` top silkscreen + active LED dot for dedicated-hub layouts. | `usb` (`-X`), `virtualPort` (`+X`), `screen`, `top`. |
-| **`tablet`** *(iPad)* | Sealed slab `1.18 × 0.042 × 0.84` on tucked center stand lip, tilted `21°` (`0.36 rad`) | **HARD RULE: ZERO ports, ZERO cutouts, ZERO cables, ZERO dongles on all 4 edges.** Displays `WI-FI SCREEN` readout when active or `wifiActive`. | `top` (`+Y`), `center` (`+Y`). *(No port sockets exist!)* |
-| **`audio`** | Central `AUDIO I/F` `0.88 × 0.24 × 0.56` + twin flanking `0.38 × 0.54 × 0.38` nearfield monitors | Twin front gain knobs, woofer rings + tweeter rings; visually proves analog audio bypasses PatchScreen completely. | `audioIn` (`x=-0.18, +Z`), `audioIn2` (`x=+0.18, +Z`), `usbLink` (`+X`), `top`. |
-| **`workstation`** (`DAW`) | Plinth `0.92 × 0.055 × 0.56`, neck `0.18 × 0.36`, widescreen `1.92 × 1.02` | Minimalist 4-lane horizontal DAW timeline clip blocks + moving vermilion playhead bar when `dawActive` (`!reducedMotion`). Top edge `DAW` label for overhead clarity. | `midiLink` (`-X`), `audioLink` (`+X`), `top`. |
+| **`synth`** (`phaseOffset: 0`) | `groovebox` (`2.6 × 0.24..0.62 × 1.65`), `rack` (`2.38 × 0.50 × 1.18` + `0.17` ears), `keyboard` (`2.86 × 0.33 × 1.38`) | **Filter Curve OLED readout** (`createFilterCurveReadout`, [`actors.js`](../site/src/setup/webgl/actors.js#L318)) + vermilion hero knob ring/tick. Wordless top deck (stickers removed). Rear silkscreen tightened to **`IN`**, **`OUT`**, **`AUDIO`**, plus wordless `✗` on legacy USB jack. | `midiIn`, `midiOut`, `audioOut`, `legacyUsb` (`-Z`), `top` (`+Y`), `front` (`+Z`) |
+| **`synth2`** (`phaseOffset: 1.65`) | Same 3 variants (defaults to `getComplementarySynthFormFactor(synth)`) | **4-stage ADSR Envelope + 3 mini mod bars readout** (`createEnvelopeModReadout`, [`actors.js`](../site/src/setup/webgl/actors.js#L415)) using **`#29B6D8` (`oledCyan`)** nodes/bars so Synth 2 visually pairs 1:1 with Screen 2 (iPad). Same wordless deck & tightened rear silkscreen. | Same as `synth`, updated dynamically per variant |
+| **`largeKeys1`** (`side: -1`) & **`largeKeys2`** (`side: +1`) | 61-key-style studio master controller: `3.26 × 0.23 × 1.22` | 28 white key divisions + raised `#1E2228` `2+3` black keys, left pitch/mod wheels + active `#1496B8` LED dots on rail & wheel bay (`keys1Active`/`keys2Active`), 4 mini encoders. Wordless top rail (`MASTER KEYS 01/02` stickers removed). | `midiOut` (`side * (W/2 + 0.08)` outward `+X`/`-X`), `top` (`+Y`) |
+| **`interface`** | • `single` (`MIDI I/F`): `0.88 × 0.24 × 0.54` (2 rear DIN)<br>• `dual` (`2-PORT MIDI`): `1.44 × 0.24 × 0.62` (4 rear DIN, `P1`/`P2` LEDs, center rear divider) | Functional top markings kept (`MIDI I/F`, `2-PORT MIDI`, `P1`, `P2`, `✓`). **Phase 4 Symmetric Rear Socket Layout:** Left pair **`P1`** (`dinOut: -0.48`, `dinIn: -0.18` → left `synth`); Right pair **`P2`** (`din2Out: +0.18`, `din2In: +0.48` → right `synth2`). Optional `badAdapter` prop (`$5` puck + `✗`) retained in `actors.js` for future `/how-to/` recipes. | `single`: `dinOut`, `dinIn`, `usb`, `top`, `badAdapter`.<br>`dual`: symmetric `dinOut`/`dinIn` (left), `din2Out`/`din2In` (right), `usb`, `top`, `badAdapter`. |
+| **`computer`** | • `laptop`: `1.62 × 0.072 × 1.10`, lid `1.62 × 1.04` tilted `19.5°`<br>• `compact` (`HOST`): `0.92 × 0.24 × 0.92` | Laptop displays PatchScreen **Filter Curve OLED readout** (`createFilterCurveReadout`, [`actors.js`](../site/src/setup/webgl/actors.js#L1959)) matching Synth 1 (`1:1`). Added side hub ports **`ctrlIn1`** (`-X`) & **`ctrlIn2`** (`+X`). Wordless laptop screen header (sticker removed); `compact` retains `HOST`. | `usb` (`-X`), `ctrlIn1` (`-X`), `ctrlIn2` (`+X`), `virtualPort` (`+X`), `screen`, `top` |
+| **`tablet`** *(iPad / Screen 2)* | Sealed rounded slab `1.18 × 0.042 × 0.84`, tilted `21°` | **HARD RULE: ZERO ports, cutouts, cables, or dongles on all 4 edges.** Displays **4-stage ADSR Envelope readout** (`createEnvelopeModReadout`, [`actors.js`](../site/src/setup/webgl/actors.js#L2158)) in `#29B6D8` matching Synth 2 (`1:1`). | `top` (`+Y`), `center` (`+Y`) *(no port sockets exist!)* |
+| **`audio`** | Central box `0.88 × 0.24 × 0.56` + twin `0.38 × 0.54 × 0.38` nearfields | Twin gain knobs, woofer/tweeter rings; wordless top deck (`AUDIO I/F` removed). | `audioIn` (`-0.18`), `audioIn2` (`+0.18`), `usbLink` (`+X`), `top` |
+| **`workstation`** (`DAW`) | Plinth `0.92 × 0.055 × 0.56`, widescreen `1.92 × 1.02` | 4-lane DAW timeline clips + moving playhead when `dawActive`. Plinth retains `DAW`; duplicate top monitor sticker removed. | `midiLink` (`-X`), `audioLink` (`+X`), `top` |
 
-#### Rear-Panel Silkscreen Clearance Math (`buildSynthRearPanel`)
-Round 2 QA caught DIN socket rings clipping into `MIDI OUT` / `MIDI IN` silkscreen text on thinner `rack` and `keyboard` rear panels. Parameterizing `dinScale`, `yCenter`, `labelGap`, and `labelH` fixed all three cleanly:
+#### Rear-Panel Silkscreen Clearance (`buildSynthRearPanel`, [`actors.js`](../site/src/setup/webgl/actors.js#L540-L600))
+| Variant | `rearZ` | `yCenter` | `bayWidth × bayHeight` | `xSpread` | `dinScale` | `labelGap` | `labelH` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `groovebox` | `-0.825` | `0.255` | `2.38 × 0.42` | `1.00` | `0.92` | `0.182` | `0.072` |
+| `rack` | `-0.590` | `0.215` | `2.18 × 0.40` | `0.92` | `0.86` | `0.175` | `0.068` |
+| `keyboard` | `-0.690` | `0.145` | `2.52 × 0.30` | `1.06` | `0.72` | `0.148` | `0.060` |
 
-| Variant | `rearZ` | `yCenter` | `bayWidth × bayHeight` | `xSpread` | `dinScale` | `labelGap` | `labelH` | Clearance Result |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `groovebox` | `-0.825` | `0.255` | `2.38 × 0.42` | `1.00` | `0.92` | `0.182` | `0.072` | Ring top `0.388` < Label bottom `0.401` |
-| `rack` | `-0.590` | `0.215` | `2.18 × 0.40` | `0.92` | `0.86` | `0.175` | `0.068` | Ring top `0.340` < Label bottom `0.356` |
-| `keyboard` | `-0.690` | `0.145` | `2.52 × 0.30` | `1.06` | `0.72` | `0.148` | `0.060` | Ring top `0.249` < Label bottom `0.263`, top `0.323 < 0.355` |
+### 4.2 Complete 10-Cable Inventory & Symmetric Routing (`CABLE_IDS`, [`cables.js`](../site/src/setup/webgl/cables.js))
+- **Draw-on & Gap-Bridge Halos:** Static `TubeGeometry` clipped by `vUv.x > uProgress`, riding 3D plug barrel, underlined by `#D2D7DE` inverted-hull halo (`outlinePx: 2.2`) so overlapping lines break cleanly like architectural CAD.
+- **Pulse Color Rule:** `accent` (`#D94E28`) and `cyan` (`#1496B8`) cables both use **`PALETTE.ink` (`#1E2228`)** pulses (avoiding the Round 1 white-pulse "broken wire" artifact); `inkCyan` option uses `#29B6D8` pulses on `#1E2228` core.
+- **Symmetric Zero-Crossing DIN Wings:** Because `P1` sits on the left half of `2-PORT MIDI` facing `synth` (`x < 0`) and `P2` sits on the right half facing `synth2` (`x > 0`), `dinInner`/`dinOuter` (`backZ - 0.44 / -0.70`) and `din2Inner`/`din2Outer` (`backZ - 0.44 / -0.70`) form **mirror-image wings that never cross**.
+- **Outer-Perimeter Keyboard Controller Lanes:** `keys1Hub` (`keysLeft`) sweeps around `minX - 0.42` outside Synth 1 into `computer.ctrlIn1`; `keys2Hub` (`keysRight`) sweeps symmetrically around `maxX + 0.42` outside Synth 2 into `computer.ctrlIn2`. Both run in `#1496B8` (`cyan`).
+- **Corridor-Wrapped `usb` Cable:** When `interface` sits forward-right of `computer` (`01`–`03`), `usb` wraps neatly through the corridor behind `interface` and in front of the laptop base instead of cutting across the screen face.
+- **Whole-Dash `wifiLink` Arcs:** 4 expanding `RingGeometry` sectors at `y = 0.34` strictly in open air between `computer` and `tablet` (`vUv.x * 9.0`, margins `0.02..0.98`), colored `#1496B8` (`cyan`).
 
-### 4.3 Nested Planar U-Loop Cable Topology (`cables.js`)
-In [`site/src/setup/webgl/cables.js`](../site/src/setup/webgl/cables.js), all **8 cables** use `CatmullRomCurve3` (`tension: 0.42`) leaving and entering sockets strictly along world-space outward normals (zero poking through chassis walls). Geometries rebuild **only** when the rounded world-socket signature (`lastSig`) changes — zero per-frame allocation/GC during steady playback.
+### 4.3 Live 4-Chapter Storyboard Reference (`SECTIONS`, [`sections.js`](../site/src/setup/sections.js#L44-L114))
+- **Compact `SYNTH_FORM_FACTORS`:** `Groovebox` · `Rack` · `Keys` (top-right switcher drives `synth`; `synth2` auto-pairs to the complementary form factor).
+- **Stage Chrome:** Top-left **`2D | 3D`** toggle (quiet `2D` pill during overhead); right-column **`01`–`04`** rail + **dot-only signal legend** (`● MIDI` · `● Wireless UI & Controllers`, zero color names).
 
-| Cable ID | `from → to` | Radius / Plug | Route Kind & Geometry Notes |
-| :--- | :--- | :---: | :--- |
-| `usb` | `interface.usb → computer.usb` | `0.028` / `usb` | Low desk curve (`y ≈ 0.055`), `0.22` strain-relief tangents. |
-| `dinOutToIn` | `interface.dinOut → synth.midiIn` | `0.032` / `din` | `dinOuter`: single-synth `backZ - 0.86, y = 0.085`; dual-synth (`\|Δx\| > 3.5`) **`backZ - 1.10, y = 0.10`**. |
-| `dinInToOut` | `synth.midiOut → interface.dinIn` | `0.032` / `din` | `dinInner`: single-synth `backZ - 0.44, y = 0.21`; dual-synth (`\|Δx\| > 3.5`) **`backZ - 0.84, y = 0.16`**. |
-| `din2OutToIn` | `interface.din2Out → synth2.midiIn` | `0.030` / `din` | `din2Inner`: **`backZ - 0.34, y = 0.19`** (innermost loop to `synth2`). |
-| `din2InToOut` | `synth2.midiOut → interface.din2In` | `0.030` / `din` | `din2Outer`: **`backZ - 0.58, y = 0.14`** (wraps cleanly outside `din2Inner`). |
-| `audioDirect` | `synth.audioOut → audio.audioIn` | `0.026` / `trs` | Direct rear analog lane (`y ≈ 0.08`). |
-| `audio2Direct` | `synth2.audioOut → audio.audioIn2` | `0.025` / `trs` | Low second analog lead (`y = 0.05`), dipping cleanly beneath DIN loops into `audio.audioIn2`. |
-| `dawVirtual` | `computer.virtualPort → workstation.audioLink` | `0.022` / `none` | Dashed architectural lane swinging cleanly to `maxX + 0.42` around the right edge, keeping tablet open air empty. |
-
-**Why the `dual` 2-Port Socket Order Matters:** Ordering the 4 rear sockets on `2-PORT MIDI` as left pair (`P2`: `din2Out -0.48`, `din2In -0.18` → closer `synth2`) and right pair (`P1`: `dinOut +0.18`, `dinIn +0.48` → farther `synth`) guarantees **4 crisp concentric nested U-loops with zero awkward crossings** behind the desk!
-
-#### Draw-On, Halos, Pulses & Wi-Fi Arcs
-- **UV Draw-On (`uProgress ∈ [0..1]`):** Fragment shader discards `vUv.x > uProgress` on static `TubeGeometry` while a molded 3D plug barrel rides `curve.getPointAt(progress)` + `lookAt(point + tangent)` until seated.
-- **Gap-Bridge Halos:** Every cable renders an underlying `#D2D7DE` `BackSide` inverted-hull halo (`outlinePx: 2.2`, `opacity * 0.92`, `renderOrder: 2`) so overlapping cables visually *break* cleanly over lower lines like classic CAD/IKEA drafting.
-- **Pulse Color Lesson (QA Round 1):** Originally, `accent` (`#D94E28`) cables used off-white `#EEF2F6` pulses, which visually looked like a broken/erased gap right at the `MIDI OUT` plug. Switching `accent` pulse color to **`PALETTE.ink` (`#1E2228`)** keeps the cable solid and unmistakably continuous while still animating direction sharply (`forward` / `bidirectional`). Frozen cleanly under `prefers-reduced-motion`.
-- **Whole-Dash Concentric `wifiLink` Arcs:** Four expanding `RingGeometry` sectors (`±0.22π`) float at `y = 0.34` strictly in open air between `computer` and `tablet` (`startDist = 0.92`, `usableSpan = max(0.6, dist - 1.95)`). Fragment shader enforces **whole dashes (`vUv.x * 9.0`) with end margins (`0.02..0.98`)** so no arc ends in an ugly half-clipped sliver.
-
----
-
-## 5. Storytelling Architecture & Shipped Combinations (`SETUP_GUIDES`)
-
-### 5.1 IKEA Storytelling Principles
-1. **Unbroken Object Permanence:** Never hard-cut between disconnected diagrams. The same 3D actors slide, fade, and rotate while the camera smoothly orbits front → rear → front → 90° top-down overhead.
-2. **One Physical Concept per Beat:** Split big steps into compact inline subsection pills (`01.a/b`, `03.a/b/c`, `04.a/b`). Highlight *one* active action in vermilion `#D94E28`; settle finished cables to graphite `#1E2228`; dim irrelevant hardware to `0.28–0.52` opacity.
-3. **Show the Pitfall as a Physical Prop:** Rather than burying warnings in footnotes, put the generic `$5` cable puck (`✗`) beside the buffered interface (`✓`), and put a bold vermilion `✗` directly over the synth's legacy `OLD USB` port.
-4. **Prove Audio Independence Visually:** Always include the `audio` block + direct ¼" cable(s) receding to `ghost` opacity once acknowledged — visually answering *"Does PatchScreen pass my audio?"* with a clear *"No."*
-5. **Dual 3D Detail Entry Model:** Support *both* timeline-triggered subsections (`isDetail: true`, e.g., `03.c · 3D Pin Check` / `03.c · 3D Dual Pin Check`) AND clickable `detailView` toggle buttons (`02 · 3D USB Detail`, `03 · 3D Rear View`, `04 · 3D Desk View`). Exiting from a `isDetail` subsection automatically steps back to the previous non-detail subsection in 2D ortho.
-6. **Overhead Finale = 2 Scenarios with Variations Within:** Keep top-level scenario choice binary (`A` standalone vs `B` workstation/DAW), putting hardware swaps (*Wireless Tablet*, *Spare Mac/Pi*, *Dual Screens*) as inline variation pills inside each scenario.
-
-### 5.2 Shipped Reference: Guide `01 · Single Synth` (`single-synth`)
-| Step | Subsections | 3D Detail View | Key Visual Action |
+| Chapter | Subsections (Pills) | Chips *(all single-line, `sublabel: ''`)* | Visual Story |
 | :--- | :--- | :--- | :--- |
-| **`01 · What You Need`** | `01.a · Parts` · `01.b · Adapter Check` | — (always ortho) | Flat-lay inventory (`Synth`, `USB-MIDI`, `Computer`); `01.b` zooms onto buffered box (`✓`) vs `$5` dongle (`✗`). |
-| **`02 · Host Link`** | — | Clickable `3D USB Detail` (`persp: 0.88`, `frustum: 2.35`) | `usb` cable draws from interface to computer (`Hub`). |
-| **`03 · Two-Way MIDI`** | `03.a · OUT → IN` · `03.b · IN → OUT` · `03.c · 3D Pin Check` (`isDetail`) | Clickable `3D Rear View` + auto `03.c` (`persp: 0.9`, `frustum: 3.05`) | Camera orbits rear (`164°–166°`); draws crossover DIN loops, flags `OLD USB ✗`, inspects 5-pin semicircle sockets. |
-| **`04 · Sound & Screen`** | `04.a · Direct Audio` · `04.b · Open Screen` | Clickable `3D Desk View` (`persp: 0.88`, `2.85` / `3.55`) | `04.a` highlights ¼" analog audio bypass; `04.b` dims audio, activates OLED + animated knob + live laptop screen sync. |
-| **`05 · Studio Layouts`** | **A · Simple Rig:** `Single Computer`, `+ Wireless Tablet`, `Dedicated Spare Mac / Pi`<br>**B · Workstation + DAW:** `Studio Computer`, `+ Wireless Tablet on Synth` | — (`89.5°` ortho) | Drafting grid fades in (`0.35`). Swaps `laptop` ↔ `compact`, cable-free `tablet` + Wi-Fi arcs, `workstation` DAW + dashed `dawVirtual`. |
-
-### 5.3 Shipped Reference: Guide `02 · Two Synths + iPad` (`dual-synth-ipad`)
-Deep-linkable via `/setup/?guide=dual-synth-ipad`. Adds a compact `Synth 2:` 3-pill override inside Step `01` (defaulting to `getComplementarySynthFormFactor(synthFormFactor)`: `groovebox → rack`, `rack → keyboard`, `keyboard → groovebox`).
-
-| Step | Subsections | 3D Detail View | Key Visual Action |
-| :--- | :--- | :--- | :--- |
-| **`01 · What You Need`** | `01.a · Parts` · `01.b · 2-Port Interface` | — | `Synth 1` + `Synth 2` + `2-PORT MIDI` + `iPad` (open air) + `Computer`. `01.b` shifts laptop to `x=4.35` so `$5` splitter puck (`✗`) sits cleanly in open space. |
-| **`02 · Host Link`** | — | Clickable `3D USB Detail` (`persp: 0.88`, `frustum: 2.5`) | Single USB cable feeds both `P1` and `P2` inside the Hub computer. |
-| **`03 · Wire Both Synths`** | `03.a · Synth 1 (Port 1)` · `03.b · Add Synth 2 (Port 2)` · `03.c · 3D Dual Pin Check` (`isDetail`) | Clickable `3D Rear View` + auto `03.c` (`persp: 0.9`, `frustum: 4.35`) | Rear `168°` wide shot reveals **4 nested zero-crossing 5-pin DIN loops** behind both synths & `2-PORT MIDI` (`P1 ↔ Synth 1`, `P2 ↔ Synth 2`). |
-| **`04 · Connect the iPad`** | `04.a · Pair iPad over Wi-Fi` · `04.b · Touch Either Synth` | Clickable `3D Desk View` (`persp: 0.88`, `frustum: 6.35`, `target.x: 0.05`) | iPad sits completely cable-free (`[0.55, 0, -2.15]`) receiving open-air Wi-Fi arcs from Computer Hub. `04.b` syncs both synths (`phaseOffset: 0` & `1.65`) + twin direct ¼" audio leads. |
-| **`05 · Studio Layouts`** | **A · Dual-Synth + iPad Desk:** `Auto-Follow iPad`, `Dual Screens: Hub + iPad`, `Spare Mac / Pi + iPad`<br>**B · Dual-Synth + iPad + DAW:** `DAW + 2 Synths + iPad`, `Dedicated Hub + DAW` | — (`89.5°` ortho) | Full `2×4` drafting-grid studio blueprint with twin direct audio, 4 nested DIN cables, dashed DAW virtual link, and cable-free wireless iPad. |
+| **`01 · 1:1 Screen`** | `MIDI Link` · `Live UI` | `MIDI Link`, `1:1 Screen` (`01.a`) · `1:1 Filter UI`, `Direct Audio` (`01.b`) | Synth 1 + Screen 1 directly behind it (Filter Curve 1:1 sync); analog audio ghosted straight to speakers. Clickable **`3D`** view. |
+| **`02 · Dedicated Screens`** | `Second Screen` · `Dual Sync` | `Synth 1 · Filter` · `Synth 2 · Envelope` | Symmetric left/right stations sharing central `2-PORT MIDI`: Synth 1 ↔ Laptop (Filter Curve); Synth 2 ↔ **cable-free wireless iPad** (4-stage ADSR Envelope, `#29B6D8` / `#1496B8` Wi-Fi arcs). Clickable **`3D`** view. |
+| **`03 · Central Hub`** | `DAW & Hub` · `Rear Ports` (`isDetail`) | `DAW`, `MIDI Hub`, `Wireless UI` (`03.a`) · `Port 1`, `Port 2` (`03.b`) | Adds DAW (`workstation`) linked via dashed `#1496B8` `dawVirtual`. `Rear Ports` (`30°` elevation, `frustum: 5.1`, laptop/tablet faded to `0.26`) exposes **both** synths' rear DIN sockets and all 4 symmetric zero-crossing U-loops cleanly. Clicking `2D` exits cleanly back to `DAW & Hub`. |
+| **`04 · Studio Scale`** | `Studio` · `Overhead` (`isOverhead`) · `+ Sidecar` (`isOverhead`) | `MIDI Hub`, `Keys 1`, `Keys 2` (+ `Wireless UI` on `+ Sidecar`) | Moves iPad out, centers Hub (`x = 0`), adds dual 61-key master keyboards with outer-perimeter `#1496B8` controller cables. `Overhead` shows `89.5°` blueprint grid; `+ Sidecar` floats **100% cable-free iPad** at `[3.25, 0, -3.55]` (`1.6` units clear above `keys2Hub`). |
 
 ---
 
-## 6. Non-Negotiable Brand, Hardware & Terminology Laws
+## 5. Non-Negotiable Brand, Hardware & Terminology Laws
 
-Every future `/setup/` or `/how-to/` animation MUST uphold these invariants (matching [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md), [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md), [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md), and [01-linguistics-and-terminology-audit.md](ux-review/01-linguistics-and-terminology-audit.md)):
+Every future `/setup/` or `/how-to/` animation MUST uphold these rules ([BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md), [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md), [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md), [01-linguistics-and-terminology-audit.md](ux-review/01-linguistics-and-terminology-audit.md)):
 
-1. **Wireless iPad / Tablet Law:** NEVER draw a MIDI cable, USB cable, port cutout, or dongle touching the tablet/iPad in any 3D mesh, cable route, callout socket, or SVG fallback. Only `top` and `center` sockets exist on `tablet` (enforced automatically by `sections.test.js`!).
-2. **One Synth = One Hub:** Exactly one computer physically wired to a synth owns that synth's MIDI port. Avoid competing-hub diagrams or "primary vs. secondary server" hierarchies.
-3. **Direct Analog Audio Law (`+0.00 ms`):** Synth ¼" analog audio always goes straight to speakers, mixer, or audio interface. PatchScreen never streams, digitizes, or adds latency to audio — and if the wireless iPad sleeps, MIDI notes and audio take zero hit.
-4. **MIDI & Network Truths:**
-   - **5-pin DIN crossover** (`OUT → IN`, `IN → OUT`) on the **rear panel** of the synth is required for full 2-way sync (reads, discovery, knob feedback).
-   - **Buffered interfaces vs `$5` cables:** Unbranded generic USB-MIDI cables drop/corrupt multi-packet patch dumps. Always recommend buffered class-compliant hardware.
-   - **Ignore legacy synth USB 1.0 jacks:** Old non-class-compliant ports (e.g., E-MU XL-7 `E-Loader`) are not used.
-   - **DAW port ownership:** The Hub owns the raw physical MIDI port; the DAW sends notes through PatchScreen's virtual MIDI port (raw port disabled in DAW prefs); the optional DAW recall plugin opens zero raw MIDI ports.
-   - **Local network only:** Wireless screens use plain browsers (Safari 12+ floor) over **local Wi-Fi or Ethernet** — zero cloud, zero WebMIDI, zero Bluetooth MIDI, and never depict real-time musical notes streaming over Wi-Fi from iPad to synth.
-   - **Honest project status:** Free & open source on GitHub (early alpha, build from source today); signed `$19` Mac & Windows installers coming soon — no subscription, no account, no cloud.
-5. **Musician Vocabulary vs. Banned Internal Jargon:**
-   - **Use:** `PatchScreen`, `Synth`, `Patch`, `Part`, `External Controller`, `Auto-Follow`, `Lock View`, `Hub`, `Screen`, `2-way MIDI`, `patch data`, `virtual MIDI`.
-   - **Banned on site** (verified automatically by `BANNED_TERMS` in [`sections.test.js`](../site/src/setup/__tests__/sections.test.js#L24-L42)): `SynthMod`, `synthmod`, `MidiPortPool`, `Gate R4`, `Q0`, `Q1`, `Q2`, `Q3`, `Tier 2B`, `S0`, `S1`, `S2`, `S3`, `0x53`, `SQLite`, `midir`, `#token=`.
+1. **Wireless iPad / Tablet Law:** NEVER draw any cable, wire, port cutout, or dongle touching `tablet` on any of its 4 edges (only `top` and `center` sockets exist; asserted automatically in `sections.test.js`).
+2. **One Synth = One Hub:** One computer wired to a synth owns that synth's physical MIDI port. No competing-hub diagrams.
+3. **Direct Analog Audio Law (`+0.00 ms`):** ¼" audio always goes straight from synth to speakers, mixer, or audio interface. PatchScreen never streams audio, and sleeping the iPad adds zero latency.
+4. **MIDI & Local-Network Truths:** Rear-panel 5-pin DIN `OUT → IN` / `IN → OUT` crossover required for 2-way sync; buffered class-compliant interfaces vs unbranded `$5` cables; ignore legacy synth USB 1.0 jacks; Hub owns physical MIDI while DAW uses virtual MIDI (raw port disabled in DAW prefs, recall plugin opens zero raw ports); wireless UI uses plain browsers (Safari 12+ floor) over local Wi-Fi/Ethernet (zero cloud, zero WebMIDI, zero inline Wi-Fi note streaming); honest positioning (*free & open source on GitHub, signed `$19` Mac & Windows installers coming soon — no subscription, no cloud*).
+5. **Show, Don't Name Colors:** Never write `"vermilion"`, `"cyan"`, `"orange"`, or `"ortho"` in user-facing UI text — let the colored dots, wires, and chips speak directly (enforced automatically by `BANNED_TERMS` in [`sections.test.js`](../site/src/setup/__tests__/sections.test.js#L17-L38)).
+6. **Zero Internal Jargon:** `BANNED_TERMS` also blocks `SynthMod`, `synthmod`, `MidiPortPool`, `Gate R4`, `Q0`–`Q3`, `Tier 2B`, `S0`–`S3`, `0x53`, `SQLite`, `midir`, `#token=`.
 
 ---
 
-## 7. Architectural Options for the Future "How To" Section (`/setup/` vs `/how-to/`)
+## 6. Comprehensive Inventory of Unaccomplished & Parked Work
 
-| Option | Structure | Pros | Cons | Verdict |
-| :--- | :--- | :--- | :--- | :--- |
-| **A. Keep Adding Tabs to `/setup/`** | Expand `SETUP_GUIDES` to 6–8 tabs on `/setup/`. | Zero new route work. | Overwhelms first-time users; `sceneState.js` grows monotonically into monolithic branches; single-purpose onboarding diluted by troubleshooting & niche rigs. | **Reject** |
-| **B. Separate `/how-to/` MPA Hub with Multi-Canvas Cards** | New `howto/index.html` with one WebGL `<canvas>` per card. | Visual gallery of recipes. | Browsers cap live WebGL contexts at **~8–16 per tab**; mobile Safari crashes or drops contexts quickly when >4–6 canvases exist simultaneously. | **Reject** |
-| **C. Lean `/setup/` + Dedicated `/how-to/` with Pooled Single-Context Vignettes** | Keep `/setup/` focused on the **2 core onboarding guides** (`Single Synth` + `Two Synths + iPad`). Extract the shared engine into `site/src/webgl-manual/` and build `/how-to/` as an index of **short 2–4 beat animated recipes** using **one shared WebGL canvas** (or strictly 1 active live canvas swapped via `IntersectionObserver` + crisp static SVG plates for off-screen cards!). | Zero WebGL context-limit risk; instantaneous first paint & SSR/SEO; tiny per-recipe declarative files; preserves `/setup/` simplicity while letting `/how-to/` scale cleanly to 10+ recipes. | Small one-time refactor extracting shared `webgl-manual/` core from `site/src/setup/`. | **Recommended** |
+### A. `/how-to/` Route & Shared `site/src/webgl-manual/` Extraction *(Parked Template: Commit `1df01b5`)*
+- **Why Extract Instead of Adding Tabs to `/setup/`:** Browsers cap live WebGL contexts at **~8–16 per tab** (Safari crashes faster on mobile). Keep `/setup/` focused on the 4-chapter marketing story above, and extract the shared rendering core into `site/src/webgl-manual/` so **`/how-to/`** can host an index of **static World B SVG poster cards** backed by **one pooled WebGL `<canvas>`** mounted only on the active/expanded card (via click or `IntersectionObserver`).
+- **Revive Commit `1df01b5`'s Wiring Manual Content:** Commit `1df01b5` already contains tested, QA-verified prose, SVGs, and poses for:
+  - `$5` unbranded cable vs. buffered USB-MIDI interface (`badAdapter` prop still lives in `actors.js`!)
+  - Explicit step-by-step `OUT → IN` / `IN → OUT` rear crossover walkthrough & `OLD USB ✗` callout
+  - Dual-synth nested 4-cable `2-PORT MIDI` wiring & `Auto-Follow` vs. `Dual Screens` variations
+  - Dedicated spare Mac / Raspberry Pi (`compact` `HOST` variant) standalone station
+  - Pull those directly out of `git show 1df01b5:site/src/setup/sections.js` and `sceneState.js` when authoring the `/how-to/` recipes below!
 
-> **Why Static SVG Poster + Active WebGL Viewport Wins on `/how-to/`:** Each How-To card renders its crisp World B inline SVG plate by default (instant, zero GPU cost, printable, accessible). Hovering, clicking `Play / Inspect`, or centering a card in an expanded focus drawer activates the **single shared `<ManualCanvas />`** mounted cleanly over that slot (or in a sticky reader pane matching `/setup/`). Zero context churn, locked 60 fps on old Intel Macs and iPads!
+#### 7 Prioritized `/how-to/` Animated Recipes (2–4 Beats Each)
 
----
+| # | Recipe | Storyboard Beats | New Props / Engine Tweaks |
+| :-: | :--- | :--- | :--- |
+| **H1** | **Legacy Standalone Synth Station** *(bridges [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md))* | `1.` Flat-lay `XL-7` + `MOTU 828mkII` + `2011 iMac` (`FW400→FW800`, main workstation OFF) → `2.` Standalone live + CueMix audio → `3.` Add 2nd synth via USB-MIDI + cable-free iPad → `4.` Modern USB4 Mac/Linux joins via dashed LAN Network MIDI (`RTP-MIDI`) without rewiring. | `firewire` rack I/F variant (`FW` label), `imac` stand variant on `computer`, `NETWORK MIDI` dashed lane. |
+| **H2** | **USB Knob Controller for Knobless Rack (`MIDI Learn`)** | `1.` Compact 8-knob USB controller beside `Rack` synth + Hub → `2.` Turn controller knob → pulse hits Hub → `MIDI Learn` locks target → rack OLED bends live → `3.` Lockstep play with wireless tablet. | `controller` actor (8 rotary knobs, USB-only `+X`). |
+| **H3** | **DAW Setup Without MIDI Port Fights** | `1.` Conflict (`✗`): DAW + Hub both grabbing raw port → `2.` Disable raw port in DAW prefs, route via virtual MIDI dashed lane → `3.` Optional DAW plugin docks on `workstation` (zero raw ports) for Total Recall. | `RAW PORT: OFF` / `VIRTUAL PORT: ON` floating DOM plaque, `pluginStrip` badge. |
+| **H4** | **One-Time Synth Front-Panel MIDI Check** | `1.` `MIDI Mode = Multi` → `2.` `SysEx = On` → `3.` `Local Control = Off` (DAW only) → `4.` Unique `Device ID` across twin racks. | `checklist` OLED display mode on `synth` + tight `perspFactor: 0.85` front close-up. |
+| **H5** | **Wireless iPad Studio Workflow** | `1.` Same local Wi-Fi + QR / local link → `2.` Add to Home Screen fullscreen icon → `3.` `Auto-Follow` vs `Lock View` + sleep safety (`+0.00 ms` hit). | Minimal QR canvas texture on `computer`, floating `LOCK` glyph above `tablet`. |
+| **H6** | **1-Port `MIDI THRU` Daisy-Chain vs. 2-Port Buffered** | `1.` `OUT → Synth 1 IN`, `THRU → Synth 2 IN` (1-way ticks, `✗ NO READ BACK` on Synth 2) → `2.` Trade-off summary → `3.` Swap in `2-PORT MIDI` for full 2-way bidirectional sync. | 3rd rear `THRU` socket on `synth` + `dinThru` route. |
+| **H7** | **Troubleshooting Dropped Patch Reads** | `1.` `$5` unbuffered dongle (`✗`) drops/stutters pulse segments mid-wire (`ERR / TIMEOUT`) → `2.` Swap in buffered box (`✓`) for clean continuous transfer (`PATCH OK`). | Fragment shader uniform `uDropRate` (`0..1`) in `CABLE_CORE_FRAG`. |
 
-## 8. Prioritized "How To" Animated Recipe Backlog (Storyboards & Beat Specs)
-
-All 7 recipes stay strictly within **2–4 crisp IKEA beats** (`3–5` word captions, World B palette, same procedural engine).
-
-### Recipe 1 — Standalone Legacy Synth Station *(Bridges [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md))*
-- **Audience:** Musicians with an old Intel iMac (e.g. 2011 High Sierra), FireWire interface (e.g. MOTU 828mkII), and vintage synth (E-MU XL-7) sitting in a closet.
-- **Beats (4):**
-  1. *Legacy Hardware Rig:* Flat-lay of `Synth` + `FireWire I/F` + `2011 iMac` (`FW400→FW800` cable callout + *"Main workstation OFF"* badge).
-  2. *Standalone Live:* `XL-7` DIN loop → `828mkII` → `iMac` Hub + local screen; analog audio straight into `828mkII` headphone/monitors.
-  3. *Add 2nd Synth + Wireless iPad:* USB-MIDI box adds `Synth 2` to the *same* iMac Hub; cable-free `iPad` opens browser over Wi-Fi.
-  4. *Bring in Modern Workstation (Optional):* Modern USB4 Mac/Linux joins via **dashed LAN Network MIDI (RTP-MIDI)** link + direct analog audio into workstation interface — *"No rewiring. Turn workstation off anytime."*
-- **New Procedural Props Needed:** Compact `firewire` cable badge/variant on `interface` (`828mkII` 1U rack audio+MIDI box with `FW` port label), `lanBridge` dashed icon (`NETWORK MIDI`), optional `imac` desktop stand variant on `computer`.
-- **Camera:** Front 3/4 ortho → slight rear pivot on Beat 2 → `89.5°` overhead on Beats 3–4.
-
-### Recipe 2 — USB MIDI Knob Controller for Knobless 19" Rack Synths (`MIDI Learn`)
-- **Audience:** Owners of knobless racks (Proteus 2000, Matrix-1000, Roland JV-1080) wanting tactile control.
-- **Beats (3):**
-  1. *Add a Knob Box:* Compact USB MIDI controller sits in front of `19" Rack` synth + `Computer` Hub.
-  2. *Link via MIDI Learn:* Turn physical knob on controller → dashed vermilion pulse hits `Computer` → `MIDI Learn` badge locks parameter → rack OLED filter curve bends live.
-  3. *Hands-On Play:* Both controller knob, rack OLED, and wireless tablet curve move in lockstep.
-- **New Props Needed:** `controller` actor (`8` rotary knobs, USB-only `+X` cable into `computer`).
-- **Camera:** Front 3/4 ortho (`perspFactor: 0`) + optional clickable `3D Knob Map` perspective close-up.
-
-### Recipe 3 — DAW Setup Without MIDI Port Fights
-- **Audience:** Logic Pro, Ableton Live, Reason, and REAPER producers experiencing stuck notes, MIDI loops, or busy-port errors.
-- **Beats (3):**
-  1. *The Conflict (`✗`):* Shows DAW grabbing raw USB-MIDI port directly at the same time as PatchScreen Hub — bold vermilion `✗ PORT BUSY / LOOP` flash.
-  2. *One Owner (`✓`):* Disable raw USB-MIDI input in DAW prefs; DAW routes tracks into **PatchScreen Virtual MIDI** dashed lane while Hub exclusively owns the physical cable.
-  3. *Optional Total Recall:* Drop optional DAW plugin onto track (dashed localhost recall link to Hub, **zero raw MIDI ports** on plugin); notes always preempt knob sweeps cleanly.
-- **New Props Needed:** Minimal `prefsToggle` floating DOM plaque (`RAW PORT: OFF`, `VIRTUAL PORT: ON`) + `pluginStrip` badge docking on `workstation`.
-- **Camera:** Overhead `89.5°` architectural diagram (clearest way to read the 3 parallel lanes: *Audio*, *Notes via Virtual MIDI*, *Patch Recall*).
-
-### Recipe 4 — One-Time Synth Front-Panel MIDI Check
-- **Audience:** First-time users whose hardware receives notes but ignores knob turns, multi-part edits, or patch reads.
-- **Beats (4):**
-  1. *`MIDI Mode = Multi`:* Zoomed front-panel synth OLED highlights `MULTI` badge so all 16 parts listen independently.
-  2. *`SysEx = On`:* Highlights `RECEIVE / SEND PATCH DATA` toggle enabling 2-way reads/writes.
-  3. *`Local Control = Off` (Only With DAW):* Shows why turning `Local Off` prevents double-triggered notes when notes round-trip through a DAW.
-  4. *`Device ID` (Multi-Unit):* Two identical racks side-by-side tagged `ID 01` / `ID 02`.
-- **New Props Needed:** Alternate OLED plaque modes on `synth` (`checklist` mode displaying crisp monospace status rows on the front OLED glass).
-- **Camera:** Tight front-panel **3D Perspective close-up** (`perspFactor: 0.85`, slight `12°` elevation) — showcases the OLED cleanly.
-
-### Recipe 5 — Wireless iPad Studio Workflow
-- **Audience:** Musicians repurposing an older iPad (even iOS 12 Safari) as a dedicated screen resting on the synth.
-- **Beats (3):**
-  1. *Same Local Wi-Fi (Zero Cables):* Hub computer shows minimal local link / QR card; open-air Wi-Fi arcs reach cable-free iPad (**all 4 edges visibly clear**).
-  2. *Pin to Home Screen:* Minimal browser-bar → fullscreen HUD transition icon on the iPad slab (`Add to Home Screen`).
-  3. *`Auto-Follow` vs `Lock View` + Sleep Safety:* Touch Synth 1 → iPad jumps (`Auto-Follow`); tap lock badge → stays pinned (`Lock View`); dim iPad screen (`SLEEP`) while MIDI & audio continue pulsing at `+0.00 ms`.
-- **New Props Needed:** Minimal QR plaque texture on `computer` screen, floating `LOCK` glyph above `tablet`.
-- **Camera:** 3/4 ortho pivoting gently closer onto the `computer ↔ tablet` open-air Wi-Fi corridor.
-
-### Recipe 6 — 1-Port `MIDI THRU` Daisy-Chain vs. 2-Port Buffered USB-MIDI
-- **Audience:** Musicians asking *"Can I save money with one MIDI port and `MIDI THRU`?"*
-- **Beats (3):**
-  1. *1-Port `MIDI THRU` Chain (1-Way):* `Hub OUT → Synth 1 IN`, `Synth 1 THRU → Synth 2 IN`. Shows **one-way** vermilion ticks reaching both synths, with `✗ NO PATCH READ BACK` on Synth 2.
-  2. *Side-by-Side Trade-Off:* `✓ Works for simple 1-way sends`, `✗ No knob feedback / patch backup from Synth 2`.
-  3. *Upgrade to 2-Port Buffered (`✓`):* Swaps in `2-PORT MIDI` box with 4 nested zero-crossing DIN loops — full 2-way bidirectional pulses on both synths!
-- **New Props Needed:** `midiThru` third rear socket on `synth` (`THRU` silkscreen beside `IN`/`OUT`) + `dinThru` cable route.
-- **Camera:** Rear `168°` ortho comparing both topologies cleanly in place.
-
-### Recipe 7 — Troubleshooting Dropped Patch Reads (`$5` Cable vs Buffered)
-- **Audience:** Users hitting scrambled sounds, stalled progress bars, or timeouts when pulling large patches.
-- **Beats (2):**
-  1. *Unbuffered `$5` Cable (`✗`):* Traveling pulse train breaks into stuttering dropped segments halfway along the gray dongle lead while synth screen shows `ERR / TIMEOUT`.
-  2. *Buffered USB-MIDI (`✓`):* Swaps smoothly in place to the buffered aluminum box; solid continuous graphite↔vermilion pulse stream completes cleanly with `✓ PATCH OK`.
-- **New Props Needed:** Fragment shader uniform `uDropRate` (`0..1`) on `CABLE_CORE_FRAG` to visually drop/skip ticks inside the `$5` cable demo!
-- **Camera:** Close 3/4 ortho centered on `interface` (`frustumHeight ≈ 3.4`).
-
----
-
-## 9. Module Refactor & Schema Blueprint for Phase Next (`/how-to/`)
-
-When kicking off the `/how-to/` implementation, split the engine cleanly with minimal churn:
-
-### 9.1 Proposed Directory Structure
+#### Proposed Refactor Directory Structure & Schema
 ```text
 site/
-├── setup/index.html                  # Existing onboarding MPA entry (/setup/)
+├── setup/index.html                  # Focused 4-chapter marketing story (/setup/)
 ├── howto/index.html                  # Future How-To index MPA entry (/how-to/)
 └── src/
     ├── webgl-manual/                 # Extracted shared World B IKEA WebGL core
-    │   ├── materials.js              # From src/setup/webgl/materials.js
-    │   ├── actors.js                 # Extensible registry (synth, interface, tablet, controller, ...)
-    │   ├── cables.js                 # Nested U-loops + optional thru + uDropRate shader
-    │   ├── projection.js             # computeBlendedProjectionMatrix + aspect helpers
-    │   ├── createManualEngine.js     # Generalized createSetupEngine (accepts actor subset + pose)
-    │   ├── ManualCanvas.jsx          # Shared lazy Three.js wrapper + DOM callout chip pool
-    │   └── schema.js                 # defineManualRecipe(), validateRecipe(), banned-jargon lint helper
-    ├── setup/                        # Focused onboarding consumer (Guide 01 + Guide 02)
-    │   ├── SetupGuide.jsx
-    │   ├── SetupStaticFallback.jsx
-    │   ├── sections.js
-    │   ├── sceneState.js
-    │   └── __tests__/sections.test.js
-    └── howto/                        # Future modular How-To library
-        ├── HowToApp.jsx              # Header + recipe index + pooled active stage drawer
-        ├── HowToIndex.jsx            # Filter pills (Setup / DAW / iPad / Troubleshooting) + SVG cards
-        ├── recipes/
-        │   ├── legacyFirewire.js
-        │   ├── midiLearnRack.js
-        │   ├── dawNoPortFights.js
-        │   ├── synthMidiCheck.js
-        │   ├── wirelessIpad.js
-        │   ├── midiThruVsDual.js
-        │   └── droppedPatchReads.js
-        └── __tests__/recipes.test.js # Validates every recipe + wireless tablet + banned-jargon rules
+    │   ├── materials.js · actors.js · cables.js · projection.js
+    │   ├── createManualEngine.js     # Accepts minimal actor/cable subset + pose
+    │   ├── ManualCanvas.jsx          # Shared lazy Three.js wrapper + DOM callout pool
+    │   └── schema.js                 # defineManualRecipe(), validateRecipe(), banned-term lint
+    ├── setup/                        # Current 4-chapter consumer
+    └── howto/                        # HowToApp.jsx + HowToIndex.jsx + recipes/*.js + recipes.test.js
 ```
 
-### 9.2 Declarative Recipe Schema (`defineManualRecipe`)
 ```js
 export function defineManualRecipe(spec) {
-  // Validates id, category, title, beats[], actorIds[], cableIds[], staticSvg, banned terms
   return Object.freeze({
     id: spec.id,                  // e.g. 'daw-no-port-fights'
     number: spec.number,          // e.g. 'H3'
     category: spec.category,      // 'rig' | 'daw' | 'ipad' | 'troubleshooting'
-    title: spec.title,            // Short plain-English headline
-    summary: spec.summary,        // 1-sentence musician outcome
+    title: spec.title,
+    summary: spec.summary,
     readTimeSec: spec.readTimeSec ?? 30,
-    actors: spec.actors,          // Minimal subset instantiated by the shared engine
-    beats: spec.beats,            // 2–4 beats: { id, label, caption, check?, detailView?, pose }
-    renderStaticSvg: spec.renderStaticSvg, // Lightweight World B SVG poster & fallback
+    actors: spec.actors,
+    beats: spec.beats,            // 2–4 beats: { id, label, caption, detailView?, pose }
+    renderStaticSvg: spec.renderStaticSvg,
   });
 }
 ```
+Register `howto/index.html` in [`site/vite.config.js`](../site/vite.config.js) and [`site/src/prerender/pages.jsx`](../site/src/prerender/pages.jsx), and add `HOWTO_URL = '/how-to/'` in [`site/src/components/links.js`](../site/src/components/links.js) (keep `CHAPTER_PAGES = ['index.html']` untouched in `scripts/prerender.mjs`).
 
-### 9.3 Vite MPA & Prerender Registration
-1. Add `howto: fileURLToPath(new URL('./howto/index.html', import.meta.url))` in [`site/vite.config.js`](../site/vite.config.js).
-2. Add `HOWTO_URL = '/how-to/'` in [`site/src/components/links.js`](../site/src/components/links.js).
-3. Register `'howto/index.html': { entry: 'src/howto-main.jsx', tree: () => <HowToApp /> }` in [`site/src/prerender/pages.jsx`](../site/src/prerender/pages.jsx) (keep `CHAPTER_PAGES = ['index.html']` untouched in `scripts/prerender.mjs`).
-4. Keep **0 KB** WebGL loaded on `/` (`index.html`) and initially **0 KB** WebGL executed on `/how-to/` until a user opens/activates a recipe card (all cards show crisp World B SVGs on first paint).
+### B. Deeper WebGL Interactivity Not Yet Built
+1. **Direct 3D Canvas Raycasting:** Click or hover hardware boxes, rear sockets, or cables directly in the scene to highlight the signal path and reveal a concise contextual note (without cluttering the resting view).
+2. **Continuous Scroll-Scrubbing vs. Discrete GSAP Transitions:** Today `/setup/` uses `IntersectionObserver` to trigger discrete `0.62s` GSAP transitions between chapters. Worth A/B testing gentle Lenis-scrubbed camera dolly/elevation interpolation (reusing [`site/src/story/stageEngine.js`](../site/src/story/stageEngine.js) helpers) against snappy discrete IKEA page flips.
+3. **Named Hardware Faceplate Profiles:** Parametric JSON presets swapping generic `Groovebox` / `Rack` / `Keys` silhouettes for recognizable clean-room layouts matching supported synths in [`SYNTHS.md`](../SYNTHS.md) (`E-MU XL-7`, `Proteus 2000`, `Oberheim Matrix-1000`, `Roland JV-1080`, `Waldorf Blofeld`, `Sequential Prophet Rev2`).
+4. **Interactive Live Knob / Filter Curve Micro-Demo:** Allow visitors in `01` / `02` (`3D` mode or on-screen overlay) to drag the virtual synth knob or filter node directly and watch the paired 1:1 screen respond in real time.
+5. **Printable 2-Color Vector Wiring Sheet Export:** Generate a crisp single-page monochrome/2-color printable SVG/PDF summary card of a chosen studio setup (ideal for taping behind a rack!).
+
+### C. Broader Site & Product Gates Still Ahead
+1. **Final Official Brand Logo (`B6` vs. `B2`):** Swap placeholder dotless `B6` in `site/src/components/BrandMark.jsx` and `site/public/favicon.svg` after dedicated logo refinement ([BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md)).
+2. **Standalone Legacy Rig Case-Study Page:** Full editorial companion page for the `E-MU XL-7 + MOTU 828mkII + 2011 Intel iMac` story ([CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md)).
+3. **Engineering & Packaging Gates (`R0 → R4` in [`TODO.md`](../TODO.md)):**
+   - Live E-MU XL-7 MIDI hardware soak & DAW Total Recall verification (`R1` / `R2`).
+   - Simultaneous multi-port `MidiPortPool` runtime in `synthmod-hub` (`R4` — note: `/setup/` depicts the target multi-synth architecture cleanly without claiming unreleased installer features ship today).
+   - Signed/notarized `$19` Universal Binary macOS & Windows installers before adding any `/download` route.
+4. **Minor UX Consideration:** On narrow stacked viewports (~`554×701`), sticky header + sticky top stage leaves a modest vertical window when jumping via anchors; worth tuning mobile sticky stage height if adding longer `/how-to/` pages.
 
 ---
 
-## 10. Build, SSR Prerender, Lint & Visual QA Playbook
+## 7. Build, SSR Prerender, Lint & Visual QA Playbook
 
-### 10.1 Commands (`site/`)
+### 7.1 Commands (`site/`)
 ```zsh
 cd site
+npm install
 npm test         # Vitest 4 (jsdom) — unit tests, storyboardLint, setup invariants
 npm run lint     # ESLint 10 flat config (react-hooks v7 + react-refresh)
 npm run build    # vite build && node scripts/prerender.mjs
 npm run dev      # Vite dev server on http://127.0.0.1:48173
 ```
 
-> **Note on local tooling:** Ensure Node 22+ / npm are on `PATH` before running commands inside `site/`.
+### 7.2 Hard SSR, ESLint & Bundle Invariants
+- **Never emit `data-story-stage`** in Node SSR HTML (`scripts/prerender.mjs` throws immediately).
+- **Every page in `PAGES`** must emit `<header`, `<main`, and `<footer>` in `renderToStaticMarkup`.
+- **Client-only WebGL imports:** Never import `three` or read `window`, `document`, `matchMedia`, `ResizeObserver`, or `WebGLRenderingContext` at module top level in SSR-reachable files; use `await import('./webgl/createSetupEngine.js')` inside `useEffect`.
+- **ESLint `react-refresh/only-export-components`:** `.jsx` files export **only** React components; constants/schemas/helpers live in `.js` files.
+- **Bundle isolation:** Confirm `dist/index.html` and `main-*.js` contain zero references to `createSetupEngine` or `WebGLRenderer`.
+- **Vitest `jsdom` note:** Stub `window.matchMedia` before importing `ScrollTrigger` (matching [`src/story/__tests__/chapter.test.js`](../site/src/story/__tests__/chapter.test.js)).
 
-### 10.2 Hard SSR, ESLint & Bundle Invariants
-- **Never emit `data-story-stage`** in Node SSR HTML (`scripts/prerender.mjs` throws immediately if found).
-- **Every page in `PAGES`** must emit `<header`, `<main`, and `<footer` in `renderToStaticMarkup`.
-- **Client-only WebGL imports:** Never import `three` or read `window`, `document`, `matchMedia`, `ResizeObserver`, or `WebGLRenderingContext` at module top level in SSR-reachable files; use `await import('./webgl/createSetupEngine.js')` strictly inside `useEffect`.
-- **ESLint `react-refresh/only-export-components`:** `.jsx` files must export **only** React components; keep all constants, schemas, and pure helpers in `.js` files.
-- **Bundle isolation check after `npm run build`:** Confirm `dist/index.html` and its imported `main-*.js` chunk contain zero references to `createSetupEngine` or `WebGLRenderer`.
-- **Vitest `jsdom` note:** Stub `window.matchMedia` before importing `ScrollTrigger` (matching existing `src/story/__tests__/chapter.test.js`).
+### 7.3 QA Lessons Learned Across All Rounds (Avoid Repeating!)
 
-### 10.3 Lessons Learned Across QA Rounds 1–3 (Avoid Repeating!)
 | Round | Issue Caught in Headless Chrome | Root Fix Applied |
 | :---: | :--- | :--- |
-| **1** | ~150 `THREE.Material: parameter 'side' has value of undefined.` warnings | Default `side: options.side ?? FrontSide` in `createFlatFillMaterial` ([`materials.js`](../site/src/setup/webgl/materials.js#L56)). |
-| **1** | Split-pane horizontal clipping (`aspect ≈ 1.17`) | Raise `minAspect` to `1.65` for 3/4 & detail views (`1.28` for overhead) in `getEffectiveFrustumHeight` ([`createSetupEngine.js`](../site/src/setup/webgl/createSetupEngine.js#L125-L133)). |
-| **1** | White `#EEF2F6` pulse looked like erased gap on `#D94E28` cable | Use `PALETTE.ink` (`#1E2228`) pulses on `accent` cables ([`cables.js`](../site/src/setup/webgl/cables.js#L106-L112)). |
-| **1** | Unreadable dark sublabels on vermilion callout chips | Dynamically toggle `text-accent-ink/90` when `tone === 'accent'` ([`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx#L127-L133)). |
-| **1** | `390px` overhead chip collisions | Hide chip sublabels below `sm` and tighten mobile chip padding/font ([`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx#L121-L133)) + spread overhead callout offsets. |
-| **2** | DIN socket rings clipping rear `MIDI OUT` / `MIDI IN` labels on `rack` & `keyboard` | Parameterized `dinScale` / `labelGap` / `labelH` inside `buildSynthRearPanel` ([`actors.js`](../site/src/setup/webgl/actors.js#L416-L587)). |
-| **2** | Top-left `3D DETAIL` + `Drag to orbit` colliding with top-right Synth Switcher on `390px` | Hid `Drag to orbit` below `sm` and used `shortLabel` (`Rack`, `Keys`) on `< sm`. |
-| **3** | Dual-guide `01.b` `$5` splitter puck overlapping laptop corner | Moved `dual` `badAdapter` to `[1.08, 0, 0.45]` and shifted laptop `+0.5` X to `4.35` ([`actors.js`](../site/src/setup/webgl/actors.js#L1732-L1736), [`sceneState.js`](../site/src/setup/sceneState.js#L1558-L1565)). |
-| **3** | Dual-guide `04.a` / `04.b` tight left/right framing | Widened `04.a` ortho to `7.2`, `04.b` ortho to `7.5`, and `04.b` `3D Desk View` to `frustumHeight: 6.35, target.x: 0.05` ([`sceneState.js`](../site/src/setup/sceneState.js#L2065-L2081)). |
+| **1** | ~150 `THREE.Material: parameter 'side' has value of undefined.` warnings | Default `side: options.side ?? FrontSide` in `createFlatFillMaterial` ([`materials.js`](../site/src/setup/webgl/materials.js#L58)). |
+| **1** | Split-pane horizontal clipping (`aspect ≈ 1.17`) | Raise `minAspect` to `1.65` for 3/4 & detail views (`1.28` for overhead) in `getEffectiveFrustumHeight` ([`createSetupEngine.js`](../site/src/setup/webgl/createSetupEngine.js#L127-L135)). |
+| **1** | White `#EEF2F6` pulse looked like erased gap on `#D94E28` cable | Use `PALETTE.ink` (`#1E2228`) pulses on `accent` & `cyan` cables ([`cables.js`](../site/src/setup/webgl/cables.js#L122-L137)). |
+| **1** | Dark sublabels unreadable on `#D94E28` chips | Dynamic `text-white/90` on `accent` & `cyan` chips ([`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx#L133-L139)). |
+| **1** | `390px` overhead chip collisions | Tighter mobile padding/font + hide sublabels below `sm` ([`SetupCanvas.jsx`](../site/src/setup/SetupCanvas.jsx#L127-L139)). |
+| **2** | DIN rings clipping rear `MIDI OUT` / `MIDI IN` labels on `rack` & `keyboard` | Parameterized `dinScale` / `labelGap` / `labelH` in `buildSynthRearPanel` ([`actors.js`](../site/src/setup/webgl/actors.js#L540-L600)). |
+| **2** | Top-left `3D DETAIL` + `Drag to orbit` colliding with top-right switcher on `390px` | Compact `2D | 3D` toggle, hid `Drag to orbit` below `sm`, concise `Groovebox / Rack / Keys`. |
+| **3** | Dual-guide `01.b` `$5` puck overlapping laptop corner (`1df01b5`) | Shifted `dual` `badAdapter` to `[1.08, 0, 0.45]` and widened laptop gap (`x = 4.35`). |
+| **4** | `03.b` rear Hub view obstructed by laptop/tablet; `04.c` iPad near `keys2Hub` | Raised `03.b` elevation to `30°`, faded laptop/tablet to `0.26` ([`sceneState.js`](../site/src/setup/sceneState.js#L466-L570)); floated `04.c` iPad at `[3.25, 0, -3.55]` (`1.6` units clear above `keys2Hub`, [`sceneState.js`](../site/src/setup/sceneState.js#L690-L697)). |
+| **5** | Redundant copy, color names, verbose stickers, duplicate `Synth 2` & `3D` button rows | Dieter Rams declutter pass — dot-only legend, single `2D | 3D` toggle, single-line chips, stripped stickers & cards, automated `BANNED_TERMS` gate. |
+| **6** | Capped `1600px` layout & cramped fixed desk spacing on large/ultrawide displays | Responsive `computeStageSpread(stageWidthPx)`, uncapped split grid with fixed-measure rail, instant-snap resize updates, proportional `usb` routing, constant-weight Wi-Fi arcs, and `36 × 36` fading drafting grid. |
 
-### 10.4 Pre-Merge Visual Verification Checklist
-For every new `/setup/` edit or `/how-to/` recipe:
-1. Run `npm test && npm run lint && npm run build` (0 errors, 0 warnings).
-2. Confirm `dist/index.html` loads **0 KB** WebGL and has zero `data-story-stage`.
-3. Capture `1440×900` desktop **and** `390×844` mobile screenshots across every beat, 3D detail view, and overhead layout — check:
+### 7.4 Pre-Merge Visual Verification Checklist
+1. `npm test && npm run lint && npm run build` (0 errors, 0 warnings).
+2. `dist/index.html` loads **0 KB** WebGL and emits zero `data-story-stage`.
+3. Headless Chrome screenshots across **`1440×900` desktop** and **`390×844` mobile** verifying:
    - Zero console errors, zero `THREE.Material` warnings, zero failed requests.
    - Zero cables/dongles/ports touching `tablet` on all 4 edges.
-   - Zero overlapping callout chips or clipped leftmost/rightmost letters.
-   - Rear-panel silkscreen labels clear of socket rings across `groovebox`, `rack`, and `keyboard`.
-   - `prefers-reduced-motion: reduce` emits crisp inline SVG fallbacks with `hasCanvas: false`.
-   - `Exit 3D ...` button returns cleanly to 2D ortho even when entered from a timeline `isDetail` subsection.
+   - Zero overlapping callout chips or clipped letters.
+   - Rear `IN` / `OUT` / `AUDIO` labels clear of socket rings across `groovebox`, `rack`, and `keyboard`.
+   - `prefers-reduced-motion: reduce` emits crisp inline SVG fallbacks (`hasCanvas: false`).
+   - Clicking `2D` exits cleanly from `isDetail` subsections (`Rear Ports`) back to `DAW & Hub`.

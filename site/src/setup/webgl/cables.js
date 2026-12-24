@@ -29,6 +29,8 @@ export const CABLE_IDS = Object.freeze([
   'dinInToOut',
   'din2OutToIn',
   'din2InToOut',
+  'keys1Hub',
+  'keys2Hub',
   'audioDirect',
   'audio2Direct',
   'dawVirtual',
@@ -75,6 +77,22 @@ const CABLE_SPECS = {
     routeKind: 'din2Outer',
     hasPlug: true,
   },
+  keys1Hub: {
+    from: { actor: 'largeKeys1', socket: 'midiOut' },
+    to: { actor: 'computer', socket: 'ctrlIn1' },
+    radius: 0.028,
+    plugKind: 'usb',
+    routeKind: 'keysLeft',
+    hasPlug: true,
+  },
+  keys2Hub: {
+    from: { actor: 'largeKeys2', socket: 'midiOut' },
+    to: { actor: 'computer', socket: 'ctrlIn2' },
+    radius: 0.028,
+    plugKind: 'usb',
+    routeKind: 'keysRight',
+    hasPlug: true,
+  },
   audioDirect: {
     from: { actor: 'synth', socket: 'audioOut' },
     to: { actor: 'audio', socket: 'audioIn' },
@@ -94,7 +112,7 @@ const CABLE_SPECS = {
   dawVirtual: {
     from: { actor: 'computer', socket: 'virtualPort' },
     to: { actor: 'workstation', socket: 'audioLink' },
-    radius: 0.022,
+    radius: 0.024,
     plugKind: 'none',
     routeKind: 'daw',
     hasPlug: false,
@@ -109,6 +127,20 @@ function getToneColors(tone) {
         pulse: PALETTE.ink,
         halo: PALETTE.canvas,
         plug: PALETTE.accent,
+      };
+    case 'cyan':
+      return {
+        core: PALETTE.cyan,
+        pulse: PALETTE.ink,
+        halo: PALETTE.canvas,
+        plug: PALETTE.cyan,
+      };
+    case 'inkCyan':
+      return {
+        core: PALETTE.ink,
+        pulse: PALETTE.oledCyan,
+        halo: PALETTE.canvas,
+        plug: PALETTE.ink,
       };
     case 'ghost':
       return {
@@ -193,102 +225,149 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
   const pts = [];
 
   if (kind === 'dinOuter') {
-    const isDualSpan = Math.abs(pA.x - pB.x) > 3.5;
-    const backZ = Math.min(pA.z, pB.z) - (isDualSpan ? 1.1 : 0.86);
-    const yLane = isDualSpan ? 0.1 : 0.085;
+    const backZ = Math.min(pA.z, pB.z) - 0.7;
     const midX = (pA.x + pB.x) * 0.5;
+    const sgn = pB.x < pA.x ? -1 : 1;
     pts.push(
       pA.clone(),
-      pA.clone().addScaledVector(nA, isDualSpan ? 0.42 : 0.34),
-      new Vector3(pA.x - 0.08, yLane + 0.02, backZ + 0.14),
-      new Vector3(midX, yLane, backZ),
-      new Vector3(pB.x + 0.08, yLane + 0.02, backZ + 0.14),
-      pB.clone().addScaledVector(nB, isDualSpan ? 0.42 : 0.34),
+      pA.clone().addScaledVector(nA, 0.28),
+      new Vector3(pA.x + sgn * 0.08, 0.13, backZ + 0.1),
+      new Vector3(midX, 0.12, backZ),
+      new Vector3(pB.x - sgn * 0.08, 0.13, backZ + 0.1),
+      pB.clone().addScaledVector(nB, 0.28),
       pB.clone()
     );
   } else if (kind === 'dinInner') {
-    const isDualSpan = Math.abs(pA.x - pB.x) > 3.5;
-    const backZ = Math.min(pA.z, pB.z) - (isDualSpan ? 0.84 : 0.44);
-    const yLane = isDualSpan ? 0.16 : 0.21;
+    const backZ = Math.min(pA.z, pB.z) - 0.44;
     const midX = (pA.x + pB.x) * 0.5;
+    const sgn = pB.x > pA.x ? 1 : -1;
     pts.push(
       pA.clone(),
-      pA.clone().addScaledVector(nA, isDualSpan ? 0.32 : 0.24),
-      new Vector3(pA.x + 0.06, yLane - 0.02, backZ + 0.1),
-      new Vector3(midX, yLane, backZ),
-      new Vector3(pB.x - 0.06, yLane - 0.02, backZ + 0.1),
-      pB.clone().addScaledVector(nB, isDualSpan ? 0.32 : 0.24),
+      pA.clone().addScaledVector(nA, 0.22),
+      new Vector3(pA.x + sgn * 0.06, 0.18, backZ + 0.08),
+      new Vector3(midX, 0.19, backZ),
+      new Vector3(pB.x - sgn * 0.06, 0.18, backZ + 0.08),
+      pB.clone().addScaledVector(nB, 0.22),
       pB.clone()
     );
   } else if (kind === 'din2Inner') {
-    const backZ = Math.min(pA.z, pB.z) - 0.34;
+    const backZ = Math.min(pA.z, pB.z) - 0.44;
     const midX = (pA.x + pB.x) * 0.5;
+    const sgn = pB.x > pA.x ? 1 : -1;
     pts.push(
       pA.clone(),
-      pA.clone().addScaledVector(nA, 0.2),
-      new Vector3(pA.x - 0.05, 0.18, backZ + 0.07),
+      pA.clone().addScaledVector(nA, 0.22),
+      new Vector3(pA.x + sgn * 0.06, 0.18, backZ + 0.08),
       new Vector3(midX, 0.19, backZ),
-      new Vector3(pB.x + 0.05, 0.18, backZ + 0.07),
-      pB.clone().addScaledVector(nB, 0.2),
+      new Vector3(pB.x - sgn * 0.06, 0.18, backZ + 0.08),
+      pB.clone().addScaledVector(nB, 0.22),
       pB.clone()
     );
   } else if (kind === 'din2Outer') {
-    const backZ = Math.min(pA.z, pB.z) - 0.58;
+    const backZ = Math.min(pA.z, pB.z) - 0.7;
     const midX = (pA.x + pB.x) * 0.5;
+    const sgn = pB.x < pA.x ? -1 : 1;
     pts.push(
       pA.clone(),
-      pA.clone().addScaledVector(nA, 0.26),
-      new Vector3(pA.x + 0.06, 0.135, backZ + 0.09),
-      new Vector3(midX, 0.14, backZ),
-      new Vector3(pB.x - 0.06, 0.135, backZ + 0.09),
+      pA.clone().addScaledVector(nA, 0.28),
+      new Vector3(pA.x + sgn * 0.08, 0.13, backZ + 0.1),
+      new Vector3(midX, 0.12, backZ),
+      new Vector3(pB.x - sgn * 0.08, 0.13, backZ + 0.1),
+      pB.clone().addScaledVector(nB, 0.28),
+      pB.clone()
+    );
+  } else if (kind === 'keysLeft') {
+    // Sweeps cleanly around the outer-left studio perimeter into computer.ctrlIn1
+    const outerX = Math.min(pA.x, pB.x) - 0.42;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.24),
+      new Vector3(outerX, 0.065, pA.z - 0.25),
+      new Vector3(outerX, 0.065, pB.z + 0.35),
+      new Vector3(outerX + 0.26, 0.065, pB.z),
+      pB.clone().addScaledVector(nB, 0.26),
+      pB.clone()
+    );
+  } else if (kind === 'keysRight') {
+    // Symmetric outer-right sweep past Synth 2 into computer.ctrlIn2
+    const outerX = Math.max(pA.x, pB.x) + 0.42;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.24),
+      new Vector3(outerX, 0.065, pA.z - 0.25),
+      new Vector3(outerX, 0.065, pB.z + 0.35),
+      new Vector3(outerX - 0.26, 0.065, pB.z),
       pB.clone().addScaledVector(nB, 0.26),
       pB.clone()
     );
   } else if (kind === 'usb') {
-    const midX = (pA.x + pB.x) * 0.5;
-    const midZ = (pA.z + pB.z) * 0.5;
-    pts.push(
-      pA.clone(),
-      pA.clone().addScaledVector(nA, 0.22),
-      new Vector3(midX, 0.055, midZ + 0.04),
-      pB.clone().addScaledVector(nB, 0.22),
-      pB.clone()
-    );
+    if (pA.x > pB.x + 0.1 && pA.z > pB.z + 0.25) {
+      // Proportional corridor wrap behind interface and clearly in front of computer base across all spreads.
+      const z1 = pA.z + (pB.z - pA.z) * 0.36;
+      const z2 = pA.z + (pB.z - pA.z) * 0.56;
+      pts.push(
+        pA.clone(),
+        new Vector3(pA.x + 0.22, 0.068, pA.z),
+        new Vector3(pA.x + 0.14, 0.055, z1),
+        new Vector3(pB.x - 0.18, 0.055, z2),
+        new Vector3(pB.x - 0.28, 0.055, pB.z),
+        pB.clone()
+      );
+    } else {
+      const midX = (pA.x + pB.x) * 0.5;
+      const midZ = (pA.z + pB.z) * 0.5;
+      pts.push(
+        pA.clone(),
+        pA.clone().addScaledVector(nA, 0.2),
+        new Vector3(midX, 0.055, midZ + 0.04),
+        pB.clone().addScaledVector(nB, 0.2),
+        pB.clone()
+      );
+    }
   } else if (kind === 'audio') {
     const midX = (pA.x + pB.x) * 0.5;
     const midZ = (pA.z + pB.z) * 0.5;
-    const bendX = pA.x > pB.x ? pA.x + 0.12 : pB.x + 0.12;
     pts.push(
       pA.clone(),
       pA.clone().addScaledVector(nA, 0.24),
-      new Vector3(midX + 0.16, 0.08, midZ + (bendX - midX) * 0.02),
+      new Vector3(midX, 0.06, midZ),
       pB.clone().addScaledVector(nB, 0.24),
       pB.clone()
     );
   } else if (kind === 'audio2') {
-    // Low second analog lead running smoothly from synth2 -> audio.audioIn2 below DIN loops
     const midX = (pA.x + pB.x) * 0.5;
     const midZ = (pA.z + pB.z) * 0.5;
     pts.push(
       pA.clone(),
       pA.clone().addScaledVector(nA, 0.26),
-      new Vector3(midX - 0.12, 0.05, midZ - 0.22),
-      pB.clone().addScaledVector(nB, 0.34),
+      new Vector3(midX - 0.12, 0.05, midZ - 0.18),
+      pB.clone().addScaledVector(nB, 0.32),
       pB.clone()
     );
   } else {
-    // dawVirtual: smooth right-side architectural curve hugging the studio lane cleanly
-    // while keeping the wireless tablet open air completely clear.
-    const swingX = Math.max(pA.x, pB.x) + 0.42;
-    const midZ = (pA.z + pB.z) * 0.5;
-    pts.push(
-      pA.clone(),
-      pA.clone().addScaledVector(nA, 0.2),
-      new Vector3(swingX, 0.065, midZ + 0.3),
-      new Vector3(swingX, 0.065, midZ - 0.3),
-      pB.clone().addScaledVector(nB, 0.2),
-      pB.clone()
-    );
+    // dawVirtual: adapts cleanly whether DAW sits to the left or right of the Hub computer
+    if (pB.x < pA.x - 1.0) {
+      const backZ = Math.min(pA.z, pB.z) - 0.48;
+      pts.push(
+        pA.clone(),
+        new Vector3(pA.x + 0.22, 0.065, pA.z - 0.15),
+        new Vector3(pA.x - 0.1, 0.065, backZ),
+        new Vector3(pB.x + 0.18, 0.065, backZ),
+        pB.clone().addScaledVector(nB, 0.2),
+        pB.clone()
+      );
+    } else {
+      const swingX = Math.max(pA.x, pB.x) + 0.42;
+      const midZ = (pA.z + pB.z) * 0.5;
+      pts.push(
+        pA.clone(),
+        pA.clone().addScaledVector(nA, 0.2),
+        new Vector3(swingX, 0.065, midZ + 0.3),
+        new Vector3(swingX, 0.065, midZ - 0.3),
+        pB.clone().addScaledVector(nB, 0.2),
+        pB.clone()
+      );
+    }
   }
 
   return pts;
@@ -296,8 +375,10 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
 
 const WIFI_ARC_VERT = /* glsl */ `
   varying vec2 vUv;
+  varying float vRadius;
   void main() {
     vUv = uv;
+    vRadius = length(position.xz);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
@@ -306,11 +387,13 @@ const WIFI_ARC_FRAG = /* glsl */ `
   uniform vec3 uColor;
   uniform float uOpacity;
   uniform float uPhase;
+  uniform float uInnerRatio;
 
   varying vec2 vUv;
+  varying float vRadius;
 
   void main() {
-    if (uOpacity <= 0.005) discard;
+    if (uOpacity <= 0.005 || vRadius < uInnerRatio) discard;
     // Clean whole-dash count along arc angle with crisp end margins (no half-clipped dashes).
     if (vUv.x < 0.02 || vUv.x > 0.98) discard;
     float dash = fract(vUv.x * 9.0);
@@ -328,8 +411,8 @@ function createWifiLink() {
   const arcCount = 4;
   const arcs = [];
   for (let i = 0; i < arcCount; i++) {
-    // Base unit ring sector (-36°..+36° facing local +X)
-    const geo = new RingGeometry(0.94, 1.0, 32, 1, -Math.PI * 0.22, Math.PI * 0.44);
+    // Base unit ring sector (-39.6°..+39.6° facing local +X); inner radius trimmed dynamically for constant world weight.
+    const geo = new RingGeometry(0.72, 1.0, 36, 1, -Math.PI * 0.22, Math.PI * 0.44);
     geo.rotateX(-Math.PI / 2);
     const mat = new ShaderMaterial({
       vertexShader: WIFI_ARC_VERT,
@@ -338,6 +421,7 @@ function createWifiLink() {
         uColor: { value: createColor(PALETTE.accent) },
         uOpacity: { value: 0 },
         uPhase: { value: 1 },
+        uInnerRatio: { value: 0.94 },
       },
       transparent: true,
       depthWrite: false,
@@ -384,8 +468,8 @@ function createWifiLink() {
       tmpDir.divideScalar(dist);
 
       // Keep wide open-air clearance away from both devices (especially the wireless tablet!)
-      const startDist = 0.92;
-      const usableSpan = Math.max(0.6, dist - 1.95);
+      const startDist = Math.min(1.12, dist * 0.22);
+      const usableSpan = Math.max(0.6, dist - 2.25);
       group.visible = true;
       group.position.set(
         tmpFrom.x + tmpDir.x * startDist,
@@ -394,7 +478,7 @@ function createWifiLink() {
       );
       group.rotation.y = Math.atan2(-tmpDir.z, tmpDir.x);
 
-      const hex = tone === 'ink' ? PALETTE.ink : PALETTE.accent;
+      const hex = tone === 'cyan' ? PALETTE.cyan : tone === 'ink' ? PALETTE.ink : PALETTE.accent;
       dotMat.color.set(hex);
       dotMat.opacity = targetOp * 0.85;
 
@@ -408,6 +492,10 @@ function createWifiLink() {
         a.mat.uniforms.uColor.value.set(hex);
         a.mat.uniforms.uOpacity.value = targetOp * fade * 0.95;
         a.mat.uniforms.uPhase.value = 1 - phase * 0.4;
+        a.mat.uniforms.uInnerRatio.value = Math.max(
+          0.72,
+          Math.min(0.985, 1.0 - 0.075 / Math.max(radius, 0.25))
+        );
       }
     },
   };
@@ -420,7 +508,7 @@ export function createDraftingGrid() {
   const group = new Group();
   group.name = 'effect:draftingGrid';
 
-  const half = 9;
+  const half = 18;
   const minorStep = 0.5;
   const majorStep = 2.0;
 
@@ -436,19 +524,27 @@ export function createDraftingGrid() {
 
   const minorGeo = new BufferGeometry();
   minorGeo.setAttribute('position', new Float32BufferAttribute(minorVerts, 3));
-  const minorMat = createFlatFillMaterial(PALETTE.hairline, { opacity: 0, depthWrite: false });
-  // LineBasicMaterial equivalent for grid lines using simple ShaderMaterial for crisp pixel match
-  const gridLineVert = `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-  const gridLineFrag = `
+  // Smooth perimeter fade prevents hard grid cutoff edges on wide/ultrawide overhead and 3D views.
+  const gridLineVert = /* glsl */ `
+    varying vec2 vWorldXZ;
+    void main() {
+      vec4 worldPos = modelMatrix * vec4(position, 1.0);
+      vWorldXZ = worldPos.xz;
+      gl_Position = projectionMatrix * viewMatrix * worldPos;
+    }
+  `;
+  const gridLineFrag = /* glsl */ `
     uniform vec3 uColor;
     uniform float uOpacity;
+    varying vec2 vWorldXZ;
     void main() {
-      if (uOpacity <= 0.004) discard;
-      gl_FragColor = vec4(uColor, uOpacity);
+      float edgeFade = smoothstep(17.8, 12.5, max(abs(vWorldXZ.x), abs(vWorldXZ.y)));
+      float alpha = uOpacity * edgeFade;
+      if (alpha <= 0.004) discard;
+      gl_FragColor = vec4(uColor, alpha);
       #include <colorspace_fragment>
     }
   `;
-  minorMat.dispose();
 
   const minorLineMat = new ShaderMaterial({
     vertexShader: gridLineVert,
@@ -564,7 +660,9 @@ export function createCables(actors, sharedUniforms) {
       entry.spec.routeKind === 'dinOuter' ||
       entry.spec.routeKind === 'dinInner' ||
       entry.spec.routeKind === 'din2Outer' ||
-      entry.spec.routeKind === 'din2Inner'
+      entry.spec.routeKind === 'din2Inner' ||
+      entry.spec.routeKind === 'keysLeft' ||
+      entry.spec.routeKind === 'keysRight'
         ? 56
         : 40;
     const newGeo = new TubeGeometry(curve, tubularSegs, entry.spec.radius, 8, false);

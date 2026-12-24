@@ -18,6 +18,12 @@ function chipToneClasses(tone) {
         dot: 'bg-accent border-[#B53E1E]',
         glyph: null,
       };
+    case 'cyan':
+      return {
+        box: 'bg-[#1496B8] text-white border-[#0F7490]',
+        dot: 'bg-[#1496B8] border-[#0F7490]',
+        glyph: null,
+      };
     case 'ok':
       return {
         box: 'bg-canvas/95 text-ink border-ink',
@@ -39,12 +45,18 @@ function chipToneClasses(tone) {
   }
 }
 
+function getPoseKey(pose) {
+  return pose
+    ? `${pose.sectionId}|${pose.subsectionId}|${Boolean(pose.detailActive)}|${pose.synthFormFactor}|${pose.synth2FormFactor}`
+    : '';
+}
+
 /**
  * Thin client-only WebGL drafting stage wrapper.
  * Dynamic-imports `./webgl/createSetupEngine.js` strictly inside `useEffect`
  * so SSR prerendering and the landing page never load Three.js.
  */
-export function SetupCanvas({ pose, onError, className = '' }) {
+export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const chipRefs = useRef([]);
@@ -56,6 +68,7 @@ export function SetupCanvas({ pose, onError, className = '' }) {
 
   const engineRef = useRef(null);
   const poseRef = useRef(pose);
+  const prevPoseKeyRef = useRef('');
   const onErrorRef = useRef(onError);
   const orbitRef = useRef({ yawDeg: 0, pitchDeg: 0 });
   const dragStateRef = useRef({
@@ -127,8 +140,8 @@ export function SetupCanvas({ pose, onError, className = '' }) {
           const subToneEl = chipSubRefs.current[i];
           if (subToneEl) {
             subToneEl.className =
-              tone === 'accent'
-                ? 'hidden sm:block text-[10px] font-normal text-accent-ink/90'
+              tone === 'accent' || tone === 'cyan'
+                ? 'hidden sm:block text-[10px] font-normal text-white/90'
                 : 'hidden sm:block text-[10px] font-normal text-ink-secondary';
           }
           if (glyphEl) {
@@ -200,6 +213,7 @@ export function SetupCanvas({ pose, onError, className = '' }) {
         const rect = container.getBoundingClientRect();
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         engine.resize(Math.max(1, rect.width), Math.max(1, rect.height), dpr);
+        prevPoseKeyRef.current = getPoseKey(poseRef.current);
         engine.setPose(poseRef.current, { immediate: true });
 
         if (typeof ResizeObserver !== 'undefined') {
@@ -234,11 +248,17 @@ export function SetupCanvas({ pose, onError, className = '' }) {
     };
   }, []);
 
-  // Forward pose transitions and auto-reset orbit when leaving 3D detail mode
+  // Forward pose transitions (instant snap when only spread changed due to resize)
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine || !pose) return;
-    engine.setPose(pose);
+    const poseKey = getPoseKey(pose);
+    if (prevPoseKeyRef.current === poseKey) {
+      engine.setPose(pose, { immediate: true });
+    } else {
+      prevPoseKeyRef.current = poseKey;
+      engine.setPose(pose);
+    }
     if (!pose.detailActive && (orbitRef.current.yawDeg !== 0 || orbitRef.current.pitchDeg !== 0)) {
       orbitRef.current = { yawDeg: 0, pitchDeg: 0 };
       engine.setOrbitOffset({ yawDeg: 0, pitchDeg: 0 });
@@ -318,7 +338,7 @@ export function SetupCanvas({ pose, onError, className = '' }) {
           pose?.isOverhead
             ? 'Interactive overhead studio connection diagram'
             : detailActive
-              ? 'Interactive 3D perspective setup detail view'
+              ? 'Interactive 3D setup diagram'
               : 'Interactive technical setup diagram'
         }
       />
@@ -375,23 +395,49 @@ export function SetupCanvas({ pose, onError, className = '' }) {
         ))}
       </div>
 
-      {/* Mode badge + subtle orbit hint */}
-      <div className="pointer-events-none absolute top-4 left-4 z-30 flex items-center gap-2">
-        <span
-          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[3px] border font-mono text-[10px] tracking-[0.08em] uppercase ${
-            detailActive
-              ? 'bg-canvas/95 border-accent text-ink'
-              : 'bg-canvas/90 border-hairline-strong/80 text-ink-secondary'
-          }`}
-        >
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${detailActive ? 'bg-accent' : 'bg-hairline-strong'}`}
-            aria-hidden="true"
-          />
-          {detailActive ? '3D Detail' : '2D Ortho'}
-        </span>
-        {detailActive && (
-          <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-[3px] border border-hairline bg-canvas/90 font-mono text-[10px] tracking-[0.05em] text-ink-secondary">
+      {/* Compact 2D | 3D toggle + subtle orbit hint */}
+      <div
+        className="absolute top-4 left-4 lg:top-5 lg:left-5 z-30 flex items-center gap-2"
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {pose?.isOverhead ? (
+          <span className="pointer-events-none inline-flex items-center px-2 py-0.5 rounded-[4px] border border-hairline-strong/80 bg-canvas/90 font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase text-ink-secondary">
+            2D
+          </span>
+        ) : (
+          <div
+            role="group"
+            aria-label="View mode"
+            className="inline-flex items-center rounded-[4px] border border-hairline-strong/80 bg-canvas/92 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)]"
+          >
+            <button
+              type="button"
+              onClick={() => onToggleDetail?.(false)}
+              aria-pressed={!detailActive}
+              className={`px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase transition-colors ${
+                !detailActive
+                  ? 'bg-ink text-canvas font-semibold'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              2D
+            </button>
+            <button
+              type="button"
+              onClick={() => onToggleDetail?.(true)}
+              aria-pressed={detailActive}
+              className={`px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase transition-colors ${
+                detailActive
+                  ? 'bg-ink text-canvas font-semibold'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              3D
+            </button>
+          </div>
+        )}
+        {detailActive && !pose?.isOverhead && (
+          <span className="pointer-events-none hidden sm:inline-flex items-center px-2 py-0.5 rounded-[3px] border border-hairline bg-canvas/90 font-mono text-[10px] tracking-[0.05em] text-ink-secondary">
             Drag to orbit
           </span>
         )}

@@ -101,6 +101,8 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     badAdapterVisible: false,
     knobSyncActive: false,
     synth2KnobSyncActive: false,
+    keys1Active: false,
+    keys2Active: false,
     detailActive: false,
     isOverhead: false,
     dawActive: false,
@@ -249,6 +251,8 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       badAdapterVisible: miscState.badAdapterVisible,
       knobSyncActive: miscState.knobSyncActive,
       synth2KnobSyncActive: miscState.synth2KnobSyncActive,
+      keys1Active: miscState.keys1Active,
+      keys2Active: miscState.keys2Active,
       usbActive: cableTweens.usb.opacity > 0.25 && cableTweens.usb.progress > 0.2,
       dinOutToInActive:
         cableTweens.dinOutToIn.opacity > 0.25 && cableTweens.dinOutToIn.progress > 0.2,
@@ -291,6 +295,8 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     if (
       miscState.knobSyncActive ||
       miscState.synth2KnobSyncActive ||
+      miscState.keys1Active ||
+      miscState.keys2Active ||
       miscState.wifiOpacity > 0.01 ||
       miscState.dawActive
     ) {
@@ -346,6 +352,8 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     miscState.badAdapterVisible = Boolean(pose.badAdapterVisible);
     miscState.knobSyncActive = Boolean(pose.knobSyncActive);
     miscState.synth2KnobSyncActive = Boolean(pose.synth2KnobSyncActive);
+    miscState.keys1Active = Boolean(pose.keys1Active);
+    miscState.keys2Active = Boolean(pose.keys2Active);
     miscState.dawActive = Boolean(
       pose.actors?.workstation?.visible && pose.actors.workstation.opacity > 0.1
     );
