@@ -64,12 +64,16 @@
     var routes = Array.isArray(modRoutes) ? modRoutes : [];
     var o = opts || {};
     var variant = o.variant === 'compact' ? 'compact' : 'grid';
-    var title = o.title ? String(o.title) : 'Active Modulation Matrix';
+    var hideTitle = Boolean(o.hideTitle);
+    var title = o.title ? String(o.title) : 'Mod Matrix';
 
     if (variant === 'compact') {
       var compactHtml = '<div class="sm-mm-compact" data-sm-mod-matrix="compact">';
+      if (!hideTitle && o.title) {
+        compactHtml += '<div class="sm-mm-head"><span class="sm-mm-title">' + esc(title) + '</span></div>';
+      }
       if (routes.length === 0) {
-        compactHtml += '<p class="sm-mm-empty">No active PatchCords in this preset.</p>';
+        compactHtml += '<p class="sm-mm-empty">No modulation routes in this patch.</p>';
       } else {
         compactHtml += renderRowsHtml(routes);
       }
@@ -78,12 +82,14 @@
     }
 
     var html = '<section class="sm-mm-card" data-sm-mod-matrix="grid" aria-label="' + esc(title) + '">';
-    html += '<div class="sm-mm-head">';
-    html += '<span class="sm-mm-title">' + esc(title) + '</span>';
-    html += '<span class="sm-mm-count">' + routes.length + ' active route' + (routes.length === 1 ? '' : 's') + '</span>';
-    html += '</div>';
+    if (!hideTitle) {
+      html += '<div class="sm-mm-head">';
+      html += '<span class="sm-mm-title">' + esc(title) + '</span>';
+      html += '<span class="sm-mm-count">' + routes.length + ' active route' + (routes.length === 1 ? '' : 's') + '</span>';
+      html += '</div>';
+    }
     if (routes.length === 0) {
-      html += '<p class="sm-mm-empty">No active modulation routes in this patch.</p>';
+      html += '<p class="sm-mm-empty">No modulation routes in this patch.</p>';
     } else {
       html += '<div class="sm-mm-list">' + renderRowsHtml(routes) + '</div>';
     }

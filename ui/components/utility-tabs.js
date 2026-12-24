@@ -71,18 +71,31 @@
   function formatVerificationLabel(v) {
     var s = String(v || 'draft');
     if (s === 'hardware_verified') return 'Hardware Verified';
-    if (s === 'official_beta') return 'Official Beta';
-    if (s === 'community_beta') return 'Community Beta';
+    if (s === 'official_beta') return 'Beta';
+    if (s === 'community_beta') return 'Community Profile';
     return 'Draft';
   }
 
   function formatTierLabel(t) {
     var s = String(t || 'none');
-    if (s === 'slot_read_write_with_names') return 'S3 · Read/Write + Names';
-    if (s === 'slot_read_write') return 'S2 · Read/Write';
-    if (s === 'bank_container') return 'S2-Bank · Container Splice';
-    if (s === 'edit_buffer_only') return 'S1 · Edit Buffer Only';
-    return 'S0 · Software Only';
+    if (s === 'slot_read_write_with_names') return 'Full Bank + Names';
+    if (s === 'slot_read_write') return 'Bank Read & Write';
+    if (s === 'bank_container') return 'Full-Bank Backup Write';
+    if (s === 'edit_buffer_only') return 'Live Sound Only';
+    return 'App Library Only';
+  }
+
+  function formatSoftThruLabel(val) {
+    var s = String(val || 'auto').toLowerCase();
+    if (s === 'on') return 'On';
+    if (s === 'off') return 'Off';
+    return 'Auto';
+  }
+
+  function formatControlSource(owner) {
+    var s = String(owner || 'Local UI');
+    if (s === 'Local UI') return 'This Screen';
+    return s;
   }
 
   function isUserDeletablePatch(p) {
@@ -153,20 +166,18 @@
     var done = rp.parts_done || 0;
     var total = rp.parts_total || 1;
     var pct = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
-    var etaSec = rp.eta_ms ? (Math.round(rp.eta_ms / 100) / 10).toFixed(1) + 's ETA' : '';
-    var tierLabel = String(rp.tier || 'tier2b_scratch_slots');
-    var bytesText = (rp.bytes_sent || 0) + ' B';
+    var etaSec = rp.eta_ms ? (Math.round(rp.eta_ms / 100) / 10).toFixed(1) + 's left' : '';
     var cancelBtn = rp.cancelable !== false
-      ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-recall-cancel="1">Cancel Recall</button>'
+      ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-recall-cancel="1">Cancel</button>'
       : '';
 
     return '' +
-      '<section class="sm-codec-card" aria-label="Tier 2B Recall Progress">' +
+      '<section class="sm-codec-card" aria-label="Session recall progress">' +
       '<div class="sm-codec-head">' +
       '<div>' +
-      '<h3 class="sm-section-title">Total Recall In Progress (' + escapeHtml(tierLabel) + ')</h3>' +
+      '<h3 class="sm-section-title">Restoring synth parts&hellip;</h3>' +
       '<p class="sm-section-sub sm-td-mono">' +
-      escapeHtml(String(done) + ' / ' + String(total) + ' parts · ' + bytesText + (etaSec ? ' · ' + etaSec : '')) +
+      escapeHtml(String(done) + ' / ' + String(total) + ' parts' + (etaSec ? ' · ' + etaSec : '')) +
       '</p>' +
       '</div>' +
       '<div class="sm-codec-actions">' +
@@ -180,46 +191,38 @@
       '</section>';
   }
 
-  function renderHubStatusPillsHtml(store) {
+  function renderHubSummaryStripHtml(store) {
     var d = typeof store.getDiagnostics === 'function' ? (store.getDiagnostics() || {}) : {};
-    var followOn = typeof store.isFollowMode === 'function' ? store.isFollowMode() : Boolean(d.followMode);
     var softThru = d.softThru || 'auto';
     var daw = d.dawOwnership || { owner: 'Local UI', locked: false };
-    var dawLabel = daw.owner || 'Local UI';
+    var dawLabel = formatControlSource(daw.owner);
     var dawCls = daw.locked ? 'sm-badge sm-badge-accent' : 'sm-badge sm-badge-sync';
     var thruCls = softThru === 'off' ? 'sm-badge' : 'sm-badge sm-badge-sync';
     var pairCls = d.hasToken ? 'sm-badge sm-badge-sync' : 'sm-badge';
-    var pairText = d.hasToken ? 'Token Paired' : 'Unpaired';
+    var pairText = d.hasToken ? 'Paired' : 'Unpaired';
     var modeCls = d.wsStatus === 'connected' ? 'sm-badge sm-badge-sync' : 'sm-badge';
-    var modeText = d.wsStatus === 'connected' ? 'Live Hub' : 'Demo Mode';
-    var followLabel = followOn ? 'Follow HW Touch' : 'Pinned';
+    var modeText = d.wsStatus === 'connected' ? 'Live' : 'Demo Mode';
 
     return '' +
-      '<section class="sm-codec-card" aria-label="Live Hub Routing Status">' +
+      '<section class="sm-codec-card" aria-label="Connection Summary">' +
       '<div class="sm-codec-head">' +
       '<div>' +
-      '<h3 class="sm-section-title">Routing, Ownership &amp; Follow Mode</h3>' +
-      '<p class="sm-section-sub">Follow switches only on genuine hardware touch (500 ms debounce, drag-locked, never hijacked by DAW).</p>' +
-      '</div>' +
-      '<div class="sm-codec-actions">' +
-      '<button type="button" class="sm-btn sm-btn-sm' + (followOn ? ' is-active' : '') + '" ' +
-      'data-sm-follow-toggle="1" aria-pressed="' + (followOn ? 'true' : 'false') + '">' +
-      escapeHtml(followLabel) +
-      '</button>' +
+      '<h3 class="sm-section-title">Routing &amp; Connection</h3>' +
+      '<p class="sm-section-sub">Follows the synth you touch &mdash; ignores DAW playback and won&rsquo;t jump while you drag.</p>' +
       '</div>' +
       '</div>' +
       '<div class="sm-tag-chip-row">' +
       '<span class="' + modeCls + '">' + escapeHtml(modeText) + '</span>' +
       '<span class="' + pairCls + '">' + escapeHtml(pairText) + '</span>' +
-      '<span class="' + thruCls + '">soft_thru: ' + escapeHtml(softThru) + '</span>' +
-      '<span class="' + dawCls + '">daw_ownership: ' + escapeHtml(dawLabel) + '</span>' +
-      (d.uiBundleHash ? '<span class="sm-badge sm-td-mono">bundle: ' + escapeHtml(String(d.uiBundleHash).slice(0, 14)) + '</span>' : '') +
-      (d.bundleUpdateAvailable ? '<span class="sm-badge sm-badge-accent">UI update ready</span>' : '') +
+      '<span class="' + thruCls + '">MIDI Thru: ' + escapeHtml(formatSoftThruLabel(softThru)) + '</span>' +
+      '<span class="' + dawCls + '">Control Source: ' + escapeHtml(dawLabel) + '</span>' +
+      (d.bundleUpdateAvailable ? '<span class="sm-badge sm-badge-accent">Update ready</span>' : '') +
       '</div>' +
       '</section>';
   }
 
-  function renderPatchCardsHtml(ps, searchQuery, tagFilter, hubHits, isLive) {
+  function renderPatchCardsHtml(ps, searchQuery, tagFilter, hubHits, isLive, uiState) {
+    var state = uiState || {};
     var usingHub = Boolean(isLive && Array.isArray(hubHits) && hubHits.length > 0);
     var source = ps.patches || [];
     if (usingHub) {
@@ -230,7 +233,7 @@
           id: hit.preset_id || hit.id || ('hub-' + h),
           presetId: hit.preset_id || hit.id || ('hub-' + h),
           name: hit.name || 'Untitled',
-          bank: hit.source_bank || hit.category || 'Hub SQLite',
+          bank: hit.source_bank || hit.category || 'Library',
           tags: Array.isArray(hit.tags) ? hit.tags : (hit.category ? [hit.category] : []),
           labels: {},
           isHubHit: true
@@ -239,9 +242,9 @@
     }
     var hintHtml = '';
     if (!isLive) {
-      hintHtml = '<div class="sm-util-hub-hint">Offline Demo mode &mdash; showing local starter patches. Connect to a Hub in Diagnostics for live SQLite preset search &amp; RAM audition.</div>';
+      hintHtml = '<div class="sm-util-hub-hint">Offline Demo mode &mdash; showing starter patches. Connect to your desktop app in Settings for full library search &amp; live preview.</div>';
     } else if (!usingHub) {
-      hintHtml = '<div class="sm-util-hub-hint">Connected to Hub &mdash; no Hub presets matched this query yet. Showing local starter patches below.</div>';
+      hintHtml = '<div class="sm-util-hub-hint">Connected &mdash; no saved library patches matched this search yet. Showing starter patches below.</div>';
     }
     var matches = filterPatches(source, searchQuery, tagFilter);
     if (!matches.length) {
@@ -275,9 +278,17 @@
       var syncBadge = p.hwLink
         ? '<span class="sm-mini-tag sm-mini-tag-sync">' + escapeHtml(String(p.hwLink.bank_id) + ':' + pad3(p.hwLink.slot)) + '</span>'
         : '';
-      var delBtn = isUserDeletablePatch(p)
-        ? '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-util-delete="' + escapeHtml(p.id) + '" aria-label="Delete ' + escapeHtml(p.name) + '">Delete</button>'
-        : '';
+
+      var delHtml = '';
+      if (isUserDeletablePatch(p)) {
+        if (state.confirmDeleteId === p.id) {
+          delHtml = '' +
+            '<button type="button" class="sm-btn sm-btn-sm sm-btn-danger" data-sm-util-delete-confirm="' + escapeHtml(p.id) + '">Confirm Delete</button>' +
+            '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-util-delete-cancel="1">Cancel</button>';
+        } else {
+          delHtml = '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-util-delete="' + escapeHtml(p.id) + '" aria-label="Delete ' + escapeHtml(p.name) + '">Delete</button>';
+        }
+      }
 
       cards += '' +
         '<article class="sm-util-patch-card' + (isCurrent ? ' is-active' : '') + '">' +
@@ -290,11 +301,11 @@
         '</div>' +
         '<div class="sm-util-patch-tags">' + syncBadge + tagsHtml + '</div>' +
         '<div class="sm-util-patch-foot">' +
-        '<span class="sm-util-patch-meta">' + (p.isHubHit ? 'Hub Library' : (customCount > 0 ? (customCount + ' custom label' + (customCount === 1 ? '' : 's')) : 'Default labels')) + '</span>' +
+        '<span class="sm-util-patch-meta">' + (p.isHubHit ? 'Library' : (customCount > 0 ? (customCount + ' renamed') : 'Default labels')) + '</span>' +
         '<div class="sm-util-patch-actions sm-util-patch-btns">' +
-        (p.isHubHit ? '<button type="button" class="sm-btn sm-btn-primary" data-sm-util-audition="' + escapeHtml(p.presetId) + '">Audition (RAM)</button>' : delBtn) +
+        (p.isHubHit ? '<button type="button" class="sm-btn sm-btn-primary" data-sm-util-audition="' + escapeHtml(p.presetId) + '">Preview on Synth</button>' : delHtml) +
         '<button type="button" class="sm-btn' + (isCurrent || p.isHubHit ? '' : ' sm-btn-primary') + '" data-sm-util-load="' + escapeHtml(p.id) + '">' +
-        (isCurrent ? 'Open Main' : 'Load') +
+        (isCurrent ? 'Open Standard' : 'Load') +
         '</button>' +
         '</div>' +
         '</div>' +
@@ -309,7 +320,7 @@
       ? store.getHwStorageInfo()
       : { tier: 'none', banks: [] };
     if (!storage || storage.tier === 'none' || !Array.isArray(storage.banks) || !storage.banks.length) {
-      return '<div class="sm-empty-state"><p class="sm-empty-title">This synth profile has no hardware memory map.</p></div>';
+      return '<div class="sm-empty-state"><p class="sm-empty-title">This synth profile has no synth memory map.</p></div>';
     }
 
     var selectedBankId = uiState.hwBankId || storage.banks[0].id;
@@ -331,31 +342,42 @@
     }
 
     var protectHtml = storage.requires_memory_protect_off
-      ? '<span class="sm-badge sm-badge-accent">Turn Memory Protect OFF before write</span>'
+      ? '<span class="sm-badge sm-badge-accent">Turn Memory Protect OFF before writing</span>'
       : '';
     var scanNamesBtn = storage.supports_fast_name_scan
-      ? '<button type="button" class="sm-btn" data-sm-hw-scan="names">Scan Names</button>'
+      ? '<button type="button" class="sm-btn" data-sm-hw-scan="names">Refresh Names</button>'
       : '';
     var restoreBtn = lastBk
       ? '<button type="button" class="sm-btn" data-sm-hw-restore="' + escapeHtml(lastBk.backup_id) + '"' + (hwWriteEnabled ? '' : ' disabled="disabled"') + '>Restore Backup (' + escapeHtml(pad3(lastBk.slot)) + ')</button>'
       : '<button type="button" class="sm-btn" disabled="disabled">Restore Backup</button>';
 
     var lastScanHtml = hwData.last_scan
-      ? '<span class="sm-badge sm-td-mono">Last scan: ' + escapeHtml(String(hwData.last_scan.scanned)) + ' slots · ' + escapeHtml(String(hwData.last_scan.elapsed_ms)) + ' ms</span>'
+      ? '<span class="sm-badge sm-td-mono">Last refresh: ' + escapeHtml(String(hwData.last_scan.scanned)) + ' slots</span>'
       : '';
 
     var dryRunBox = '';
     if (uiState.hwPreviewResult) {
       var dr = uiState.hwPreviewResult;
+      var pending = uiState.pendingHwWrite || null;
+      var isPendingMatch = Boolean(pending && !dr.blocked && dr.ok !== false && pending.bank_id === dr.bank_id && Number(pending.slot) === Number(dr.slot));
       var drCls = dr.blocked ? 'sm-hw-dryrun is-blocked' : 'sm-hw-dryrun is-ok';
+      var confirmActions = '';
+      if (isPendingMatch) {
+        confirmActions = '' +
+          '<div class="sm-confirm-row">' +
+          '<button type="button" class="sm-btn sm-btn-sm sm-btn-danger" data-sm-hw-confirm-write="1">Confirm Write</button>' +
+          '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-hw-cancel-write="1">Cancel</button>' +
+          '</div>';
+      }
       dryRunBox = '<div class="' + drCls + '">' +
         '<div class="sm-hw-dryrun-head">' +
-        escapeHtml(dr.blocked ? ('Blocked: ' + (dr.reason || dr.code)) : ('Preview Push → ' + (dr.bank_label || dr.bank_id) + ' ' + pad3(dr.slot))) +
+        escapeHtml(dr.blocked ? ('Blocked: ' + (dr.reason || dr.code)) : ('Ready to write → ' + (dr.bank_label || dr.bank_id) + ' ' + pad3(dr.slot))) +
         '</div>' +
         '<div class="sm-hw-dryrun-meta sm-td-mono">' +
-        'HW Name: "' + escapeHtml(dr.current_hw_name || '') + '" &rarr; "' + escapeHtml(dr.next_hw_name || '') + '"' +
-        ' &middot; ' + escapeHtml(String(dr.changed_params || 0)) + ' changed &middot; ' + escapeHtml(String(dr.bytes_to_send || 0)) + ' B' +
+        'Name: "' + escapeHtml(dr.current_hw_name || '') + '" &rarr; "' + escapeHtml(dr.next_hw_name || '') + '"' +
+        ' &middot; ' + escapeHtml(String(dr.changed_params || 0)) + ' changed &middot; Auto-backup: ON' +
         '</div>' +
+        confirmActions +
         '</div>';
     }
 
@@ -377,7 +399,7 @@
       var s = filtered[si];
       var statusBadge;
       if (s.reserved) {
-        statusBadge = '<span class="sm-badge sm-badge-accent">Reserved (Tier 2B)</span>';
+        statusBadge = '<span class="sm-badge sm-badge-accent">Reserved for session recall (locked)</span>';
       } else if (!s.writable) {
         statusBadge = '<span class="sm-badge">Read-Only ROM</span>';
       } else {
@@ -385,8 +407,8 @@
       }
       var pushDisabled = (!s.writable || s.reserved || !hwWriteEnabled) ? ' disabled="disabled"' : '';
       var pushTitle = s.reserved
-        ? 'Reserved for Tier 2B recall'
-        : (!s.writable ? 'Read-only ROM slot' : (!hwWriteEnabled ? 'Enable Experimental Hardware Writes in Synths & MIDI' : 'Push active software patch to this slot'));
+        ? 'Reserved for session recall (locked)'
+        : (!s.writable ? 'Read-only ROM slot' : (!hwWriteEnabled ? 'Enable Synth Memory Writes in Synths & MIDI' : 'Preview and confirm writing current patch to this slot'));
 
       rowsHtml += '' +
         '<tr>' +
@@ -395,13 +417,13 @@
         '<td>' + escapeHtml(s.category || '') + '</td>' +
         '<td>' + statusBadge + '</td>' +
         '<td class="sm-hw-actions-cell">' +
-        '<button type="button" class="sm-btn sm-btn-sm" data-sm-hw-pull="' + escapeHtml(s.bank_id + ':' + s.slot) + '">Pull &amp; Edit</button>' +
-        '<button type="button" class="sm-btn sm-btn-sm' + (pushDisabled ? '' : ' sm-btn-primary') + '" data-sm-hw-push="' + escapeHtml(s.bank_id + ':' + s.slot) + '"' + pushDisabled + ' title="' + escapeHtml(pushTitle) + '">Push Local</button>' +
+        '<button type="button" class="sm-btn sm-btn-sm" data-sm-hw-pull="' + escapeHtml(s.bank_id + ':' + s.slot) + '">Load from Synth</button>' +
+        '<button type="button" class="sm-btn sm-btn-sm' + (pushDisabled ? '' : ' sm-btn-primary') + '" data-sm-hw-push="' + escapeHtml(s.bank_id + ':' + s.slot) + '"' + pushDisabled + ' title="' + escapeHtml(pushTitle) + '">Write to Slot</button>' +
         '</td>' +
         '</tr>';
     }
     if (!rowsHtml) {
-      rowsHtml = '<tr><td colspan="5" class="sm-td-empty">No hardware slots match this filter.</td></tr>';
+      rowsHtml = '<tr><td colspan="5" class="sm-td-empty">No synth slots match this filter.</td></tr>';
     }
 
     var moreHtml = filtered.length > maxRender
@@ -409,11 +431,11 @@
       : '';
 
     return '' +
-      '<section class="sm-codec-card" aria-label="Experimental Hardware Memory Librarian">' +
+      '<section class="sm-codec-card" aria-label="Synth Memory (Beta)">' +
       '<div class="sm-codec-head">' +
       '<div>' +
-      '<h3 class="sm-section-title">Synth Memory (Experimental)</h3>' +
-      '<p class="sm-section-sub">Read-modify-write preserves unknown bytes. Every write creates an automatic backup first.</p>' +
+      '<h3 class="sm-section-title">Synth Memory (Beta)</h3>' +
+      '<p class="sm-section-sub">Keeps hidden synth settings intact. Always creates a backup first.</p>' +
       '</div>' +
       '<div class="sm-codec-actions">' +
       '<span class="sm-badge sm-badge-sync">' + escapeHtml(formatVerificationLabel(storage.verification)) + '</span>' +
@@ -421,16 +443,16 @@
       '</div>' +
       '</div>' +
       '<div class="sm-tag-chip-row">' +
-      '<span class="sm-badge ' + (hwWriteEnabled ? 'sm-badge-accent' : '') + '">experimental_hw_write: ' + (hwWriteEnabled ? 'ON' : 'OFF') + '</span>' +
+      '<span class="sm-badge ' + (hwWriteEnabled ? 'sm-badge-accent' : '') + '">' + (hwWriteEnabled ? 'Synth Memory Writes: On (Beta)' : 'Synth Memory Writes: Off (Safe Mode)') + '</span>' +
       protectHtml +
       lastScanHtml +
       (hwWriteEnabled ? '' : '<button type="button" class="sm-btn sm-btn-sm" data-sm-hw-open-settings="1">Enable in Synths &amp; MIDI</button>') +
       '</div>' +
       '<div class="sm-hw-toolbar">' +
-      '<select class="sm-select sm-hw-bank-select" data-sm-hw-bank="1" aria-label="Hardware bank">' + bankOpts + '</select>' +
-      '<input type="search" class="sm-text-input sm-hw-filter-input" data-sm-hw-slot-filter="1" value="' + escapeHtml(uiState.hwSlotFilter || '') + '" placeholder="Filter slots or names…" aria-label="Filter hardware slots" />' +
+      '<select class="sm-select sm-hw-bank-select" data-sm-hw-bank="1" aria-label="Synth bank">' + bankOpts + '</select>' +
+      '<input type="search" class="sm-text-input sm-hw-filter-input" data-sm-hw-slot-filter="1" data-sm-keep-focus="1" value="' + escapeHtml(uiState.hwSlotFilter || '') + '" placeholder="Filter slots or names…" aria-label="Filter synth slots" />' +
       scanNamesBtn +
-      '<button type="button" class="sm-btn" data-sm-hw-scan="full">Scan Bank</button>' +
+      '<button type="button" class="sm-btn" data-sm-hw-scan="full">Read Full Bank</button>' +
       restoreBtn +
       '</div>' +
       dryRunBox +
@@ -458,9 +480,9 @@
       subTabSwitcher = '' +
         '<div class="sm-patch-subtabs" role="tablist" aria-label="Library source">' +
         '<button type="button" role="tab" class="sm-seg-btn' + (subTab === 'software' ? ' is-active' : '') + '" ' +
-        'data-sm-patch-subtab="software" aria-selected="' + (subTab === 'software' ? 'true' : 'false') + '">Software Library</button>' +
+        'data-sm-patch-subtab="software" aria-selected="' + (subTab === 'software' ? 'true' : 'false') + '">Library</button>' +
         '<button type="button" role="tab" class="sm-seg-btn' + (subTab === 'hw' ? ' is-active' : '') + '" ' +
-        'data-sm-patch-subtab="hw" aria-selected="' + (subTab === 'hw' ? 'true' : 'false') + '">Synth Memory (Experimental)</button>' +
+        'data-sm-patch-subtab="hw" aria-selected="' + (subTab === 'hw' ? 'true' : 'false') + '">Synth Memory (Beta)</button>' +
         '</div>';
     }
 
@@ -487,9 +509,9 @@
     if (uiState.importOpen) {
       importPanelHtml = '' +
         '<div class="sm-codec-card">' +
-        '<h3 class="sm-section-title">Import Software Library JSON</h3>' +
-        '<p class="sm-section-sub">Paste a <code>synthmod.backup/v1</code> JSON backup below.</p>' +
-        '<textarea class="sm-text-input sm-import-textarea" data-sm-import-json="1" rows="5" placeholder="{ &quot;schema&quot;: &quot;synthmod.backup/v1&quot;, ... }">' + escapeHtml(uiState.importDraft || '') + '</textarea>' +
+        '<h3 class="sm-section-title">Import Backup</h3>' +
+        '<p class="sm-section-sub">Choose a PatchScreen backup (.json) or paste backup data below.</p>' +
+        '<textarea class="sm-text-input sm-import-textarea" data-sm-import-json="1" data-sm-keep-focus="1" rows="5" placeholder="Paste backup JSON here…">' + escapeHtml(uiState.importDraft || '') + '</textarea>' +
         '<div class="sm-save-actions">' +
         '<button type="button" class="sm-btn sm-btn-primary" data-sm-import-commit="1">Import Backup</button>' +
         '<button type="button" class="sm-btn sm-btn-ghost" data-sm-import-cancel="1">Cancel</button>' +
@@ -502,29 +524,77 @@
       subTabSwitcher +
       '<div class="sm-util-search-bar">' +
       '<div class="sm-util-sw-toolbar">' +
-      '<input type="search" class="sm-text-input sm-util-search-input" data-sm-util-search="1" ' +
+      '<input type="search" class="sm-text-input sm-util-search-input" data-sm-util-search="1" data-sm-keep-focus="1" ' +
       'value="' + escapeHtml(searchQuery) + '" placeholder="Search patches by name, bank, or mood tag…" ' +
       'aria-label="Search patches" />' +
       '<div class="sm-util-sw-btns">' +
-      '<button type="button" class="sm-btn sm-btn-sm" data-sm-export-json="1">Export JSON</button>' +
-      '<button type="button" class="sm-btn sm-btn-sm" data-sm-import-toggle="1">Import JSON</button>' +
+      '<button type="button" class="sm-btn sm-btn-sm" data-sm-export-json="1">Export Backup</button>' +
+      '<button type="button" class="sm-btn sm-btn-sm" data-sm-import-toggle="1">Import Backup</button>' +
       '</div>' +
       '</div>' +
       '<div class="sm-tag-chip-row">' + tagChips + '</div>' +
       '</div>' +
       importPanelHtml +
       '<div data-sm-util-patch-results="1">' +
-      renderPatchCardsHtml(ps, searchQuery, tagFilter, hubHits, isLiveHubMode(store)) +
+      renderPatchCardsHtml(ps, searchQuery, tagFilter, hubHits, isLiveHubMode(store), uiState) +
       '</div>' +
       '</div>';
+  }
+
+  function renderPortControlHtml(attrName, value, portList, activePort, liveMode) {
+    var ports = Array.isArray(portList) ? portList : [];
+    var curVal = String(value || '');
+    if (ports.length > 0 || liveMode) {
+      var autoLabel = activePort ? ('Auto (' + activePort + ')') : 'Auto / Default';
+      var opts = '<option value=""' + (!curVal ? ' selected="selected"' : '') + '>' + escapeHtml(autoLabel) + '</option>';
+      var seen = {};
+      var i;
+      for (i = 0; i < ports.length; i++) {
+        var pn = String(ports[i] || '');
+        if (!pn || seen[pn]) continue;
+        seen[pn] = true;
+        opts += '<option value="' + escapeHtml(pn) + '"' + (curVal === pn ? ' selected="selected"' : '') + '>' + escapeHtml(pn) + '</option>';
+      }
+      if (curVal && !seen[curVal]) {
+        opts += '<option value="' + escapeHtml(curVal) + '" selected="selected">' + escapeHtml(curVal + ' (unplugged)') + '</option>';
+      }
+      return '<select class="sm-select" ' + attrName + '="1">' + opts + '</select>';
+    }
+    return '<input type="text" class="sm-text-input" ' + attrName + '="1" data-sm-keep-focus="1" value="' + escapeHtml(curVal) + '" placeholder="Auto / Default" />';
+  }
+
+  function renderNoMidiBannerHtml(store) {
+    if (!isLiveHubMode(store)) {
+      return '';
+    }
+    var ports = typeof store.getMidiPorts === 'function' ? store.getMidiPorts() : null;
+    if (!ports || !ports.loaded || !ports.mock_mode) {
+      return '';
+    }
+    return '' +
+      '<section class="sm-codec-card sm-no-midi-guide" data-sm-no-midi-guide="1" aria-label="No MIDI Interface Detected">' +
+      '<div class="sm-codec-head">' +
+      '<div>' +
+      '<h3 class="sm-section-title">No MIDI Interface Detected</h3>' +
+      '<p class="sm-section-sub">1. Plug in your USB-MIDI or FireWire MIDI interface &middot; 2. Connect Synth MIDI OUT &rarr; Interface IN and Synth MIDI IN &larr; Interface OUT &middot; 3. Click Refresh Ports.</p>' +
+      '</div>' +
+      '<div class="sm-codec-actions">' +
+      '<button type="button" class="sm-btn sm-btn-primary" data-sm-midi-refresh="1">Refresh Ports</button>' +
+      '</div>' +
+      '</div>' +
+      '</section>';
   }
 
   function renderSynthSettingsCardHtml(store, uiState) {
     var synth = store.getSynth() || { shortName: 'Synth' };
     var settings = typeof store.getSynthSettings === 'function'
       ? store.getSynthSettings()
-      : { sysex_device_id: 0, soft_thru: 'auto', packet_delay_ms: 0, experimental_hw_write: false };
+      : { sysex_device_id: 0, soft_thru: 'auto', packet_delay_ms: 0, experimental_hw_write: false, midi_in_port: '', midi_out_port: '' };
     var storage = typeof store.getHwStorageInfo === 'function' ? store.getHwStorageInfo() : { tier: 'none' };
+    var liveMode = isLiveHubMode(store);
+    var midiPorts = typeof store.getMidiPorts === 'function'
+      ? store.getMidiPorts()
+      : { inputs: [], outputs: [], active_in: null, active_out: null, mock_mode: true, loaded: false };
 
     var devIdVal = (uiState && uiState.settingsDevId !== undefined)
       ? uiState.settingsDevId
@@ -535,47 +605,69 @@
     var delayVal = (uiState && uiState.settingsDelayMs !== undefined)
       ? uiState.settingsDelayMs
       : String(settings.packet_delay_ms != null ? settings.packet_delay_ms : 0);
+    var midiInVal = (uiState && uiState.settingsMidiIn !== undefined)
+      ? uiState.settingsMidiIn
+      : String(settings.midi_in_port || '');
+    var midiOutVal = (uiState && uiState.settingsMidiOut !== undefined)
+      ? uiState.settingsMidiOut
+      : String(settings.midi_out_port || '');
     var expWriteVal = (uiState && uiState.settingsExpWrite !== undefined)
       ? Boolean(uiState.settingsExpWrite)
       : Boolean(settings.experimental_hw_write);
     var errHtml = (uiState && uiState.settingsError)
       ? '<div class="sm-hw-dryrun is-blocked"><div class="sm-hw-dryrun-head">' + escapeHtml(uiState.settingsError) + '</div></div>'
       : '';
+    var refreshBtnHtml = liveMode
+      ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-midi-refresh="1">Refresh Ports</button>'
+      : '';
 
     return '' +
-      '<section class="sm-codec-card" aria-label="Synth Settings and Experimental Hardware Writes">' +
+      '<section class="sm-codec-card" aria-label="Synth Settings">' +
       '<div class="sm-codec-head">' +
       '<div>' +
-      '<h3 class="sm-section-title">Synth Settings &amp; Experimental Hardware Writes (' + escapeHtml(synth.shortName || synth.id) + ')</h3>' +
-      '<p class="sm-section-sub">Persisted locally and synced to Hub SQLite when connected. Storage tier: <strong>' + escapeHtml(formatTierLabel(storage.tier)) + '</strong></p>' +
+      '<h3 class="sm-section-title">Synth Settings (' + escapeHtml(synth.shortName || synth.id) + ')</h3>' +
+      '<p class="sm-section-sub">Memory support: <strong>' + escapeHtml(formatTierLabel(storage.tier)) + '</strong></p>' +
       '</div>' +
+      '<div class="sm-codec-actions">' +
+      refreshBtnHtml +
       '<span class="sm-badge ' + (expWriteVal ? 'sm-badge-accent' : 'sm-badge-sync') + '">' +
-      (expWriteVal ? 'HW Write ENABLED' : 'Software-Only Safe') +
+      (expWriteVal ? 'Memory Writes: On (Beta)' : 'Safe Mode (Read-Only)') +
       '</span>' +
+      '</div>' +
+      '</div>' +
+      '<div class="sm-settings-grid sm-settings-ports">' +
+      '<label class="sm-settings-field">' +
+      '<span class="sm-settings-label">MIDI In Port</span>' +
+      renderPortControlHtml('data-sm-settings-midi-in', midiInVal, midiPorts.inputs, midiPorts.active_in, liveMode) +
+      '</label>' +
+      '<label class="sm-settings-field">' +
+      '<span class="sm-settings-label">MIDI Out Port</span>' +
+      renderPortControlHtml('data-sm-settings-midi-out', midiOutVal, midiPorts.outputs, midiPorts.active_out, liveMode) +
+      '</label>' +
       '</div>' +
       '<div class="sm-settings-grid">' +
       '<label class="sm-settings-field">' +
-      '<span class="sm-settings-label">SysEx Device ID (0–126)</span>' +
-      '<input type="number" class="sm-text-input" data-sm-settings-dev-id="1" min="0" max="126" value="' + escapeHtml(devIdVal) + '" />' +
+      '<span class="sm-settings-label">Device ID (0–126)</span>' +
+      '<input type="number" class="sm-text-input" data-sm-settings-dev-id="1" data-sm-keep-focus="1" min="0" max="126" value="' + escapeHtml(devIdVal) + '" />' +
       '</label>' +
       '<label class="sm-settings-field">' +
-      '<span class="sm-settings-label">MIDI Soft Thru</span>' +
+      '<span class="sm-settings-label">MIDI Thru</span>' +
       '<select class="sm-select" data-sm-settings-soft-thru="1">' +
-      '<option value="auto"' + (softThruVal === 'auto' ? ' selected="selected"' : '') + '>auto</option>' +
-      '<option value="on"' + (softThruVal === 'on' ? ' selected="selected"' : '') + '>on</option>' +
-      '<option value="off"' + (softThruVal === 'off' ? ' selected="selected"' : '') + '>off</option>' +
+      '<option value="auto"' + (softThruVal === 'auto' ? ' selected="selected"' : '') + '>Auto</option>' +
+      '<option value="on"' + (softThruVal === 'on' ? ' selected="selected"' : '') + '>On</option>' +
+      '<option value="off"' + (softThruVal === 'off' ? ' selected="selected"' : '') + '>Off</option>' +
       '</select>' +
       '</label>' +
       '<label class="sm-settings-field">' +
-      '<span class="sm-settings-label">Packet Delay (ms)</span>' +
-      '<input type="number" class="sm-text-input" data-sm-settings-delay="1" min="0" max="2000" value="' + escapeHtml(delayVal) + '" />' +
+      '<span class="sm-settings-label">Message Delay (ms)</span>' +
+      '<input type="number" class="sm-text-input" data-sm-settings-delay="1" data-sm-keep-focus="1" min="0" max="2000" value="' + escapeHtml(delayVal) + '" />' +
       '</label>' +
       '</div>' +
       '<label class="sm-save-hw-toggle sm-settings-exp-toggle">' +
       '<input type="checkbox" data-sm-settings-exp-write="1"' + (expWriteVal ? ' checked="checked"' : '') + ' />' +
-      '<span>Enable experimental writes to synth memory slots</span>' +
+      '<span>Allow writing patches to synth memory (Beta)</span>' +
       '</label>' +
-      '<p class="sm-hw-protect-note">Warning: Hardware writes are experimental. SynthMod always creates a backup before writing, preserves unknown bytes, and blocks read-only ROM / reserved Tier 2B slots. Turn Memory Protect OFF on your synth before writing.</p>' +
+      '<p class="sm-hw-protect-note">Keeps hidden synth settings intact. Always creates a backup first and blocks read-only ROM or locked recall slots. Turn Memory Protect OFF on your synth before writing.</p>' +
       errHtml +
       '<div class="sm-save-actions">' +
       '<button type="button" class="sm-btn sm-btn-primary" data-sm-settings-save="1">Save Settings</button>' +
@@ -600,17 +692,36 @@
     var isConfirmed;
     var thruVal;
     var dawVal;
+    var thruOverrideHtml;
+    var dawOverrideHtml;
 
     for (i = 0; i < instruments.length; i++) {
       inst = instruments[i] || {};
-      instName = inst.name || inst.inst_id || ('Instrument ' + (i + 1));
+      instName = inst.name || inst.inst_id || ('Synth ' + (i + 1));
       isOnline = inst.online !== false;
       isTwoWay = Boolean(inst.two_way);
       isConfirmed = typeof inst.confirmed === 'boolean' ? inst.confirmed : Boolean(d.confirmed);
-      thruVal = inst.soft_thru || defaultThru;
+      thruVal = inst.soft_thru || '';
       dawVal = (inst.daw_ownership && inst.daw_ownership.owner)
         ? String(inst.daw_ownership.owner)
-        : (typeof inst.daw_ownership === 'string' ? inst.daw_ownership : defaultDaw);
+        : (typeof inst.daw_ownership === 'string' ? inst.daw_ownership : '');
+
+      thruOverrideHtml = (thruVal && thruVal !== defaultThru)
+        ? '<span class="sm-mini-tag">MIDI Thru: ' + escapeHtml(formatSoftThruLabel(thruVal)) + '</span>'
+        : '';
+      dawOverrideHtml = (dawVal && dawVal !== defaultDaw)
+        ? '<span class="sm-mini-tag">Control Source: ' + escapeHtml(formatControlSource(dawVal)) + '</span>'
+        : '';
+
+      var midiPorts = typeof store.getMidiPorts === 'function' ? store.getMidiPorts() : null;
+      var portPillHtml = '';
+      if (midiPorts && midiPorts.loaded) {
+        portPillHtml = midiPorts.mock_mode
+          ? '<span class="sm-mini-tag">No MIDI Interface</span>'
+          : (midiPorts.active_out
+            ? '<span class="sm-mini-tag sm-mini-tag-sync">MIDI: ' + escapeHtml(midiPorts.active_out) + '</span>'
+            : '<span class="sm-mini-tag">MIDI Ready</span>');
+      }
 
       cards += '' +
         '<div class="sm-hub-inst-card">' +
@@ -619,17 +730,18 @@
         '<span class="sm-badge ' + (isOnline ? 'sm-badge-sync' : '') + '">' + (isOnline ? 'Online' : 'Offline') + '</span>' +
         '</div>' +
         '<div class="sm-hub-inst-pills">' +
-        '<span class="sm-mini-tag">' + (isTwoWay ? '2-Way' : '1-Way') + '</span>' +
-        '<span class="sm-mini-tag">' + (isConfirmed ? 'Confirmed' : 'Unconfirmed') + '</span>' +
-        '<span class="sm-mini-tag">softThru: ' + escapeHtml(thruVal) + '</span>' +
-        '<span class="sm-mini-tag">DAW: ' + escapeHtml(dawVal) + '</span>' +
+        '<span class="sm-mini-tag">' + (isTwoWay ? '2-Way' : 'Send-Only') + '</span>' +
+        '<span class="sm-mini-tag">' + (isConfirmed ? 'Synced' : 'Unconfirmed') + '</span>' +
+        portPillHtml +
+        thruOverrideHtml +
+        dawOverrideHtml +
         '</div>' +
         '</div>';
     }
 
     return '' +
-      '<section class="sm-hub-inst-panel" aria-label="Live Hub Instruments">' +
-      '<h3 class="sm-section-title">Live Hub Instruments (' + instruments.length + ')</h3>' +
+      '<section class="sm-hub-inst-panel" aria-label="My Rig (On This Hub)">' +
+      '<h3 class="sm-section-title">My Rig (On This Hub &middot; ' + instruments.length + ')</h3>' +
       '<div class="sm-hub-inst-grid">' + cards + '</div>' +
       '</section>';
   }
@@ -656,13 +768,13 @@
       var openToggleBtn = (typeof store.toggleOpenDevice === 'function')
         ? ('<button type="button" class="sm-btn sm-btn-sm' + (isOpenDev ? ' is-active' : '') + '" ' +
             'data-sm-toggle-open-device="' + escapeHtml(s.id) + '"' + openDisabled + '>' +
-            (isOpenDev ? 'In Top Bar ✓' : '+ Add to Top Bar') +
+            (isOpenDev ? 'In Switcher ✓' : '+ Add to Switcher') +
             '</button>')
         : '';
-      mapBadge = s.hasHardwareMap ? '1:1 Hardware Map + Custom Grid' : 'Custom Grid Only';
+      mapBadge = s.hasHardwareMap ? 'Hardware + Standard Views' : 'Standard View Only';
       archText = s.multitimbral
         ? ((s.parts ? s.parts.length : 16) + ' Parts &middot; ' + (s.layers && s.layers.length ? s.layers.length + ' Layers' : 'Single Layer'))
-        : '1 Part &middot; 1-Way SysEx';
+        : '1 Part &middot; Send-Only';
       storageBadge = (s.storage && s.storage.tier && s.storage.tier !== 'none')
         ? '<span class="sm-mini-tag sm-mini-tag-sync">' + escapeHtml(formatVerificationLabel(s.storage.verification)) + '</span>'
         : '';
@@ -696,15 +808,16 @@
 
     return '' +
       '<div class="sm-util-panel">' +
-      renderHubStatusPillsHtml(store) +
+      renderHubSummaryStripHtml(store) +
+      renderNoMidiBannerHtml(store) +
       renderLiveHubInstrumentsHtml(store) +
       renderRecallBannerHtml(store) +
       renderSynthSettingsCardHtml(store, uiState) +
+      '<section class="sm-util-section" aria-label="All Supported Synths">' +
+      '<h3 class="sm-section-title">All Supported Synths (Switch or Preview)</h3>' +
+      '<p class="sm-section-sub sm-util-catalog-sub">Synths wired to this Hub appear under My Rig above. Select any synth below to switch views or try offline demo profiles.</p>' +
       '<div class="sm-synth-grid">' + cardsHtml + '</div>' +
-      '<div class="sm-boundary-note">' +
-      '<strong>DAW Boundary:</strong> Notes, drum pads, and sequencing stay in the DAW. ' +
-      'Knobs, faders, custom naming, and patch recall live here.' +
-      '</div>' +
+      '</section>' +
       controllerTableHtml +
       '</div>';
   }
@@ -732,7 +845,113 @@
     };
   }
 
-  function renderDiagnosticsTabHtml(store, uiState) {
+  function renderHubConnectCardHtml(store, uiState) {
+    var canConnect = typeof store.connectHub === 'function' && typeof store.disconnectHub === 'function';
+    if (!canConnect) {
+      return '';
+    }
+    var d = (typeof store.getDiagnostics === 'function') ? (store.getDiagnostics() || {}) : {};
+    var deviceRole = typeof store.getDeviceRole === 'function'
+      ? store.getDeviceRole()
+      : (isLiveHubMode(store) ? 'hub' : 'demo');
+    var roleBadgeText = deviceRole === 'hub'
+      ? 'This Computer (Hub)'
+      : (deviceRole === 'screen_client' ? 'Screen Client (Remote)' : 'Offline Demo');
+    var roleBadgeCls = deviceRole === 'demo' ? 'sm-badge' : 'sm-badge sm-badge-sync';
+    var roleSub = deviceRole === 'hub'
+      ? 'This computer owns the MIDI connection and serves this screen locally (and to any iPad on your network).'
+      : (deviceRole === 'screen_client'
+        ? 'Connected as a wireless screen client. No MIDI cables needed on this device.'
+        : 'Connect to a computer running PatchScreen with a MIDI interface, or continue exploring in Offline Demo mode.');
+
+    var hubUrlDraft = (uiState && uiState.hubUrlDraft !== undefined)
+      ? uiState.hubUrlDraft
+      : (d.wsUrl || 'ws://127.0.0.1:48100/v1/ws');
+    var hubTokenDraft = (uiState && uiState.hubTokenDraft !== undefined)
+      ? uiState.hubTokenDraft
+      : '';
+    var pairStatusText = d.hasToken
+      ? 'Paired (saved locally)'
+      : 'Not paired — paste the pairing code from your desktop app, or open its pairing link.';
+
+    var pairSectionHtml = '';
+    if (isLiveHubMode(store)) {
+      var pInfo = typeof store.getPairingInfo === 'function' ? store.getPairingInfo() : d.pairingInfo;
+      var lanUrl = (pInfo && pInfo.lan_enabled && Array.isArray(pInfo.lan_urls) && pInfo.lan_urls.length > 0)
+        ? String(pInfo.lan_urls[0])
+        : '';
+      if (lanUrl) {
+        pairSectionHtml = '' +
+          '<div class="sm-pair-card" data-sm-pair-screen-card="1">' +
+          '<div class="sm-pair-head">' +
+          '<span class="sm-settings-label">Pair iPad / Second Screen</span>' +
+          '<span class="sm-mini-tag sm-mini-tag-sync">LAN Ready</span>' +
+          '</div>' +
+          '<div class="sm-pair-row">' +
+          '<input type="text" readonly="readonly" class="sm-text-input sm-pair-url" data-sm-pair-lan-url="1" data-sm-keep-focus="1" value="' + escapeHtml(lanUrl) + '" aria-label="iPad pairing link" />' +
+          '<button type="button" class="sm-btn sm-btn-primary" data-sm-pair-copy="1">Copy Pairing Link</button>' +
+          '</div>' +
+          '<p class="sm-section-sub">Open this link in Safari on any iPad or laptop on the same Wi-Fi &mdash; zero installs, zero MIDI cables.</p>' +
+          '</div>';
+      } else {
+        pairSectionHtml = '' +
+          '<div class="sm-pair-card" data-sm-pair-screen-card="1">' +
+          '<div class="sm-pair-head">' +
+          '<span class="sm-settings-label">Pair iPad / Second Screen</span>' +
+          '<span class="sm-mini-tag">Local Only</span>' +
+          '</div>' +
+          '<p class="sm-section-sub">Local-only mode is active. To pair an iPad over Wi-Fi, launch PatchScreen with LAN sharing enabled (<code>--host 0.0.0.0 --lan-host &lt;this-mac.local&gt;</code>).</p>' +
+          '</div>';
+      }
+    }
+
+    return '' +
+      '<section class="sm-codec-card" aria-label="Desktop Hub Connection">' +
+      '<div class="sm-codec-head">' +
+      '<div>' +
+      '<h3 class="sm-section-title">Desktop Hub Connection</h3>' +
+      '<p class="sm-section-sub">' + escapeHtml(roleSub) + '</p>' +
+      '</div>' +
+      '<span class="' + roleBadgeCls + '">' + escapeHtml(roleBadgeText) + '</span>' +
+      '</div>' +
+      pairSectionHtml +
+      '<div class="sm-hub-other-head">' +
+      '<span class="sm-settings-label">Connect to a Different Hub</span>' +
+      '<span class="sm-mini-tag' + (d.hasToken ? ' sm-mini-tag-sync' : '') + '">' + escapeHtml(pairStatusText) + '</span>' +
+      '</div>' +
+      '<div class="sm-save-row">' +
+      '<input id="sm-diag-hub-url" type="text" class="sm-text-input sm-save-input" data-sm-diag-hub-url="1" data-sm-keep-focus="1" value="' + escapeHtml(hubUrlDraft) + '" placeholder="ws://127.0.0.1:48100/v1/ws" aria-label="Desktop Hub URL" />' +
+      '<input id="sm-diag-hub-token" type="password" class="sm-text-input sm-save-input" data-sm-diag-hub-token="1" data-sm-keep-focus="1" value="' + escapeHtml(hubTokenDraft) + '" placeholder="Pairing code" autocomplete="off" aria-label="Pairing code" />' +
+      '</div>' +
+      '<div class="sm-save-actions">' +
+      '<button type="button" class="sm-btn sm-btn-primary" data-sm-diag-connect="1">Connect Hub</button>' +
+      '<button type="button" class="sm-btn sm-btn-ghost" data-sm-diag-disconnect="1">Disconnect</button>' +
+      '<button type="button" class="sm-btn" data-sm-diag-save-token="1">Save Code</button>' +
+      '<button type="button" class="sm-btn" data-sm-diag-clear-token="1">Clear Code</button>' +
+      '</div>' +
+      '</section>';
+  }
+
+  function renderBroadcastPrefCardHtml(store) {
+    if (typeof store.isBroadcastEnabled !== 'function' || typeof store.setBroadcastEnabled !== 'function') {
+      return '';
+    }
+    var enabled = Boolean(store.isBroadcastEnabled());
+    return '' +
+      '<section class="sm-codec-card" aria-label="Label Sync">' +
+      '<div class="sm-codec-head">' +
+      '<div>' +
+      '<h3 class="sm-section-title">Label Sync</h3>' +
+      '<p class="sm-section-sub">When enabled, renaming a knob broadcasts the new label to your DAW, external controllers, and connected screens.</p>' +
+      '</div>' +
+      '<button type="button" class="sm-btn' + (enabled ? ' is-active' : '') + '" data-sm-bc-toggle="1" aria-pressed="' + (enabled ? 'true' : 'false') + '">' +
+      (enabled ? 'Label Sync: On' : 'Label Sync: Off') +
+      '</button>' +
+      '</div>' +
+      '</section>';
+  }
+
+  function renderDiagnosticsTabHtml(store) {
     var d = (typeof store.getDiagnostics === 'function')
       ? (store.getDiagnostics() || {})
       : {};
@@ -772,38 +991,6 @@
         '</div>';
     }
 
-    var canConnect = typeof store.connectHub === 'function' && typeof store.disconnectHub === 'function';
-    var hubUrlDraft = (uiState && uiState.hubUrlDraft !== undefined)
-      ? uiState.hubUrlDraft
-      : (d.wsUrl || 'ws://127.0.0.1:48100/v1/ws');
-    var hubTokenDraft = (uiState && uiState.hubTokenDraft !== undefined)
-      ? uiState.hubTokenDraft
-      : '';
-    var pairStatusText = d.hasToken ? 'Token paired (stored locally)' : 'No token paired — open URL with #token=<secret>';
-    var hubConnectHtml = '';
-    if (canConnect) {
-      hubConnectHtml = '' +
-        '<section class="sm-codec-card" aria-label="Hub Connection">' +
-        '<div class="sm-codec-head">' +
-        '<div>' +
-        '<h3 class="sm-section-title">Hub Connection (U2 Live Binding)</h3>' +
-        '<p class="sm-section-sub">Pair via URL fragment <strong>#token=&lt;secret&gt;</strong> (never query string token) or enter a token below. Offline Demo fallback stays active when unreachable.</p>' +
-        '</div>' +
-        '<span class="sm-badge ' + (d.hasToken ? 'sm-badge-sync' : '') + '">' + escapeHtml(pairStatusText) + '</span>' +
-        '</div>' +
-        '<div class="sm-save-row">' +
-        '<input id="sm-diag-hub-url" type="text" class="sm-text-input sm-save-input" data-sm-diag-hub-url="1" value="' + escapeHtml(hubUrlDraft) + '" placeholder="ws://127.0.0.1:48100/v1/ws" aria-label="WebSocket URL" />' +
-        '<input id="sm-diag-hub-token" type="password" class="sm-text-input sm-save-input" data-sm-diag-hub-token="1" value="' + escapeHtml(hubTokenDraft) + '" placeholder="Pairing token (#token= secret)" autocomplete="off" aria-label="Pairing token" />' +
-        '</div>' +
-        '<div class="sm-save-actions">' +
-        '<button type="button" class="sm-btn sm-btn-primary" data-sm-diag-connect="1">Connect Hub</button>' +
-        '<button type="button" class="sm-btn sm-btn-ghost" data-sm-diag-disconnect="1">Disconnect</button>' +
-        '<button type="button" class="sm-btn" data-sm-diag-save-token="1">Save Token</button>' +
-        '<button type="button" class="sm-btn" data-sm-diag-clear-token="1">Clear Token</button>' +
-        '</div>' +
-        '</section>';
-    }
-
     var log = (typeof store.getBroadcastLog === 'function')
       ? (store.getBroadcastLog() || [])
       : [];
@@ -824,41 +1011,51 @@
         '</tr>';
     }
     if (!logRows) {
-      logRows = '<tr><td colspan="5" class="sm-td-empty">No broadcast events yet. Click any control label on the Main screen to rename and broadcast.</td></tr>';
+      logRows = '<tr><td colspan="5" class="sm-td-empty">No label sync events yet. Click any knob label to rename it.</td></tr>';
     }
 
     var statusText = (decodeFn ? roundTripOk : check.ok)
       ? (decodeFn ? 'PASS · Round-Trip OK' : 'PASS · 12 bytes')
       : 'CHECK FAILED';
     var statusOk = decodeFn ? roundTripOk : check.ok;
-
-    var followOn = typeof store.isFollowMode === 'function' ? store.isFollowMode() : Boolean(d.followMode);
     var errText = d.lastError ? String(d.lastError) : 'None';
+
+    var synth = store.getSynth ? (store.getSynth() || { controls: [] }) : { controls: [] };
+    var simCtrl = (synth.controls && synth.controls[0]) ? synth.controls[0] : null;
+    var testCcHtml = simCtrl
+      ? '<section class="sm-codec-card" aria-label="Test CC Input">' +
+        '<div class="sm-codec-head">' +
+        '<div>' +
+        '<h3 class="sm-section-title">Test CC Input</h3>' +
+        '<p class="sm-section-sub">Simulate an incoming controller turn on control 1 (' + escapeHtml(simCtrl.defaultLabel || 'Knob 1') + ') to verify live updates.</p>' +
+        '</div>' +
+        '<button type="button" class="sm-btn" data-sm-diag-sim-cc="0">Simulate CC</button>' +
+        '</div>' +
+        '</section>'
+      : '';
 
     return '' +
       '<div class="sm-util-panel">' +
-      renderHubStatusPillsHtml(store) +
-      renderRecallBannerHtml(store) +
+      '<div class="sm-diag-link-row">' +
+      '<span class="sm-section-sub">Manage pairing and Hub URL in <strong>Settings</strong>.</span>' +
+      '<button type="button" class="sm-btn sm-btn-sm" data-sm-diag-open-settings="1">Desktop Hub Connection</button>' +
+      '</div>' +
       '<div class="sm-diag-grid">' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Hub Mode</span><span class="sm-diag-v">' + escapeHtml(d.mode || 'Demo') + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">WebSocket URL</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(d.wsUrl || 'ws://127.0.0.1:48100/v1/ws') + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">WS Status</span><span class="sm-diag-v">' + escapeHtml(d.wsStatus || 'offline') + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Hub ID</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(d.hubId || '—') + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Client ID</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(d.clientId || '—') + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Rev</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(String(d.rev !== undefined ? d.rev : 0)) + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Schema Hash</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(d.schemaHash ? String(d.schemaHash).slice(0, 16) : '—') + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Soft Thru</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(d.softThru || 'auto') + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Follow Mode</span><span class="sm-diag-v">' + (followOn ? 'Follow HW Touch' : 'Pinned') + '</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Q2 Wire Rate</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(String(d.q2BytesPerSec !== undefined ? d.q2BytesPerSec : 0)) + ' B/s</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">Echo Window</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(String(d.echoWindowMs !== undefined ? d.echoWindowMs : 0)) + ' ms</span></div>' +
-      '<div class="sm-diag-card"><span class="sm-diag-k">TX / RX Frames</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(String(d.txCount || 0)) + ' / ' + escapeHtml(String(d.rxCount || 0)) + '</span></div>' +
+      '<div class="sm-diag-card"><span class="sm-diag-k">State</span><span class="sm-diag-v">' + escapeHtml(d.mode === 'Live Hub' ? ('Live (' + (d.wsStatus || 'connected') + ')') : ('Demo (' + (d.wsStatus || 'offline') + ')')) + '</span></div>' +
+      '<div class="sm-diag-card"><span class="sm-diag-k">Hub URL</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(d.wsUrl || 'ws://127.0.0.1:48100/v1/ws') + '</span></div>' +
+      '<div class="sm-diag-card"><span class="sm-diag-k">Sync Revision</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(String(d.rev !== undefined ? d.rev : 0)) + '</span></div>' +
+      '<div class="sm-diag-card"><span class="sm-diag-k">Profile Version</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(d.schemaHash ? String(d.schemaHash).slice(0, 16) : '—') + '</span></div>' +
+      '<div class="sm-diag-card"><span class="sm-diag-k">Control Bandwidth (Q2)</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(String(d.q2BytesPerSec !== undefined ? d.q2BytesPerSec : 0)) + ' B/s</span></div>' +
+      '<div class="sm-diag-card"><span class="sm-diag-k">Feedback Guard</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(String(d.echoWindowMs !== undefined ? d.echoWindowMs : 0)) + ' ms</span></div>' +
+      '<div class="sm-diag-card"><span class="sm-diag-k">Messages Sent / Received</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(String(d.txCount || 0)) + ' / ' + escapeHtml(String(d.rxCount || 0)) + '</span></div>' +
+      '<div class="sm-diag-card"><span class="sm-diag-k">UI Version</span><span class="sm-diag-v sm-td-mono">' + escapeHtml(d.uiBundleHash ? String(d.uiBundleHash).slice(0, 14) : 'local') + '</span></div>' +
       '<div class="sm-diag-card"><span class="sm-diag-k">Last Error</span><span class="sm-diag-v' + (d.lastError ? ' sm-diag-val-err' : '') + '">' + escapeHtml(errText) + '</span></div>' +
       '</div>' +
-      hubConnectHtml +
-      '<section class="sm-codec-card" aria-label="0x53 Binary Codec Self-Check">' +
+      testCcHtml +
+      '<section class="sm-codec-card" aria-label="Internal Link Self-Test (0x53)">' +
       '<div class="sm-codec-head">' +
       '<div>' +
-      '<h3 class="sm-section-title">0x53 12-Byte Codec Round-Trip Check</h3>' +
+      '<h3 class="sm-section-title">Internal Link Self-Test (0x53)</h3>' +
       '<p class="sm-section-sub">Frame for slot ' + instSlot + ', part ' + activePart + ', UI slot 0 &rarr; wire index ' + wireIdx + ', value ' + sampleVal + '</p>' +
       '</div>' +
       '<div class="sm-codec-actions">' +
@@ -869,11 +1066,11 @@
       '<div class="sm-codec-hex sm-td-mono">' + escapeHtml(check.hex) + '</div>' +
       decodedHtml +
       '</section>' +
-      '<section class="sm-log-card" aria-label="Recent Broadcast Event Log">' +
-      '<h3 class="sm-section-title">Recent Name Broadcast Log</h3>' +
+      '<section class="sm-log-card" aria-label="Label Sync Event Log">' +
+      '<h3 class="sm-section-title">Label Sync Event Log</h3>' +
       '<div class="sm-table-scroll">' +
       '<table class="sm-data-table">' +
-      '<thead><tr><th>Time</th><th>Synth</th><th>Label</th><th>DAW Slot</th><th>MIDI-CI / OSC</th></tr></thead>' +
+      '<thead><tr><th>Time</th><th>Synth</th><th>Label</th><th>DAW Param</th><th>External Sync</th></tr></thead>' +
       '<tbody>' + logRows + '</tbody>' +
       '</table>' +
       '</div>' +
@@ -888,7 +1085,7 @@
     return [
       { id: 'hardware', name: 'Classic Hardware', desc: 'Dark charcoal faceplate, gold silkscreen & recessed OLED', swatches: ['#15161A', '#1E2026', '#EAB308', '#0A1215'] },
       { id: 'metal', name: 'Brushed Metal', desc: 'Machined anodized aluminum sheen, engraved labels & black glass OLED', swatches: ['#D8DCE2', '#A8AFB8', '#22262C', '#D94E28'] },
-      { id: 'vector', name: 'Retro Vector', desc: 'Pitch-black P31 phosphor-green 1 px wireframe (oscilloscope style)', swatches: ['#050806', '#0A140D', '#39E575', '#1D6B39'] }
+      { id: 'vector', name: 'Retro Vector', desc: 'Pitch-black green wireframe inspired by vintage oscilloscopes', swatches: ['#050806', '#0A140D', '#39E575', '#1D6B39'] }
     ];
   }
 
@@ -941,7 +1138,8 @@
     return '' +
       '<div class="sm-util-panel">' +
       renderSkinPickerHtml(store) +
-      renderSynthSettingsCardHtml(store, uiState) +
+      renderHubConnectCardHtml(store, uiState) +
+      renderBroadcastPrefCardHtml(store) +
       '</div>';
   }
 
@@ -979,7 +1177,8 @@
       '</section>';
   }
 
-  function bindPatchLoadButtons(rootEl, store, notify) {
+  function bindPatchLoadButtons(rootEl, store, uiState, notify) {
+    var state = uiState || {};
     var auditionBtns = rootEl.querySelectorAll('[data-sm-util-audition]');
     var i;
     for (i = 0; i < auditionBtns.length; i++) {
@@ -999,10 +1198,14 @@
       (function (btn) {
         btn.addEventListener('click', function () {
           var patchId = btn.getAttribute('data-sm-util-load');
+          var ok = true;
           if (patchId && typeof store.selectPatch === 'function') {
-            store.selectPatch(patchId);
+            var res = store.selectPatch(patchId);
+            if (res === false) {
+              ok = false;
+            }
           }
-          if (typeof store.setScreen === 'function') {
+          if (ok && typeof store.setScreen === 'function') {
             store.setScreen('main');
           }
           notify();
@@ -1014,13 +1217,34 @@
     for (i = 0; i < delBtns.length; i++) {
       (function (btn) {
         btn.addEventListener('click', function () {
-          var patchId = btn.getAttribute('data-sm-util-delete');
+          state.confirmDeleteId = btn.getAttribute('data-sm-util-delete') || '';
+          notify();
+        });
+      })(delBtns[i]);
+    }
+
+    var delConfirmBtns = rootEl.querySelectorAll('[data-sm-util-delete-confirm]');
+    for (i = 0; i < delConfirmBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          var patchId = btn.getAttribute('data-sm-util-delete-confirm');
+          state.confirmDeleteId = '';
           if (patchId && typeof store.deletePatch === 'function') {
             store.deletePatch(patchId);
           }
           notify();
         });
-      })(delBtns[i]);
+      })(delConfirmBtns[i]);
+    }
+
+    var delCancelBtns = rootEl.querySelectorAll('[data-sm-util-delete-cancel]');
+    for (i = 0; i < delCancelBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          state.confirmDeleteId = '';
+          notify();
+        });
+      })(delCancelBtns[i]);
     }
 
     var clearFiltersBtn = rootEl.querySelector('[data-sm-util-clear-filters]');
@@ -1042,6 +1266,8 @@
       (function (btn) {
         btn.addEventListener('click', function () {
           var tab = btn.getAttribute('data-sm-util-tab');
+          state.confirmDeleteId = '';
+          state.pendingHwWrite = null;
           if (typeof store.setUtilityTab === 'function') {
             store.setUtilityTab(tab);
           }
@@ -1063,11 +1289,11 @@
       })(skinBtns[i]);
     }
 
-    var followBtn = containerEl.querySelector('[data-sm-follow-toggle]');
-    if (followBtn) {
-      followBtn.addEventListener('click', function () {
-        if (typeof store.toggleFollowMode === 'function') {
-          store.toggleFollowMode();
+    var bcToggle = containerEl.querySelector('[data-sm-bc-toggle]');
+    if (bcToggle) {
+      bcToggle.addEventListener('click', function () {
+        if (typeof store.isBroadcastEnabled === 'function' && typeof store.setBroadcastEnabled === 'function') {
+          store.setBroadcastEnabled(!store.isBroadcastEnabled());
         }
         notify();
       });
@@ -1086,6 +1312,7 @@
     containerEl._smClearFilters = function () {
       state.searchQuery = '';
       state.tagFilter = '';
+      state.confirmDeleteId = '';
       if (typeof store.searchPresets === 'function') {
         store.searchPresets('', '', 50);
       }
@@ -1104,9 +1331,9 @@
         if (resultsWrap) {
           var ps = store.getPatchState() || { patches: [], patchId: '' };
           var hubHits = typeof store.getPresetResults === 'function' ? store.getPresetResults() : null;
-          resultsWrap.innerHTML = renderPatchCardsHtml(ps, state.searchQuery, state.tagFilter || '', hubHits, isLive);
+          resultsWrap.innerHTML = renderPatchCardsHtml(ps, state.searchQuery, state.tagFilter || '', hubHits, isLive, state);
           resultsWrap._smClearFilters = containerEl._smClearFilters;
-          bindPatchLoadButtons(resultsWrap, store, notify);
+          bindPatchLoadButtons(resultsWrap, store, state, notify);
         } else {
           notify();
         }
@@ -1126,7 +1353,7 @@
       })(tagBtns[i]);
     }
 
-    bindPatchLoadButtons(containerEl, store, notify);
+    bindPatchLoadButtons(containerEl, store, state, notify);
 
     var subTabBtns = containerEl.querySelectorAll('[data-sm-patch-subtab]');
     for (i = 0; i < subTabBtns.length; i++) {
@@ -1134,6 +1361,7 @@
         btn.addEventListener('click', function () {
           state.patchSubTab = btn.getAttribute('data-sm-patch-subtab') === 'hw' ? 'hw' : 'software';
           state.hwPreviewResult = null;
+          state.pendingHwWrite = null;
           notify();
         });
       })(subTabBtns[i]);
@@ -1150,14 +1378,13 @@
             var url = URL.createObjectURL(blob);
             var a = document.createElement('a');
             a.href = url;
-            a.download = 'synthmod-backup.json';
+            a.download = 'patchscreen-backup.json';
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
           }
         } catch (err) {
-          /* Fallback: leave in import draft box for easy copy on older Safari */
           state.importOpen = true;
           state.importDraft = jsonStr;
         }
@@ -1209,6 +1436,7 @@
         state.hwBankId = hwBankSel.value;
         state.hwShowAllSlots = false;
         state.hwPreviewResult = null;
+        state.pendingHwWrite = null;
         notify();
       });
     }
@@ -1248,6 +1476,7 @@
       })(hwPullBtns[i]);
     }
 
+    // B-01: Mandatory 2-step confirmation before writeHwSlot
     var hwPushBtns = containerEl.querySelectorAll('[data-sm-hw-push]');
     for (i = 0; i < hwPushBtns.length; i++) {
       (function (btn) {
@@ -1260,14 +1489,43 @@
             if (typeof store.previewHwWrite === 'function') {
               var preview = store.previewHwWrite({ bank_id: bankId, slot: slotNum });
               state.hwPreviewResult = preview;
-              if (preview && preview.ok && !preview.blocked && typeof store.writeHwSlot === 'function') {
-                store.writeHwSlot({ bank_id: bankId, slot: slotNum, dry_run: false, allow_hw_write: true });
+              if (preview && preview.ok !== false && !preview.blocked) {
+                state.pendingHwWrite = { bank_id: bankId, slot: slotNum };
+              } else {
+                state.pendingHwWrite = null;
               }
             }
           }
           notify();
         });
       })(hwPushBtns[i]);
+    }
+
+    var hwConfirmBtn = containerEl.querySelector('[data-sm-hw-confirm-write]');
+    if (hwConfirmBtn) {
+      hwConfirmBtn.addEventListener('click', function () {
+        var pending = state.pendingHwWrite;
+        if (pending && typeof store.writeHwSlot === 'function') {
+          store.writeHwSlot({
+            bank_id: pending.bank_id,
+            slot: pending.slot,
+            dry_run: false,
+            allow_hw_write: true
+          });
+        }
+        state.pendingHwWrite = null;
+        state.hwPreviewResult = null;
+        notify();
+      });
+    }
+
+    var hwCancelBtn = containerEl.querySelector('[data-sm-hw-cancel-write]');
+    if (hwCancelBtn) {
+      hwCancelBtn.addEventListener('click', function () {
+        state.pendingHwWrite = null;
+        state.hwPreviewResult = null;
+        notify();
+      });
     }
 
     var hwRestoreBtn = containerEl.querySelector('[data-sm-hw-restore]');
@@ -1299,10 +1557,107 @@
       });
     }
 
+    var diagOpenSettingsBtn = containerEl.querySelector('[data-sm-diag-open-settings]');
+    if (diagOpenSettingsBtn) {
+      diagOpenSettingsBtn.addEventListener('click', function () {
+        if (typeof store.setUtilityTab === 'function') {
+          store.setUtilityTab('settings');
+        }
+        notify();
+      });
+    }
+
+    var diagSimCcBtn = containerEl.querySelector('[data-sm-diag-sim-cc]');
+    if (diagSimCcBtn) {
+      diagSimCcBtn.addEventListener('click', function () {
+        var idx = parseInt(diagSimCcBtn.getAttribute('data-sm-diag-sim-cc'), 10);
+        if (isNaN(idx)) { return; }
+        var cur = typeof store.getParamValue === 'function' ? store.getParamValue(idx) : 64;
+        var next = (cur + 12) % 128;
+        var part = store.activePart || 1;
+        if (typeof store.beginGesture === 'function') {
+          store.beginGesture(part, idx);
+        }
+        if (typeof store.setParam === 'function') {
+          store.setParam(part, idx, next);
+        }
+        if (typeof store.endGesture === 'function') {
+          store.endGesture(part, idx, next);
+        }
+        notify();
+      });
+    }
+
+    var midiInInp = containerEl.querySelector('[data-sm-settings-midi-in]');
+    var midiOutInp = containerEl.querySelector('[data-sm-settings-midi-out]');
     var devIdInp = containerEl.querySelector('[data-sm-settings-dev-id]');
     var softThruSel = containerEl.querySelector('[data-sm-settings-soft-thru]');
     var delayInp = containerEl.querySelector('[data-sm-settings-delay]');
     var expWriteChk = containerEl.querySelector('[data-sm-settings-exp-write]');
+    if (midiInInp) {
+      midiInInp.addEventListener('input', function () {
+        state.settingsMidiIn = midiInInp.value;
+      });
+      midiInInp.addEventListener('change', function () {
+        state.settingsMidiIn = midiInInp.value;
+      });
+    }
+    if (midiOutInp) {
+      midiOutInp.addEventListener('input', function () {
+        state.settingsMidiOut = midiOutInp.value;
+      });
+      midiOutInp.addEventListener('change', function () {
+        state.settingsMidiOut = midiOutInp.value;
+      });
+    }
+    var midiRefreshBtns = containerEl.querySelectorAll('[data-sm-midi-refresh]');
+    for (i = 0; i < midiRefreshBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          if (typeof store.refreshMidiPorts === 'function') {
+            var p = store.refreshMidiPorts();
+            if (p && typeof p.then === 'function') {
+              p.then(function () { notify(); });
+              return;
+            }
+          }
+          notify();
+        });
+      })(midiRefreshBtns[i]);
+    }
+    var pairCopyBtn = containerEl.querySelector('[data-sm-pair-copy]');
+    if (pairCopyBtn) {
+      pairCopyBtn.addEventListener('click', function () {
+        var urlEl = containerEl.querySelector('[data-sm-pair-lan-url]');
+        var copyText = urlEl ? String(urlEl.value || '') : '';
+        if (!copyText) return;
+        var copied = false;
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          try {
+            navigator.clipboard.writeText(copyText);
+            copied = true;
+          } catch (err) {
+            copied = false;
+          }
+        }
+        if (!copied && urlEl && typeof urlEl.select === 'function') {
+          try {
+            urlEl.select();
+            if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+              copied = Boolean(document.execCommand('copy'));
+            }
+          } catch (err2) {
+            copied = false;
+          }
+        }
+        pairCopyBtn.textContent = copied ? 'Copied!' : 'Select & Copy';
+        if (typeof setTimeout === 'function') {
+          setTimeout(function () {
+            pairCopyBtn.textContent = 'Copy Pairing Link';
+          }, 1800);
+        }
+      });
+    }
     if (devIdInp) {
       devIdInp.addEventListener('input', function () {
         state.settingsDevId = devIdInp.value;
@@ -1329,6 +1684,8 @@
       saveSettingsBtn.addEventListener('click', function () {
         if (typeof store.updateSynthSettings !== 'function') return;
         var res = store.updateSynthSettings({
+          midi_in_port: midiInInp ? midiInInp.value : (state.settingsMidiIn || ''),
+          midi_out_port: midiOutInp ? midiOutInp.value : (state.settingsMidiOut || ''),
           sysex_device_id: devIdInp ? Number(devIdInp.value) : Number(state.settingsDevId || 0),
           soft_thru: softThruSel ? softThruSel.value : (state.settingsSoftThru || 'auto'),
           packet_delay_ms: delayInp ? Number(delayInp.value) : Number(state.settingsDelayMs || 0),
@@ -1338,6 +1695,8 @@
           state.settingsError = res.error || 'Invalid settings.';
         } else {
           state.settingsError = '';
+          delete state.settingsMidiIn;
+          delete state.settingsMidiOut;
           delete state.settingsDevId;
           delete state.settingsSoftThru;
           delete state.settingsDelayMs;
@@ -1352,6 +1711,8 @@
       (function (btn) {
         btn.addEventListener('click', function () {
           var id = btn.getAttribute('data-sm-util-synth');
+          delete state.settingsMidiIn;
+          delete state.settingsMidiOut;
           delete state.settingsDevId;
           delete state.settingsSoftThru;
           delete state.settingsDelayMs;
@@ -1359,6 +1720,7 @@
           state.settingsError = '';
           state.hwBankId = '';
           state.hwPreviewResult = null;
+          state.pendingHwWrite = null;
           if (id && typeof store.selectSynth === 'function') {
             store.selectSynth(id);
           }

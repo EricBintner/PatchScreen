@@ -12,7 +12,6 @@
   })();
 
   var LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P'];
-  var DEFAULT_MIXER = [110, 96, 88, 102, 74, 80, 92, 68, 84, 76, 90, 62, 78, 86, 70, 94];
 
   function clampInt(val, min, max) {
     return Math.round(Dom.clamp(val, min, max));
@@ -23,6 +22,21 @@
       return Dom.formatHz(val);
     }
     return String(clampInt(val, 0, 127));
+  }
+
+  function readChannelVol(store, ch) {
+    if (store && typeof store.getChannelVolume === 'function') {
+      return clampInt(store.getChannelVolume(ch), 0, 127);
+    }
+    return 100;
+  }
+
+  function writeChannelVol(store, ch, val) {
+    var v = clampInt(val, 0, 127);
+    if (store && typeof store.setChannelVolume === 'function') {
+      store.setChannelVolume(ch, v);
+    }
+    return v;
   }
 
   function getCurveIndices(synth) {
@@ -53,7 +67,6 @@
     var displayTab = 'filter';
     var activeKnobIndex = 0;
     var editingIndex = -1;
-    var mixerVolumes = DEFAULT_MIXER.slice();
     var uiState = {
       saveOpen: false,
       saveDraftName: '',
@@ -72,10 +85,12 @@
       if (synth.hwGhostIndex === idx && synth.hwGhostValue >= 0) {
         var diff = val - synth.hwGhostValue;
         if (Math.abs(diff) <= 2) {
-          return { text: 'HW ' + synth.hwGhostValue + ' pickup locked', synced: true };
+          return { text: 'Matched to physical knob (' + synth.hwGhostValue + ')', synced: true };
         }
-        var rel = diff > 0 ? ('+' + diff + ' above') : (String(diff) + ' below');
-        return { text: 'HW ' + synth.hwGhostValue + ' · ' + rel + ' physical knob (gentle pickup)', synced: false };
+        return {
+          text: 'Physical knob is at ' + synth.hwGhostValue + ' — turn past ' + synth.hwGhostValue + ' to take over',
+          synced: false
+        };
       }
       return null;
     }
@@ -85,7 +100,7 @@
       var C = SM.Components || {};
       var synth = storeRef.getSynth ? storeRef.getSynth() : null;
       if (!synth) { return; }
-      var themeId = storeRef.getTheme ? storeRef.getTheme() : 'braun';
+      var themeId = storeRef.getTheme ? storeRef.getTheme() : 'hardware';
 
       var cutoff = getVal(storeRef, curveIdx.cutoff, overrideIdx, overrideVal);
       var reso = getVal(storeRef, curveIdx.reso, overrideIdx, overrideVal);
@@ -103,20 +118,8 @@
         envWrap.innerHTML = C.renderEnvSvg(atk, dec, sus, rel, themeId, false);
       }
 
-      var cutStat = containerEl.querySelector('[data-sm-xl7-stat="cutoff"]');
-      if (cutStat) { cutStat.textContent = String(cutoff); }
       var hzStat = containerEl.querySelector('[data-sm-xl7-stat="cutoff-hz"]');
       if (hzStat) { hzStat.textContent = fmtHz(cutoff); }
-      var resStat = containerEl.querySelector('[data-sm-xl7-stat="reso"]');
-      if (resStat) { resStat.textContent = String(reso); }
-      var atkStat = containerEl.querySelector('[data-sm-xl7-stat="attack"]');
-      if (atkStat) { atkStat.textContent = String(atk); }
-      var decStat = containerEl.querySelector('[data-sm-xl7-stat="decay"]');
-      if (decStat) { decStat.textContent = String(dec); }
-      var susStat = containerEl.querySelector('[data-sm-xl7-stat="sustain"]');
-      if (susStat) { susStat.textContent = String(sus); }
-      var relStat = containerEl.querySelector('[data-sm-xl7-stat="release"]');
-      if (relStat) { relStat.textContent = String(rel); }
 
       if (knobMode === 'quick_edit' && overrideIdx !== undefined) {
         var controls = synth.controls || [];
@@ -132,18 +135,6 @@
             cells[i].classList.add('is-selected');
           } else {
             cells[i].classList.remove('is-selected');
-          }
-        }
-        if (synth.hwGhostIndex === overrideIdx && synth.hwGhostValue >= 0) {
-          var hwBadge = containerEl.querySelector('[data-sm-xl7-hw-badge="' + overrideIdx + '"]');
-          if (hwBadge) {
-            var synced = Math.abs(overrideVal - synth.hwGhostValue) <= 2;
-            hwBadge.textContent = synced ? 'HW ' + synth.hwGhostValue + ' Synced' : 'HW ' + synth.hwGhostValue;
-            if (synced) {
-              hwBadge.classList.add('is-synced');
-            } else {
-              hwBadge.classList.remove('is-synced');
-            }
           }
         }
       }
@@ -162,13 +153,14 @@
 
       if (knobMode === 'mixer_vol') {
         var ch = clampInt(store.activePart || 1, 1, 16);
-        var vol = mixerVolumes[ch - 1];
-        if (letterEl) { letterEl.textContent = 'CH ' + Dom.pad2(ch); }
-        if (nameEl) { nameEl.textContent = 'Channel ' + Dom.pad2(ch) + ' Volume'; }
+        var vol = readChannelVol(store, ch);
+        if (letterEl) { letterEl.textContent = 'Part ' + Dom.pad2(ch); }
+        if (nameEl) { nameEl.textContent = 'Volume'; }
         if (valEl) { valEl.textContent = String(vol); }
         if (ccEl) { ccEl.textContent = 'CC 07'; }
         if (hintEl) {
-          hintEl.textContent = 'Mixer Vol preview across XL-7 channels 01–16';
+          hintEl.style.display = 'block';
+          hintEl.textContent = 'Mixer volume across Parts 01–16';
           hintEl.className = 'sm-xl7-pickup-hint is-synced';
         }
         return;
@@ -207,59 +199,46 @@
       var dec = getVal(store, curveIdx.decay);
       var sus = getVal(store, curveIdx.sustain);
       var rel = getVal(store, curveIdx.release);
-      var activeLayer = store.activeLayer || 'L1';
-      var activePart = store.activePart || 1;
       var html = '';
 
       html += '<div class="sm-xl7-screen" style="background:var(--sm-lcd-bg, var(--sm-well));border-color:var(--sm-lcd-border, var(--sm-line-strong));color:var(--sm-lcd-ink, var(--sm-ink));">';
       html += '<div class="sm-xl7-screen-head">';
       if (displayTab === 'filter') {
         html += '<span class="sm-xl7-screen-title" style="color:var(--sm-accent);">' + Dom.escapeHtml(synth.filterType || 'Z-Plane Filter') + '</span>';
+        html += '<span class="sm-xl7-screen-meta" data-sm-xl7-stat="cutoff-hz" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + fmtHz(cutoff) + '</span>';
       } else if (displayTab === 'env') {
         html += '<span class="sm-xl7-screen-title" style="color:var(--sm-accent);">Envelope Contour</span>';
       } else {
-        html += '<span class="sm-xl7-screen-title" style="color:var(--sm-accent);">PatchCords Matrix</span>';
+        html += '<span class="sm-xl7-screen-title" style="color:var(--sm-accent);">Mod Matrix</span>';
       }
-      html += '<span class="sm-xl7-screen-meta" style="color:var(--sm-lcd-muted, var(--sm-muted));">Ch ' + Dom.pad2(activePart) + ' · ' + Dom.escapeHtml(activeLayer) + '</span>';
       html += '</div>';
 
       if (displayTab === 'filter') {
         html += '<div class="sm-xl7-screen-body" data-sm-xl7-curve="filter">';
         html += C.renderFilterCurveSvg ? C.renderFilterCurveSvg(cutoff, reso, themeId, false) : '';
         html += '</div>';
-        html += '<div class="sm-xl7-screen-stats">';
-        html += '<div class="sm-xl7-stat" style="background:rgba(255,255,255,0.04);border-color:var(--sm-lcd-grid, var(--sm-line));"><span class="sm-xl7-stat-k" style="color:var(--sm-lcd-muted, var(--sm-muted));">Freq</span><span class="sm-xl7-stat-v" data-sm-xl7-stat="cutoff-hz" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + fmtHz(cutoff) + '</span></div>';
-        html += '<div class="sm-xl7-stat" style="background:rgba(255,255,255,0.04);border-color:var(--sm-lcd-grid, var(--sm-line));"><span class="sm-xl7-stat-k" style="color:var(--sm-lcd-muted, var(--sm-muted));">Cutoff</span><span class="sm-xl7-stat-v" data-sm-xl7-stat="cutoff" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + cutoff + '</span></div>';
-        html += '<div class="sm-xl7-stat" style="background:rgba(255,255,255,0.04);border-color:var(--sm-lcd-grid, var(--sm-line));"><span class="sm-xl7-stat-k" style="color:var(--sm-lcd-muted, var(--sm-muted));">Reso</span><span class="sm-xl7-stat-v" data-sm-xl7-stat="reso" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + reso + '</span></div>';
-        html += '<div class="sm-xl7-stat" style="background:rgba(255,255,255,0.04);border-color:var(--sm-lcd-grid, var(--sm-line));"><span class="sm-xl7-stat-k" style="color:var(--sm-lcd-muted, var(--sm-muted));">Layer</span><span class="sm-xl7-stat-v" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + Dom.escapeHtml(activeLayer) + '</span></div>';
-        html += '</div>';
       } else if (displayTab === 'env') {
         html += '<div class="sm-xl7-screen-body" data-sm-xl7-curve="env">';
         html += C.renderEnvSvg ? C.renderEnvSvg(atk, dec, sus, rel, themeId, false) : '';
         html += '</div>';
-        html += '<div class="sm-xl7-screen-stats">';
-        html += '<div class="sm-xl7-stat" style="background:rgba(255,255,255,0.04);border-color:var(--sm-lcd-grid, var(--sm-line));"><span class="sm-xl7-stat-k" style="color:var(--sm-lcd-muted, var(--sm-muted));">Attack</span><span class="sm-xl7-stat-v" data-sm-xl7-stat="attack" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + atk + '</span></div>';
-        html += '<div class="sm-xl7-stat" style="background:rgba(255,255,255,0.04);border-color:var(--sm-lcd-grid, var(--sm-line));"><span class="sm-xl7-stat-k" style="color:var(--sm-lcd-muted, var(--sm-muted));">Decay</span><span class="sm-xl7-stat-v" data-sm-xl7-stat="decay" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + dec + '</span></div>';
-        html += '<div class="sm-xl7-stat" style="background:rgba(255,255,255,0.04);border-color:var(--sm-lcd-grid, var(--sm-line));"><span class="sm-xl7-stat-k" style="color:var(--sm-lcd-muted, var(--sm-muted));">Sustain</span><span class="sm-xl7-stat-v" data-sm-xl7-stat="sustain" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + sus + '</span></div>';
-        html += '<div class="sm-xl7-stat" style="background:rgba(255,255,255,0.04);border-color:var(--sm-lcd-grid, var(--sm-line));"><span class="sm-xl7-stat-k" style="color:var(--sm-lcd-muted, var(--sm-muted));">Release</span><span class="sm-xl7-stat-v" data-sm-xl7-stat="release" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + rel + '</span></div>';
-        html += '</div>';
       } else {
         html += '<div class="sm-xl7-screen-body">';
         if (C.renderModMatrixHtml) {
-          html += C.renderModMatrixHtml(synth.modRoutes, { variant: 'compact', title: 'PatchCords Matrix' });
+          html += C.renderModMatrixHtml(synth.modRoutes, { variant: 'compact', hideTitle: true });
         }
         html += '</div>';
       }
 
+      var activePart = store.activePart || 1;
       var ctrl = (synth.controls || [])[activeKnobIndex] || (synth.controls || [])[0] || { index: 0, defaultLabel: 'Cutoff', cc: 74 };
       var activeVal = getVal(store, ctrl.index);
       var activeLabel = store.getControlName ? store.getControlName(ctrl.index) : ctrl.defaultLabel;
-      var pickup = knobMode === 'quick_edit' ? getPickupHintText(synth, ctrl.index, activeVal) : { text: 'Mixer Vol preview across XL-7 channels 01–16', synced: true };
+      var pickup = knobMode === 'quick_edit' ? getPickupHintText(synth, ctrl.index, activeVal) : { text: 'Mixer volume across Parts 01–16', synced: true };
 
       html += '<div class="sm-xl7-active-foot" aria-live="polite" style="margin-top:10px;border-top:1px solid var(--sm-lcd-grid, var(--sm-line));border-left:none;border-right:none;border-bottom:none;border-radius:0;background:transparent;padding:8px 2px 2px 2px;">';
       if (knobMode === 'mixer_vol') {
-        var chVol = mixerVolumes[clampInt(activePart, 1, 16) - 1];
-        html += '<div class="sm-xl7-active-id"><span class="sm-xl7-letter" data-sm-active-letter="1">CH ' + Dom.pad2(activePart) + '</span><span class="sm-xl7-active-name" data-sm-active-name="1" style="color:var(--sm-lcd-ink, var(--sm-ink));">Channel ' + Dom.pad2(activePart) + ' Volume</span></div>';
+        var chVol = readChannelVol(store, clampInt(activePart, 1, 16));
+        html += '<div class="sm-xl7-active-id"><span class="sm-xl7-letter" data-sm-active-letter="1">Part ' + Dom.pad2(activePart) + '</span><span class="sm-xl7-active-name" data-sm-active-name="1" style="color:var(--sm-lcd-ink, var(--sm-ink));">Volume</span></div>';
         html += '<div class="sm-xl7-active-nums" style="color:var(--sm-lcd-muted, var(--sm-muted));"><strong data-sm-active-val="1" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + chVol + '</strong> · <span data-sm-active-cc="1">CC 07</span></div>';
       } else {
         html += '<div class="sm-xl7-active-id"><span class="sm-xl7-letter" data-sm-active-letter="1">' + Dom.escapeHtml(LETTERS[activeKnobIndex] || 'A') + '</span><span class="sm-xl7-active-name" data-sm-active-name="1" style="color:var(--sm-lcd-ink, var(--sm-ink));">' + Dom.escapeHtml(activeLabel) + '</span></div>';
@@ -288,16 +267,16 @@
         html += '<div class="sm-xl7-matrix" data-sm-host="xl7-mixer">';
         for (i = 0; i < 16; i++) {
           var ch = i + 1;
-          var vol = mixerVolumes[i];
+          var vol = readChannelVol(store, ch);
           var isAct = activePart === ch;
           html += '<div class="sm-xl7-cell sm-xl7-mix-cell' + (isAct ? ' is-selected' : '') + '" data-sm-xl7-mix-cell="' + ch + '">';
-          html += '<button type="button" class="sm-xl7-mix-ch' + (isAct ? ' is-active' : '') + '" data-sm-xl7-mix-ch="' + ch + '">CH ' + Dom.pad2(ch) + '</button>';
+          html += '<button type="button" class="sm-xl7-mix-ch' + (isAct ? ' is-active' : '') + '" data-sm-xl7-mix-ch="' + ch + '">Part ' + Dom.pad2(ch) + '</button>';
           if (C.renderKnobSvg) {
             html += '<div class="sm-xl7-mix-svg" data-sm-xl7-mix-dial="' + ch + '">';
             html += C.renderKnobSvg(vol, { size: 52, stroke: 5, accent: C.getRoleColor ? C.getRoleColor(themeId, 'space') : null, themeId: themeId, modAmt: 0, ghostVal: -1 });
             html += '</div>';
           }
-          html += '<input type="range" min="0" max="127" value="' + vol + '" class="sm-xl7-mix-range" data-sm-xl7-mix-range="' + ch + '" aria-label="Channel ' + Dom.pad2(ch) + ' volume">';
+          html += '<input type="range" min="0" max="127" value="' + vol + '" class="sm-xl7-mix-range" data-sm-xl7-mix-range="' + ch + '" aria-label="Part ' + Dom.pad2(ch) + ' volume">';
           html += '<span class="sm-xl7-mix-val" data-sm-xl7-mix-val="' + ch + '">' + vol + '</span>';
           html += '</div>';
         }
@@ -316,7 +295,6 @@
         var isSel = activeKnobIndex === i;
         var hasGhost = synth.hwGhostIndex === c.index && synth.hwGhostValue >= 0;
         var ghostVal = hasGhost ? synth.hwGhostValue : -1;
-        var isSynced = hasGhost && Math.abs(val - synth.hwGhostValue) <= 2;
         var ccText = c.cc !== undefined && c.cc !== null ? 'CC ' + c.cc : (c.addr || '');
 
         html += '<div class="sm-xl7-cell' + (isSel ? ' is-selected' : '') + '" data-sm-xl7-cell="' + i + '">';
@@ -324,9 +302,6 @@
         html += '<span class="sm-xl7-letter" style="flex-shrink:0;margin-right:6px;">' + letter + '</span>';
         html += '<span class="sm-xl7-cc" style="flex-shrink:0;white-space:nowrap;text-align:right;margin-left:auto;">' + Dom.escapeHtml(ccText) + '</span>';
         html += '</div>';
-        if (hasGhost) {
-          html += '<div class="sm-xl7-hw-badge' + (isSynced ? ' is-synced' : '') + '" data-sm-xl7-hw-badge="' + c.index + '">' + (isSynced ? 'HW ' + synth.hwGhostValue + ' Synced' : 'HW ' + synth.hwGhostValue) + '</div>';
-        }
         if (C.renderKnobCardHtml) {
           html += C.renderKnobCardHtml({
             index: c.index,
@@ -414,22 +389,23 @@
           });
         }
         var mixRanges = containerEl.querySelectorAll('[data-sm-xl7-mix-range]');
+        function handleMixerRange(rangeEl) {
+          var ch = clampInt(rangeEl.getAttribute('data-sm-xl7-mix-range'), 1, 16);
+          var vol = writeChannelVol(store, ch, rangeEl.value);
+          var valEl = containerEl.querySelector('[data-sm-xl7-mix-val="' + ch + '"]');
+          if (valEl) { valEl.textContent = String(vol); }
+          var dialWrap = containerEl.querySelector('[data-sm-xl7-mix-dial="' + ch + '"]');
+          var themeId = store.getTheme ? store.getTheme() : 'hardware';
+          if (dialWrap && C.renderKnobSvg) {
+            dialWrap.innerHTML = C.renderKnobSvg(vol, { size: 52, stroke: 5, accent: C.getRoleColor ? C.getRoleColor(themeId, 'space') : null, themeId: themeId, modAmt: 0, ghostVal: -1 });
+          }
+          if ((store.activePart || 1) === ch) {
+            updateActiveFooter(synth, store);
+          }
+        }
         for (i = 0; i < mixRanges.length; i++) {
-          mixRanges[i].addEventListener('input', function () {
-            var ch = clampInt(this.getAttribute('data-sm-xl7-mix-range'), 1, 16);
-            var vol = clampInt(this.value, 0, 127);
-            mixerVolumes[ch - 1] = vol;
-            var valEl = containerEl.querySelector('[data-sm-xl7-mix-val="' + ch + '"]');
-            if (valEl) { valEl.textContent = String(vol); }
-            var dialWrap = containerEl.querySelector('[data-sm-xl7-mix-dial="' + ch + '"]');
-            var themeId = store.getTheme ? store.getTheme() : 'braun';
-            if (dialWrap && C.renderKnobSvg) {
-              dialWrap.innerHTML = C.renderKnobSvg(vol, { size: 52, stroke: 5, accent: C.getRoleColor ? C.getRoleColor(themeId, 'space') : null, themeId: themeId, modAmt: 0, ghostVal: -1 });
-            }
-            if ((store.activePart || 1) === ch) {
-              updateActiveFooter(synth, store);
-            }
-          });
+          mixRanges[i].addEventListener('input', function () { handleMixerRange(this); });
+          mixRanges[i].addEventListener('change', function () { handleMixerRange(this); });
         }
       } else {
         var cells = containerEl.querySelectorAll('[data-sm-xl7-cell]');
@@ -503,10 +479,10 @@
       if (!synth || synth.hasHardwareMap === false) {
         var synthName = synth ? (synth.name || synth.shortName) : 'This synth';
         var fallbackHtml = '<div class="sm-xl7">';
-        fallbackHtml += '<div class="sm-xl7-fallback" role="region" aria-label="Hardware Map Unavailable">';
-        fallbackHtml += '<h2>No 1:1 Hardware Map for ' + Dom.escapeHtml(synthName) + '</h2>';
-        fallbackHtml += '<p>This instrument has no dedicated front-panel knob matrix to mirror. Use the Custom Grid for named controls, curves, and 2nd-controller MIDI Learn.</p>';
-        fallbackHtml += '<button type="button" class="sm-xl7-btn sm-xl7-btn-primary" data-sm-xl7-back="1">Back to Custom Grid</button>';
+        fallbackHtml += '<div class="sm-xl7-fallback" role="region" aria-label="Hardware view unavailable">';
+        fallbackHtml += '<h2>No Hardware view for ' + Dom.escapeHtml(synthName) + '</h2>';
+        fallbackHtml += '<p>Use Standard view for controls, filter/envelope curves, and MIDI Learn.</p>';
+        fallbackHtml += '<button type="button" class="sm-xl7-btn sm-xl7-btn-primary" data-sm-xl7-back="1">Back to Standard</button>';
         fallbackHtml += '</div></div>';
         containerEl.innerHTML = fallbackHtml;
         bindEvents(synth || {}, store);
@@ -523,7 +499,7 @@
         curveIdx = getCurveIndices(synth);
       }
 
-      var themeId = store.getTheme ? store.getTheme() : 'braun';
+      var themeId = store.getTheme ? store.getTheme() : 'hardware';
       var layers = synth.layers && synth.layers.length ? synth.layers : ['L1', 'L2', 'L3', 'L4'];
       var activeLayer = store.activeLayer || 'L1';
 
@@ -537,13 +513,13 @@
 
       html += '<div class="sm-xl7-split">';
 
-      html += '<section class="sm-xl7-panel" aria-label="XL-7 4x4 Physical Knob Matrix">';
+      html += '<section class="sm-xl7-panel" aria-label="Sound Controls A-P">';
       html += '<div class="sm-xl7-panel-head">';
       html += '<div class="sm-xl7-title-wrap">';
-      html += '<span class="sm-xl7-title">XL-7 4&times;4 Knob Matrix (A&ndash;P)</span>';
-      html += '<span class="sm-xl7-subtitle">' + (knobMode === 'quick_edit' ? 'Sound-engine half mirrored · sequencer stays in DAW' : 'Same 4&times;4 matrix switched to Channels 01&ndash;16 Mixer Vol') + '</span>';
+      html += '<span class="sm-xl7-title">Sound Controls (A&ndash;P)</span>';
+      html += '<span class="sm-xl7-subtitle">' + (knobMode === 'quick_edit' ? 'Mirrors sound controls A&ndash;P · sequencing stays in your DAW' : 'Same 4&times;4 controls switched to Parts 01&ndash;16 volume') + '</span>';
       html += '</div>';
-      html += '<div class="sm-xl7-seg" role="group" aria-label="Knob matrix mode">';
+      html += '<div class="sm-xl7-seg" role="group" aria-label="Knob mode">';
       html += '<button type="button" class="sm-xl7-btn' + (knobMode === 'quick_edit' ? ' is-active' : '') + '" data-sm-xl7-mode="quick_edit" aria-pressed="' + (knobMode === 'quick_edit' ? 'true' : 'false') + '">Quick Edit</button>';
       html += '<button type="button" class="sm-xl7-btn' + (knobMode === 'mixer_vol' ? ' is-active' : '') + '" data-sm-xl7-mode="mixer_vol" aria-pressed="' + (knobMode === 'mixer_vol' ? 'true' : 'false') + '">Mixer Vol</button>';
       html += '</div>';
@@ -551,18 +527,18 @@
       html += renderKnobMatrix(synth, store, themeId);
       html += '</section>';
 
-      html += '<section class="sm-xl7-panel" aria-label="Expanded Vector OLED Display">';
+      html += '<section class="sm-xl7-panel" aria-label="Synth Display">';
       html += '<div class="sm-xl7-disp-controls">';
       html += '<div class="sm-xl7-seg" role="tablist" aria-label="Display view tabs">';
       html += '<button type="button" role="tab" class="sm-xl7-btn' + (displayTab === 'filter' ? ' is-active' : '') + '" data-sm-xl7-tab="filter" aria-selected="' + (displayTab === 'filter' ? 'true' : 'false') + '">Z-Plane Filter</button>';
       html += '<button type="button" role="tab" class="sm-xl7-btn' + (displayTab === 'env' ? ' is-active' : '') + '" data-sm-xl7-tab="env" aria-selected="' + (displayTab === 'env' ? 'true' : 'false') + '">Envelope</button>';
-      html += '<button type="button" role="tab" class="sm-xl7-btn' + (displayTab === 'patchcords' ? ' is-active' : '') + '" data-sm-xl7-tab="patchcords" aria-selected="' + (displayTab === 'patchcords' ? 'true' : 'false') + '">PatchCords</button>';
+      html += '<button type="button" role="tab" class="sm-xl7-btn' + (displayTab === 'patchcords' ? ' is-active' : '') + '" data-sm-xl7-tab="patchcords" aria-selected="' + (displayTab === 'patchcords' ? 'true' : 'false') + '">Mod Matrix</button>';
       html += '</div>';
 
       html += '<div class="sm-xl7-seg" role="group" aria-label="Layer selector">';
       for (var l = 0; l < layers.length; l++) {
         var lyr = layers[l];
-        html += '<button type="button" class="sm-xl7-btn' + (activeLayer === lyr ? ' is-active' : '') + '" data-sm-xl7-layer="' + Dom.escapeHtml(lyr) + '" aria-pressed="' + (activeLayer === lyr ? 'true' : 'false') + '">' + Dom.escapeHtml(lyr) + '</button>';
+        html += '<button type="button" class="sm-xl7-btn' + (activeLayer === lyr ? ' is-active' : '') + '" data-sm-xl7-layer="' + Dom.escapeHtml(lyr) + '" aria-pressed="' + (activeLayer === lyr ? 'true' : 'false') + '" title="Patch-level Quick Edit active — per-layer parameter isolation pending">' + Dom.escapeHtml(lyr) + '</button>';
       }
       html += '</div>';
       html += '</div>';

@@ -2,7 +2,7 @@
  * Strict ES2017, zero modules, zero Node, Safari 12-safe.
  * Delegates ALL WebSocket, Bearer HTTP, 0x53 framing, #token= pairing, reconnect
  * backoff, 200 ms echo suppression, and 30-60 Hz throttling to SM.Transport.
- * Translates UI slots (0..15) <-> Hub wire indices (e.g. 18..33 on XL-7) at the boundary.
+ * Translates UI slots (0..N-1, schema-driven) <-> Hub wire indices (e.g. 18..33 on XL-7) at the boundary.
  */
 (function () {
   'use strict';
@@ -95,6 +95,7 @@
     if (instId === 'blofeld') return 4;
     if (instId === 'rev2') return 5;
     if (instId === 'tx81z') return 6;
+    if (instId === 'ms2000') return 7;
     return 0;
   }
 
@@ -109,37 +110,63 @@
     if (s.indexOf('blofeld') !== -1 || p.indexOf('blofeld') !== -1) return 'blofeld';
     if (s.indexOf('rev2') !== -1 || p.indexOf('rev2') !== -1) return 'rev2';
     if (s.indexOf('tx81z') !== -1 || p.indexOf('tx81z') !== -1) return 'tx81z';
+    if (s.indexOf('ms2000') !== -1 || s.indexOf('ms-2000') !== -1 || p.indexOf('ms2000') !== -1) return 'ms2000';
     return '';
+  }
+
+  function slotCountForDef(def, schemaParamCount) {
+    var ctrlCount = (def && Array.isArray(def.controls)) ? def.controls.length : 0;
+    var sCount = typeof schemaParamCount === 'number' && schemaParamCount > 0 ? Math.floor(schemaParamCount) : 0;
+    return Math.max(16, ctrlCount, sCount);
+  }
+
+  function clampForRange(val, minVal, maxVal) {
+    var lo = typeof minVal === 'number' && !isNaN(minVal) ? minVal : 0;
+    var hi = typeof maxVal === 'number' && !isNaN(maxVal) ? maxVal : 127;
+    return clamp(val, lo, hi);
   }
 
   var DEFAULT_MIXER_VOLUMES = [110, 96, 88, 102, 74, 80, 92, 68, 84, 76, 90, 62, 78, 86, 70, 94];
 
-  /* ---- Schema-driven UI slot (0..15) <-> Hub wire index/paramId maps ---- */
-  function buildDefaultWireMaps(def) {
-    var uiSlotToWireIndex = new Array(16);
-    var wireIndexToUiSlot = {};
-    var uiSlotToParamId = new Array(16);
-    var paramIdToUiSlot = {};
+  /* ---- Schema-driven dynamic UI slot (0..N-1) <-> Hub wire index/paramId/key maps ---- */
+  function buildDefaultWireMaps(def, schemaParamCount) {
     var controls = (def && def.controls) || [];
-    for (var i = 0; i < 16; i++) {
+    var count = slotCountForDef(def, schemaParamCount);
+    var uiSlotToWireIndex = new Array(count);
+    var wireIndexToUiSlot = {};
+    var uiSlotToParamId = new Array(count);
+    var paramIdToUiSlot = {};
+    var paramKeyToSlot = {};
+    for (var i = 0; i < count; i++) {
       var ctrl = controls[i];
       var key = (ctrl && ctrl.key) ? String(ctrl.key) : String(i);
       var wIdx = (ctrl && typeof ctrl.wireIndex === 'number') ? ctrl.wireIndex : i;
       var wId = (ctrl && ctrl.wireParamId) ? String(ctrl.wireParamId) : key;
       uiSlotToWireIndex[i] = wIdx;
-      wireIndexToUiSlot[wIdx] = i;
+      if (wireIndexToUiSlot[wIdx] === undefined) {
+        wireIndexToUiSlot[wIdx] = i;
+      }
       uiSlotToParamId[i] = wId;
       paramIdToUiSlot[wId] = i;
-      if (paramIdToUiSlot[key] === undefined) {
-        paramIdToUiSlot[key] = i;
+      paramKeyToSlot[wId] = i;
+      if (ctrl && ctrl.key) {
+        if (paramIdToUiSlot[key] === undefined) {
+          paramIdToUiSlot[key] = i;
+        }
+        if (paramKeyToSlot[key] === undefined) {
+          paramKeyToSlot[key] = i;
+        }
       }
     }
     return {
       schemaBound: false,
+      slotCount: count,
+      baseControlCount: Math.max(16, controls.length),
       uiSlotToWireIndex: uiSlotToWireIndex,
       wireIndexToUiSlot: wireIndexToUiSlot,
       uiSlotToParamId: uiSlotToParamId,
-      paramIdToUiSlot: paramIdToUiSlot
+      paramIdToUiSlot: paramIdToUiSlot,
+      paramKeyToSlot: paramKeyToSlot
     };
   }
 
@@ -243,11 +270,17 @@
 
   function buildDemoValues(seedIndex, def) {
     var basePatch = (def && def.patches && def.patches[seedIndex % def.patches.length]) || null;
+    var count = slotCountForDef(def, 0);
+    var controls = (def && def.controls) || [];
     var vals = [];
-    for (var i = 0; i < 16; i++) {
-      var base = basePatch && basePatch.values[i] != null ? basePatch.values[i] : 64;
-      var jitter = ((seedIndex * 13 + i * 7) % 19) - 9;
-      vals.push(clamp(base + jitter, 0, 127));
+    for (var i = 0; i < count; i++) {
+      var ctrl = controls[i];
+      var minVal = (ctrl && typeof ctrl.min === 'number') ? ctrl.min : 0;
+      var maxVal = (ctrl && typeof ctrl.max === 'number') ? ctrl.max : 127;
+      var fallback = (ctrl && typeof ctrl.defaultValue === 'number') ? ctrl.defaultValue : 64;
+      var base = basePatch && basePatch.values && basePatch.values[i] != null ? basePatch.values[i] : fallback;
+      var jitter = maxVal - minVal > 8 ? (((seedIndex * 13 + i * 7) % 19) - 9) : 0;
+      vals.push(clampForRange(base + jitter, minVal, maxVal));
     }
     return vals;
   }
@@ -335,17 +368,24 @@
   }
 
   function paramsMapToValues(paramsObj, def, fallback) {
+    var count = slotCountForDef(def, 0);
+    var controls = (def && def.controls) || [];
     var out = fallback ? cloneArray(fallback) : [];
-    while (out.length < 16) out.push(64);
+    while (out.length < count) {
+      var fc = controls[out.length];
+      out.push((fc && typeof fc.defaultValue === 'number') ? fc.defaultValue : 64);
+    }
     if (!paramsObj || typeof paramsObj !== 'object') return out;
-    for (var i = 0; i < def.controls.length && i < 16; i++) {
-      var ctrl = def.controls[i];
+    for (var i = 0; i < controls.length; i++) {
+      var ctrl = controls[i];
+      var minVal = (ctrl && typeof ctrl.min === 'number') ? ctrl.min : 0;
+      var maxVal = (ctrl && typeof ctrl.max === 'number') ? ctrl.max : 127;
       if (paramsObj[ctrl.key] != null) {
-        out[i] = clamp(paramsObj[ctrl.key], 0, 127);
+        out[i] = clampForRange(paramsObj[ctrl.key], minVal, maxVal);
       } else if (ctrl.wireParamId && paramsObj[ctrl.wireParamId] != null) {
-        out[i] = clamp(paramsObj[ctrl.wireParamId], 0, 127);
+        out[i] = clampForRange(paramsObj[ctrl.wireParamId], minVal, maxVal);
       } else if (paramsObj[String(i)] != null) {
-        out[i] = clamp(paramsObj[String(i)], 0, 127);
+        out[i] = clampForRange(paramsObj[String(i)], minVal, maxVal);
       }
     }
     return out;
@@ -353,8 +393,9 @@
 
   function valuesToParamsMap(values, def) {
     var map = {};
-    for (var i = 0; i < def.controls.length && i < 16; i++) {
-      var ctrl = def.controls[i];
+    var controls = (def && def.controls) || [];
+    for (var i = 0; i < controls.length; i++) {
+      var ctrl = controls[i];
       map[ctrl.key] = values[i] != null ? values[i] : 0;
     }
     return map;
@@ -415,6 +456,7 @@
     if (!openDevices.length && synthIds.length) {
       openDevices.push(synthIds[0]);
     }
+    var broadcastEnabled = persisted.broadcastEnabled !== false;
 
     /* Build per-synth mutable state + seeded slot<->wire maps */
     var synthStates = {};
@@ -433,7 +475,17 @@
       for (var pk = 0; pk < plKeys.length; pk++) {
         initLabels[plKeys[pk]] = persistedLabels[plKeys[pk]];
       }
-      var initValues = cloneArray(firstPatch.values);
+      var initValues = cloneArray(firstPatch.values || []);
+      var defSlotCount = slotCountForDef(def, 0);
+      while (initValues.length < defSlotCount) {
+        var fillCtrl = def.controls && def.controls[initValues.length];
+        initValues.push((fillCtrl && typeof fillCtrl.defaultValue === 'number') ? fillCtrl.defaultValue : 64);
+      }
+      var initSavedValues = cloneArray(firstPatch.values || []);
+      while (initSavedValues.length < defSlotCount) {
+        var fillSaved = def.controls && def.controls[initSavedValues.length];
+        initSavedValues.push((fillSaved && typeof fillSaved.defaultValue === 'number') ? fillSaved.defaultValue : 64);
+      }
       var initBindings = cloneObj((persisted.bindings && persisted.bindings[sid]) || {});
       var savedSettings = (persisted.settings && persisted.settings[sid]) || {};
       var mergedSettings = defaultSynthSettings(sid, def, themeId, layoutId, complexity);
@@ -459,11 +511,15 @@
         ? cloneArray(persisted.hwBackups[sid])
         : [];
 
+      var savedMix = (persisted.mixerVolumes && Array.isArray(persisted.mixerVolumes[sid]) && persisted.mixerVolumes[sid].length >= 16)
+        ? cloneArray(persisted.mixerVolumes[sid].slice(0, 16))
+        : cloneArray(DEFAULT_MIXER_VOLUMES);
+
       synthStates[sid] = {
         patches: allPatches,
         customPatches: cloneArray(savedCustomPatches),
         patchId: firstPatch.id,
-        savedValues: cloneArray(firstPatch.values),
+        savedValues: initSavedValues,
         savedLabels: cloneObj(initLabels),
         activeAB: 'A',
         buffers: {
@@ -472,16 +528,19 @@
         },
         dirty: false,
         undoStack: [],
+        redoStack: [],
         bindings: initBindings,
         settings: mergedSettings,
         hwMemory: createDemoHwMemory(def),
         hwBackups: savedBackups,
         hubStorage: null,
         wireMaps: buildDefaultWireMaps(def),
+        schemaParamsBySlot: {},
+        schemaParamsByKey: {},
         activePart: def.parts[0] || 1,
         activeLayer: def.layers.length ? def.layers[0] : 'L1',
-        mixerVolumes: cloneArray(DEFAULT_MIXER_VOLUMES),
-        syncStatus: def.oneWay ? 'Ready (1-way)' : 'Synced'
+        mixerVolumes: savedMix,
+        syncStatus: def.oneWay ? 'Ready (send-only)' : 'Synced'
       };
     }
 
@@ -520,11 +579,51 @@
     var hubPresetResults = null;
     var recallProgress = null;
     var hasHydratedFromHub = false;
+    var midiPorts = {
+      inputs: [],
+      outputs: [],
+      active_in: null,
+      active_out: null,
+      virtual_port: '',
+      mock_mode: true,
+      loaded: false
+    };
+    var pairingInfo = null;
     var paramMeta = {}; /* wireIndex -> { min, max, signed, value_type, id } */
+    var panelSpecs = {}; /* synthId/profileId -> runtime registered panelSpec */
+    var hubPanelsBySynth = {}; /* synthId -> PanelSpec[] from Hub GET /panels */
+    var userPanelsBySynth = (persisted.userPanels && typeof persisted.userPanels === 'object') ? persisted.userPanels : {};
+    var activePanelIdsBySynth = (persisted.activePanelIds && typeof persisted.activePanelIds === 'object') ? cloneObj(persisted.activePanelIds) : {};
+
+    function deepCloneJson(obj) {
+      if (obj === null || obj === undefined) return obj;
+      try {
+        return JSON.parse(JSON.stringify(obj));
+      } catch (e) {
+        return cloneObj(obj);
+      }
+    }
+
+    function stripInternalPanelMeta(panel) {
+      var copy = deepCloneJson(panel);
+      if (copy && typeof copy === 'object') {
+        delete copy._source;
+        delete copy._validation;
+        delete copy.has_official_base;
+      }
+      return copy;
+    }
+
+    function getOfficialPanelFor(id) {
+      var def = (SM.SYNTHS && id) ? SM.SYNTHS[id] : null;
+      if (SM.PANELS && id && SM.PANELS[id]) return SM.PANELS[id];
+      if (SM.PANELS && def && def.profileId && SM.PANELS[def.profileId]) return SM.PANELS[def.profileId];
+      return null;
+    }
 
     /* StageHost dense typed-array layout: (parts + 1) * denseParamCount */
     var initParts = 16;
-    var initDense = 16;
+    var initDense = slotCountForDef(SM.SYNTHS.xl7, 0);
     var store = {
       instId: 'xl7',
       instSlot: 0,
@@ -552,6 +651,19 @@
       return SM.SYNTHS[store.instId];
     }
 
+    function getActiveSlotCount() {
+      var st = currentState();
+      var def = currentSynth();
+      var wmCount = (st && st.wireMaps && st.wireMaps.uiSlotToWireIndex) ? st.wireMaps.uiSlotToWireIndex.length : 0;
+      return slotCountForDef(def, wmCount);
+    }
+
+    function getBaseControlCount() {
+      var def = currentSynth();
+      var ctrlCount = (def && Array.isArray(def.controls)) ? def.controls.length : 0;
+      return Math.max(16, ctrlCount);
+    }
+
     function hasBindingsFor(instId) {
       return Object.keys(synthStates[instId].bindings).length > 0;
     }
@@ -565,7 +677,8 @@
       var st = currentState();
       if (
         st && st.wireMaps &&
-        uiSlot >= 0 && uiSlot < 16 && st.wireMaps.uiSlotToWireIndex[uiSlot] !== undefined
+        uiSlot >= 0 && uiSlot < st.wireMaps.uiSlotToWireIndex.length &&
+        st.wireMaps.uiSlotToWireIndex[uiSlot] !== undefined
       ) {
         return st.wireMaps.uiSlotToWireIndex[uiSlot];
       }
@@ -576,7 +689,8 @@
       var st = currentState();
       if (
         st && st.wireMaps &&
-        uiSlot >= 0 && uiSlot < 16 && st.wireMaps.uiSlotToParamId[uiSlot]
+        uiSlot >= 0 && uiSlot < st.wireMaps.uiSlotToParamId.length &&
+        st.wireMaps.uiSlotToParamId[uiSlot]
       ) {
         return st.wireMaps.uiSlotToParamId[uiSlot];
       }
@@ -595,16 +709,38 @@
     function paramIdToSlot(paramId) {
       var st = currentState();
       if (!paramId) return -1;
-      if (st && st.wireMaps && st.wireMaps.paramIdToUiSlot[paramId] !== undefined) {
-        return st.wireMaps.paramIdToUiSlot[paramId];
+      var key = String(paramId);
+      if (st && st.wireMaps && st.wireMaps.paramKeyToSlot && st.wireMaps.paramKeyToSlot[key] !== undefined) {
+        return st.wireMaps.paramKeyToSlot[key];
+      }
+      if (st && st.wireMaps && st.wireMaps.paramIdToUiSlot[key] !== undefined) {
+        return st.wireMaps.paramIdToUiSlot[key];
       }
       var ctrls = currentSynth().controls || [];
       for (var ci = 0; ci < ctrls.length; ci++) {
-        if (ctrls[ci] && (ctrls[ci].wireParamId === paramId || ctrls[ci].key === paramId)) {
+        if (ctrls[ci] && (ctrls[ci].wireParamId === key || ctrls[ci].key === key)) {
           return ctrls[ci].index;
         }
       }
       return -1;
+    }
+
+    function getParamRangeForSlot(uiSlot, wireIdx) {
+      var meta = paramMeta[wireIdx] || paramMeta[uiSlot];
+      if (meta && typeof meta.min === 'number' && typeof meta.max === 'number') {
+        return { min: meta.min, max: meta.max };
+      }
+      var def = currentSynth();
+      var ctrl = (def && def.controls) ? def.controls[uiSlot] : null;
+      if (ctrl && typeof ctrl.min === 'number' && typeof ctrl.max === 'number') {
+        return { min: ctrl.min, max: ctrl.max };
+      }
+      var st = currentState();
+      var sp = (st && st.schemaParamsBySlot) ? st.schemaParamsBySlot[uiSlot] : null;
+      if (sp && typeof sp.min === 'number' && typeof sp.max === 'number') {
+        return { min: sp.min, max: sp.max };
+      }
+      return { min: 0, max: 127 };
     }
 
     function getDenseOffset(part, paramIndex) {
@@ -619,11 +755,12 @@
 
     function allocateDenseStorage(partCount, paramIndices, defaultUnconfirmed) {
       var pCount = Math.max(1, Math.min(32, Math.floor(partCount || 16)));
+      var baseCount = getActiveSlotCount();
       var seen = {};
-      var maxIdx = 15;
+      var maxIdx = baseCount - 1;
       var unique = [];
       var i;
-      for (i = 0; i < 16; i++) {
+      for (i = 0; i < baseCount; i++) {
         seen[i] = true;
         unique.push(i);
       }
@@ -712,12 +849,16 @@
       var def = currentSynth();
       var activeBuf = st.buffers[st.activeAB];
       var activePart = clamp(st.activePart, 1, Math.max(1, store.partCount));
-      for (var uiSlot = 0; uiSlot < 16; uiSlot++) {
+      var baseCount = getBaseControlCount();
+      var maxSlot = Math.max(baseCount, activeBuf.values.length);
+      for (var uiSlot = 0; uiSlot < maxSlot; uiSlot++) {
         var wireIdx = slotToWireIndex(uiSlot);
         ensureParamIndexAllocated(wireIdx);
         var off = getDenseOffset(activePart, wireIdx);
         if (off !== -1) {
-          store.values[off] = activeBuf.values[uiSlot] != null ? activeBuf.values[uiSlot] : 0;
+          var defCtrl = def.controls ? def.controls[uiSlot] : null;
+          var fallbackVal = (defCtrl && typeof defCtrl.defaultValue === 'number') ? defCtrl.defaultValue : 0;
+          store.values[off] = activeBuf.values[uiSlot] != null ? activeBuf.values[uiSlot] : fallbackVal;
           store.ghosts[off] = uiSlot === def.hwGhostIndex ? def.hwGhostValue : -1;
           store.unconfirmed[off] = def.oneWay ? 1 : 0;
         }
@@ -731,12 +872,14 @@
       var st = currentState();
       var buf = st.buffers[st.activeAB];
       var bound = isSchemaBound();
-      for (var uiSlot = 0; uiSlot < 16; uiSlot++) {
+      var baseCount = getBaseControlCount();
+      for (var uiSlot = 0; uiSlot < baseCount; uiSlot++) {
         var wireIdx = slotToWireIndex(uiSlot);
         var off = getDenseOffset(st.activePart, wireIdx);
         if (off !== -1) {
           buf.values[uiSlot] = store.values[off];
           if (bound && wireIdx !== uiSlot) {
+            ensureParamIndexAllocated(uiSlot);
             var uiOff = getDenseOffset(st.activePart, uiSlot);
             if (uiOff !== -1) {
               store.values[uiOff] = store.values[off];
@@ -752,6 +895,7 @@
       var customOut = {};
       var settingsOut = {};
       var backupsOut = {};
+      var mixerOut = {};
       for (var i = 0; i < synthIds.length; i++) {
         var sid = synthIds[i];
         var sst = synthStates[sid];
@@ -765,17 +909,22 @@
         sst.settings.complexity = complexity;
         settingsOut[sid] = sst.settings;
         backupsOut[sid] = sst.hwBackups.slice(0, 20);
+        mixerOut[sid] = cloneArray(sst.mixerVolumes || DEFAULT_MIXER_VOLUMES);
       }
       safeWriteStorage({
         themeId: themeId,
         layoutId: layoutId,
         complexity: complexity,
+        broadcastEnabled: Boolean(broadcastEnabled),
         openDevices: cloneArray(openDevices),
         labels: labelsOut,
         bindings: bindingsOut,
         customPatches: customOut,
         settings: settingsOut,
-        hwBackups: backupsOut
+        hwBackups: backupsOut,
+        mixerVolumes: mixerOut,
+        userPanels: deepCloneJson(userPanelsBySynth),
+        activePanelIds: cloneObj(activePanelIdsBySynth)
       });
     }
 
@@ -789,33 +938,88 @@
       }
     }
 
-    function setToast(message) {
+    function setToast(message, opts) {
       if (toastTimer && typeof clearTimeout === 'function') {
         clearTimeout(toastTimer);
         toastTimer = null;
       }
-      toast = message ? { message: message, ts: Date.now() } : null;
+      var o = opts || {};
+      toast = message
+        ? {
+            message: message,
+            kind: o.kind || 'info',
+            canRedo: Boolean(o.canRedo),
+            ts: Date.now()
+          }
+        : null;
       if (toast && typeof setTimeout === 'function') {
         toastTimer = setTimeout(function () {
           toast = null;
           toastTimer = null;
           emit();
-        }, 3200);
+        }, o.canRedo ? 4800 : 3200);
       }
+    }
+
+    function findPatchById(st, patchId) {
+      for (var i = 0; i < st.patches.length; i++) {
+        if (st.patches[i].id === patchId) return st.patches[i];
+      }
+      return null;
+    }
+
+    function captureSnapshot(st) {
+      var patch = getPatchById(st, st.patchId);
+      return {
+        patchId: st.patchId,
+        patchName: patch ? patch.name : '',
+        patchCategory: patch && Array.isArray(patch.tags) && patch.tags[0] ? patch.tags[0] : '',
+        patchTags: patch && Array.isArray(patch.tags) ? cloneArray(patch.tags) : [],
+        valuesA: cloneArray(st.buffers.A.values),
+        valuesB: cloneArray(st.buffers.B.values),
+        savedValues: cloneArray(st.savedValues),
+        labels: cloneObj(st.buffers[st.activeAB].labels),
+        savedLabels: cloneObj(st.savedLabels),
+        dirty: Boolean(st.dirty),
+        activeAB: st.activeAB,
+        hwLink: patch && patch.hwLink ? cloneObj(patch.hwLink) : null,
+        hwSyncState: patch && patch.hwSyncState ? patch.hwSyncState : 'unlinked'
+      };
+    }
+
+    function applySnapshot(st, snap) {
+      st.activeAB = snap.activeAB === 'B' ? 'B' : 'A';
+      if (snap.patchId && findPatchById(st, snap.patchId)) {
+        st.patchId = snap.patchId;
+        var p = findPatchById(st, snap.patchId);
+        if (p) {
+          if (snap.patchName) p.name = snap.patchName;
+          if (Array.isArray(snap.patchTags)) p.tags = cloneArray(snap.patchTags);
+          if (snap.hwLink !== undefined) p.hwLink = snap.hwLink ? cloneObj(snap.hwLink) : null;
+          if (snap.hwSyncState) p.hwSyncState = snap.hwSyncState;
+        }
+      }
+      var nextLabels = cloneObj(snap.labels);
+      st.buffers.A = {
+        values: cloneArray(snap.valuesA || snap.values || st.buffers.A.values),
+        labels: cloneObj(nextLabels)
+      };
+      st.buffers.B = {
+        values: cloneArray(snap.valuesB || snap.values || st.buffers.B.values),
+        labels: cloneObj(nextLabels)
+      };
+      st.savedValues = cloneArray(snap.savedValues || st.savedValues);
+      st.savedLabels = cloneObj(snap.savedLabels || st.savedLabels);
+      st.dirty = Boolean(snap.dirty);
     }
 
     function pushUndoSnapshot() {
       var st = currentState();
-      var buf = st.buffers[st.activeAB];
-      st.undoStack.push({
-        values: cloneArray(buf.values),
-        labels: cloneObj(buf.labels),
-        dirty: st.dirty,
-        activeAB: st.activeAB
-      });
+      st.undoStack.push(captureSnapshot(st));
       if (st.undoStack.length > MAX_UNDO) {
         st.undoStack.shift();
       }
+      st.redoStack = [];
     }
 
     function recordBroadcast(uiSlot, newLabel) {
@@ -900,7 +1104,8 @@
       if (!isHubConnected()) return;
       var st = currentState();
       var buf = st.buffers[st.activeAB];
-      for (var uiSlot = 0; uiSlot < 16; uiSlot++) {
+      var count = getBaseControlCount();
+      for (var uiSlot = 0; uiSlot < count; uiSlot++) {
         var wireIdx = slotToWireIndex(uiSlot);
         var val = buf.values[uiSlot] != null ? buf.values[uiSlot] : 0;
         sendParam(st.activePart, wireIdx, val, { immediate: true });
@@ -915,36 +1120,49 @@
       if (schema.storage && typeof schema.storage === 'object') {
         st.hubStorage = cloneStorageSummary(schema.storage);
       }
-      var wm = buildDefaultWireMaps(def);
+      var params = Array.isArray(schema.parameters) ? schema.parameters : null;
+      var wm = buildDefaultWireMaps(def, params ? params.length : 0);
       st.wireMaps = wm;
-      if (!Array.isArray(schema.parameters)) {
+      st.schemaParamsBySlot = {};
+      st.schemaParamsByKey = {};
+      if (!params) {
         emit();
         return false;
       }
 
-      var params = schema.parameters;
       var i;
       for (i = 0; i < params.length; i++) {
         var p = params[i];
         if (!p || typeof p.index !== 'number') continue;
-        var rMin = (p.range && typeof p.range[0] === 'number') ? p.range[0] : 0;
-        var rMax = (p.range && typeof p.range[1] === 'number') ? p.range[1] : 127;
-        paramMeta[p.index] = {
+        var rMin = (p.range && typeof p.range[0] === 'number') ? p.range[0] : (typeof p.min === 'number' ? p.min : 0);
+        var rMax = (p.range && typeof p.range[1] === 'number') ? p.range[1] : (typeof p.max === 'number' ? p.max : 127);
+        var metaObj = {
           min: rMin,
           max: rMax,
           signed: Boolean(rMin < 0 || p.binary_encoding === 'i16_le'),
           value_type: p.value_type || 'int',
           id: p.id || '',
-          fast_path_cc: typeof p.fast_path_cc === 'number' ? p.fast_path_cc : null
+          label: p.label || p.name || p.id || '',
+          defaultValue: typeof p.default === 'number' ? p.default : (typeof p.default_value === 'number' ? p.default_value : rMin),
+          enum_values: Array.isArray(p.enum_values) ? cloneArray(p.enum_values) : null,
+          unit: p.unit ? String(p.unit) : '',
+          fast_path_cc: typeof p.fast_path_cc === 'number' ? p.fast_path_cc : null,
+          wireIndex: p.index
         };
+        paramMeta[p.index] = metaObj;
+        if (metaObj.id) {
+          st.schemaParamsByKey[String(metaObj.id)] = metaObj;
+        }
       }
 
       var newWireToSlot = {};
       var newParamToSlot = {};
+      var newKeyToSlot = {};
       var mappedWireIndices = [];
+      var matchedParamIndices = {};
       var anyBound = false;
       var ctrls = def.controls || [];
-      for (i = 0; i < ctrls.length && i < 16; i++) {
+      for (i = 0; i < ctrls.length; i++) {
         var ctrl = ctrls[i];
         if (!ctrl) continue;
         var matched = null;
@@ -979,33 +1197,68 @@
         if (matched && typeof matched.index === 'number') {
           wm.uiSlotToWireIndex[ctrl.index] = matched.index;
           newWireToSlot[matched.index] = ctrl.index;
+          matchedParamIndices[matched.index] = true;
           if (matched.id) {
             wm.uiSlotToParamId[ctrl.index] = String(matched.id);
             newParamToSlot[String(matched.id)] = ctrl.index;
+            newKeyToSlot[String(matched.id)] = ctrl.index;
           }
-          if (ctrl.key && newParamToSlot[ctrl.key] === undefined) {
-            newParamToSlot[ctrl.key] = ctrl.index;
+          if (ctrl.key) {
+            if (newParamToSlot[ctrl.key] === undefined) {
+              newParamToSlot[ctrl.key] = ctrl.index;
+            }
+            if (newKeyToSlot[ctrl.key] === undefined) {
+              newKeyToSlot[ctrl.key] = ctrl.index;
+            }
+          }
+          if (paramMeta[matched.index]) {
+            st.schemaParamsBySlot[ctrl.index] = paramMeta[matched.index];
           }
           mappedWireIndices.push(matched.index);
           anyBound = true;
         }
       }
 
+      /* Dynamically register any additional schema params beyond def.controls without a 16-slot ceiling */
+      var nextExtraSlot = Math.max(16, ctrls.length);
+      for (i = 0; i < params.length; i++) {
+        var ep = params[i];
+        if (!ep || typeof ep.index !== 'number' || matchedParamIndices[ep.index]) continue;
+        var extraSlot = nextExtraSlot;
+        nextExtraSlot += 1;
+        wm.uiSlotToWireIndex[extraSlot] = ep.index;
+        newWireToSlot[ep.index] = extraSlot;
+        if (ep.id) {
+          var epId = String(ep.id);
+          wm.uiSlotToParamId[extraSlot] = epId;
+          newParamToSlot[epId] = extraSlot;
+          newKeyToSlot[epId] = extraSlot;
+        }
+        if (paramMeta[ep.index]) {
+          st.schemaParamsBySlot[extraSlot] = paramMeta[ep.index];
+        }
+        mappedWireIndices.push(ep.index);
+        anyBound = true;
+      }
+      wm.slotCount = Math.max(wm.uiSlotToWireIndex.length, nextExtraSlot);
+
       if (anyBound) {
         wm.schemaBound = true;
         wm.wireIndexToUiSlot = newWireToSlot;
         wm.paramIdToUiSlot = newParamToSlot;
+        wm.paramKeyToSlot = newKeyToSlot;
         for (i = 0; i < mappedWireIndices.length; i++) {
           ensureParamIndexAllocated(mappedWireIndices[i]);
         }
         if (hasHydratedFromHub) {
           var buf = st.buffers[st.activeAB];
-          for (i = 0; i < ctrls.length && i < 16; i++) {
+          for (i = 0; i < ctrls.length; i++) {
             var c = ctrls[i];
             if (!c || newWireToSlot[wm.uiSlotToWireIndex[c.index]] !== c.index) continue;
             var wIdx = wm.uiSlotToWireIndex[c.index];
             for (var partNum = 0; partNum <= store.partCount; partNum++) {
               var wOff = getDenseOffset(partNum, wIdx);
+              ensureParamIndexAllocated(c.index);
               var uOff = getDenseOffset(partNum, c.index);
               if (wOff !== -1 && uOff !== -1) {
                 store.values[uOff] = store.values[wOff];
@@ -1024,6 +1277,42 @@
       return anyBound;
     }
 
+    function fetchPanelsForCurrent() {
+      var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
+      var p = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/panels');
+      if (!p) return null;
+      return p.then(function (data) {
+        if (!data || typeof data !== 'object') return null;
+        var list = Array.isArray(data)
+          ? data
+          : (Array.isArray(data.panels) ? data.panels : (data.panel ? [data.panel] : []));
+        var cleanList = [];
+        for (var i = 0; i < list.length; i++) {
+          var item = list[i];
+          if (item && typeof item === 'object') {
+            cleanList.push(deepCloneJson(item));
+          }
+        }
+        if (cleanList.length > 0) {
+          hubPanelsBySynth[reqSynthId] = cleanList;
+          var preferred = cleanList[0];
+          for (var j = 0; j < cleanList.length; j++) {
+            if (cleanList[j]._source === 'ui_view') {
+              preferred = cleanList[j];
+              break;
+            }
+          }
+          panelSpecs[reqSynthId] = preferred;
+          if (preferred.profile_id) panelSpecs[String(preferred.profile_id)] = preferred;
+          if (preferred.id) panelSpecs[String(preferred.id)] = preferred;
+          emit();
+          return preferred;
+        }
+        return null;
+      });
+    }
+
     function fetchSchemaForCurrent() {
       if (!transport) return null;
       var targetId = effectiveHubInstId();
@@ -1038,6 +1327,60 @@
         });
       }
       return req || null;
+    }
+
+    function isLoopbackWsUrl(url) {
+      var raw = String(url || '').toLowerCase();
+      if (!raw) return true;
+      var withoutScheme = raw.replace(/^wss?:\/\//, '');
+      var hostPart = withoutScheme.split('/')[0] || '';
+      var host = hostPart;
+      if (hostPart.charAt(0) === '[') {
+        var endBracket = hostPart.indexOf(']');
+        host = endBracket !== -1 ? hostPart.slice(0, endBracket + 1) : hostPart;
+      } else {
+        var colonIdx = hostPart.indexOf(':');
+        if (colonIdx !== -1) host = hostPart.slice(0, colonIdx);
+      }
+      return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+    }
+
+    function syncMidiPortsFromHub() {
+      var p = hubHttpJson('GET', '/v1/midi/ports');
+      if (!p) return null;
+      return p.then(function (dto) {
+        if (!dto || typeof dto !== 'object') return null;
+        midiPorts = {
+          inputs: Array.isArray(dto.inputs) ? cloneArray(dto.inputs) : [],
+          outputs: Array.isArray(dto.outputs) ? cloneArray(dto.outputs) : [],
+          active_in: typeof dto.active_in === 'string' ? dto.active_in : null,
+          active_out: typeof dto.active_out === 'string' ? dto.active_out : null,
+          virtual_port: typeof dto.virtual_port === 'string' ? dto.virtual_port : '',
+          mock_mode: Boolean(dto.mock_mode),
+          loaded: true
+        };
+        emit();
+        return cloneObj(midiPorts);
+      });
+    }
+
+    function syncPairingFromHub() {
+      var p = hubHttpJson('GET', '/v1/hub/pairing');
+      if (!p) return null;
+      return p.then(function (dto) {
+        if (!dto || typeof dto !== 'object') return null;
+        pairingInfo = {
+          hub_id: typeof dto.hub_id === 'string' ? dto.hub_id : '',
+          bind_host: typeof dto.bind_host === 'string' ? dto.bind_host : '',
+          port: typeof dto.port === 'number' ? dto.port : 48100,
+          lan_enabled: Boolean(dto.lan_enabled),
+          lan_hosts: Array.isArray(dto.lan_hosts) ? cloneArray(dto.lan_hosts) : [],
+          local_url: typeof dto.local_url === 'string' ? dto.local_url : '',
+          lan_urls: Array.isArray(dto.lan_urls) ? cloneArray(dto.lan_urls) : []
+        };
+        emit();
+        return cloneObj(pairingInfo);
+      });
     }
 
     function syncSettingsFromHub() {
@@ -1242,7 +1585,8 @@
       store.values[off] = frame.value;
       if (frame.rev > rev) rev = frame.rev;
       var uiSlot = wireIndexToSlot(frame.paramIndex);
-      if (uiSlot >= 0 && uiSlot < 16) {
+      var slotLimit = getActiveSlotCount();
+      if (uiSlot >= 0 && uiSlot < slotLimit) {
         if (uiSlot !== frame.paramIndex) {
           ensureParamIndexAllocated(uiSlot);
           var uiOff = getDenseOffset(frame.part, uiSlot);
@@ -1325,6 +1669,7 @@
         changed = true;
         if (transport) transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
         fetchSchemaForCurrent();
+        fetchPanelsForCurrent();
         setToast('Following ' + def.shortName);
       } else if (targetHubId && targetHubId !== hubInstId) {
         lastFollowSwitchMs = now;
@@ -1333,6 +1678,7 @@
         changed = true;
         if (transport) transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
         fetchSchemaForCurrent();
+        fetchPanelsForCurrent();
       }
 
       if (typeof msg.part === 'number' && msg.part >= 1 && msg.part <= store.partCount) {
@@ -1350,6 +1696,7 @@
     function applyRemoteRename(msg) {
       if (!msg || typeof msg !== 'object') return;
       var st = currentState();
+      var slotLimit = getActiveSlotCount();
       var changed = false;
       if (msg.type === 'control_rename') {
         var uiSlot = -1;
@@ -1358,13 +1705,13 @@
         }
         if (uiSlot === -1 && typeof msg.param_index === 'number') {
           var mapped = wireIndexToSlot(msg.param_index);
-          uiSlot = mapped !== -1 ? mapped : (msg.param_index >= 0 && msg.param_index < 16 ? msg.param_index : -1);
+          uiSlot = mapped !== -1 ? mapped : (msg.param_index >= 0 && msg.param_index < slotLimit ? msg.param_index : -1);
         }
-        if (uiSlot === -1 && typeof msg.slot === 'number' && msg.slot >= 0 && msg.slot < 16) {
+        if (uiSlot === -1 && typeof msg.slot === 'number' && msg.slot >= 0 && msg.slot < slotLimit) {
           uiSlot = msg.slot;
         }
         var nextLabel = typeof msg.label === 'string' ? msg.label : '';
-        if (uiSlot >= 0 && uiSlot < 16 && nextLabel) {
+        if (uiSlot >= 0 && uiSlot < slotLimit && nextLabel) {
           var clean = nextLabel.slice(0, 28);
           st.buffers[st.activeAB].labels[uiSlot] = clean;
           recordBroadcast(uiSlot, clean);
@@ -1377,9 +1724,9 @@
           var targetSlot = s.param_id ? paramIdToSlot(String(s.param_id)) : -1;
           if (targetSlot === -1 && typeof s.slot === 'number') {
             var m2 = wireIndexToSlot(s.slot);
-            targetSlot = m2 !== -1 ? m2 : (s.slot >= 0 && s.slot < 16 ? s.slot : -1);
+            targetSlot = m2 !== -1 ? m2 : (s.slot >= 0 && s.slot < slotLimit ? s.slot : -1);
           }
-          if (targetSlot >= 0 && targetSlot < 16) {
+          if (targetSlot >= 0 && targetSlot < slotLimit) {
             var sl = String(s.host_label).slice(0, 28);
             st.buffers[st.activeAB].labels[targetSlot] = sl;
             recordBroadcast(targetSlot, sl);
@@ -1398,7 +1745,7 @@
           },
           onStatus: function (status) {
             if (status.wsStatus === 'unauthorized') {
-              setToast('Hub auth required (#token=)');
+              setToast('Hub pairing required — open Settings', { kind: 'warn' });
             }
             emit();
           },
@@ -1450,9 +1797,12 @@
             }
             transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
             fetchSchemaForCurrent();
+            fetchPanelsForCurrent();
             syncSettingsFromHub();
+            syncMidiPortsFromHub();
+            syncPairingFromHub();
             syncPatchesFromHub();
-            setToast('Connected to SynthMod Hub');
+            setToast('Connected to Desktop Hub');
             emit();
           },
           onSnapshot: applyStateSnapshot,
@@ -1525,6 +1875,283 @@
       return slotToParamId(uiSlot);
     };
 
+    store.getParamSlotByKey = function (paramKey) {
+      return paramIdToSlot(paramKey);
+    };
+
+    store.getParamSpec = function (slotOrKey) {
+      var uiSlot = -1;
+      if (typeof slotOrKey === 'number' && !isNaN(slotOrKey)) {
+        uiSlot = slotOrKey;
+      } else if (slotOrKey !== null && slotOrKey !== undefined && slotOrKey !== '') {
+        uiSlot = paramIdToSlot(String(slotOrKey));
+      }
+      var st = currentState();
+      var def = currentSynth();
+      if (uiSlot < 0) {
+        var keyMeta = (st && st.schemaParamsByKey && slotOrKey) ? st.schemaParamsByKey[String(slotOrKey)] : null;
+        if (!keyMeta) return null;
+        return {
+          index: -1,
+          wireIndex: keyMeta.wireIndex,
+          id: keyMeta.id,
+          key: keyMeta.id,
+          label: keyMeta.label || keyMeta.id,
+          defaultLabel: keyMeta.label || keyMeta.id,
+          min: keyMeta.min,
+          max: keyMeta.max,
+          defaultValue: keyMeta.defaultValue,
+          signed: keyMeta.signed,
+          value_type: keyMeta.value_type,
+          enum_values: keyMeta.enum_values ? cloneArray(keyMeta.enum_values) : null,
+          unit: keyMeta.unit || '',
+          cc: keyMeta.fast_path_cc,
+          role: 'tone'
+        };
+      }
+      var ctrl = (def && def.controls) ? def.controls[uiSlot] : null;
+      var wireIdx = slotToWireIndex(uiSlot);
+      var sp = (st && st.schemaParamsBySlot && st.schemaParamsBySlot[uiSlot]) || paramMeta[wireIdx] || null;
+      if (!ctrl && !sp) return null;
+      var minVal = (sp && typeof sp.min === 'number') ? sp.min : ((ctrl && typeof ctrl.min === 'number') ? ctrl.min : 0);
+      var maxVal = (sp && typeof sp.max === 'number') ? sp.max : ((ctrl && typeof ctrl.max === 'number') ? ctrl.max : 127);
+      var defVal = (ctrl && typeof ctrl.defaultValue === 'number') ? ctrl.defaultValue : ((sp && typeof sp.defaultValue === 'number') ? sp.defaultValue : minVal);
+      var defLabel = (ctrl && ctrl.defaultLabel) ? ctrl.defaultLabel : ((sp && sp.label) ? sp.label : ('Param ' + (uiSlot + 1)));
+      var pId = (sp && sp.id) ? sp.id : ((ctrl && (ctrl.wireParamId || ctrl.key)) || String(uiSlot));
+      var pKey = (ctrl && ctrl.key) ? ctrl.key : pId;
+      return {
+        index: uiSlot,
+        wireIndex: wireIdx,
+        id: pId,
+        key: pKey,
+        wireParamId: (ctrl && ctrl.wireParamId) ? ctrl.wireParamId : pId,
+        label: store.getControlName(uiSlot),
+        defaultLabel: defLabel,
+        addr: (ctrl && ctrl.addr) ? ctrl.addr : (sp && typeof sp.fast_path_cc === 'number' ? ('CC ' + sp.fast_path_cc) : ''),
+        min: minVal,
+        max: maxVal,
+        defaultValue: defVal,
+        signed: Boolean(minVal < 0 || (sp && sp.signed)),
+        value_type: (sp && sp.value_type) || (ctrl && ctrl.valueType) || 'int',
+        enum_values: (sp && Array.isArray(sp.enum_values)) ? cloneArray(sp.enum_values) : ((ctrl && Array.isArray(ctrl.enumValues)) ? cloneArray(ctrl.enumValues) : null),
+        unit: (ctrl && ctrl.unit) ? ctrl.unit : ((sp && sp.unit) ? sp.unit : ''),
+        cc: (ctrl && ctrl.cc !== undefined) ? ctrl.cc : ((sp && typeof sp.fast_path_cc === 'number') ? sp.fast_path_cc : null),
+        role: (ctrl && ctrl.role) ? ctrl.role : 'tone',
+        modAmt: (ctrl && typeof ctrl.modAmt === 'number') ? ctrl.modAmt : 0
+      };
+    };
+
+    store.getParamValueByKey = function (paramKey) {
+      var uiSlot = paramIdToSlot(paramKey);
+      if (uiSlot < 0) return 0;
+      return store.getParamValue(uiSlot);
+    };
+
+    store.setParamByKey = function (part, paramKey, val) {
+      var uiSlot = paramIdToSlot(paramKey);
+      if (uiSlot < 0) return false;
+      store.setParam(part, uiSlot, val);
+      return true;
+    };
+
+    store.listPanels = function (synthId) {
+      var id = synthId || store.instId;
+      var def = (SM.SYNTHS && id) ? SM.SYNTHS[id] : null;
+      var byId = {};
+      var order = [];
+      var officialIds = {};
+
+      function upsert(raw, fallbackSource) {
+        if (!raw || typeof raw !== 'object') return;
+        var pid = String(raw.id || (id + '.default'));
+        var copy = deepCloneJson(raw);
+        var src = copy._source || fallbackSource || 'panel_file';
+        if (src === 'panel_file') {
+          officialIds[pid] = true;
+        }
+        copy._source = src;
+        if (src === 'ui_view' && copy.has_official_base === undefined) {
+          copy.has_official_base = Boolean(officialIds[pid]);
+        }
+        if (byId[pid] === undefined) {
+          order.push(pid);
+        }
+        byId[pid] = copy;
+      }
+
+      var official = getOfficialPanelFor(id);
+      if (official) upsert(official, 'panel_file');
+
+      var hubList = hubPanelsBySynth[id];
+      if (Array.isArray(hubList)) {
+        for (var hi = 0; hi < hubList.length; hi++) {
+          upsert(hubList[hi], hubList[hi] && hubList[hi]._source ? hubList[hi]._source : 'panel_file');
+        }
+      }
+
+      var runtimePanel = panelSpecs[id] || (def && def.profileId && panelSpecs[def.profileId]) || null;
+      if (runtimePanel) {
+        upsert(runtimePanel, runtimePanel._source || 'ui_view');
+      }
+
+      var userMap = userPanelsBySynth[id];
+      if (userMap && typeof userMap === 'object') {
+        var uKeys = Object.keys(userMap);
+        for (var ui = 0; ui < uKeys.length; ui++) {
+          var up = userMap[uKeys[ui]];
+          if (up && typeof up === 'object') {
+            upsert(up, 'ui_view');
+          }
+        }
+      }
+
+      var out = [];
+      for (var oi = 0; oi < order.length; oi++) {
+        out.push(byId[order[oi]]);
+      }
+      return out;
+    };
+
+    store.getActivePanelId = function (synthId) {
+      var id = synthId || store.instId;
+      var list = store.listPanels(id);
+      var chosen = activePanelIdsBySynth[id];
+      if (chosen) {
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] && list[i].id === chosen) return chosen;
+        }
+      }
+      /* Prefer user override if present, else first */
+      for (var j = 0; j < list.length; j++) {
+        if (list[j] && list[j]._source === 'ui_view' && list[j].has_official_base) return list[j].id;
+      }
+      return list.length > 0 ? String(list[0].id || '') : '';
+    };
+
+    store.setActivePanelId = function (synthId, panelId) {
+      var id = synthId || store.instId;
+      if (!panelId) return false;
+      activePanelIdsBySynth[id] = String(panelId);
+      persistAll();
+      emit();
+      return true;
+    };
+
+    store.getPanel = function (synthId) {
+      var id = synthId || store.instId;
+      var list = store.listPanels(id);
+      if (!list.length) return null;
+      var activeId = store.getActivePanelId(id);
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].id === activeId) return list[i];
+      }
+      return list[0];
+    };
+
+    store.registerPanel = function (synthId, panelSpec) {
+      if (!synthId || !panelSpec || typeof panelSpec !== 'object') return false;
+      var sid = String(synthId);
+      panelSpecs[sid] = panelSpec;
+      if (panelSpec.profile_id) {
+        panelSpecs[String(panelSpec.profile_id)] = panelSpec;
+      }
+      if (panelSpec.id) {
+        activePanelIdsBySynth[sid] = String(panelSpec.id);
+      }
+      emit();
+      return true;
+    };
+
+    store.saveUserPanel = function (synthId, panelSpec) {
+      var sid = synthId || store.instId;
+      if (!panelSpec || typeof panelSpec !== 'object' || !panelSpec.id) {
+        return { ok: false, error: 'Panel specification requires an id.' };
+      }
+      var pid = String(panelSpec.id);
+      var clean = stripInternalPanelMeta(panelSpec);
+      var official = getOfficialPanelFor(sid);
+      var hasBase = Boolean(official && official.id === pid);
+      var hubList = hubPanelsBySynth[sid];
+      if (!hasBase && Array.isArray(hubList)) {
+        for (var i = 0; i < hubList.length; i++) {
+          if (hubList[i] && hubList[i].id === pid && hubList[i]._source !== 'ui_view') {
+            hasBase = true;
+            break;
+          }
+        }
+      }
+
+      if (!userPanelsBySynth[sid] || typeof userPanelsBySynth[sid] !== 'object') {
+        userPanelsBySynth[sid] = {};
+      }
+      var stored = deepCloneJson(clean);
+      stored._source = 'ui_view';
+      stored.has_official_base = hasBase;
+      userPanelsBySynth[sid][pid] = stored;
+      panelSpecs[sid] = stored;
+      activePanelIdsBySynth[sid] = pid;
+
+      var hubSync = isHubConnected();
+      var req = null;
+      if (hubSync) {
+        req = hubHttpJson(
+          'PUT',
+          '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/panels/' + encodeURIComponent(pid),
+          { panel: clean, set_default: true }
+        );
+      }
+      persistAll();
+      setToast('Saved layout "' + (clean.name || pid) + '"' + (hubSync ? ' (syncing to Hub)' : ' (local)'));
+      emit();
+      return { ok: true, panel_id: pid, saved_local: true, hub_sync: hubSync, panel: stored, request: req };
+    };
+
+    store.deleteUserPanel = function (synthId, panelId) {
+      var sid = synthId || store.instId;
+      var pid = String(panelId || '');
+      if (!pid) return { ok: false, error: 'Missing panel_id.' };
+      var deletedLocal = false;
+      if (userPanelsBySynth[sid] && userPanelsBySynth[sid][pid]) {
+        delete userPanelsBySynth[sid][pid];
+        deletedLocal = true;
+      }
+      if (Array.isArray(hubPanelsBySynth[sid])) {
+        var nextHub = [];
+        for (var i = 0; i < hubPanelsBySynth[sid].length; i++) {
+          var hp = hubPanelsBySynth[sid][i];
+          if (hp && hp.id === pid && hp._source === 'ui_view') {
+            deletedLocal = true;
+            continue;
+          }
+          nextHub.push(hp);
+        }
+        hubPanelsBySynth[sid] = nextHub;
+      }
+      if (panelSpecs[sid] && panelSpecs[sid].id === pid && panelSpecs[sid]._source === 'ui_view') {
+        delete panelSpecs[sid];
+      }
+      var official = getOfficialPanelFor(sid);
+      if (activePanelIdsBySynth[sid] === pid) {
+        if (official && official.id) {
+          activePanelIdsBySynth[sid] = official.id;
+        } else {
+          delete activePanelIdsBySynth[sid];
+        }
+      }
+      var hubSync = isHubConnected();
+      var req = null;
+      if (hubSync) {
+        req = hubHttpJson(
+          'DELETE',
+          '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/panels/' + encodeURIComponent(pid)
+        );
+      }
+      persistAll();
+      setToast(deletedLocal ? 'Reset layout to official base' : 'Layout removed');
+      emit();
+      return { ok: true, deleted: true, deleted_local: deletedLocal, panel_id: pid, hub_sync: hubSync, request: req };
+    };
+
     store.beginGesture = function (part, uiSlot) {
       if (uiSlot < 0) return;
       var p = part != null ? part : currentState().activePart;
@@ -1541,10 +2168,8 @@
       var st = currentState();
       var p = part != null ? part : st.activePart;
       var wireIdx = slotToWireIndex(uiSlot);
-      var meta = paramMeta[wireIdx] || paramMeta[uiSlot];
-      var minVal = meta ? meta.min : 0;
-      var maxVal = meta ? meta.max : 127;
-      var clamped = clamp(rawValue, minVal, maxVal);
+      var rng = getParamRangeForSlot(uiSlot, wireIdx);
+      var clamped = clamp(rawValue, rng.min, rng.max);
       ensureParamIndexAllocated(uiSlot);
       ensureParamIndexAllocated(wireIdx);
       var uiOff = getDenseOffset(p, uiSlot);
@@ -1557,7 +2182,7 @@
           store.values[wireOff] = clamped;
         }
       }
-      if (uiSlot < 16 && p === st.activePart) {
+      if (uiSlot < getActiveSlotCount() && p === st.activePart) {
         st.buffers[st.activeAB].values[uiSlot] = clamped;
       }
       st.dirty = true;
@@ -1571,10 +2196,8 @@
       var p = part != null ? part : st.activePart;
       var wireIdx = slotToWireIndex(uiSlot);
       var wireId = slotToParamId(uiSlot);
-      var meta = paramMeta[wireIdx] || paramMeta[uiSlot];
-      var minVal = meta ? meta.min : 0;
-      var maxVal = meta ? meta.max : 127;
-      var clamped = clamp(finalValue, minVal, maxVal);
+      var rng = getParamRangeForSlot(uiSlot, wireIdx);
+      var clamped = clamp(finalValue, rng.min, rng.max);
       ensureParamIndexAllocated(uiSlot);
       ensureParamIndexAllocated(wireIdx);
       var uiOff = getDenseOffset(p, uiSlot);
@@ -1587,7 +2210,7 @@
           store.values[wireOff] = clamped;
         }
       }
-      if (uiSlot < 16 && p === st.activePart) {
+      if (uiSlot < getActiveSlotCount() && p === st.activePart) {
         st.buffers[st.activeAB].values[uiSlot] = clamped;
       }
       st.dirty = true;
@@ -1627,7 +2250,8 @@
       var st = currentState();
       var def = currentSynth();
       var buf = st.buffers[st.activeAB];
-      for (var uiSlot = 0; uiSlot < 16; uiSlot++) {
+      var count = getBaseControlCount();
+      for (var uiSlot = 0; uiSlot < count; uiSlot++) {
         var wireIdx = slotToWireIndex(uiSlot);
         sendParam(st.activePart, wireIdx, buf.values[uiSlot], { immediate: true });
       }
@@ -1666,8 +2290,46 @@
       if (transport) transport.disconnect();
       recallProgress = null;
       hasHydratedFromHub = false;
+      pairingInfo = null;
+      midiPorts = {
+        inputs: [],
+        outputs: [],
+        active_in: null,
+        active_out: null,
+        virtual_port: '',
+        mock_mode: true,
+        loaded: false
+      };
       setToast('Switched to offline Demo mode');
       emit();
+    };
+
+    store.getMidiPorts = function () {
+      return {
+        inputs: cloneArray(midiPorts.inputs),
+        outputs: cloneArray(midiPorts.outputs),
+        active_in: midiPorts.active_in,
+        active_out: midiPorts.active_out,
+        virtual_port: midiPorts.virtual_port,
+        mock_mode: Boolean(midiPorts.mock_mode),
+        loaded: Boolean(midiPorts.loaded)
+      };
+    };
+
+    store.refreshMidiPorts = function () {
+      return syncMidiPortsFromHub();
+    };
+
+    store.getPairingInfo = function () {
+      return pairingInfo ? cloneObj(pairingInfo) : null;
+    };
+
+    store.getDeviceRole = function () {
+      var ts = transport ? transport.getStatus() : null;
+      if (!ts || ts.mode !== 'hub' || ts.wsStatus !== 'connected') {
+        return 'demo';
+      }
+      return isLoopbackWsUrl(ts.wsUrl || DEFAULT_WS_URL) ? 'hub' : 'screen_client';
     };
 
     store.resolveWsUrl = function () {
@@ -1772,7 +2434,7 @@
 
     store.getGhostValue = function (uiSlot, part) {
       var p = part != null ? part : store.activePart;
-      var wireIdx = uiSlot >= 0 && uiSlot < 16 ? slotToWireIndex(uiSlot) : uiSlot;
+      var wireIdx = uiSlot >= 0 && uiSlot < getActiveSlotCount() ? slotToWireIndex(uiSlot) : uiSlot;
       var off = getDenseOffset(p, wireIdx);
       if (off === -1) return -1;
       return store.ghosts[off];
@@ -1780,7 +2442,7 @@
 
     store.isUnconfirmed = function (uiSlot, part) {
       var p = part != null ? part : store.activePart;
-      var wireIdx = uiSlot >= 0 && uiSlot < 16 ? slotToWireIndex(uiSlot) : uiSlot;
+      var wireIdx = uiSlot >= 0 && uiSlot < getActiveSlotCount() ? slotToWireIndex(uiSlot) : uiSlot;
       var off = getDenseOffset(p, wireIdx);
       if (off === -1) return !store.confirmed;
       return store.unconfirmed[off] !== 0;
@@ -1902,13 +2564,14 @@
       hasHydratedFromHub = false;
       var def = currentSynth();
       currentState().wireMaps = buildDefaultWireMaps(def);
-      if (layoutId === 'hardware_map' && !def.hasHardwareMap && !hasBindingsFor(instId)) {
+      if (layoutId === 'hardware_map' && !def.hasHardwareMap) {
         layoutId = 'custom_grid';
       }
       syncTypedArraysFromState();
       if (transport && isHubConnected()) {
         transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
         fetchSchemaForCurrent();
+        fetchPanelsForCurrent();
       }
       persistAll();
       setToast('Active synth: ' + def.shortName);
@@ -1936,12 +2599,9 @@
     };
 
     store.setLayout = function (nextLayout) {
-      if (nextLayout === 'hardware_map') {
-        if (currentSynth().hasHardwareMap || hasBindingsFor(store.instId)) {
-          layoutId = 'hardware_map';
-        } else {
-          layoutId = 'custom_grid';
-        }
+      var def = currentSynth();
+      if (nextLayout === 'hardware_map' && def && def.hasHardwareMap) {
+        layoutId = 'hardware_map';
       } else {
         layoutId = 'custom_grid';
       }
@@ -1981,7 +2641,7 @@
 
     store.getParamValue = function (uiSlot) {
       if (uiSlot < 0) return 0;
-      var wireIdx = uiSlot < 16 ? slotToWireIndex(uiSlot) : uiSlot;
+      var wireIdx = uiSlot < getActiveSlotCount() ? slotToWireIndex(uiSlot) : uiSlot;
       var off = getDenseOffset(store.activePart, wireIdx);
       if (off === -1) return 0;
       return store.values[off];
@@ -1989,50 +2649,76 @@
 
     store.getSavedParamValue = function (uiSlot) {
       var st = currentState();
-      if (uiSlot < 0 || uiSlot >= 16) return 0;
-      return st.savedValues[uiSlot] != null ? st.savedValues[uiSlot] : 0;
+      if (uiSlot < 0 || uiSlot >= getActiveSlotCount()) return 0;
+      if (st.savedValues[uiSlot] != null) return st.savedValues[uiSlot];
+      var sp = store.getParamSpec(uiSlot);
+      return sp ? sp.defaultValue : 0;
     };
 
     store.getControlName = function (uiSlot) {
       var def = currentSynth();
       var ctrl = def.controls[uiSlot];
-      if (!ctrl) return 'Control ' + (uiSlot + 1);
       var st = currentState();
       var labels = st.buffers[st.activeAB].labels;
       if (labels && typeof labels[uiSlot] === 'string' && labels[uiSlot].length > 0) {
         return labels[uiSlot];
       }
-      return ctrl.defaultLabel;
+      if (ctrl && ctrl.defaultLabel) return ctrl.defaultLabel;
+      var sp = st.schemaParamsBySlot ? st.schemaParamsBySlot[uiSlot] : null;
+      if (sp && sp.label) return sp.label;
+      return 'Control ' + (uiSlot + 1);
     };
 
     store.renameControl = function (uiSlot, newName) {
       var def = currentSynth();
-      var ctrl = def.controls[uiSlot];
-      if (!ctrl) return;
-      var trimmed = String(newName == null ? '' : newName).trim();
       var st = currentState();
+      var ctrl = def.controls[uiSlot];
+      var sp = st.schemaParamsBySlot ? st.schemaParamsBySlot[uiSlot] : null;
+      if (!ctrl && !sp) return;
+      var defaultLbl = (ctrl && ctrl.defaultLabel) ? ctrl.defaultLabel : ((sp && sp.label) ? sp.label : ('Control ' + (uiSlot + 1)));
+      var trimmed = String(newName == null ? '' : newName).trim();
       var buf = st.buffers[st.activeAB];
-      var nextLabel = trimmed || ctrl.defaultLabel;
+      var nextLabel = trimmed || defaultLbl;
       var prevLabel = store.getControlName(uiSlot);
       if (nextLabel === prevLabel) return;
 
       pushUndoSnapshot();
-      if (nextLabel === ctrl.defaultLabel) {
+      if (nextLabel === defaultLbl) {
         delete buf.labels[uiSlot];
       } else {
         buf.labels[uiSlot] = nextLabel.slice(0, 28);
       }
       st.dirty = true;
-      var resolvedLabel = buf.labels[uiSlot] || ctrl.defaultLabel;
-      recordBroadcast(uiSlot, resolvedLabel);
-      if (transport) {
-        transport.sendControlRename(effectiveHubInstId(), slotToWireIndex(uiSlot), resolvedLabel, {
-          part: st.activePart,
-          paramId: slotToParamId(uiSlot)
-        });
+      var resolvedLabel = buf.labels[uiSlot] || defaultLbl;
+      if (broadcastEnabled) {
+        recordBroadcast(uiSlot, resolvedLabel);
+        if (transport) {
+          transport.sendControlRename(effectiveHubInstId(), slotToWireIndex(uiSlot), resolvedLabel, {
+            part: st.activePart,
+            paramId: slotToParamId(uiSlot)
+          });
+        }
+        setToast('Renamed to "' + resolvedLabel + '" · Label synced');
+      } else {
+        setToast('Renamed to "' + resolvedLabel + '" (local only)');
       }
       persistAll();
-      setToast('Renamed to "' + resolvedLabel + '" · Broadcast live');
+      emit();
+    };
+
+    store.isBroadcastEnabled = function () {
+      return Boolean(broadcastEnabled);
+    };
+
+    store.setBroadcastEnabled = function (flag) {
+      broadcastEnabled = Boolean(flag);
+      persistAll();
+      setToast(broadcastEnabled ? 'Label Sync enabled' : 'Label Sync paused');
+      emit();
+    };
+
+    store.showToast = function (message, opts) {
+      setToast(message, opts);
       emit();
     };
 
@@ -2049,7 +2735,7 @@
     };
 
     store.bindControllerCC = function (uiSlot, ccNum) {
-      if (uiSlot < 0 || uiSlot >= 16) return;
+      if (uiSlot < 0 || uiSlot >= getActiveSlotCount()) return;
       var cc = clamp(ccNum, 0, 127);
       var st = currentState();
       st.bindings[uiSlot] = cc;
@@ -2108,16 +2794,60 @@
         dirty: st.dirty,
         activeAB: st.activeAB,
         canUndo: st.undoStack.length > 0,
+        canRedo: st.redoStack.length > 0,
         syncStatus: st.syncStatus,
         hwLink: hwLink,
         hwSyncState: hwSyncState
       };
     };
 
+    store.canRedo = function () {
+      return currentState().redoStack.length > 0;
+    };
+
+    store.stepPatch = function (delta) {
+      var st = currentState();
+      if (!st.patches.length) return '';
+      var curIdx = 0;
+      for (var i = 0; i < st.patches.length; i++) {
+        if (st.patches[i].id === st.patchId) {
+          curIdx = i;
+          break;
+        }
+      }
+      var step = Number(delta) < 0 ? -1 : 1;
+      var nextIdx = (curIdx + step + st.patches.length) % st.patches.length;
+      var nextId = st.patches[nextIdx].id;
+      store.selectPatch(nextId);
+      return nextId;
+    };
+
     store.selectPatch = function (patchId) {
       var st = currentState();
-      var patch = getPatchById(st, patchId);
-      if (!patch) return;
+      var patch = findPatchById(st, patchId);
+      if (!patch && Array.isArray(hubPresetResults)) {
+        for (var r = 0; r < hubPresetResults.length; r++) {
+          var hit = hubPresetResults[r];
+          if (hit && hit.preset_id === patchId) {
+            patch = {
+              id: String(hit.preset_id),
+              name: String(hit.name || 'Untitled'),
+              bank: String(hit.source_bank || hit.category || 'Library'),
+              tags: Array.isArray(hit.tags) ? cloneArray(hit.tags) : (hit.category ? [String(hit.category)] : []),
+              values: cloneArray(st.buffers[st.activeAB].values),
+              labels: {},
+              isUser: true
+            };
+            st.patches.push(patch);
+            break;
+          }
+        }
+      }
+      if (!patch) {
+        setToast('Patch not found', { kind: 'warn' });
+        emit();
+        return false;
+      }
       pushUndoSnapshot();
       st.patchId = patch.id;
       st.savedValues = cloneArray(patch.values);
@@ -2126,7 +2856,7 @@
       st.buffers.B = { values: cloneArray(patch.values), labels: cloneObj(patch.labels) };
       st.activeAB = 'A';
       st.dirty = false;
-      st.syncStatus = currentSynth().oneWay ? 'Ready (1-way)' : 'Synced';
+      st.syncStatus = currentSynth().oneWay ? 'Ready (send-only)' : 'Synced';
       syncTypedArraysFromState();
       if (isHubConnected() && isSchemaBound()) {
         pushAllActiveSlotsToHub();
@@ -2134,22 +2864,100 @@
       store.auditionPreset(patch.id, st.activePart);
       setToast('Loaded "' + patch.name + '"');
       emit();
+      return true;
+    };
+
+    store.revertPatch = function () {
+      var st = currentState();
+      pushUndoSnapshot();
+      var buf = st.buffers[st.activeAB];
+      buf.values = cloneArray(st.savedValues);
+      buf.labels = cloneObj(st.savedLabels);
+      st.dirty = false;
+      st.syncStatus = currentSynth().oneWay ? 'Ready (send-only)' : 'Synced';
+      syncTypedArraysFromState();
+      pushAllActiveSlotsToHub();
+      persistAll();
+      setToast('Reverted to saved patch');
+      emit();
+    };
+
+    store.initPatch = function () {
+      var st = currentState();
+      var def = currentSynth();
+      pushUndoSnapshot();
+      var vals = [];
+      var count = getBaseControlCount();
+      for (var i = 0; i < count; i++) {
+        var ctrl = def.controls[i];
+        var key = ctrl && ctrl.key ? String(ctrl.key).toLowerCase() : '';
+        var lbl = ctrl && ctrl.defaultLabel ? String(ctrl.defaultLabel).toLowerCase() : '';
+        var isLvl = key.indexOf('level') !== -1 || lbl.indexOf('level') !== -1 || lbl.indexOf('volume') !== -1;
+        var minVal = (ctrl && typeof ctrl.min === 'number') ? ctrl.min : 0;
+        var maxVal = (ctrl && typeof ctrl.max === 'number') ? ctrl.max : 127;
+        var v = (ctrl && typeof ctrl.defaultValue === 'number')
+          ? clamp(ctrl.defaultValue, minVal, maxVal)
+          : (isLvl ? 100 : 64);
+        vals.push(v);
+      }
+      st.buffers[st.activeAB] = { values: vals, labels: {} };
+      st.dirty = true;
+      st.syncStatus = def.oneWay ? 'Modified (send-only)' : 'Initialized';
+      syncTypedArraysFromState();
+      pushAllActiveSlotsToHub();
+      persistAll();
+      setToast('Initialized patch');
+      emit();
+    };
+
+    store.copyAB = function (fromSlot, toSlot) {
+      var src = fromSlot === 'B' ? 'B' : 'A';
+      var dst = toSlot === 'B' ? 'B' : 'A';
+      if (src === dst) return;
+      var st = currentState();
+      pushUndoSnapshot();
+      st.buffers[dst] = {
+        values: cloneArray(st.buffers[src].values),
+        labels: cloneObj(st.buffers[src].labels)
+      };
+      st.activeAB = dst;
+      st.dirty = true;
+      syncTypedArraysFromState();
+      pushAllActiveSlotsToHub();
+      persistAll();
+      setToast('Copied ' + src + ' → ' + dst);
+      emit();
     };
 
     store.undo = function () {
       var st = currentState();
       if (!st.undoStack.length) return;
+      st.redoStack.push(captureSnapshot(st));
+      if (st.redoStack.length > MAX_UNDO) {
+        st.redoStack.shift();
+      }
       var snap = st.undoStack.pop();
-      st.activeAB = snap.activeAB || st.activeAB;
-      st.buffers[st.activeAB] = {
-        values: cloneArray(snap.values),
-        labels: cloneObj(snap.labels)
-      };
-      st.dirty = Boolean(snap.dirty);
+      applySnapshot(st, snap);
       syncTypedArraysFromState();
       pushAllActiveSlotsToHub();
       persistAll();
-      setToast('Undid last change');
+      setToast('Undid last change', { canRedo: true });
+      emit();
+    };
+
+    store.redo = function () {
+      var st = currentState();
+      if (!st.redoStack.length) return;
+      st.undoStack.push(captureSnapshot(st));
+      if (st.undoStack.length > MAX_UNDO) {
+        st.undoStack.shift();
+      }
+      var snap = st.redoStack.pop();
+      applySnapshot(st, snap);
+      syncTypedArraysFromState();
+      pushAllActiveSlotsToHub();
+      persistAll();
+      setToast('Redid change');
       emit();
     };
 
@@ -2237,8 +3045,11 @@
       st.savedValues = cloneArray(buf.values);
       st.savedLabels = cloneObj(buf.labels);
       st.dirty = false;
-      st.syncStatus = def.oneWay ? 'Saved locally (1-way)' : 'Saved & Synced';
-      hubHttpJson('POST', '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/patches', {
+      var hubLive = isHubConnected();
+      st.syncStatus = hubLive
+        ? 'Saved locally (syncing…)'
+        : (def.oneWay ? 'Saved locally (send-only)' : 'Saved locally');
+      var saveReq = hubHttpJson('POST', '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/patches', {
         preset_id: savedObj.id,
         name: cleanName,
         category: tags[0] || '',
@@ -2249,6 +3060,21 @@
         as_copy: Boolean(o.asCopy),
         hw_link: savedObj.hwLink || null
       });
+      if (hubLive && saveReq && typeof saveReq.then === 'function') {
+        saveReq.then(function (res) {
+          if (res) {
+            st.syncStatus = 'Saved & Synced';
+          } else {
+            st.syncStatus = 'Saved locally — Hub sync failed';
+            setToast('Saved locally — Hub sync failed', { kind: 'warn' });
+          }
+          emit();
+        }).catch(function () {
+          st.syncStatus = 'Saved locally — Hub sync failed';
+          setToast('Saved locally — Hub sync failed', { kind: 'warn' });
+          emit();
+        });
+      }
       persistAll();
       emit();
       return cloneObj(savedObj);
@@ -2372,7 +3198,31 @@
       next.updated_at = new Date().toISOString();
       st.settings = next;
       persistAll();
-      hubHttpJson('PUT', '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/settings', next);
+      var putReq = hubHttpJson('PUT', '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/settings', next);
+      if (putReq && typeof putReq.then === 'function') {
+        putReq.then(function (resp) {
+          if (resp && typeof resp === 'object') {
+            var changed = false;
+            if (resp.active_midi_in !== undefined) {
+              midiPorts.active_in = typeof resp.active_midi_in === 'string' ? resp.active_midi_in : null;
+              changed = true;
+            }
+            if (resp.active_midi_out !== undefined) {
+              midiPorts.active_out = typeof resp.active_midi_out === 'string' ? resp.active_midi_out : null;
+              changed = true;
+            }
+            if (typeof resp.midi_mock_mode === 'boolean') {
+              midiPorts.mock_mode = resp.midi_mock_mode;
+              midiPorts.loaded = true;
+              changed = true;
+            }
+            if (changed) emit();
+          }
+          if (p.midi_in_port !== undefined || p.midi_out_port !== undefined) {
+            syncMidiPortsFromHub();
+          }
+        });
+      }
       setToast('Saved ' + currentSynth().shortName + ' settings');
       emit();
       return { ok: true, settings: cloneObj(next) };
@@ -2446,7 +3296,8 @@
           var vals = Array.isArray(entry.values)
             ? cloneArray(entry.values)
             : paramsMapToValues(entry.params, sdef, null);
-          while (vals.length < 16) vals.push(64);
+          var minLen = slotCountForDef(sdef, 0);
+          while (vals.length < minLen) vals.push(64);
           var patchObj = {
             id: pid,
             name: String(entry.name || 'Imported Patch').slice(0, 64),
@@ -2686,7 +3537,8 @@
       var changedParams = 0;
       var baseVals = slotObj ? slotObj.values : [];
       var nextVals = buf ? buf.values : (srcPatch ? srcPatch.values : []);
-      for (var p = 0; p < 16; p++) { if (baseVals[p] !== nextVals[p]) changedParams += 1; }
+      var paramCmpLen = Math.max(baseVals.length, nextVals.length);
+      for (var p = 0; p < paramCmpLen; p++) { if (baseVals[p] !== nextVals[p]) changedParams += 1; }
       return {
         ok: true, dry_run: true, blocked: blocked,
         code: blocked ? 'HARDWARE_WRITE_DISABLED' : '',
@@ -2848,7 +3700,10 @@
         instruments: cloneArray(hubInstruments),
         activePresets: cloneObj(activePresets),
         dawOwnership: cloneObj(store.dawOwnership),
-        recallProgress: recallProgress ? cloneObj(recallProgress) : null
+        recallProgress: recallProgress ? cloneObj(recallProgress) : null,
+        deviceRole: store.getDeviceRole(),
+        midiPorts: store.getMidiPorts(),
+        pairingInfo: store.getPairingInfo()
       };
     };
 
@@ -2892,7 +3747,11 @@
       if (!st.mixerVolumes || st.mixerVolumes.length < 16) {
         st.mixerVolumes = cloneArray(DEFAULT_MIXER_VOLUMES);
       }
-      st.mixerVolumes[idx] = next;
+      if (st.mixerVolumes[idx] !== next) {
+        st.mixerVolumes[idx] = next;
+        persistAll();
+        emit();
+      }
       return next;
     };
 

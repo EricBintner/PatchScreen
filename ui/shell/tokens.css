@@ -49,6 +49,33 @@
   --sm-bevel-hi: rgba(255, 255, 255, 0.09);
   --sm-bevel-lo: rgba(0, 0, 0, 0.65);
   --sm-silk: #EAB308;
+
+  /* Hardware control primitives — Classic Hardware */
+  --sm-switch-slot: #0C0D10;
+  --sm-switch-bat-top: #D6DAE2;
+  --sm-switch-bat-bot: #6E7482;
+  --sm-switch-rim: #4B4F5A;
+  --sm-switch-cap: #2B2E36;
+  --sm-fader-track: #0C0E12;
+  --sm-fader-groove: #252830;
+  --sm-fader-cap-top: #3C404A;
+  --sm-fader-cap-bot: #1A1C22;
+  --sm-fader-rim: #525763;
+  --sm-fader-tick: #787E8C;
+  --sm-led-red: #E0483A;
+  --sm-led-amber: #EAB308;
+  --sm-led-green: #52C48A;
+  --sm-led-glow: rgba(234, 179, 8, 0.28);
+  --sm-sec-head-bg: #262932;
+  --sm-sec-head-ink: #EAB308;
+
+  /* Edit mode & modular jack tokens — Classic Hardware */
+  --sm-edit-grid: rgba(234, 179, 8, 0.14);
+  --sm-edit-sel: #EAB308;
+  --sm-edit-drop-ok: rgba(82, 196, 138, 0.28);
+  --sm-edit-drop-bad: rgba(224, 72, 58, 0.30);
+  --sm-jack-ring: #9FA6B4;
+  --sm-jack-hole: #090A0D;
 }
 
 [data-theme="metal"] {
@@ -95,6 +122,33 @@
   --sm-bevel-hi: rgba(255, 255, 255, 0.78);
   --sm-bevel-lo: rgba(0, 0, 0, 0.28);
   --sm-silk: #1E2228;
+
+  /* Hardware control primitives — Brushed Metal */
+  --sm-switch-slot: #2C313A;
+  --sm-switch-bat-top: #F2F5F8;
+  --sm-switch-bat-bot: #7B838E;
+  --sm-switch-rim: #5C6470;
+  --sm-switch-cap: #2D333B;
+  --sm-fader-track: #3B424C;
+  --sm-fader-groove: #8C949F;
+  --sm-fader-cap-top: #F0F3F7;
+  --sm-fader-cap-bot: #A9B1BC;
+  --sm-fader-rim: #616975;
+  --sm-fader-tick: #3F4650;
+  --sm-led-red: #D94E28;
+  --sm-led-amber: #C9821E;
+  --sm-led-green: #1F7A61;
+  --sm-led-glow: rgba(217, 78, 40, 0.22);
+  --sm-sec-head-bg: #1E2228;
+  --sm-sec-head-ink: #EEF2F6;
+
+  /* Edit mode & modular jack tokens — Brushed Metal */
+  --sm-edit-grid: rgba(30, 34, 40, 0.16);
+  --sm-edit-sel: #D94E28;
+  --sm-edit-drop-ok: rgba(31, 122, 97, 0.24);
+  --sm-edit-drop-bad: rgba(217, 78, 40, 0.26);
+  --sm-jack-ring: #6E7682;
+  --sm-jack-hole: #14171B;
 }
 
 [data-theme="vector"] {
@@ -141,4 +195,31 @@
   --sm-bevel-hi: transparent;
   --sm-bevel-lo: transparent;
   --sm-silk: #8AFFB0;
+
+  /* Hardware control primitives — Retro Vector P31 */
+  --sm-switch-slot: #050806;
+  --sm-switch-bat-top: #39E575;
+  --sm-switch-bat-bot: #1C6B3A;
+  --sm-switch-rim: #39E575;
+  --sm-switch-cap: #0D2416;
+  --sm-fader-track: #050806;
+  --sm-fader-groove: #1C6B3A;
+  --sm-fader-cap-top: #0D2416;
+  --sm-fader-cap-bot: #050806;
+  --sm-fader-rim: #39E575;
+  --sm-fader-tick: #29A656;
+  --sm-led-red: #8AFFB0;
+  --sm-led-amber: #39E575;
+  --sm-led-green: #8AFFB0;
+  --sm-led-glow: none;
+  --sm-sec-head-bg: #0D2416;
+  --sm-sec-head-ink: #8AFFB0;
+
+  /* Edit mode & modular jack tokens — Retro Vector P31 */
+  --sm-edit-grid: rgba(57, 229, 117, 0.18);
+  --sm-edit-sel: #8AFFB0;
+  --sm-edit-drop-ok: rgba(138, 255, 176, 0.22);
+  --sm-edit-drop-bad: rgba(234, 179, 8, 0.28);
+  --sm-jack-ring: #39E575;
+  --sm-jack-hole: #050806;
 }

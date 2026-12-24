@@ -88,9 +88,12 @@
   function renderSyncPillHtml(ps) {
     var state = ps.hwSyncState || 'unlinked';
     var link = ps.hwLink || null;
+    if (state === 'unlinked') {
+      return '';
+    }
     var cls = 'sm-hw-sync-pill is-unlinked';
-    var text = 'Software Only';
-    var title = 'Saved in Software Library only (hardware unchanged)';
+    var text = '';
+    var title = '';
 
     if (state === 'synced' && link) {
       cls = 'sm-hw-sync-pill is-synced';
@@ -98,12 +101,14 @@
       title = 'Linked and synced with synth slot ' + String(link.bank_id) + ':' + pad3(link.slot);
     } else if (state === 'local_ahead') {
       cls = 'sm-hw-sync-pill is-ahead';
-      text = link ? ('Local ahead · ' + shortBankCode(link.bank_id) + ':' + pad3(link.slot)) : 'Local ahead';
-      title = 'Software edits are ahead of the linked synth memory slot';
+      text = link ? ('Unsaved to Synth · ' + shortBankCode(link.bank_id) + ':' + pad3(link.slot)) : 'Unsaved to Synth';
+      title = 'App edits have not been written to the linked synth slot yet';
     } else if (state === 'hw_only') {
       cls = 'sm-hw-sync-pill is-hw-only';
-      text = 'HW Only';
-      title = 'Read from hardware memory, not yet saved to Software Library';
+      text = 'From Synth';
+      title = 'Loaded from synth memory — save to keep in your Library';
+    } else {
+      return '';
     }
 
     return '<span class="' + cls + '" title="' + escapeHtml(title) + '">' + escapeHtml(text) + '</span>';
@@ -114,13 +119,12 @@
     var cls = dr.blocked ? 'sm-hw-dryrun is-blocked' : 'sm-hw-dryrun is-ok';
     var headText = dr.blocked
       ? ('Blocked: ' + (dr.reason || dr.code || 'Cannot write to slot'))
-      : ('Dry-Run Ready · ' + (dr.bank_label || dr.bank_id) + ' ' + pad3(dr.slot));
+      : ('Ready to write · ' + (dr.bank_label || dr.bank_id) + ' ' + pad3(dr.slot));
     var details = '';
     if (!dr.blocked || dr.code === 'HARDWARE_WRITE_DISABLED') {
       details = '<div class="sm-hw-dryrun-meta sm-td-mono">' +
         'Name: "' + escapeHtml(dr.current_hw_name || '') + '" &rarr; "' + escapeHtml(dr.next_hw_name || '') + '"' +
         ' &middot; ' + escapeHtml(String(dr.changed_params || 0)) + ' changed' +
-        ' &middot; ' + escapeHtml(String(dr.bytes_to_send || 0)) + ' B' +
         ' &middot; Auto-backup: ON' +
         '</div>';
     }
@@ -140,10 +144,24 @@
       '</div>';
   }
 
+  function formatHwNameCounter(name, maxLen) {
+    var s = String(name || '');
+    var len = s.length;
+    var max = Number(maxLen);
+    if (isNaN(max) || max <= 0) {
+      return '';
+    }
+    var over = len > max;
+    var text = 'HW Name: ' + len + '/' + max;
+    if (over) {
+      text += ' (truncates to "' + s.slice(0, max) + '")';
+    }
+    return { text: text, over: over };
+  }
+
   function renderPatchBarHtml(store, uiState) {
     var state = uiState || {};
-    var synth = store.getSynth() || { name: 'Synth', shortName: 'Synth', badge: '' };
-    var ps = store.getPatchState() || {
+    var ps = (store && typeof store.getPatchState === 'function' ? store.getPatchState() : null) || {
       patchId: '',
       patchName: 'Init',
       patchBank: '',
@@ -163,6 +181,11 @@
       ? store.getSynthSettings()
       : { experimental_hw_write: false };
 
+    var hasHwStorage = Boolean(storage && storage.tier && storage.tier !== 'none' && Array.isArray(storage.banks) && storage.banks.length > 0);
+    var hwNameMax = (storage && typeof storage.name_max_len === 'number' && storage.name_max_len > 0)
+      ? storage.name_max_len
+      : (hasHwStorage ? 16 : 0);
+
     var patches = ps.patches || [];
     var optionsHtml = '';
     var i;
@@ -179,7 +202,11 @@
     var dirtyCls = ps.dirty ? 'is-dirty' : 'is-saved';
     var dirtyText = ps.dirty ? 'Edited' : 'Saved';
     var undoDisabled = ps.canUndo ? '' : ' disabled="disabled"';
+    var redoEnabled = (store && typeof store.canRedo === 'function') ? Boolean(store.canRedo()) : false;
+    var redoDisabled = redoEnabled ? '' : ' disabled="disabled"';
+    var revertDisabled = ps.dirty ? '' : ' disabled="disabled"';
     var abA = ps.activeAB !== 'B';
+    var abMenuOpen = Boolean(state.abMenuOpen);
     var saveOpen = Boolean(state.saveOpen);
     var draftName = (state.saveDraftName !== undefined && state.saveDraftName !== null)
       ? state.saveDraftName
@@ -187,6 +214,18 @@
     var draftTags = Array.isArray(state.saveDraftTags)
       ? state.saveDraftTags
       : (ps.patchTags || []).slice();
+
+    var abMenuHtml = '';
+    if (abMenuOpen) {
+      abMenuHtml = '' +
+        '<div class="sm-ab-menu" role="menu" aria-label="Patch compare and history actions">' +
+        '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-ab-copy="A:B">Copy A &rarr; B</button>' +
+        '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-ab-copy="B:A">Copy B &rarr; A</button>' +
+        '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-patch-revert="1"' + revertDisabled + '>Revert to Saved</button>' +
+        '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-patch-init="1">Init Patch</button>' +
+        '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-patch-redo="1"' + redoDisabled + '>Redo</button>' +
+        '</div>';
+    }
 
     var popoverHtml = '';
     if (saveOpen) {
@@ -201,8 +240,13 @@
           escapeHtml(MOOD_TAGS[t]) + '</button>';
       }
 
+      var counterInfo = hwNameMax > 0 ? formatHwNameCounter(draftName, hwNameMax) : null;
+      var counterHtml = counterInfo
+        ? '<span class="sm-hw-name-counter' + (counterInfo.over ? ' is-over' : '') + '" data-sm-save-name-counter="1" data-sm-hw-name-max="' + hwNameMax + '">' + escapeHtml(counterInfo.text) + '</span>'
+        : '';
+
       var hwSectionHtml = '';
-      if (storage && storage.tier && storage.tier !== 'none' && Array.isArray(storage.banks) && storage.banks.length > 0) {
+      if (hasHwStorage) {
         var defaultBank = firstWritableBank(storage);
         var chosenBankId = state.saveHwBankId || (ps.hwLink && ps.hwLink.bank_id) || (defaultBank ? defaultBank.id : storage.banks[0].id);
         var chosenBank = findBank(storage, chosenBankId) || defaultBank || storage.banks[0];
@@ -224,11 +268,11 @@
 
         var slotHintHtml = '';
         if (!chosenBank.writable) {
-          slotHintHtml = '<span class="sm-hw-slot-hint is-blocked">Read-Only ROM — writes blocked</span>';
+          slotHintHtml = '<span class="sm-hw-slot-hint is-blocked">Read-Only ROM &mdash; writes blocked</span>';
         } else if (reserved) {
-          slotHintHtml = '<span class="sm-hw-slot-hint is-blocked">Reserved (Tier 2B) — writes blocked</span>';
+          slotHintHtml = '<span class="sm-hw-slot-hint is-blocked">Reserved for session recall (locked)</span>';
         } else if (slotWritable) {
-          slotHintHtml = '<span class="sm-hw-slot-hint is-writable">Writable · Backup created before write</span>';
+          slotHintHtml = '<span class="sm-hw-slot-hint is-writable">Ready to write &middot; Backup created first</span>';
         } else {
           slotHintHtml = '<span class="sm-hw-slot-hint is-blocked">Slot out of range (' + chosenBank.slot_start + '–' + chosenBank.slot_end + ')</span>';
         }
@@ -236,27 +280,27 @@
         var gateNotice = '';
         if (!hwEnabled) {
           gateNotice = '<div class="sm-hw-gate-note">' +
-            '<span>Hardware writes are OFF by default for safety.</span> ' +
+            '<span>Synth memory writes are OFF by default for safety.</span> ' +
             '<button type="button" class="sm-btn sm-btn-sm" data-sm-save-open-settings="1">Enable in Synths &amp; MIDI</button>' +
             '</div>';
         }
 
         var protectHtml = storage.requires_memory_protect_off
-          ? '<p class="sm-hw-protect-note">Reminder: Turn Memory Protect OFF on hardware before writing.</p>'
+          ? '<p class="sm-hw-protect-note">Reminder: Turn Memory Protect OFF on your synth before writing.</p>'
           : '';
 
         hwSectionHtml = '' +
           '<div class="sm-save-hw-box">' +
           '<label class="sm-save-hw-toggle">' +
           '<input type="checkbox" data-sm-save-to-hw="1"' + (saveToHw ? ' checked="checked"' : '') + (hwEnabled ? '' : ' disabled="disabled"') + ' /> ' +
-          '<span>Also save to synth (Experimental)</span>' +
+          '<span>Also write to synth memory (Beta)</span>' +
           '</label>' +
           gateNotice +
           '<div class="sm-save-hw-controls">' +
-          '<select class="sm-select sm-hw-bank-select" data-sm-save-hw-bank="1" aria-label="Hardware bank">' + bankOpts + '</select>' +
+          '<select class="sm-select sm-hw-bank-select" data-sm-save-hw-bank="1" aria-label="Synth bank">' + bankOpts + '</select>' +
           '<input type="number" class="sm-text-input sm-hw-slot-input" data-sm-save-hw-slot="1" ' +
-          'min="' + chosenBank.slot_start + '" max="' + chosenBank.slot_end + '" value="' + escapeHtml(String(chosenSlot)) + '" aria-label="Hardware slot" />' +
-          '<button type="button" class="sm-btn sm-btn-sm" data-sm-save-dry-run="1">Dry-Run Preview</button>' +
+          'min="' + chosenBank.slot_start + '" max="' + chosenBank.slot_end + '" value="' + escapeHtml(String(chosenSlot)) + '" aria-label="Synth slot" />' +
+          '<button type="button" class="sm-btn sm-btn-sm" data-sm-save-dry-run="1">Preview Write</button>' +
           slotHintHtml +
           '</div>' +
           protectHtml +
@@ -271,6 +315,7 @@
         '<input id="sm-save-name-input" type="text" class="sm-text-input sm-save-name-input" ' +
         'data-sm-save-name="1" maxlength="40" value="' + escapeHtml(draftName) + '" ' +
         'placeholder="Name this patch…" />' +
+        counterHtml +
         '</div>' +
         '<div class="sm-save-tags">' +
         '<span class="sm-save-label">Mood Tags</span>' +
@@ -281,24 +326,26 @@
         '<button type="button" class="sm-btn sm-btn-primary" data-sm-save-commit="overwrite">Save</button>' +
         '<button type="button" class="sm-btn" data-sm-save-commit="copy">Save Copy</button>' +
         '<button type="button" class="sm-btn sm-btn-ghost" data-sm-save-cancel="1">Cancel</button>' +
+        '<span class="sm-save-kbd-hint">Enter to save &middot; Esc to cancel</span>' +
         '</div>' +
         '</div>';
     }
 
-    var badgeText = synth.shortName || synth.name || 'Synth';
-    var subBadge = synth.badge ? '<span class="sm-synth-subbadge">' + escapeHtml(synth.badge) + '</span>' : '';
+    var canStep = patches.length > 1;
+    var stepDisabled = canStep ? '' : ' disabled="disabled"';
 
     return '' +
-      '<section class="sm-patch-bar-wrap" aria-label="Patch safety bar">' +
+      '<section class="sm-patch-bar-wrap" aria-label="Patch bar">' +
       '<div class="sm-patch-bar">' +
       '<div class="sm-patch-bar-left sm-patch-oled-window">' +
-      '<div class="sm-synth-badge">' +
-      '<span class="sm-synth-badge-name">' + escapeHtml(badgeText) + '</span>' +
-      subBadge +
-      '</div>' +
+      '<div class="sm-patch-stepper">' +
+      '<button type="button" class="sm-btn sm-btn-sm sm-patch-step-btn" data-sm-patch-prev="1"' + stepDisabled + ' aria-label="Previous patch" title="Previous patch">&lt;</button>' +
       '<select class="sm-patch-select" data-sm-patch-select="1" aria-label="Select patch">' +
       optionsHtml +
       '</select>' +
+      '<button type="button" class="sm-btn sm-btn-sm sm-patch-step-btn" data-sm-patch-next="1"' + stepDisabled + ' aria-label="Next patch" title="Next patch">&gt;</button>' +
+      '</div>' +
+      '<button type="button" class="sm-btn sm-btn-sm sm-patch-browse-btn" data-sm-patch-browse="1" title="Search and browse patch library">Browse&hellip;</button>' +
       '<span class="sm-dirty-pill ' + dirtyCls + '" aria-live="polite">' +
       '<span class="sm-dirty-dot" aria-hidden="true"></span>' +
       '<span>' + dirtyText + '</span>' +
@@ -306,12 +353,16 @@
       renderSyncPillHtml(ps) +
       '</div>' +
       '<div class="sm-patch-bar-right">' +
-      '<button type="button" class="sm-btn sm-hw-switch" data-sm-patch-undo="1"' + undoDisabled + ' title="Undo last edit">Undo</button>' +
+      '<button type="button" class="sm-btn sm-hw-switch" data-sm-patch-undo="1"' + undoDisabled + ' title="Undo last edit (Cmd/Ctrl+Z)">Undo</button>' +
+      '<div class="sm-ab-wrap">' +
       '<div class="sm-seg-group sm-ab-group" role="group" aria-label="A/B Compare">' +
       '<button type="button" class="sm-seg-btn sm-hw-switch' + (abA ? ' is-active' : '') + '" data-sm-ab="A" aria-pressed="' + (abA ? 'true' : 'false') + '"><span class="sm-hw-switch-led" aria-hidden="true"></span>A</button>' +
       '<button type="button" class="sm-seg-btn sm-hw-switch' + (!abA ? ' is-active' : '') + '" data-sm-ab="B" aria-pressed="' + (!abA ? 'true' : 'false') + '"><span class="sm-hw-switch-led" aria-hidden="true"></span>B</button>' +
+      '<button type="button" class="sm-seg-btn sm-hw-switch sm-ab-caret' + (abMenuOpen ? ' is-active' : '') + '" data-sm-ab-menu-toggle="1" aria-haspopup="menu" aria-expanded="' + (abMenuOpen ? 'true' : 'false') + '" aria-label="More patch compare actions" title="Copy A/B, Revert, Init, Redo">&#9662;</button>' +
       '</div>' +
-      '<button type="button" class="sm-btn sm-hw-switch" data-sm-patch-mutate="1" title="Bounded tone variation (±15%)">Mutate</button>' +
+      abMenuHtml +
+      '</div>' +
+      '<button type="button" class="sm-btn sm-hw-switch" data-sm-patch-mutate="1" title="Subtle tone variation (±15%)">Mutate</button>' +
       '<button type="button" class="sm-btn sm-hw-switch' + ((ps.dirty || saveOpen) ? ' sm-btn-primary' : '') + '" ' +
       'data-sm-patch-save-toggle="1" aria-expanded="' + (saveOpen ? 'true' : 'false') + '">Save Patch</button>' +
       '</div>' +
@@ -327,6 +378,42 @@
     var state = uiState || {};
     var notify = typeof rerender === 'function' ? rerender : function () {};
 
+    var prevBtn = containerEl.querySelector('[data-sm-patch-prev]');
+    if (prevBtn) {
+      prevBtn.addEventListener('click', function () {
+        if (typeof store.stepPatch === 'function') {
+          store.stepPatch(-1);
+        }
+        state.saveOpen = false;
+        state.abMenuOpen = false;
+        notify();
+      });
+    }
+
+    var nextBtn = containerEl.querySelector('[data-sm-patch-next]');
+    if (nextBtn) {
+      nextBtn.addEventListener('click', function () {
+        if (typeof store.stepPatch === 'function') {
+          store.stepPatch(1);
+        }
+        state.saveOpen = false;
+        state.abMenuOpen = false;
+        notify();
+      });
+    }
+
+    var browseBtn = containerEl.querySelector('[data-sm-patch-browse]');
+    if (browseBtn) {
+      browseBtn.addEventListener('click', function () {
+        state.saveOpen = false;
+        state.abMenuOpen = false;
+        if (typeof store.openUtility === 'function') {
+          store.openUtility('patches');
+        }
+        notify();
+      });
+    }
+
     var patchSelect = containerEl.querySelector('[data-sm-patch-select]');
     if (patchSelect) {
       patchSelect.addEventListener('change', function () {
@@ -334,6 +421,7 @@
           store.selectPatch(patchSelect.value);
         }
         state.saveOpen = false;
+        state.abMenuOpen = false;
         notify();
       });
     }
@@ -357,9 +445,65 @@
           if (typeof store.switchAB === 'function') {
             store.switchAB(slot);
           }
+          state.abMenuOpen = false;
           notify();
         });
       })(abBtns[i]);
+    }
+
+    var abMenuToggle = containerEl.querySelector('[data-sm-ab-menu-toggle]');
+    if (abMenuToggle) {
+      abMenuToggle.addEventListener('click', function () {
+        state.abMenuOpen = !state.abMenuOpen;
+        notify();
+      });
+    }
+
+    var abCopyBtns = containerEl.querySelectorAll('[data-sm-ab-copy]');
+    for (i = 0; i < abCopyBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          var spec = String(btn.getAttribute('data-sm-ab-copy') || 'A:B').split(':');
+          if (typeof store.copyAB === 'function') {
+            store.copyAB(spec[0] || 'A', spec[1] || 'B');
+          }
+          state.abMenuOpen = false;
+          notify();
+        });
+      })(abCopyBtns[i]);
+    }
+
+    var revertBtn = containerEl.querySelector('[data-sm-patch-revert]');
+    if (revertBtn) {
+      revertBtn.addEventListener('click', function () {
+        if (typeof store.revertPatch === 'function') {
+          store.revertPatch();
+        }
+        state.abMenuOpen = false;
+        notify();
+      });
+    }
+
+    var initBtn = containerEl.querySelector('[data-sm-patch-init]');
+    if (initBtn) {
+      initBtn.addEventListener('click', function () {
+        if (typeof store.initPatch === 'function') {
+          store.initPatch();
+        }
+        state.abMenuOpen = false;
+        notify();
+      });
+    }
+
+    var redoBtn = containerEl.querySelector('[data-sm-patch-redo]');
+    if (redoBtn) {
+      redoBtn.addEventListener('click', function () {
+        if (typeof store.redo === 'function') {
+          store.redo();
+        }
+        state.abMenuOpen = false;
+        notify();
+      });
     }
 
     var mutateBtn = containerEl.querySelector('[data-sm-patch-mutate]');
@@ -368,6 +512,7 @@
         if (typeof store.mutatePatch === 'function') {
           store.mutatePatch();
         }
+        state.abMenuOpen = false;
         notify();
       });
     }
@@ -376,6 +521,7 @@
     if (saveToggle) {
       saveToggle.addEventListener('click', function () {
         var ps = store.getPatchState() || {};
+        state.abMenuOpen = false;
         if (!state.saveOpen) {
           var stInfo = typeof store.getHwStorageInfo === 'function' ? store.getHwStorageInfo() : { tier: 'none', banks: [] };
           var defBank = firstWritableBank(stInfo);
@@ -394,6 +540,7 @@
     }
 
     var nameInput = containerEl.querySelector('[data-sm-save-name]');
+    var counterEl = containerEl.querySelector('[data-sm-save-name-counter]');
     function commitSave(asCopy) {
       var ps = store.getPatchState() || {};
       var rawName = nameInput ? nameInput.value : state.saveDraftName;
@@ -421,7 +568,7 @@
           state.saveDryRunResult = {
             blocked: true,
             code: hwRes.code,
-            reason: hwRes.error || 'Hardware write blocked',
+            reason: hwRes.error || 'Write blocked',
             warnings: []
           };
           notify();
@@ -495,6 +642,18 @@
     if (nameInput) {
       nameInput.addEventListener('input', function () {
         state.saveDraftName = nameInput.value;
+        if (counterEl) {
+          var maxLen = parseInt(counterEl.getAttribute('data-sm-hw-name-max') || '0', 10);
+          var info = formatHwNameCounter(nameInput.value, maxLen);
+          if (info) {
+            counterEl.textContent = info.text;
+            if (info.over) {
+              counterEl.classList.add('is-over');
+            } else {
+              counterEl.classList.remove('is-over');
+            }
+          }
+        }
       });
       nameInput.addEventListener('keydown', function (ev) {
         if (ev.key === 'Enter') {

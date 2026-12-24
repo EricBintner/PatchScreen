@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="braun">
+<html lang="en" data-theme="hardware">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>SynthMod — Component Workbench</title>
+  <title>PatchScreen — Hardware Control Design System &amp; Panel Sandbox</title>
   <link rel="stylesheet" href="../shell/tokens.css">
   <link rel="stylesheet" href="../shell/shell.css">
   <link rel="stylesheet" href="../components/components.css">
@@ -14,19 +14,23 @@
     <main id="sm-wb-root" class="sm-stage-root"></main>
   </div>
 
-  <!-- Zero-Node ES2017 Component Workbench load order -->
+  <!-- Zero-Node ES2017 Component Workbench & Panel Sandbox load order -->
   <script src="../shell/synths.js"></script>
   <script src="../shell/transport.js"></script>
   <script src="../shell/store.js"></script>
   <script src="../components/dom.js"></script>
   <script src="../components/curves.js"></script>
   <script src="../components/knob.js"></script>
+  <script src="../components/controls-basic.js"></script>
+  <script src="../components/controls-display.js"></script>
   <script src="../components/part-strip.js"></script>
   <script src="../components/mod-matrix.js"></script>
   <script src="../components/midi-learn.js"></script>
   <script src="../components/broadcast-bar.js"></script>
   <script src="../components/patch-bar.js"></script>
   <script src="../components/utility-tabs.js"></script>
+  <script src="../stages/panel-editor.js"></script>
+  <script src="../stages/panel-renderer.js"></script>
   <script src="./showcase.js"></script>
 </body>
 </html>

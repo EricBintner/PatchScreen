@@ -906,6 +906,14 @@
       return httpJson('GET', '/v1/instruments');
     }
 
+    function fetchMidiPorts() {
+      return requestJson('GET', '/v1/midi/ports');
+    }
+
+    function fetchPairingInfo() {
+      return requestJson('GET', '/v1/hub/pairing');
+    }
+
     function fetchSchema(instId, onResult) {
       var path = '/v1/instruments/' + encodeId(instId) + '/schema';
       if (typeof fetch === 'function') {
@@ -1063,6 +1071,8 @@
       requestJson: requestJson,
       getHubInfo: getHubInfo,
       fetchInstruments: fetchInstruments,
+      fetchMidiPorts: fetchMidiPorts,
+      fetchPairingInfo: fetchPairingInfo,
       fetchSchema: fetchSchema,
       listPatches: listPatches,
       savePatch: savePatch,

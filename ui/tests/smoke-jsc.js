@@ -209,7 +209,7 @@ MockWebSocket.prototype._error = function () {
 var WebSocket = MockWebSocket;
 window.WebSocket = MockWebSocket;
 
-/* ---------- 1. Load all 15 scripts in exact index.html order ---------- */
+/* ---------- 1. Load all 19 scripts in exact index.html order ---------- */
 var loadOrder = [
   'ui/shell/synths.js',
   'ui/shell/transport.js',
@@ -217,6 +217,8 @@ var loadOrder = [
   'ui/components/dom.js',
   'ui/components/curves.js',
   'ui/components/knob.js',
+  'ui/components/controls-basic.js',
+  'ui/components/controls-display.js',
   'ui/components/part-strip.js',
   'ui/components/mod-matrix.js',
   'ui/components/midi-learn.js',
@@ -225,6 +227,8 @@ var loadOrder = [
   'ui/components/utility-tabs.js',
   'ui/stages/custom-grid.js',
   'ui/stages/xl7-hardware-map.js',
+  'ui/stages/panel-editor.js',
+  'ui/stages/panel-renderer.js',
   'ui/shell/app.js'
 ];
 
@@ -234,20 +238,26 @@ for (var li = 0; li < loadOrder.length; li++) {
 
 var SM = window.SynthMod;
 assert(SM && typeof SM.createStore === 'function', 'SM.createStore loaded');
-assert(SM.THEMES && SM.THEMES.length === 4, '4 themes loaded');
+assert(SM.THEMES && SM.THEMES.length === 3, '3 themes loaded');
 assert(SM.SYNTHS && SM.SYNTHS.xl7 && SM.SYNTHS.p2000 && SM.SYNTHS.m1000, '3-synth triad loaded');
 assert(typeof SM.Stages.get('custom_grid') === 'function', 'custom_grid stage registered');
 assert(typeof SM.Stages.get('xl7_hardware_map') === 'function', 'xl7_hardware_map stage registered');
 assert(typeof SM.Components.renderUtilityHtml === 'function', 'utility-tabs loaded');
-assert(docElements['sm-header'].innerHTML.indexOf('SynthMod') !== -1, 'app.js booted header');
+var hdrHtml = docElements['sm-header'].innerHTML;
+assert(hdrHtml.indexOf('data-sm-synth-select') !== -1, 'app.js renders synth select');
+assert(hdrHtml.indexOf('sm-status-pill') !== -1, 'app.js renders status pill');
+assert(hdrHtml.indexOf('>Standard<') !== -1, 'app.js renders Standard button');
+assert(hdrHtml.indexOf('>Hardware<') !== -1, 'app.js renders Hardware button');
+assert(hdrHtml.indexOf('aria-label="Settings"') !== -1, 'app.js renders Settings gear');
+assert(hdrHtml.indexOf('SynthMod') === -1 && hdrHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in header');
 
-/* ---------- 2. Offline U1 Demo Mode across 4 themes x 3 synths ---------- */
+/* ---------- 2. Offline U1 Demo Mode across 3 skins x 3 synths ---------- */
 var demoStore = SM.createStore();
 assertEq(demoStore.getDiagnostics().mode, 'Demo', 'default mode is Demo');
 assertEq(demoStore.getDiagnostics().wsStatus, 'offline', 'default wsStatus is offline');
 assertEq(wsInstances.length, 0, 'no WS created in file:// offline mode');
 
-var themes = ['braun', 'swiss', 'console', 'fluid'];
+var themes = ['hardware', 'metal', 'vector'];
 var synths = ['xl7', 'p2000', 'm1000'];
 
 for (var ti = 0; ti < themes.length; ti++) {
@@ -276,18 +286,23 @@ for (var ti = 0; ti < themes.length; ti++) {
     assert(cgHost.innerHTML.length > 100, 'custom_grid renders for ' + sid + '/' + themes[ti]);
     cgStage.unmount();
 
+    demoStore.setUtilityTab('settings');
+    var settingsTabHtml = SM.Components.renderUtilityHtml(demoStore, {});
+    assert(settingsTabHtml.indexOf('Desktop Hub Connection') !== -1, 'settings tab shows Desktop Hub Connection');
+    assert(settingsTabHtml.indexOf('data-sm-settings-dev-id') === -1, 'settings tab does not duplicate Synth Settings');
+
     demoStore.setUtilityTab('patches');
     assert(SM.Components.renderUtilityHtml(demoStore, {}).indexOf('sm-util-patch-card') !== -1, 'patches tab renders');
     demoStore.setUtilityTab('synths');
     var synthsHtml = SM.Components.renderUtilityHtml(demoStore, {});
-    assert(synthsHtml.indexOf('soft_thru:') !== -1, 'synths tab shows soft_thru pill');
-    assert(synthsHtml.indexOf('daw_ownership:') !== -1, 'synths tab shows daw_ownership pill');
-    assert(synthsHtml.indexOf('data-sm-follow-toggle') !== -1, 'synths tab shows Follow/Pin toggle');
+    assert(synthsHtml.indexOf('MIDI Thru:') !== -1, 'synths tab shows MIDI Thru pill');
+    assert(synthsHtml.indexOf('Control Source:') !== -1, 'synths tab shows Control Source pill');
+    assert(synthsHtml.indexOf('data-sm-settings-dev-id') !== -1, 'synths tab renders Synth Settings once');
     demoStore.setUtilityTab('diagnostics');
     var diagHtml = SM.Components.renderUtilityHtml(demoStore, {});
-    assert(diagHtml.indexOf('#token=') !== -1, 'diagnostics tab shows #token= note');
-    assert(diagHtml.indexOf('data-sm-diag-clear-token') !== -1, 'diagnostics tab shows Clear Token button');
-    assert(diagHtml.indexOf('Round-Trip OK') !== -1, 'diagnostics tab shows 0x53 round-trip OK');
+    assert(diagHtml.indexOf('Internal Link Self-Test (0x53)') !== -1, 'diagnostics tab shows 0x53 self-test');
+    assert(diagHtml.indexOf('data-sm-follow-toggle') === -1, 'diagnostics tab omits duplicate Follow button');
+    assert(diagHtml.indexOf('Desktop Hub Connection') !== -1, 'diagnostics tab links to Desktop Hub Connection');
   }
 }
 
@@ -421,7 +436,11 @@ window.location.hash = '#token=mem-only-token';
 var privStore = SM.createStore();
 assertEq(privStore.hasToken(), true, 'token preserved in memory when storage throws');
 privStore.setTheme('swiss');
-assertEq(privStore.getTheme(), 'swiss', 'theme works when storage throws');
+assertEq(privStore.getTheme(), 'hardware', 'legacy swiss migrates to hardware when storage throws');
+privStore.setTheme('braun');
+assertEq(privStore.getTheme(), 'metal', 'legacy braun migrates to metal when storage throws');
+privStore.setTheme('vector');
+assertEq(privStore.getTheme(), 'vector', 'vector preserved when storage throws');
 
 /* ---------- 5. Full Mocked WebSocket U2 Protocol Lifecycle ---------- */
 localStorage = makeStorage(false);
@@ -474,7 +493,7 @@ assertEq(sock.sentJson[1].follow_hw_touch, true, 'subscribe follow_hw_touch=true
 
 /* state_snapshot -> typed arrays hydration */
 liveStore.setParamMeta(4, { min: -1, max: 255, signed: true });
-liveStore.setParamMeta(10, { min: 0, max: 65535, signed: false });
+liveStore.setParamMeta(28, { min: 0, max: 65535, signed: false });
 sock._recvJson({
   v: '0.1',
   type: 'state_snapshot',
@@ -486,13 +505,13 @@ sock._recvJson({
   transport_playing: false,
   active_presets: { '1': { name: 'Acid Bass 04', category: 'Bass' } },
   daw_ownership: { '1': { client_id: 'c-99', label: 'Logic: XL-7' } },
-  values: { '0': { '4': -1 }, '1': { '0': 84, '10': 50000 } },
-  hw_ghost_values: { '1': { '0': 64 } }
+  values: { '0': { '4': -1 }, '1': { '18': 84, '28': 50000 } },
+  hw_ghost_values: { '1': { '18': 64 } }
 });
-assertEq(liveStore.getParamValue(0), 84, 'hydrated part 1 cutoff');
-assertEq(liveStore.getParamValue(10), 50000, 'hydrated wide unsigned value 50000');
+assertEq(liveStore.getParamValue(0), 84, 'hydrated part 1 cutoff via wire 18');
+assertEq(liveStore.getParamValue(10), 50000, 'hydrated wide unsigned value 50000 via wire 28');
 assertEq(liveStore.values[liveStore.getDenseOffset(0, 4)], -1, 'hydrated part 0 signed -1 without clobbering');
-assertEq(liveStore.getGhostValue(0, 1), 64, 'hydrated ghost value 64');
+assertEq(liveStore.getGhostValue(0, 1), 64, 'hydrated ghost value 64 via wire 18');
 assertEq(liveStore.getPatchState().patchName, 'Acid Bass 04', 'active preset name hydrated');
 assertEq(liveStore.dawOwnership.owner, 'Logic: XL-7', 'dawOwnership hydrated');
 assertEq(liveStore.dawOwnership.locked, true, 'dawOwnership locked=true');
@@ -509,13 +528,13 @@ assertEq(sock.sentJson[beforeJsonCount + 1].final_value, 99, 'gesture_end final_
 assert(sock.sentBinary.length > beforeBinCount, '0x01 binary frame sent');
 
 /* Echo delta inside 200 ms window must be suppressed */
-var echoFrame = liveStore.encodeFrame0x53(0, 1, 0, 42, { min: 0, frameType: 0x02, rev: 483 });
+var echoFrame = liveStore.encodeFrame0x53(0, 1, 18, 42, { min: 0, frameType: 0x02, rev: 483 });
 sock._recvBinary(echoFrame);
 assertEq(liveStore.getParamValue(0), 99, '0x02 echo suppressed within 200 ms');
 
 /* After 201 ms, 0x02 delta must apply */
 advanceTime(250);
-var freshFrame = liveStore.encodeFrame0x53(0, 1, 0, 42, { min: 0, frameType: 0x02, rev: 484 });
+var freshFrame = liveStore.encodeFrame0x53(0, 1, 18, 42, { min: 0, frameType: 0x02, rev: 484 });
 sock._recvBinary(freshFrame);
 assertEq(liveStore.getParamValue(0), 42, '0x02 delta applied after 200 ms window');
 
@@ -524,14 +543,14 @@ var negDelta = liveStore.encodeFrame0x53(0, 0, 4, -12, { min: -1, frameType: 0x0
 sock._recvBinary(negDelta);
 assertEq(liveStore.values[liveStore.getDenseOffset(0, 4)], -12, 'signed 0x02 decoded with paramMeta');
 
-var wideDelta = liveStore.encodeFrame0x53(0, 1, 10, 50000, { min: 0, frameType: 0x02, rev: 486 });
+var wideDelta = liveStore.encodeFrame0x53(0, 1, 28, 50000, { min: 0, frameType: 0x02, rev: 486 });
 sock._recvBinary(wideDelta);
 assertEq(liveStore.getParamValue(10), 50000, 'unsigned 0x02 decoded wide 50000');
 
 /* 0x03 hw_knob_ghost & 0x04 param_unconfirmed */
-sock._recvBinary(liveStore.encodeFrame0x53(0, 1, 0, 77, { min: 0, frameType: 0x03 }));
+sock._recvBinary(liveStore.encodeFrame0x53(0, 1, 18, 77, { min: 0, frameType: 0x03 }));
 assertEq(liveStore.getGhostValue(0, 1), 77, '0x03 ghost updated');
-sock._recvBinary(liveStore.encodeFrame0x53(0, 1, 0, 1, { min: 0, frameType: 0x04 }));
+sock._recvBinary(liveStore.encodeFrame0x53(0, 1, 18, 1, { min: 0, frameType: 0x04 }));
 assertEq(liveStore.isUnconfirmed(0, 1), true, '0x04 unconfirmed updated');
 
 /* hw_activity Follow mode: ignore DAW, debounce 500 ms, drag lockout */
@@ -600,6 +619,7 @@ sock._recvJson({
 });
 liveStore.setUtilityTab('synths');
 var recallHtml = SM.Components.renderUtilityHtml(liveStore, {});
+assert(recallHtml.indexOf('Restoring synth parts') !== -1, 'recall_progress plain-English heading rendered');
 assert(recallHtml.indexOf('3 / 16 parts') !== -1, 'recall_progress rendered in Synths tab');
 assert(recallHtml.indexOf('data-sm-recall-cancel') !== -1, 'recall cancel button rendered');
 liveStore.cancelRecall();
@@ -665,7 +685,7 @@ for (var ei = 0; ei < extraSynths.length; ei++) {
   assert(eHost.innerHTML.length > 100, 'custom_grid renders for ' + esid);
   eStage.unmount();
   demoStore.setUtilityTab('patches');
-  assert(SM.Components.renderUtilityHtml(demoStore, { patchSubTab: 'hw' }).indexOf('Synth Memory (Experimental)') !== -1, esid + ' HW tab renders');
+  assert(SM.Components.renderUtilityHtml(demoStore, { patchSubTab: 'hw' }).indexOf('Synth Memory (Beta)') !== -1, esid + ' HW tab renders');
 }
 
 /* ---------- 7. Synth Settings Validation ---------- */
@@ -765,21 +785,34 @@ assertEq(txDr.bytes_to_send, 4096, 'tx81z bank_container estimates 4096 bytes');
 demoStore.selectSynth('xl7');
 var pbHtml = SM.Components.renderPatchBarHtml(demoStore, { saveOpen: true, saveToHw: true, saveHwBankId: 'user_3', saveHwSlot: 112 });
 assert(pbHtml.indexOf('sm-hw-sync-pill') !== -1, 'PatchBar renders sync pill');
-assert(pbHtml.indexOf('Also save to synth (Experimental)') !== -1, 'Save popover has opt-in HW write toggle');
-assert(pbHtml.indexOf('Reserved (Tier 2B)') !== -1, 'Save popover blocks reserved slot 112');
-assert(pbHtml.indexOf('data-sm-save-dry-run') !== -1, 'Save popover has Dry-Run Preview button');
+assert(pbHtml.indexOf('Also write to synth memory') !== -1, 'Save popover has opt-in HW write toggle');
+assert(pbHtml.indexOf('Reserved for session recall') !== -1, 'Save popover blocks reserved slot 112');
+assert(pbHtml.indexOf('data-sm-save-dry-run') !== -1, 'Save popover has Preview Write button');
+assert(pbHtml.indexOf('data-sm-save-name-counter') !== -1, 'Save popover has live HW Name counter');
+assert(pbHtml.indexOf('data-sm-patch-browse') !== -1, 'PatchBar has Browse… button');
 
 var pbRomHtml = SM.Components.renderPatchBarHtml(demoStore, { saveOpen: true, saveToHw: true, saveHwBankId: 'rom_14', saveHwSlot: 0 });
 assert(pbRomHtml.indexOf('Read-Only ROM') !== -1, 'Save popover blocks ROM bank');
 
 demoStore.setUtilityTab('patches');
 var hwTabHtml = SM.Components.renderUtilityHtml(demoStore, { patchSubTab: 'hw', hwBankId: 'user_3', hwShowAllSlots: true });
-assert(hwTabHtml.indexOf('Software Library') !== -1, 'Patches tab has Software Library sub-tab');
-assert(hwTabHtml.indexOf('Synth Memory (Experimental)') !== -1, 'Patches tab has Synth Memory sub-tab');
-assert(hwTabHtml.indexOf('Official Beta') !== -1, 'HW sub-tab shows verification tier badge');
-assert(hwTabHtml.indexOf('Reserved (Tier 2B)') !== -1, 'HW sub-tab marks reserved slots');
-assert(hwTabHtml.indexOf('Pull &amp; Edit') !== -1, 'HW sub-tab has Pull & Edit button');
+assert(hwTabHtml.indexOf('Library') !== -1, 'Patches tab has Library sub-tab');
+assert(hwTabHtml.indexOf('Synth Memory (Beta)') !== -1, 'Patches tab has Synth Memory (Beta) sub-tab');
+assert(hwTabHtml.indexOf('Beta') !== -1, 'HW sub-tab shows Beta verification tier badge');
+assert(hwTabHtml.indexOf('Reserved for session recall') !== -1, 'HW sub-tab marks reserved slots');
+assert(hwTabHtml.indexOf('Load from Synth') !== -1, 'HW sub-tab has Load from Synth button');
+assert(hwTabHtml.indexOf('Write to Slot') !== -1, 'HW sub-tab has Write to Slot button');
 assert(hwTabHtml.indexOf('Restore Backup') !== -1, 'HW sub-tab has Restore Backup button');
+
+/* B-01: 2-step Write to Slot confirmation & 2-step user patch delete */
+var hwConfirmHtml = SM.Components.renderUtilityHtml(demoStore, { patchSubTab: 'hw', hwBankId: 'user_0', pendingHwWrite: { bank_id: 'user_0', slot: 0 }, hwPreviewResult: { ok: true, blocked: false, bank_id: 'user_0', bank_label: 'User Bank 0', slot: 0, current_hw_name: 'Old', next_hw_name: 'New', changed_params: 2, warnings: [] } });
+assert(hwConfirmHtml.indexOf('data-sm-hw-confirm-write=') !== -1, 'B-01 2-step Confirm Write rendered');
+
+demoStore.savePatch({ name: 'Delete Confirm Copy', tags: ['Warm'], asCopy: true });
+var delCopyId = demoStore.getPatchState().patchId;
+var delConfirmHtml = SM.Components.renderUtilityHtml(demoStore, { confirmDeleteId: delCopyId });
+assert(delConfirmHtml.indexOf('data-sm-util-delete-confirm=') !== -1, 'B-01 2-step Confirm Delete rendered');
+demoStore.deletePatch(delCopyId);
 
 var noHwStore = {
   getSynth: function () { return { id: 's0', shortName: 'S0', badge: '' }; },
@@ -796,6 +829,81 @@ assert(settingsCardHtml.indexOf('data-sm-settings-dev-id') !== -1, 'Settings car
 assert(settingsCardHtml.indexOf('data-sm-settings-soft-thru') !== -1, 'Settings card has soft_thru');
 assert(settingsCardHtml.indexOf('data-sm-settings-delay') !== -1, 'Settings card has packet_delay_ms');
 assert(settingsCardHtml.indexOf('data-sm-settings-exp-write') !== -1, 'Settings card has experimental_hw_write');
+assert(settingsCardHtml.indexOf('data-sm-settings-midi-in') !== -1, 'W-08 MIDI In Port field present');
+assert(settingsCardHtml.indexOf('data-sm-settings-midi-out') !== -1, 'W-08 MIDI Out Port field present');
+
+/* B-02: Mixer Vol persists across xl7_hardware_map unmount/remount */
+demoStore.selectSynth('xl7');
+demoStore.setChannelVolume(1, 61);
+var mixHost1 = makeEl('div');
+var mixStage1 = SM.Stages.get('xl7_hardware_map')();
+mixStage1.mount(mixHost1, demoStore);
+mixStage1.unmount();
+var mixHost2 = makeEl('div');
+var mixStage2 = SM.Stages.get('xl7_hardware_map')();
+mixStage2.mount(mixHost2, demoStore);
+assertEq(demoStore.getChannelVolume(1), 61, 'B-02 Mixer Vol persisted across remount');
+mixStage2.unmount();
+demoStore.setChannelVolume(1, 110);
+
+/* B-04: selectPatch('non-existent-id') returns false without clobbering current patch */
+demoStore.selectPatch('xl7-warm-pad');
+var curPatchId = demoStore.getPatchState().patchId;
+assertEq(demoStore.selectPatch('non-existent-id'), false, 'B-04 missing patch returns false');
+assertEq(demoStore.getPatchState().patchId, curPatchId, 'B-04 current patch preserved');
+
+/* B-07: setLayout('hardware_map') stays custom_grid on p2000 even with CC bindings */
+demoStore.selectSynth('p2000');
+demoStore.bindControllerCC(0, 16);
+demoStore.setLayout('hardware_map');
+assertEq(demoStore.getLayout(), 'custom_grid', 'B-07 p2000 stays custom_grid with CC binding');
+demoStore.clearControllerBinding(0);
+
+/* B-08: tx81z custom_grid renders FM preview without fake Hz filter readout */
+demoStore.selectSynth('tx81z');
+var txHost = makeEl('div');
+var txStage = SM.Stages.get('custom_grid')();
+txStage.mount(txHost, demoStore);
+assert(txHost.innerHTML.indexOf('4-Op FM') !== -1, 'B-08 tx81z renders 4-Op FM preview');
+assert(txHost.innerHTML.indexOf('Hz') === -1, 'B-08 tx81z omits fake Hz filter readout');
+txStage.unmount();
+
+/* W-02, W-04, W-05: stepPatch, initPatch, revertPatch, copyAB, full-context undo/redo */
+demoStore.selectSynth('xl7');
+var sp0 = demoStore.getPatchState().patchId;
+var sp1 = demoStore.stepPatch(1);
+assert(sp1 !== sp0, 'W-02 stepPatch(1) advances patch');
+assertEq(demoStore.stepPatch(-1), sp0, 'W-02 stepPatch(-1) wraps back');
+demoStore.beginGesture(1, 0);
+demoStore.setParam(1, 0, 121);
+demoStore.endGesture(1, 0, 121);
+demoStore.copyAB('A', 'B');
+assertEq(demoStore.getPatchState().activeAB, 'B', 'W-04 copyAB switches to B');
+assertEq(demoStore.getParamValue(0), 121, 'W-04 copyAB copies A->B value');
+demoStore.initPatch();
+assertEq(demoStore.getParamValue(0), 64, 'W-04 initPatch sets default 64');
+demoStore.undo();
+assertEq(demoStore.canRedo(), true, 'W-05 canRedo true after undo');
+assertEq(demoStore.getToast().canRedo, true, 'W-05 toast.canRedo true');
+assertEq(demoStore.getParamValue(0), 121, 'W-05 undo restores 121');
+demoStore.redo();
+assertEq(demoStore.getParamValue(0), 64, 'W-05 redo restores init 64');
+demoStore.revertPatch();
+assertEq(demoStore.getPatchState().dirty, false, 'W-04 revertPatch clears dirty');
+var beforeSelectPid = demoStore.getPatchState().patchId;
+demoStore.stepPatch(1);
+demoStore.undo();
+assertEq(demoStore.getPatchState().patchId, beforeSelectPid, 'W-05 full-context undo restores patchId');
+
+/* W-10 & C-02: broadcast-bar idle/disabled + setBroadcastEnabled(false) */
+var freshBcStore = SM.createStore();
+assertEq(SM.Components.renderBroadcastBarHtml(freshBcStore), '', 'C-02 broadcast-bar empty when idle');
+freshBcStore.setBroadcastEnabled(false);
+var bcLenBefore = freshBcStore.getBroadcastLog().length;
+freshBcStore.renameControl(0, 'Local Only Name');
+assertEq(freshBcStore.getBroadcastLog().length, bcLenBefore, 'W-10 setBroadcastEnabled(false) skips broadcast log');
+assertEq(SM.Components.renderBroadcastBarHtml(freshBcStore), '', 'C-02 broadcast-bar empty when disabled');
+freshBcStore.setBroadcastEnabled(true);
 
 /* ---------- 10. Transport HTTP Contract Tests ---------- */
 var fetchCalls = [];
@@ -1025,7 +1133,517 @@ fetch = undefined;
   window.location.pathname = origPath;
 })();
 
-/* ---------- 12. Static Safari 12 Forbidden-Syntax Audit ---------- */
+/* ---------- 11b. Hub vs. Screen Client Role, Pairing & MIDI Ports UI ---------- */
+(function () {
+  var origFetch = fetch;
+  var origWinFetch = window.fetch;
+  var mockMidiPortsPayload = {
+    inputs: ['MOTU 828mkII MIDI Port', 'Roland UM-ONE'],
+    outputs: ['MOTU 828mkII MIDI Port', 'Roland UM-ONE'],
+    active_in: 'MOTU 828mkII MIDI Port',
+    active_out: 'MOTU 828mkII MIDI Port',
+    virtual_port: 'SynthMod XL-7',
+    mock_mode: false
+  };
+  var mockPairingPayload = {
+    hub_id: 'imac-hub',
+    bind_host: '0.0.0.0',
+    port: 48100,
+    lan_enabled: true,
+    lan_hosts: ['imac.local'],
+    local_url: 'http://127.0.0.1:48100/screen/xl7#token=tok-lan',
+    lan_urls: ['http://imac.local:48100/screen/xl7#token=tok-lan']
+  };
+  function syncPromise(val) {
+    return {
+      then: function (fn) {
+        var next = fn(val);
+        return (next && typeof next.then === 'function') ? next : syncPromise(next);
+      },
+      'catch': function () { return this; }
+    };
+  }
+  fetch = function (url) {
+    var payload = {};
+    if (String(url).indexOf('/v1/midi/ports') !== -1) payload = mockMidiPortsPayload;
+    else if (String(url).indexOf('/v1/hub/pairing') !== -1) payload = mockPairingPayload;
+    return syncPromise({
+      ok: true,
+      status: 200,
+      json: function () { return syncPromise(payload); },
+      text: function () { return syncPromise(JSON.stringify(payload)); }
+    });
+  };
+  window.fetch = fetch;
+
+  var rStore = SM.createStore();
+  assertEq(rStore.getDeviceRole(), 'demo', 'offline store role is demo');
+
+  wsInstances.length = 0;
+  rStore.connectHub('ws://127.0.0.1:48100/v1/ws', 'tok-lan');
+  var hSock = wsInstances[wsInstances.length - 1];
+  hSock._open();
+  hSock._recvJson({
+    v: '0.1',
+    type: 'welcome',
+    hub_id: 'imac-hub',
+    client_id: 'c-role-1',
+    ui_bundle_hash: 'h1',
+    instruments: [{ inst_id: 'xl7', inst_slot: 0, profile_id: 'emu.xl7_command_station', name: 'E-MU XL-7', online: true, two_way: true, confirmed: true }]
+  });
+  assertEq(rStore.getDeviceRole(), 'hub', 'loopback live WS role is hub');
+
+  rStore.openUtility('settings');
+  var hubSettingsHtml = SM.Components.renderUtilityHtml(rStore, {});
+  assert(hubSettingsHtml.indexOf('This Computer (Hub)') !== -1, 'settings shows This Computer (Hub) role badge');
+  assert(hubSettingsHtml.indexOf('data-sm-pair-screen-card') !== -1, 'settings shows Pair iPad / Second Screen card');
+  assert(hubSettingsHtml.indexOf('http://imac.local:48100/screen/xl7#token=tok-lan') !== -1, 'settings shows LAN pairing link');
+  assert(hubSettingsHtml.indexOf('SynthMod') === -1 && hubSettingsHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in Hub settings card');
+
+  rStore.openUtility('synths');
+  var hubSynthsHtml = SM.Components.renderUtilityHtml(rStore, {});
+  assert(hubSynthsHtml.indexOf('My Rig (On This Hub') !== -1, 'synths tab shows My Rig heading');
+  assert(hubSynthsHtml.indexOf('All Supported Synths') !== -1, 'synths tab shows All Supported Synths heading');
+  assert(hubSynthsHtml.indexOf('<select class="sm-select" data-sm-settings-midi-in="1">') !== -1, 'synths tab renders live MIDI In select dropdown');
+  assert(hubSynthsHtml.indexOf('MOTU 828mkII MIDI Port') !== -1, 'synths tab lists MOTU 828mkII MIDI Port option');
+  assert(hubSynthsHtml.indexOf('data-sm-no-midi-guide') === -1, 'no-MIDI guide hidden when mock_mode is false');
+  assert(hubSynthsHtml.indexOf('SynthMod') === -1 && hubSynthsHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in Hub synths tab');
+
+  mockMidiPortsPayload = {
+    inputs: [],
+    outputs: [],
+    active_in: null,
+    active_out: null,
+    virtual_port: 'SynthMod XL-7',
+    mock_mode: true
+  };
+  rStore.refreshMidiPorts();
+  var noMidiHtml = SM.Components.renderUtilityHtml(rStore, {});
+  assert(noMidiHtml.indexOf('data-sm-no-midi-guide') !== -1, 'no-MIDI guide renders when connected with mock_mode true');
+  assert(noMidiHtml.indexOf('No MIDI Interface Detected') !== -1, 'no-MIDI guide shows clear title');
+
+  rStore.disconnectHub();
+  assertEq(rStore.getDeviceRole(), 'demo', 'disconnect resets role to demo');
+
+  rStore.connectHub('ws://192.168.1.50:48100/v1/ws', 'tok-lan');
+  var lanSock = wsInstances[wsInstances.length - 1];
+  lanSock._open();
+  lanSock._recvJson({
+    v: '0.1',
+    type: 'welcome',
+    hub_id: 'imac-hub',
+    client_id: 'c-role-2',
+    ui_bundle_hash: 'h1',
+    instruments: [{ inst_id: 'xl7', inst_slot: 0, profile_id: 'emu.xl7_command_station', name: 'E-MU XL-7', online: true, two_way: true, confirmed: true }]
+  });
+  assertEq(rStore.getDeviceRole(), 'screen_client', 'remote LAN WS role is screen_client');
+  rStore.openUtility('settings');
+  var lanSettingsHtml = SM.Components.renderUtilityHtml(rStore, {});
+  assert(lanSettingsHtml.indexOf('Screen Client (Remote)') !== -1, 'settings shows Screen Client (Remote) role badge');
+  rStore.disconnectHub();
+
+  fetch = origFetch;
+  window.fetch = origWinFetch;
+})();
+
+/* ---------- 12. Dynamic >50-Param Store & Korg MS2000 Blueprint ---------- */
+(function () {
+  assert(Boolean(SM.SYNTHS.ms2000), 'ms2000 present in SM.SYNTHS');
+  assertEq(SM.SYNTHS.ms2000.profileId, 'korg.ms2000', 'ms2000 profileId matches YAML');
+  assertEq(SM.SYNTHS.ms2000.controls.length, 81, 'ms2000 has all 81 controls');
+  assertEq(SM.SYNTHS.ms2000.hasHardwareMap, true, 'ms2000 hasHardwareMap true');
+  assertEq(SM.SYNTHS.ms2000.hardwareMapId, 'panel_renderer', 'ms2000 uses panel_renderer');
+  assertEq(SM.SYNTHS.ms2000.readiness, 'official_beta', 'ms2000 readiness official_beta');
+  assertEq(SM.SYNTHS.ms2000.panelFidelity, 'visual_verified', 'ms2000 panelFidelity visual_verified');
+  assertEq(SM.SYNTHS.ms2000.patches.length, 4, 'ms2000 has 4 demo patches');
+
+  assertEq(SM.SYNTHS.xl7.hardwareMapId, 'panel_renderer', 'xl7 hardwareMapId switched to panel_renderer');
+  assert(typeof SM.Stages.get('panel_renderer') === 'function', 'panel_renderer stage registered');
+  assert(typeof SM.Stages.get('xl7_hardware_map') === 'function', 'legacy xl7_hardware_map remains registered');
+  assert(Boolean(SM.PANELS && SM.PANELS.xl7 && SM.PANELS.ms2000), 'SM.PANELS includes xl7 and ms2000');
+
+  /* Header two-axis tooltip check */
+  assert(hdrHtml.indexOf('Protocol:') !== -1 && hdrHtml.indexOf('Panel:') !== -1, 'header includes two-axis Protocol/Panel tooltip');
+
+  var msStore = SM.createStore();
+  msStore.selectSynth('ms2000');
+  assertEq(msStore.getParamSlotByKey('timbre1.filter.cutoff'), 21, 'getParamSlotByKey resolves cutoff past slot 15');
+  assertEq(msStore.getParamSlotByKey('modseq.step16.on'), 80, 'getParamSlotByKey resolves slot 80 (>50 params)');
+  var semiSpec = msStore.getParamSpec('timbre1.osc2.semitone');
+  assert(Boolean(semiSpec), 'getParamSpec returns ms2000 semitone spec');
+  assertEq(semiSpec.min, -24, 'semitone min is -24');
+  assertEq(semiSpec.max, 24, 'semitone max is 24');
+  assertEq(semiSpec.signed, true, 'semitone signed is true');
+  assertEq(msStore.setParamByKey(1, 'timbre1.osc2.semitone', -12), true, 'setParamByKey sets signed param');
+  assertEq(msStore.getParamValueByKey('timbre1.osc2.semitone'), -12, 'getParamValueByKey reads signed -12');
+  assertEq(msStore.setParamByKey(1, 'modseq.step16.on', 1), true, 'setParamByKey sets slot 80');
+  assertEq(msStore.getParamValueByKey('modseq.step16.on'), 1, 'getParamValueByKey reads slot 80');
+  assertEq(msStore.setParamByKey(1, 'does.not.exist', 5), false, 'setParamByKey returns false for unknown key');
+
+  assertEq(msStore.getPanel('xl7').id, 'official.emu_xl7.hardware', 'getPanel(xl7) returns XL-7 blueprint');
+  assertEq(msStore.getPanel('ms2000').id, 'official.korg_ms2000.hardware', 'getPanel(ms2000) returns MS2000 blueprint');
+  var customP = { schema: 'synthmod.panel/v1', id: 'custom.p2k', profile_id: 'emu.proteus_2000', name: 'Custom P2K', chassis: { columns: 12 }, sections: [] };
+  assertEq(msStore.registerPanel('p2000', customP), true, 'registerPanel succeeds');
+  assertEq(msStore.getPanel('p2000').id, 'custom.p2k', 'getPanel(p2000) returns registered panel');
+
+  /* Dynamic schema param beyond slot 15 on XL-7 */
+  msStore.selectSynth('xl7');
+  msStore.bindSchemaParameters({
+    schema_hash: 'sha256:xl7-dyn',
+    parameters: [
+      { id: 'quick_edit.knob_a', index: 18, range: [0, 127], fast_path_cc: 74 },
+      { id: 'layer1.amp.volume', index: 42, range: [-96, 10], binary_encoding: 'i16_le' }
+    ]
+  });
+  assert(msStore.getParamSlotByKey('layer1.amp.volume') >= 16, 'dynamic schema param allocated past slot 15');
+  assertEq(msStore.setParamByKey(1, 'layer1.amp.volume', -18), true, 'setParamByKey works on dynamic schema param');
+  assertEq(msStore.getParamValueByKey('layer1.amp.volume'), -18, 'getParamValueByKey reads dynamic signed schema param');
+})();
+
+/* ---------- 13. Design System Primitives (controls-basic + controls-display + knob styles) ---------- */
+(function () {
+  var C = SM.Components;
+  assert(typeof C.renderBasicControlHtml === 'function', 'controls-basic.js loaded');
+  assert(typeof C.renderDisplayControlHtml === 'function', 'controls-display.js loaded');
+  assert(typeof C.renderSectionFrameHtml === 'function', 'renderSectionFrameHtml loaded');
+  assert(typeof C.renderTabGroupHtml === 'function', 'renderTabGroupHtml loaded');
+  assert(typeof C.bindTabGroups === 'function', 'bindTabGroups loaded');
+  assert(typeof C.updateDisplaysLive === 'function', 'updateDisplaysLive loaded');
+  assert(typeof C.updateBasicControlLive === 'function', 'updateBasicControlLive loaded');
+
+  var kStyles = ['skirted', 'pointer', 'miniknob', 'encoder'];
+  var kModes = ['unipolar', 'bipolar', 'stepped'];
+  for (var ki = 0; ki < kStyles.length; ki++) {
+    for (var km = 0; km < kModes.length; km++) {
+      var kh = C.renderKnobCardHtml({
+        index: ki, label: 'Test', defaultLabel: 'Test', value: 0, min: -63, max: 63,
+        style: kStyles[ki], mode: kModes[km], size: 'md', unit: 'st', stopLabels: ['A', 'B', 'C'], themeId: 'hardware'
+      });
+      assert(kh.indexOf('data-sm-knob-style="' + kStyles[ki] + '"') !== -1, 'knob style ' + kStyles[ki]);
+      assert(kh.indexOf('data-sm-knob-mode="' + kModes[km] + '"') !== -1, 'knob mode ' + kModes[km]);
+    }
+  }
+
+  var faderStyles = ['vertical', 'horizontal', 'compact_bank'];
+  for (var fi = 0; fi < faderStyles.length; fi++) {
+    var fh = C.renderBasicControlHtml({ type: 'fader', style: faderStyles[fi], capStyle: 'led_slit', mode: 'bipolar', label: '<script>x</script>' }, { index: 1, value: 64, min: 0, max: 127 }, 'hardware');
+    assert(fh.indexOf('data-sm-control-type="fader"') !== -1, 'fader renders ' + faderStyles[fi]);
+    assert(fh.indexOf('<script>') === -1, 'fader escapes XSS label');
+  }
+
+  var allIcons = ['wave_saw', 'wave_sqr', 'wave_tri', 'wave_sin', 'wave_vox', 'wave_dwgs', 'wave_noise', 'wave_sh', 'wave_ext', 'flt_lpf24', 'flt_lpf12', 'flt_lpf', 'flt_bpf', 'flt_hpf'];
+  assertEq(allIcons.length, 14, '14 canonical iconSet IDs');
+  var selStyles = ['rotary_detent', 'segmented', 'led_cycle'];
+  for (var si = 0; si < selStyles.length; si++) {
+    var sh = C.renderBasicControlHtml({ type: 'selector', style: selStyles[si], label: 'Wave', iconSet: allIcons, options: allIcons }, { index: 2, value: 1, min: 0, max: 13 }, 'metal');
+    assert(sh.indexOf('data-sm-control-type="selector"') !== -1, 'selector renders ' + selStyles[si]);
+  }
+  for (var ii = 0; ii < allIcons.length; ii++) {
+    var iconSvg = C._renderControlIconSvg ? C._renderControlIconSvg(allIcons[ii]) : '';
+    assert(iconSvg.indexOf('<svg') !== -1, 'icon glyph renders for ' + allIcons[ii]);
+  }
+
+  var togStyles = ['bat_vertical', 'rocker', 'slide_switch'];
+  for (var tgi = 0; tgi < togStyles.length; tgi++) {
+    var th2 = C.renderBasicControlHtml({ type: 'toggle', style: togStyles[tgi], positions: 2, positionLabels: ['OFF', 'ON'], label: 'Sw' }, { index: 3, value: 1, min: 0, max: 1 }, 'vector');
+    var th3 = C.renderBasicControlHtml({ type: 'toggle', style: togStyles[tgi], positions: 3, positionLabels: ['L', 'M', 'H'], label: 'Sw3' }, { index: 3, value: 2, min: 0, max: 2 }, 'hardware');
+    assert(th2.indexOf('role="switch"') !== -1, '2-way toggle has role=switch for ' + togStyles[tgi]);
+    assert(th3.indexOf('role="radiogroup"') !== -1, '3-way toggle has role=radiogroup for ' + togStyles[tgi]);
+  }
+
+  var btnStyles = ['latching', 'momentary', 'step_key'];
+  var ledCols = ['accent', 'green', 'amber', 'red'];
+  for (var bsi = 0; bsi < btnStyles.length; bsi++) {
+    var bh = C.renderBasicControlHtml({ type: 'button', style: btnStyles[bsi], ledColor: ledCols[bsi], label: 'B' }, { index: 4, value: 1, min: 0, max: 1 }, 'hardware');
+    assert(bh.indexOf('data-sm-control-type="button"') !== -1, 'button renders ' + btnStyles[bsi]);
+  }
+
+  var dispStyles = ['lcd_2line', 'seven_seg', 'curve_filter', 'curve_env', 'fm_algo', 'mod_matrix'];
+  for (var di = 0; di < dispStyles.length; di++) {
+    var dh = C.renderDisplayControlHtml({ type: 'display', style: dispStyles[di], title: '<script>d</script>' }, { patchName: 'Test Patch', activeReadout: 'Cut 64', value: 42, modRoutes: [{ src: 'LFO', dst: 'Cut', amt: '+20%' }] }, 'hardware');
+    assert(dh.indexOf('data-sm-display-type="' + dispStyles[di] + '"') !== -1, 'display renders ' + dispStyles[di]);
+    assert(dh.indexOf('<script>') === -1, 'display escapes XSS title');
+  }
+
+  var framers = [
+    { type: 'divider', style: 'hairline' },
+    { type: 'spacer', style: 'empty' },
+    { type: 'silkscreen_label', style: 'header', text: '<script>lbl</script>' },
+    { type: 'signal_arrow', style: 'inline', direction: 'right', text: 'OUT' },
+    { type: 'led_indicator', style: 'jewel', label: 'SYNC', ledColor: 'green', bindStatus: 'two_way' }
+  ];
+  for (var fri = 0; fri < framers.length; fri++) {
+    var frh = C.renderDisplayControlHtml(framers[fri], { statusFlags: { two_way: true } }, 'hardware');
+    assert(frh.length > 0 && frh.indexOf('<script>') === -1, 'framer renders & escapes ' + framers[fri].type);
+  }
+})();
+
+/* ---------- 14. panel_renderer Stage Mounting (xl7 & ms2000 x 3 skins) ---------- */
+(function () {
+  var pStore = SM.createStore();
+  var pThemes = ['hardware', 'metal', 'vector'];
+  var pSynths = ['xl7', 'ms2000'];
+  for (var ti = 0; ti < pThemes.length; ti++) {
+    pStore.setTheme(pThemes[ti]);
+    for (var si = 0; si < pSynths.length; si++) {
+      var sid = pSynths[si];
+      pStore.selectSynth(sid);
+      var host = makeEl('div');
+      var stage = SM.Stages.get('panel_renderer')();
+      stage.mount(host, pStore);
+      assert(host.innerHTML.indexOf('data-sm-stage="panel_renderer"') !== -1, 'panel_renderer mounted for ' + sid + '/' + pThemes[ti]);
+      assert(host.innerHTML.indexOf('Protocol:') !== -1, 'panel_renderer shows Protocol badge for ' + sid);
+      assert(host.innerHTML.indexOf('Panel:') !== -1, 'panel_renderer shows Panel badge for ' + sid);
+      assert(host.innerHTML.indexOf('data-sm-panel-id="' + SM.PANELS[sid].id + '"') !== -1, 'panel_renderer panel id matches for ' + sid);
+      stage.unmount();
+      assertEq(host.innerHTML, '', 'panel_renderer unmount clears host');
+    }
+  }
+})();
+
+/* ---------- 15. SM.Panels Validator & Simple YAML Parser ---------- */
+(function () {
+  assert(Boolean(SM.Panels && typeof SM.Panels.validatePanel === 'function'), 'SM.Panels.validatePanel exported');
+  assert(Boolean(SM.Panels && typeof SM.Panels.parseSimplePanelText === 'function'), 'SM.Panels.parseSimplePanelText exported');
+
+  var msReport = SM.Panels.validatePanel(SM.PANELS.ms2000, SM.SYNTHS.ms2000);
+  assertEq(msReport.valid, true, 'MS2000 blueprint validates cleanly');
+  assertEq(msReport.errors.length, 0, 'MS2000 blueprint has 0 errors');
+  assertEq(msReport.coverage.mapped_params, 81, 'MS2000 maps 81 params');
+  assertEq(msReport.coverage.total_params, 81, 'MS2000 total 81 params');
+
+  /* Missing param */
+  var badParamPanel = {
+    schema: 'synthmod.panel/v1', id: 'bad.param', profile_id: 'korg.ms2000', name: 'Bad Param',
+    chassis: { columns: 12 },
+    sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 4, grid: { cols: 2, rows: 1 }, controls: [{ type: 'knob', param: 'nope.missing', col: 1, row: 1 }] }]
+  };
+  var badParamRep = SM.Panels.validatePanel(badParamPanel, SM.SYNTHS.ms2000);
+  assertEq(badParamRep.valid, false, 'missing param fails validation');
+  assert(badParamRep.errors.some(function (e) { return e.code === 'PARAM_NOT_FOUND'; }), 'reports PARAM_NOT_FOUND');
+
+  /* Grid overlap */
+  var overlapPanel = {
+    schema: 'synthmod.panel/v1', id: 'bad.overlap', profile_id: 'korg.ms2000', name: 'Overlap',
+    chassis: { columns: 12 },
+    sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 4, grid: { cols: 2, rows: 1 }, controls: [
+      { type: 'knob', param: 'timbre1.filter.cutoff', col: 1, row: 1, colSpan: 2 },
+      { type: 'knob', param: 'timbre1.filter.resonance', col: 2, row: 1 }
+    ] }]
+  };
+  var overlapRep = SM.Panels.validatePanel(overlapPanel, SM.SYNTHS.ms2000);
+  assertEq(overlapRep.valid, false, 'grid overlap fails validation');
+  assert(overlapRep.errors.some(function (e) { return e.code === 'GRID_OVERLAP'; }), 'reports GRID_OVERLAP');
+
+  /* Unknown style */
+  var badStylePanel = {
+    schema: 'synthmod.panel/v1', id: 'bad.style', profile_id: 'korg.ms2000', name: 'Bad Style',
+    chassis: { columns: 12 },
+    sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 4, grid: { cols: 2, rows: 1 }, controls: [
+      { type: 'knob', style: 'lava_lamp', param: 'timbre1.filter.cutoff', col: 1, row: 1 }
+    ] }]
+  };
+  assert(SM.Panels.validatePanel(badStylePanel, SM.SYNTHS.ms2000).errors.some(function (e) { return e.code === 'UNKNOWN_STYLE'; }), 'reports UNKNOWN_STYLE');
+
+  /* XSS <script> hygiene */
+  var xssPanel = {
+    schema: 'synthmod.panel/v1', id: 'bad.xss', profile_id: 'korg.ms2000', name: '<script>alert(1)</script>',
+    chassis: { columns: 12 },
+    sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 4, grid: { cols: 1, rows: 1 }, controls: [
+      { type: 'silkscreen_label', text: 'OK' }
+    ] }]
+  };
+  assert(SM.Panels.validatePanel(xssPanel, SM.SYNTHS.ms2000).errors.some(function (e) { return e.code === 'HYGIENE_VIOLATION'; }), 'reports HYGIENE_VIOLATION on <script>');
+
+  /* YAML subset parser */
+  var sampleYaml = [
+    '# comment',
+    'schema: synthmod.panel/v1',
+    'id: test.yaml.panel',
+    'profile_id: korg.ms2000',
+    'name: "YAML Test"',
+    'chassis:',
+    '  columns: 12',
+    '  show_part_strip: false',
+    'sections:',
+    '  - id: f_sec',
+    '    title: "FILTER"',
+    '    colSpan: 6',
+    '    grid: { cols: 2, rows: 1 }',
+    '    controls:',
+    '      - { type: knob, style: pointer, param: "timbre1.filter.cutoff", col: 1, row: 1 }',
+    '      - { type: knob, style: pointer, param: "timbre1.filter.resonance", col: 2, row: 1 }'
+  ].join('\n');
+  var parsedYaml = SM.Panels.parseSimplePanelText(sampleYaml);
+  assertEq(parsedYaml.schema, 'synthmod.panel/v1', 'YAML parser reads schema');
+  assertEq(parsedYaml.chassis.columns, 12, 'YAML parser reads nested int');
+  assertEq(parsedYaml.chassis.show_part_strip, false, 'YAML parser reads boolean');
+  assertEq(parsedYaml.sections[0].controls.length, 2, 'YAML parser reads flow controls');
+  assertEq(SM.Panels.validatePanel(parsedYaml, SM.SYNTHS.ms2000).valid, true, 'parsed YAML passes validatePanel');
+})();
+
+/* ---------- 16. Wave 2: v1.5 Controls, PanelEditor, Canonical YAML, CRUD & Trace Zero-Leak ---------- */
+(function () {
+  var C = SM.Components;
+  assert(typeof C.renderWheelCardHtml === 'function', 'renderWheelCardHtml exported');
+  assert(typeof C.renderPatchBayHtml === 'function', 'renderPatchBayHtml exported');
+  assert(Boolean(SM.PanelEditor && typeof SM.PanelEditor.createEditor === 'function'), 'SM.PanelEditor exported');
+  assert(typeof SM.Panels.serializePanelToYaml === 'function', 'SM.Panels.serializePanelToYaml exported');
+  assertEq(SM.PanelEditor.PALETTE_TYPES.length, 13, 'palette has all 13 control types');
+
+  /* v1.5 wheel styles x 3 skins */
+  var wStyles = ['pitch_wheel', 'mod_wheel', 'xy_pad', 'joystick'];
+  var wThemes = ['hardware', 'metal', 'vector'];
+  for (var wt = 0; wt < wThemes.length; wt++) {
+    for (var ws = 0; ws < wStyles.length; ws++) {
+      var wh = C.renderBasicControlHtml({ type: 'wheel', style: wStyles[ws], label: '<script>w</script>' }, { index: 0, value: 64, indexY: 1, valueY: 32, min: 0, max: 127 }, wThemes[wt]);
+      assert(wh.indexOf('data-sm-control-type="wheel"') !== -1, 'wheel renders ' + wStyles[ws] + '/' + wThemes[wt]);
+      assert(wh.indexOf('data-sm-style="' + wStyles[ws] + '"') !== -1, 'wheel style attr ' + wStyles[ws]);
+      assert(wh.indexOf('<script>') === -1, 'wheel escapes XSS');
+    }
+  }
+
+  /* v1.5 patch_bay styles x 3 skins */
+  var pbStyles = ['jack_grid', 'virtual_cords'];
+  for (var pt = 0; pt < wThemes.length; pt++) {
+    for (var ps = 0; ps < pbStyles.length; ps++) {
+      var pbh = C.renderDisplayControlHtml({
+        type: 'patch_bay', style: pbStyles[ps], title: '<script>pb</script>',
+        jacks: [{ id: 'j1', label: 'CV IN', kind: 'in', role: 'mod' }, { id: 'j2', label: 'ENV OUT', kind: 'out', role: 'tone' }]
+      }, { modRoutes: [{ src: 'ENV', dst: 'CUT', amt: '+40%' }] }, wThemes[pt]);
+      assert(pbh.indexOf('data-sm-patchbay="1"') !== -1, 'patch_bay renders ' + pbStyles[ps] + '/' + wThemes[pt]);
+      assert(pbh.indexOf('<script>') === -1, 'patch_bay escapes XSS');
+    }
+  }
+
+  /* Contract C validation: valid wheel + patch_bay + negative cases */
+  var v15Valid = {
+    schema: 'synthmod.panel/v1', id: 'test.v15.panel', profile_id: 'korg.ms2000', name: 'V15 Test',
+    chassis: { columns: 12 },
+    sections: [{
+      id: 'perf', title: 'PERF', col: 1, row: 1, colSpan: 12, grid: { cols: 4, rows: 1 },
+      controls: [
+        { type: 'wheel', style: 'pitch_wheel', param: 'timbre1.osc2.semitone', mode: 'bipolar', springReturn: true, col: 1, row: 1 },
+        { type: 'wheel', style: 'xy_pad', params: { x: 'timbre1.filter.cutoff', y: 'timbre1.filter.resonance' }, col: 2, row: 1 },
+        { type: 'wheel', style: 'joystick', param: 'timbre1.filter.cutoff', paramY: 'timbre1.filter.resonance', col: 3, row: 1 },
+        { type: 'patch_bay', style: 'jack_grid', jacks: [{ id: 'a', label: 'IN', kind: 'in', role: 'mod' }, { id: 'b', label: 'OUT', kind: 'out', role: 'tone' }], col: 4, row: 1 }
+      ]
+    }]
+  };
+  assertEq(SM.Panels.validatePanel(v15Valid, SM.SYNTHS.ms2000).valid, true, 'v1.5 wheel & patch_bay pass validatePanel');
+
+  var v15BadWheel = {
+    schema: 'synthmod.panel/v1', id: 'bad.wheel', profile_id: 'korg.ms2000', name: 'Bad Wheel',
+    chassis: { columns: 12 },
+    sections: [{ id: 's', title: 'S', col: 1, row: 1, colSpan: 4, grid: { cols: 1, rows: 1 }, controls: [{ type: 'wheel', style: 'mod_wheel', col: 1, row: 1 }] }]
+  };
+  assertEq(SM.Panels.validatePanel(v15BadWheel, SM.SYNTHS.ms2000).valid, false, 'mod_wheel without param rejected');
+
+  var v15BadJack = {
+    schema: 'synthmod.panel/v1', id: 'bad.jack', profile_id: 'korg.ms2000', name: 'Bad Jack',
+    chassis: { columns: 12 },
+    sections: [{ id: 's', title: 'S', col: 1, row: 1, colSpan: 4, grid: { cols: 1, rows: 1 }, controls: [{ type: 'patch_bay', jacks: [{ id: 'j', label: 'X', kind: 'bidi' }], col: 1, row: 1 }] }]
+  };
+  assertEq(SM.Panels.validatePanel(v15BadJack, SM.SYNTHS.ms2000).valid, false, 'patch_bay jack kind!=in|out rejected');
+
+  /* Play Mode quietness + Edit Layout handoff */
+  var edStore = SM.createStore();
+  edStore.selectSynth('ms2000');
+  var prHost = makeEl('div');
+  var prStage = SM.Stages.get('panel_renderer')();
+  prStage.mount(prHost, edStore);
+  assert(prHost.innerHTML.indexOf('data-sm-pr-edit="1"') !== -1, 'Play Mode renders quiet Edit Layout button');
+  assert(prHost.innerHTML.indexOf('data-sm-panel-editor="1"') === -1, 'Play Mode shows zero editor chrome');
+  assertEq(prStage.enterEditMode(), true, 'enterEditMode switches to editor');
+  assert(prHost.innerHTML.indexOf('data-sm-panel-editor="1"') !== -1, 'Edit Mode mounts PanelEditor');
+  prStage.exitEditMode();
+  assert(prHost.innerHTML.indexOf('data-sm-panel-editor="1"') === -1, 'exitEditMode returns to Play Mode');
+  prStage.unmount();
+
+  /* PanelEditor Copy-on-Edit, Inspector, Nudge, Undo/Redo (50-step cap), Blank/Dup/Import */
+  var origName = SM.PANELS.ms2000.name;
+  var edHost = makeEl('div');
+  var editor = SM.PanelEditor.createEditor({});
+  editor.mount(edHost, edStore, SM.PANELS.ms2000);
+  editor.selectControl([0], 0);
+  editor.updateControl({ label: 'CUSTOM LCD' });
+  assertEq(SM.PANELS.ms2000.name, origName, 'Copy-on-Edit never mutates official SM.PANELS');
+  assertEq(editor.getWorkingPanel().sections[0].controls[0].label, 'CUSTOM LCD', 'Inspector updateControl applies');
+
+  /* Undo / Redo */
+  assertEq(editor.undo(), true, 'editor undo works');
+  assert(editor.getWorkingPanel().sections[0].controls[0].label !== 'CUSTOM LCD', 'undo reverted label');
+  assertEq(editor.redo(), true, 'editor redo works');
+  assertEq(editor.getWorkingPanel().sections[0].controls[0].label, 'CUSTOM LCD', 'redo restored label');
+
+  /* Blank panel + add control + nudge + collision guard + swap */
+  editor.newBlankPanel();
+  assertEq(editor.getWorkingPanel().sections.length, 1, 'newBlankPanel starts with 1 section');
+  var a1 = editor.addControlToSection([0], 'knob', 1, 1);
+  assertEq(a1.ok, true, 'addControlToSection knob at (1,1)');
+  var a2 = editor.addControlToSection([0], 'button', 2, 1);
+  assertEq(a2.ok, true, 'addControlToSection button at (2,1)');
+  editor.selectControl([0], 0);
+  assertEq(editor.nudgeControl('left').ok, false, 'nudge left at col 1 blocked OOB');
+  var swapRes = editor.nudgeControl('right');
+  assertEq(swapRes.ok, true, 'nudge right swaps 1x1 neighbors');
+  assertEq(swapRes.swapped, true, 'swap flag set');
+  assertEq(editor.getWorkingPanel().sections[0].controls[0].col, 2, 'swapped knob moved to col 2');
+  assertEq(editor.getWorkingPanel().sections[0].controls[1].col, 1, 'swapped button moved to col 1');
+
+  /* 50-step Undo stack cap */
+  for (var h = 0; h < 60; h++) {
+    editor.updateSection({ title: 'SEC ' + h });
+  }
+  var undoCount = 0;
+  while (editor.undo()) undoCount += 1;
+  assertEq(undoCount, 50, 'Undo stack capped at 50 steps');
+
+  /* Duplicate + Import YAML + Canonical YAML round-trip */
+  var dupP = editor.duplicatePanel();
+  assert(dupP.name.indexOf('(Copy)') !== -1, 'duplicatePanel appends (Copy)');
+  var withInternal = SM.PANELS.ms2000;
+  var yamlOut = SM.Panels.serializePanelToYaml({
+    schema: 'synthmod.panel/v1', id: 'rt.test', profile_id: 'korg.ms2000', name: 'Round Trip',
+    _source: 'ui_view', _validation: { valid: true }, has_official_base: true,
+    chassis: { columns: 12, default_skin: 'hardware' },
+    sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 6, grid: { cols: 2, rows: 1 }, controls: [
+      { type: 'knob', style: 'pointer', col: 1, row: 1, param: 'timbre1.filter.cutoff', label: 'Cut' }
+    ] }]
+  });
+  assert(yamlOut.indexOf('_source') === -1 && yamlOut.indexOf('_validation') === -1 && yamlOut.indexOf('has_official_base') === -1, 'canonical YAML strips internal metadata keys');
+  var rtParsed = SM.Panels.parseSimplePanelText(yamlOut);
+  assertEq(SM.Panels.validatePanel(rtParsed, SM.SYNTHS.ms2000).valid, true, 'canonical YAML round-trips cleanly');
+  assertEq(editor.importYaml(yamlOut).ok, true, 'importYaml loads canonical YAML');
+  void withInternal;
+
+  /* Volatile Trace Photo zero-leak invariant */
+  var traceSecret = 'data:image/png;base64,TRACE_SECRET_BYTES_XYZ_999';
+  editor.setTracePhoto(traceSecret, { opacity: 0.4, scale: 120, offsetX: 5, offsetY: -3 });
+  assertEq(editor.getTraceState().hasImage, true, 'trace photo loaded into private closure');
+  assert(edHost.innerHTML.indexOf('data-sm-pe-trace-overlay="1"') !== -1, 'trace overlay rendered in edit mode');
+  assert(JSON.stringify(editor.getWorkingPanel()).indexOf('TRACE_SECRET') === -1, 'trace NEVER leaks into workingPanel');
+  assert(editor.exportYaml().indexOf('TRACE_SECRET') === -1, 'trace NEVER leaks into exported YAML');
+  assert(JSON.stringify(localStorage._dump()).indexOf('TRACE_SECRET') === -1, 'trace NEVER leaks into localStorage');
+  editor.unmount();
+  assertEq(editor.getTraceState().hasImage, false, 'trace wiped on unmount()');
+  assertEq(edHost.innerHTML, '', 'editor unmount clears host');
+
+  /* store.saveUserPanel / listPanels / deleteUserPanel override precedence */
+  var uCopy = JSON.parse(JSON.stringify(SM.PANELS.ms2000));
+  uCopy.name = 'Korg MS2000 (My Studio)';
+  var sRes = edStore.saveUserPanel('ms2000', uCopy);
+  assertEq(sRes.ok, true, 'saveUserPanel succeeds locally');
+  assertEq(edStore.getPanel('ms2000').name, 'Korg MS2000 (My Studio)', 'getPanel returns user override');
+  assertEq(edStore.getPanel('ms2000')._source, 'ui_view', 'user override tagged _source: ui_view');
+  assertEq(edStore.getPanel('ms2000').has_official_base, true, 'override marks has_official_base: true');
+  assertEq(edStore.getActivePanelId('ms2000'), 'official.korg_ms2000.hardware', 'active panel id set');
+  assertEq(edStore.deleteUserPanel('ms2000', 'official.korg_ms2000.hardware').ok, true, 'deleteUserPanel succeeds');
+  assertEq(edStore.getPanel('ms2000').name, SM.PANELS.ms2000.name, 'deleteUserPanel restores official base');
+  assertEq(edStore.getPanel('ms2000')._source, 'panel_file', 'restored base tagged panel_file');
+})();
+
+/* ---------- 17. Static Safari 12 Forbidden-Syntax Audit ---------- */
 function stripComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 }
@@ -1051,6 +1669,13 @@ for (var ci = 0; ci < cssFiles.length; ci++) {
 
 var indexHtml = readFile('ui/shell/index.html');
 assert(!/https?:\/\//i.test(indexHtml), 'ui/shell/index.html has no external URLs');
+var showcaseHtml = readFile('ui/showcase/index.html');
+assert(!/https?:\/\//i.test(showcaseHtml), 'ui/showcase/index.html has no external URLs');
+assert(showcaseHtml.indexOf('data-theme="hardware"') !== -1, 'ui/showcase/index.html defaults to hardware theme');
+assert(showcaseHtml.indexOf('controls-basic.js') !== -1, 'ui/showcase/index.html loads controls-basic.js');
+assert(showcaseHtml.indexOf('controls-display.js') !== -1, 'ui/showcase/index.html loads controls-display.js');
+assert(showcaseHtml.indexOf('panel-editor.js') !== -1, 'ui/showcase/index.html loads panel-editor.js');
+assert(showcaseHtml.indexOf('panel-renderer.js') !== -1, 'ui/showcase/index.html loads panel-renderer.js');
 
 Date.now = origDateNow;
 print('PASS: ' + passed + ' assertions passed, ' + failed + ' failed.');

@@ -5,6 +5,8 @@
   var Components = SynthMod.Components = SynthMod.Components || {};
   var Dom = SynthMod.Dom || {};
 
+  var LAYER_TOOLTIP = 'Patch-level Quick Edit active — per-layer parameter isolation pending';
+
   function esc(val) {
     if (typeof Dom.escapeHtml === 'function') {
       return Dom.escapeHtml(val);
@@ -29,6 +31,7 @@
     var o = opts || {};
     var mode = o.mode === 'tracks' ? 'tracks' : 'compact';
     var showLayers = o.showLayers !== false;
+    var rightHtml = o.rightHtml ? String(o.rightHtml) : '';
     var synth = (store && typeof store.getSynth === 'function') ? (store.getSynth() || {}) : {};
     var activePart = (store && store.activePart !== undefined && store.activePart !== null) ? Number(store.activePart) : 1;
     var activeLayer = (store && store.activeLayer) ? String(store.activeLayer) : 'L1';
@@ -36,14 +39,14 @@
     var i;
 
     if (synth.oneWay === true || synth.multitimbral === false) {
-      html += '<div class="sm-ps-bar sm-ps-oneway" data-sm-ps="oneway" role="region" aria-label="Single-part hardware sync">';
-      html += '<div class="sm-ps-oneway-meta">';
-      html += '<span class="sm-ps-badge">Single Part &middot; 1-Way</span>';
-      html += '<span class="sm-ps-hint">Part &amp; Layer selectors hidden for ' + esc(synth.shortName || synth.name || 'this synth') + '. Adjust tone below, then send snapshot.</span>';
-      html += '</div>';
+      html += '<div class="sm-ps-bar sm-ps-oneway" data-sm-ps="oneway" role="region" aria-label="Single-part send control">';
       html += '<div class="sm-ps-group">';
-      html += '<button type="button" class="sm-ps-btn sm-ps-btn-primary" data-sm-ps-push="1">Send to Hardware</button>';
+      html += '<span class="sm-ps-badge">1-Part &middot; Send-Only</span>';
+      html += '<button type="button" class="sm-ps-btn sm-ps-btn-primary" data-sm-ps-push="1">Send Sound</button>';
       html += '</div>';
+      if (rightHtml) {
+        html += '<div class="sm-part-strip-right">' + rightHtml + '</div>';
+      }
       html += '</div>';
       return html;
     }
@@ -52,10 +55,12 @@
     var layers = (synth.layers && synth.layers.length) ? synth.layers : [];
 
     if (mode === 'tracks') {
-      html += '<section class="sm-ps-tracks-panel" data-sm-ps="tracks" aria-label="16-Track Multi Channel Strip">';
+      html += '<section class="sm-ps-tracks-panel" data-sm-ps="tracks" aria-label="Parts 1 to 16">';
       html += '<div class="sm-ps-tracks-head">';
-      html += '<span class="sm-ps-tracks-title">16-Track / Multi Channel Strip</span>';
-      html += '<span class="sm-ps-tracks-sub">Active: Ch ' + pad2(activePart) + (layers.length > 0 ? (' &middot; ' + esc(activeLayer)) : '') + '</span>';
+      html += '<span class="sm-ps-tracks-title">Parts (1&ndash;16)</span>';
+      if (rightHtml) {
+        html += '<div class="sm-part-strip-right">' + rightHtml + '</div>';
+      }
       html += '</div>';
       html += '<div class="sm-ps-tracks-grid">';
       for (i = 0; i < parts.length; i++) {
@@ -63,7 +68,7 @@
         var chActive = activePart === ch;
         html += '<button type="button" class="sm-ps-ch-pad' + (chActive ? ' is-active' : '') + '" ' +
           'data-sm-ps-part="' + ch + '" aria-pressed="' + (chActive ? 'true' : 'false') + '" ' +
-          'aria-label="Select channel ' + pad2(ch) + '">';
+          'aria-label="Select part ' + pad2(ch) + '">';
         html += '<span class="sm-ps-ch-led" aria-hidden="true"></span>';
         html += '<span>' + pad2(ch) + '</span>';
         html += '</button>';
@@ -81,32 +86,33 @@
       var p = parts[i];
       var isAct = activePart === p;
       html += '<button type="button" class="sm-ps-btn' + (isAct ? ' is-active' : '') + '" ' +
-        'data-sm-ps-part="' + p + '" aria-pressed="' + (isAct ? 'true' : 'false') + '"><span class="sm-ps-btn-led" aria-hidden="true"></span>Ch ' + pad2(p) + '</button>';
+        'data-sm-ps-part="' + p + '" aria-pressed="' + (isAct ? 'true' : 'false') + '"><span class="sm-ps-btn-led" aria-hidden="true"></span>' + pad2(p) + '</button>';
     }
     if (parts.length > 4) {
-      html += '<select class="sm-ps-select" data-sm-ps-part-select="1" aria-label="Select MIDI Part Channel">';
+      html += '<select class="sm-ps-select" data-sm-ps-part-select="1" aria-label="Select MIDI Part">';
       for (i = 0; i < parts.length; i++) {
         var selCh = parts[i];
-        html += '<option value="' + selCh + '"' + (activePart === selCh ? ' selected="selected"' : '') + '>Ch ' + pad2(selCh) + '</option>';
+        html += '<option value="' + selCh + '"' + (activePart === selCh ? ' selected="selected"' : '') + '>Part ' + pad2(selCh) + '</option>';
       }
       html += '</select>';
     }
-    html += '</div>';
-
-    html += '<div class="sm-ps-group">';
     if (showLayers && layers.length > 0) {
-      html += '<span class="sm-ps-label">Layer</span>';
-      html += '<div class="sm-ps-seg" role="group" aria-label="Layer selector">';
+      html += '<span class="sm-ps-label sm-ps-label-gap" title="' + esc(LAYER_TOOLTIP) + '">Layer</span>';
+      html += '<div class="sm-ps-seg" role="group" aria-label="Layer selector" title="' + esc(LAYER_TOOLTIP) + '">';
       for (i = 0; i < layers.length; i++) {
         var lyr = layers[i];
         var lyrAct = activeLayer === lyr;
         html += '<button type="button" class="sm-ps-btn' + (lyrAct ? ' is-active' : '') + '" ' +
-          'data-sm-ps-layer="' + esc(lyr) + '" aria-pressed="' + (lyrAct ? 'true' : 'false') + '"><span class="sm-ps-btn-led" aria-hidden="true"></span>' + esc(lyr) + '</button>';
+          'data-sm-ps-layer="' + esc(lyr) + '" aria-pressed="' + (lyrAct ? 'true' : 'false') + '" title="' + esc(LAYER_TOOLTIP) + '"><span class="sm-ps-btn-led" aria-hidden="true"></span>' + esc(lyr) + '</button>';
       }
       html += '</div>';
     }
-    html += '<button type="button" class="sm-ps-btn sm-ps-btn-sync" data-sm-ps-push="1">Sync to Hardware</button>';
+    html += '<button type="button" class="sm-ps-btn sm-ps-btn-sync" data-sm-ps-push="1" title="Send current sound settings to synth">Send Sound</button>';
     html += '</div>';
+
+    if (rightHtml) {
+      html += '<div class="sm-part-strip-right">' + rightHtml + '</div>';
+    }
     html += '</div>';
 
     return html;

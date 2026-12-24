@@ -17,19 +17,6 @@
       .replace(/'/g, '&#39;');
   }
 
-  function clampInt(val, min, max) {
-    var n;
-    if (typeof Dom.clamp === 'function') {
-      n = Dom.clamp(val, min, max);
-    } else {
-      n = Number(val);
-      if (isNaN(n)) { n = min; }
-      if (n < min) { n = min; }
-      if (n > max) { n = max; }
-    }
-    return Math.round(n);
-  }
-
   function getBoundCC(bindings, idx) {
     if (!bindings) {
       return null;
@@ -45,11 +32,10 @@
     return isNaN(n) ? null : n;
   }
 
-  function renderMidiLearnBannerHtml(store, opts) {
+  function renderMidiLearnBannerHtml(store) {
     if (!store || typeof store.isLearnMode !== 'function' || !store.isLearnMode()) {
       return '';
     }
-    var o = opts || {};
     var synth = typeof store.getSynth === 'function' ? (store.getSynth() || { controls: [] }) : { controls: [] };
     var controls = synth.controls || [];
     var bindings = typeof store.getControllerBindings === 'function' ? (store.getControllerBindings() || {}) : {};
@@ -59,26 +45,21 @@
       ? (typeof store.getControlName === 'function' ? store.getControlName(targetIdx) : (controls[targetIdx].defaultLabel || ('Param ' + (targetIdx + 1))))
       : '';
     var existingCC = hasTarget ? getBoundCC(bindings, targetIdx) : null;
-    var suggestedCC = existingCC !== null
-      ? String(existingCC)
-      : (o.draftCC !== undefined && o.draftCC !== null ? String(o.draftCC) : '16');
 
     var html = '<div class="sm-ml-banner" data-sm-ml-banner="1" role="region" aria-label="MIDI Learn">';
     html += '<div class="sm-ml-copy">';
     if (hasTarget) {
-      html += 'Target: <strong>' + esc(targetName) + '</strong> &mdash; click another control to switch, or simulate a CC below.';
+      html += 'Mapping: <strong>' + esc(targetName) + '</strong> &mdash; turn a hardware knob to map it' +
+        (existingCC !== null ? (' (currently CC ' + existingCC + ').') : '.');
     } else {
-      html += '<strong>Click a control to bind, or simulate CC</strong> to map a 2nd physical knob controller.';
+      html += '<strong>Click a knob, then turn a hardware knob to map it.</strong>';
     }
     html += '</div>';
     html += '<div class="sm-ml-controls">';
-    html += '<label class="sm-ml-label" for="sm-ml-sim-cc">CC #</label>';
-    html += '<input id="sm-ml-sim-cc" class="sm-ml-input" type="number" min="0" max="127" value="' + esc(suggestedCC) + '" data-sm-ml-cc-input="1" aria-label="Simulated MIDI CC number" />';
-    html += '<button type="button" class="sm-ml-btn sm-ml-btn-primary" data-sm-ml-simulate="1"' + (hasTarget ? '' : ' disabled="disabled"') + '>Simulate CC</button>';
     if (hasTarget && existingCC !== null && typeof store.clearControllerBinding === 'function') {
       html += '<button type="button" class="sm-ml-btn" data-sm-ml-clear="1">Clear</button>';
     }
-    html += '<button type="button" class="sm-ml-btn" data-sm-ml-done="1">Done</button>';
+    html += '<button type="button" class="sm-ml-btn sm-ml-btn-primary" data-sm-ml-done="1">Done</button>';
     html += '</div>';
     html += '</div>';
     return html;
@@ -90,33 +71,8 @@
     }
     var notify = typeof onAfterChange === 'function' ? onAfterChange : function () {};
 
-    var ccInput = containerEl.querySelector('[data-sm-ml-cc-input]');
-    var simBtn = containerEl.querySelector('[data-sm-ml-simulate]');
     var clearBtn = containerEl.querySelector('[data-sm-ml-clear]');
     var doneBtn = containerEl.querySelector('[data-sm-ml-done]');
-
-    if (ccInput) {
-      ccInput.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          if (simBtn && !simBtn.disabled) {
-            simBtn.click();
-          }
-        }
-      });
-    }
-
-    if (simBtn) {
-      simBtn.addEventListener('click', function () {
-        var targetIdx = typeof store.getLearnTargetIndex === 'function' ? store.getLearnTargetIndex() : -1;
-        var raw = ccInput ? ccInput.value : '16';
-        var ccNum = clampInt(raw, 0, 127);
-        if (targetIdx >= 0 && typeof store.bindControllerCC === 'function') {
-          store.bindControllerCC(targetIdx, ccNum);
-        }
-        notify();
-      });
-    }
 
     if (clearBtn) {
       clearBtn.addEventListener('click', function () {
@@ -174,12 +130,11 @@
         '<td class="sm-td-name">' + esc(curLabel) + renamedMark + '</td>' +
         '<td class="sm-td-mono">' + esc(c.addr || ('CC ' + c.cc)) + '</td>' +
         '<td class="sm-td-bind">' +
-        '<select class="sm-cc-select" data-sm-cc-select="' + c.index + '" aria-label="External CC for ' + esc(curLabel) + '">' +
+        '<select class="sm-cc-select" data-sm-cc-select="' + c.index + '" aria-label="Controller CC for ' + esc(curLabel) + '">' +
         renderCCOptionsHtml(boundCC) +
         '</select>' +
         '</td>' +
         '<td class="sm-td-actions">' +
-        '<button type="button" class="sm-btn sm-btn-sm" data-sm-cc-sim="' + c.index + '" title="Simulate incoming CC message">Sim CC</button>' +
         '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-cc-clear="' + c.index + '"' +
         (boundCC === null ? ' disabled="disabled"' : '') + '>Clear</button>' +
         '</td>' +
@@ -187,24 +142,24 @@
     }
 
     return '' +
-      '<section class="sm-ml-panel sm-midi-bind-panel" data-sm-ml-table="1" aria-label="2nd MIDI Knob-Controller Binding">' +
+      '<section class="sm-ml-panel sm-midi-bind-panel" data-sm-ml-table="1" aria-label="External Controller Mapping">' +
       '<div class="sm-ml-panel-head sm-midi-bind-head">' +
       '<div>' +
-      '<h3 class="sm-section-title">2nd MIDI Knob-Controller Binding (' + esc(activeSynth.shortName || activeSynth.name || 'Synth') + ')</h3>' +
-      '<p class="sm-section-sub">Pair any external desk knob box so knobless racks get direct hands-on control.</p>' +
+      '<h3 class="sm-section-title">External Controller Mapping (' + esc(activeSynth.shortName || activeSynth.name || 'Synth') + ')</h3>' +
+      '<p class="sm-section-sub">Pair any external knob controller for hands-on control of rack synths.</p>' +
       '</div>' +
       '<div class="sm-ml-panel-actions sm-midi-bind-actions">' +
       '<button type="button" class="sm-btn' + (learnOn ? ' sm-btn-primary' : '') + '" data-sm-cc-learn-toggle="1">' +
-      (learnOn ? 'Learn Mode: On' : 'Learn Mode') +
+      (learnOn ? 'MIDI Learn: On' : 'MIDI Learn') +
       '</button>' +
-      '<button type="button" class="sm-btn" data-sm-cc-preset8="1">Bind 8-Knob Box (CC 16&ndash;23)</button>' +
+      '<button type="button" class="sm-btn" data-sm-cc-preset8="1">Quick Map 8 Knobs (CC 16&ndash;23)</button>' +
       '<button type="button" class="sm-btn sm-btn-ghost" data-sm-cc-clear-all="1">Clear All</button>' +
       '</div>' +
       '</div>' +
       '<div class="sm-table-scroll">' +
       '<table class="sm-data-table">' +
       '<thead><tr>' +
-      '<th>#</th><th>Control Name</th><th>Synth Addr</th><th>External CC</th><th>Actions</th>' +
+      '<th>#</th><th>Control Name</th><th>Synth CC / Param</th><th>Controller CC</th><th>Actions</th>' +
       '</tr></thead>' +
       '<tbody>' + rowsHtml + '</tbody>' +
       '</table>' +
@@ -286,37 +241,6 @@
           notify();
         });
       })(ccClears[i]);
-    }
-
-    var ccSims = containerEl.querySelectorAll('[data-sm-cc-sim]');
-    for (i = 0; i < ccSims.length; i++) {
-      (function (btn) {
-        btn.addEventListener('click', function () {
-          var idx = parseInt(btn.getAttribute('data-sm-cc-sim'), 10);
-          if (isNaN(idx)) {
-            return;
-          }
-          var synth = typeof store.getSynth === 'function' ? (store.getSynth() || { controls: [] }) : { controls: [] };
-          var ctrl = (synth.controls && synth.controls[idx]) ? synth.controls[idx] : null;
-          var bindings = typeof store.getControllerBindings === 'function' ? (store.getControllerBindings() || {}) : {};
-          if (getBoundCC(bindings, idx) === null && typeof store.bindControllerCC === 'function') {
-            store.bindControllerCC(idx, (ctrl && ctrl.cc !== undefined) ? ctrl.cc : (16 + idx));
-          }
-          var cur = typeof store.getParamValue === 'function' ? store.getParamValue(idx) : 64;
-          var next = (cur + 12) % 128;
-          var part = store.activePart || 1;
-          if (typeof store.beginGesture === 'function') {
-            store.beginGesture(part, idx);
-          }
-          if (typeof store.setParam === 'function') {
-            store.setParam(part, idx, next);
-          }
-          if (typeof store.endGesture === 'function') {
-            store.endGesture(part, idx, next);
-          }
-          notify();
-        });
-      })(ccSims[i]);
     }
   }
 
