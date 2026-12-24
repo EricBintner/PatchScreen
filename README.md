@@ -1,23 +1,35 @@
 # PatchScreen
 
-Status: **v0.1 Full-Stack Alpha Implemented** (`M0`, `M0.5`, `M1A`, `M1B.1–M1B.2`, and `U1/U2` static ES2017 UI). Pending live hardware XL-7 / Logic Pro / Reason Studio validation (`M1B.3`).
+Status: **v0.1 Alpha Implemented** — featuring the **Hardware Control Design System** (`v1` + `v1.5` `wheel`/`patch_bay`), declarative **`synthmod.panel/v1`** blueprints, the inline **`Edit Layout` Visual Panel Editor**, and an **AI-first synth-authoring pipeline** (`AGENTS.md` + Browser Panel Sandbox). See **[TODO.md](TODO.md)** for the master engineering checklist (`R0 → R4`, `P0 → P5`, Universal Binary packaging), **[SYNTHS.md](SYNTHS.md)** for supported synths & Two-Axis verification badges, and **[docs/CUSTOMER-ENTRY-AND-SETUP.md](docs/CUSTOMER-ENTRY-AND-SETUP.md)** for connecting vintage MIDI hardware.
 
-PatchScreen is an open-source, open-standard studio hub, AUv2/VST3/CLAP DAW total-recall bridge, and lightweight web UI for vintage 5-pin DIN MIDI synthesizers, starting with the E-MU XL-7 Command Station as Reference Synth #1. Early planning and specification documents in `docs/` still use the working codename "Synth Modernizer" (`synthmod`).
+> **Don't see your synth yet? Let your AI build its faceplate with PatchScreen's real hardware controls.**
+> 1. **Grab the prompt** — Browser-only (zero Terminal/Git): **[docs/BUILD-MY-SYNTH-PROMPT.md](docs/BUILD-MY-SYNTH-PROMPT.md)**. Coding agents (Claude Code, Codex, Cursor, Gemini CLI, Antigravity): **[AGENTS.md](AGENTS.md)** ([`CLAUDE.md`](CLAUDE.md)).
+> 2. **Drop your synth's public MIDI chart** — The AI outputs declarative `.synth.yaml` + `.panel.yaml` using our official knobs, faders, switches, LED selectors, displays, wheels/XY pads, and patch bays (zero custom JS/CSS).
+> 3. **Preview, tweak, validate & share** — Preview live in the Browser Panel Sandbox ([`ui/showcase/index.html`](ui/showcase/index.html)) or polish layouts visually via inline **`Edit Layout`** (`ui/stages/panel-editor.js`, copy-on-edit persistence, deterministic `.panel.yaml` export, local volatile Trace Photo overlay), run `synthmod panel test`, and submit via PR or our **[Panel Submission Issue Form](.github/ISSUE_TEMPLATE/panel_submission.yml)**.
+
+PatchScreen is an open-source, open-standard studio hub, AUv2/VST3/CLAP DAW total-recall bridge, and lightweight web UI for vintage 5-pin DIN MIDI synthesizers, starting with the E-MU XL-7 Command Station and Korg MS2000. Early planning and specification documents in `docs/` still use the working codename "Synth Modernizer" (`synthmod`).
 
 ## Repository Structure
 
 ```text
 .
-├── docs/             Specifications, plans, ADRs, and research
+├── AGENTS.md         Authoritative AI-agent guide (rules, Design System cheat sheet, 5-step PR recipe)
+├── CLAUDE.md         Short entrypoint forwarding Claude Code / coding agents to AGENTS.md
+├── TODO.md           Master internal engineering checklist, non-cap rules & packaging gates
+├── SYNTHS.md         Public synth compatibility matrix, Two-Axis badges & request board
+├── .github/          GitHub Issue templates (panel submission, synth & feature requests) + PR CI
+├── docs/             Specifications, Build-My-Synth prompt, customer entry point, plans, and ADRs
+├── schemas/          Closed JSON Schema contracts (synthmod.panel.v1.schema.json)
+├── panels/           Declarative front-panel blueprints (*.panel.yaml — zero MIDI bytes, zero JS/CSS)
+├── profiles/         Clean-room synth profiles (*.synth.yaml + optional CSV tables + templates/)
 ├── crates/
-│   ├── synthmod-core/    Profile loader, CSV resolver, pure codecs/checksums, 0x53/JSON wire types
+│   ├── synthmod-core/    Profile & panel loaders/validators, CSV resolver, codecs/checksums, wire types
 │   ├── synthmod-engine/  Q0–Q3 Priority MUX, atomic Q2 serializer, ShadowState, Recall, SQLite+FTS5 DB
 │   └── synthmod-hub/     axum/WS :48100 Hub daemon, midir virtual port, mDNS, auth, unified CLI
 ├── plugins/
 │   └── synthmod-bridge/  CLAP/AUv2/VST3 DAW bridge (rtrb + 1 std::thread sync tungstenite, no tokio)
-├── profiles/         Clean-room synth profiles (emu_xl7.synth.yaml + emu_xl7_params.csv)
 ├── scripts/          Plugin bundling & ad-hoc signing helper (bundle-bridge.sh)
-├── ui/               Zero-Node ES2017 Safari-12-safe utility shell, stages, showcase, and jsc tests
+├── ui/               Zero-Node ES2017 Safari-12-safe shell (19 scripts), Design System controls, panel renderer/editor, showcase & jsc tests
 └── reference-repos/  Local-only read-only research clones (gitignored)
 ```
 
@@ -31,16 +43,19 @@ cargo deny check licenses bans advisories
 # 2. Verify DAW bridge plugin stays free of tokio/axum/rusqlite/midir/vst3-sys
 cargo tree -p synthmod-bridge
 
-# 3. Validate the E-MU XL-7 profile & all golden SysEx byte vectors
-cargo run -p synthmod-hub -- profile test profiles/emu_xl7.synth.yaml
+# 3. Validate synth profiles & golden SysEx byte vectors
+cargo run -p synthmod-hub -- profile test --all
 
-# 4. Run Safari-12 ES2017 UI + mocked WebSocket wire smoke suite (macOS JavaScriptCore)
+# 4. Validate declarative hardware panels (schema, param refs, grid collisions, hygiene)
+cargo run -p synthmod-hub -- panel test --all
+
+# 5. Run Safari-12 ES2017 UI + mocked WebSocket wire smoke suite (macOS JavaScriptCore)
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc ui/tests/smoke-jsc.js
 
-# 5. Start the Hub daemon (add --no-midi --no-mdns for offline/mock testing)
+# 6. Start the Hub daemon (add --no-midi --no-mdns for offline/mock testing)
 cargo run -p synthmod-hub -- hub --no-midi --no-mdns
 
-# 6. Pair a browser/kiosk via #token= URL fragment (never ?token=!)
+# 7. Pair a browser/kiosk via #token= URL fragment (never ?token=!)
 TOKEN=$(cargo run -q -p synthmod-hub -- token)
 open "http://127.0.0.1:48100/screen/xl7#token=${TOKEN}"
 ```
@@ -48,9 +63,12 @@ open "http://127.0.0.1:48100/screen/xl7#token=${TOKEN}"
 ### Unified `synthmod` CLI
 
 - `synthmod hub [--port 48100] [--host 127.0.0.1] [--lan-host <host>] [--db <path>] [--token-file <path>] [--profile <yaml>] [--inst-id xl7] [--ui-dir ui] [--no-midi] [--no-mdns]`
-- `synthmod profile test <path/to/profile.synth.yaml>`
+- `synthmod profile test [<path/to/profile.synth.yaml> | --all]`
+- `synthmod profile sim [<path/to/profile.synth.yaml> | --all]`
+- `synthmod panel test [<path/to/panel.panel.yaml> [--profile <yaml>] | --all] [--markdown-summary]`
 - `synthmod token [--token-file <path>]`
 - `synthmod dump [--list-ports | --inspect <file.syx>]`
+- `synthmod midi list`
 
 ### Building DAW Bridge Bundles (`.clap`, `.vst3`, `.component`)
 
@@ -60,15 +78,27 @@ open "http://127.0.0.1:48100/screen/xl7#token=${TOKEN}"
 
 ## Documentation
 
+- [AGENTS.md](AGENTS.md) - Authoritative AI-agent guide (Design System cheat sheet, 5-step synth+panel PR recipe, self-healing error guide)
+- [CLAUDE.md](CLAUDE.md) - Short entrypoint forwarding coding agents to `AGENTS.md`
+- [docs/BUILD-MY-SYNTH-PROMPT.md](docs/BUILD-MY-SYNTH-PROMPT.md) - Copy-paste browser AI prompt & zero-Git submission guide for musicians
+- [TODO.md](TODO.md) - Master internal engineering TODO (`R0 → R4`, `P0 → P5`, zero-cap modular hardware overlays, Universal Binary packaging)
+- [SYNTHS.md](SYNTHS.md) - Public synthesizer compatibility matrix, Two-Axis verification badges & community request queue
+- [docs/CUSTOMER-ENTRY-AND-SETUP.md](docs/CUSTOMER-ENTRY-AND-SETUP.md) - Customer entry point, USB-to-MIDI connection topologies, and old-computer/tablet setup spec
 - [docs/PLAN.md](docs/PLAN.md) - Master vision, locked-in decisions, and phased roadmap
+- [docs/ADVERSARIAL-REVIEW.md](docs/ADVERSARIAL-REVIEW.md) - Code-verified adversarial review (`dff88c2`) and active `R0 → R4` hardening gates
+- [docs/ux-review/README.md](docs/ux-review/README.md) - Categorized adversarial UX, linguistics, declutter, workflow, bug, and UI-type review of ui/
+- [docs/feature-roadmap-and-ux-curation.md](docs/feature-roadmap-and-ux-curation.md) - Verified 9-feature wire-math triage, 6 Anti-Clutter UX Laws, and placement wireframes
 - [docs/SPEC.md](docs/SPEC.md) - Open Standard Specification v0.1 (Draft)
-- [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md) - Implementation blueprint and dependency matrix
+- [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md) - Implementation blueprint, dependency matrix, and `R0–R4` delta
+- [docs/CONTRIBUTING_PROFILES.md](docs/CONTRIBUTING_PROFILES.md) - Contributor guide for clean-room synth profiles and golden tests
 - [docs/ui-architecture-and-concepts-plan.md](docs/ui-architecture-and-concepts-plan.md) - Phase 2 UI architecture and view model
 - [docs/ui-component-plan.md](docs/ui-component-plan.md) - UI component plan, `window.SynthMod.*` contracts, themes, and Safari 12 scaffold checklist
+- [docs/HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md](docs/HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md) - Hardware Control Design System, `synthmod.panel/v1` blueprint engine, `AGENTS.md` AI-authoring pipeline, and Part 2 inline visual panel editor roadmap
 - [docs/decisions/product-variants-and-decision.md](docs/decisions/product-variants-and-decision.md) - Product variant comparison and decision record
 - [docs/research/synth-modernizer-research-and-architecture.md](docs/research/synth-modernizer-research-and-architecture.md) - Technical research and 4-plane protocol analysis
 - [docs/research/competitor-research.md](docs/research/competitor-research.md) - Competitive landscape research
 - [docs/research/oss-ecosystem-and-universal-screen-research.md](docs/research/oss-ecosystem-and-universal-screen-research.md) - OSS reuse audit and universal screen research
+- [docs/research/patch-storage-and-beta-roster.md](docs/research/patch-storage-and-beta-roster.md) - Declarative storage tier taxonomy (`S0`–`S3`, `S2-Bank`) and beta synth roster
 - [docs/research/xl7-original-question-and-guide.md](docs/research/xl7-original-question-and-guide.md) - E-MU XL-7 hardware context and DAW setup notes
 
 ## License

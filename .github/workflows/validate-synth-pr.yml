@@ -1,0 +1,195 @@
+name: Validate Synth Profile, Panel & UI
+
+on:
+  pull_request:
+    paths:
+      - "profiles/**"
+      - "panels/**"
+      - "schemas/**"
+      - "crates/**"
+      - "ui/**"
+  push:
+    branches:
+      - main
+    paths:
+      - "profiles/**"
+      - "panels/**"
+      - "schemas/**"
+      - "crates/**"
+      - "ui/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-synth-pr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clean-room-guard:
+    name: Clean-Room File Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Reject forbidden binaries, PDFs, ROMs, and raster scans in profiles/ and panels/
+        shell: bash
+        run: |
+          set -euo pipefail
+          violations=()
+          for dir in profiles panels; do
+            if [ ! -d "$dir" ]; then
+              continue
+            fi
+            while IFS= read -r -d '' file; do
+              lower="$(echo "$file" | tr '[:upper:]' '[:lower:]')"
+              case "$lower" in
+                *.pdf|*.rom|*.bin|*.dli|*.png|*.jpg|*.jpeg|*.webp|*.gif|*.bmp|*.tif|*.tiff)
+                  violations+=("$file")
+                  ;;
+              esac
+            done < <(find "$dir" -type f -print0)
+          done
+
+          if [ "${#violations[@]}" -gt 0 ]; then
+            echo "::error::Clean-room hygiene guard rejected forbidden file(s) in profiles/ or panels/:"
+            printf '  - %s\n' "${violations[@]}"
+            exit 1
+          fi
+          echo "Clean-room file guard passed: no forbidden binaries, PDFs, ROMs, or raster scans found."
+
+  validate-rust-profiles-panels:
+    name: Rust Tests, Profile & Panel Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run cargo test --workspace
+        run: cargo test --workspace
+
+      - name: Validate all synth profiles (profile test --all)
+        run: cargo run -p synthmod-hub -- profile test --all
+
+      - name: Validate all hardware panels (panel test --all --markdown-summary)
+        shell: bash
+        run: |
+          set -euo pipefail
+          status=0
+          cargo run -p synthmod-hub -- panel test --all --markdown-summary > /tmp/panel_summary.md || status=$?
+          cat /tmp/panel_summary.md
+          cat /tmp/panel_summary.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Append validation checklist reminder
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo ""
+            echo "Reminder: verify Two-Axis badges (\`Protocol Readiness\` × \`Panel Fidelity\`) honestly in \`SYNTHS.md\` and PR description."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  validate-ui-safari12:
+    name: Safari-12 ES2017 UI Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js for syntax checking
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check JS syntax & forbidden post-ES2017 / non-Safari-12 constructs
+        shell: bash
+        run: |
+          set -euo pipefail
+          js_files=()
+          while IFS= read -r -d '' f; do
+            js_files+=("$f")
+          done < <(find ui -type f -name '*.js' ! -path 'ui/tests/*' -print0 | sort -z)
+
+          echo "Checking ${#js_files[@]} UI JavaScript file(s)..."
+          for f in "${js_files[@]}"; do
+            node --check "$f"
+          done
+
+          # Check classic Safari-12 ES2017 runtime rules (strip single-line comments is done conservatively inside Node).
+          node -e '
+            const fs = require("fs");
+            const files = process.argv.slice(1);
+            const checks = [
+              { name: "ES module import", re: /^\s*import\s+/m },
+              { name: "ES module export", re: /^\s*export\s+(default|const|let|var|function|class|\{)/m },
+              { name: "ResizeObserver", re: /\bResizeObserver\b/ },
+              { name: "nullish coalescing (??)", re: /\?\?/ },
+              { name: "optional chaining (?.)", re: /[A-Za-z0-9_)\]]\?\./ }
+            ];
+            let failed = 0;
+            for (const f of files) {
+              const raw = fs.readFileSync(f, "utf8");
+              // Strip block and line comments naively for coarse check.
+              const stripped = raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+              for (const c of checks) {
+                if (c.re.test(stripped)) {
+                  console.error(`ERROR ${f}: forbidden Safari-12 construct: ${c.name}`);
+                  failed++;
+                }
+              }
+            }
+            if (failed > 0) process.exit(1);
+            console.log(`Safari-12 static checks passed across ${files.length} file(s).`);
+          ' "${js_files[@]}"
+
+          # Run CSS check for :where() after stripping CSS block comments.
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            function walk(dir) {
+              let out = [];
+              for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, ent.name);
+                if (ent.isDirectory()) out = out.concat(walk(p));
+                else if (ent.name.endsWith(".css")) out.push(p);
+              }
+              return out;
+            }
+            const cssFiles = walk("ui").sort();
+            let failed = 0;
+            for (const f of cssFiles) {
+              const stripped = fs.readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+              if (/:where\(/.test(stripped)) {
+                console.error(`ERROR ${f}: forbidden Safari-12 CSS selector :where()`);
+                failed++;
+              }
+            }
+            if (failed > 0) process.exit(1);
+            console.log(`CSS Safari-12 static check passed across ${cssFiles.length} file(s).`);
+          '
+
+  validate-ui-jsc-macos:
+    name: JavaScriptCore Smoke Suite (macOS)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run jsc ui/tests/smoke-jsc.js
+        shell: bash
+        run: |
+          set -euo pipefail
+          JSC="/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
+          if [ ! -x "$JSC" ]; then
+            echo "::error::JavaScriptCore helper not found at $JSC"
+            exit 1
+          fi
+          "$JSC" ui/tests/smoke-jsc.js

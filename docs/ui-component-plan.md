@@ -2,8 +2,14 @@
 
 > **Status:** Locked Blue-Sky UI Component Blueprint (Zero-Node `ES2017` / Safari 12)  
 > **Date:** December 2026  
-> **Companion Docs:** [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) · [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) · [SPEC.md](SPEC.md) · [PLAN.md](PLAN.md)  
-> **Preserved Normative Contracts:** `ui-architecture-and-concepts-plan.md` **§6** (`StageHost`, §6.1 per-layer bindings, §6.2 Quick-Edit CC vs. Layer SysEx separation) and **§7.2** (canonical 6-table SQLite DDL) remain unchanged and authoritative.
+> **Companion Docs:** [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) · [feature-roadmap-and-ux-curation.md](feature-roadmap-and-ux-curation.md) · [ADVERSARIAL-REVIEW.md](ADVERSARIAL-REVIEW.md) · [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) · [SPEC.md](SPEC.md) · [PLAN.md](PLAN.md)  
+> **Preserved Normative Contracts:** `ui-architecture-and-concepts-plan.md` **§6** (`StageHost`, §6.1 per-layer bindings, §6.2 Quick-Edit CC vs. Layer SysEx separation) and **§7.2** (canonical SQLite DDL, expanded from 6 to **8 tables** in `crates/synthmod-engine/src/db.rs`) remain authoritative.
+
+> [!WARNING]
+> **Reconciliation Status (`dff88c2` — see [ADVERSARIAL-REVIEW.md](ADVERSARIAL-REVIEW.md)):**
+> 1. **Smoke Test Sync (Gate `R0`):** The **3 visual skins** (`hardware`, `metal`, `vector`) currently in `ui/shell/synths.js` and `ui/shell/tokens.css` are **DECIDED** (permanently replacing the earlier `braun`, `swiss`, `console`, `fluid` draft, which looked too similar). Only `ui/tests/smoke-jsc.js:237,250` remains to be updated from 4 themes to 3 skins.
+> 2. **16-Slot Ceiling (Gate `R3`):** `ui/shell/store.js` currently hardcodes a 16-slot control map (`uiSlotToWireIndex = new Array(16)`). Gate `R3` unlocks all 736 XL-7 parameters via schema-driven rendering over `/v1/instruments/{id}/schema` under the **6 Anti-Clutter Laws** ([feature-roadmap-and-ux-curation.md](feature-roadmap-and-ux-curation.md)).
+> 3. **DB Schema:** The Hub database in `crates/synthmod-engine/src/db.rs` now has **8 tables** (`presets`, `presets_fts`, `instrument_prefs`, `saved_configs`, `slot_leases`, `ui_views`, `hw_slots`, `hw_slot_backups`).
 
 ---
 
@@ -17,7 +23,7 @@ This document maps the locked blue-sky UI decisions directly onto the zero-Node 
 - **Explicit DAW Boundary:** Notes, drum pads, and sequencing stay in the **DAW**. Knobs, faders, custom naming, modulation inspection, and patch recall live **here**.
 - **First-Class Custom Control Naming & Outward Broadcast:** Inline click-to-rename on any control label persists per patch/view and broadcasts outward live to **DAW automation slots**, **MIDI-CI PE `AllCtrlList` / OSC paths**, **external controller OLEDs**, and **secondary screens**.
 - **Main-Screen Patch Safety Bar:** `Save Patch` / `Save Copy` (with mood tags), `A | B` Compare, 30-step `Undo`, and bounded `Mutate ±15%` live directly on the main instrument surface.
-- **Calm Musical Surface + Diagnostics Isolation:** 4 zero-glow CSS custom-property visual worlds (`Braun Studio`, `Swiss Blueprint`, `Console Scribble-Strip`, `Fluid Play Canvas`). Raw hex, `0x03`/`0x04` codes, `Q2 B/s`, and `Rev #` telemetry move into **`Utility → Diagnostics`**.
+- **Calm Musical Surface + Diagnostics Isolation:** **3 distinct hardware visual skins** (`Classic Hardware`, `Brushed Metal`, `Retro Vector P31` — zero neon halos, zero purple gradients; replaced the earlier `braun`/`swiss`/`console`/`fluid` draft). Raw hex, `0x03`/`0x04` codes, `Q2 B/s`, and `Rev #` telemetry move into **`Utility → Diagnostics`**.
 - **3-Synth Reference Triad:** **E-MU XL-7** (`xl7`), **E-MU Proteus 2000** (`p2000`), and **Oberheim Matrix-1000** (`m1000`).
 
 ---
@@ -31,7 +37,7 @@ ui/
 ├── .gitkeep                       # Untouched repo placeholder
 ├── README.md                      # Preview URLs (/shell/, /showcase/), Hub wiring & architecture summary
 ├── shell/
-│   ├── tokens.css                 # 4 visual themes via [data-theme="..."] CSS custom properties
+│   ├── tokens.css                 # 3 visual skins via [data-theme="..."] CSS custom properties
 │   ├── shell.css                  # 1-line 44px header, Demo|Hub pill, responsive .sm-* shell styles
 │   ├── synths.js                  # window.SynthMod.THEMES + clean-room SYNTHS (xl7, p2000, m1000)
 │   ├── transport.js               # window.SynthMod.Transport: #token= auth, 0x53 enc/dec, WS/HTTP adapter
@@ -54,13 +60,13 @@ ui/
 │   └── xl7-hardware-map.js        # Layout 2: 1:1 E-MU XL-7 (4×4 A-P + Expanded Display + 16-Track Strip)
 └── showcase/
     ├── index.html                 # Zero-Node Component Workbench entry (http://localhost:8080/showcase/)
-    └── showcase.js                # Interactive 4-theme × 3-synth isolated demo harness for all components
+    └── showcase.js                # Interactive 3-skin × 3-synth isolated demo harness for all components
 ```
 
 ### 2.2 Stylesheets & Classic Script Load Order (`ui/shell/index.html`)
 
 **Stylesheets (in order):**
-1. `./tokens.css` — 4 visual themes via `[data-theme="..."]` CSS custom properties
+1. `./tokens.css` — 3 visual skins via `[data-theme="..."]` CSS custom properties
 2. `./shell.css` — Shell chrome, header, Demo|Hub pill, responsive layout containers
 3. `../components/components.css` — Extracted reusable component & stage styles (zero runtime `<style>` injection)
 
@@ -120,10 +126,9 @@ All files initialize the shared namespace safely with `window.SynthMod = window.
 
 ```js
 window.SynthMod.THEMES = [
-  { id: 'braun',   name: 'Braun Studio' },
-  { id: 'swiss',   name: 'Swiss Blueprint' },
-  { id: 'console', name: 'Console Scribble-Strip' },
-  { id: 'fluid',   name: 'Fluid Play Canvas' }
+  { id: 'hardware', name: 'Classic Hardware' },
+  { id: 'metal',    name: 'Brushed Metal' },
+  { id: 'vector',   name: 'Retro Vector P31' }
 ];
 ```
 
@@ -199,7 +204,7 @@ Preserves the exact **`StageHost`** contract from [ui-architecture-and-concepts-
 | **Diagnostics, Hub Connection & Notifications** | `getDiagnostics()` → `{ mode, wsUrl, wsStatus, q2BytesPerSec, txCount, rxCount, echoWindowMs }`, `connectHub(wsUrl, token)`, `disconnectHub()`, `getToast()`, `clearToast()`, `subscribe(fn)` → `unsubscribe` | Offline Demo mode by default (`U1`); `?hub=http://127.0.0.1:48100#token=<secret>` or `connectHub()` transitions to live Hub `:48100` mode with graceful fallback to Demo. `localStorage` persistence always wrapped in `try/catch`. |
 | **`0x53` Binary Codec (`SPEC.md` §3.4)** | `encodeFrame0x53(instSlot, part, paramIndex, value, opts)` → `ArrayBuffer` (12 B)<br>`decodeFrame0x53(arrayBuffer, opts)` → frame object \| `null` | Thin pass-throughs to `window.SynthMod.Transport.encodeFrame0x53` / `decodeFrame0x53` (`0x01–0x04`, signed `i16_le` & unsigned `u16_le`). |
 
-> **Compatibility with §7.2 Canonical 6-Table SQLite DDL:** `U1` stores custom names, saved patches, theme, and MIDI-Learn bindings in `localStorage` (demo/offline only). In `U2–U4`, Hub persistence uses the **unchanged 6-table DDL** (`presets`, `presets_fts`, `instrument_prefs`, `saved_configs`, `slot_leases`, `ui_views`)—user patches map to `presets`/`saved_configs`, named view overrides and per-view control labels ride inside `ui_views.view_json` / `saved_configs.state_json`, and preferred view/controller metadata extends `instrument_prefs` JSON fields without altering the canonical 6-table structure.
+> **Compatibility with Canonical 8-Table SQLite DDL:** `U1` stores custom names, saved patches, theme, and MIDI-Learn bindings in `localStorage` (demo/offline only). In `U2–U4`, Hub persistence uses the **8-table DDL** in `crates/synthmod-engine/src/db.rs` (`presets`, `presets_fts`, `instrument_prefs`, `saved_configs`, `slot_leases`, `ui_views`, `hw_slots`, `hw_slot_backups`)—user patches map to `presets`/`saved_configs`, named view overrides and per-view control labels ride inside `ui_views.view_json` / `saved_configs.state_json`, hardware slot scans/backups live in `hw_slots`/`hw_slot_backups`, and preferred view/controller metadata extends `instrument_prefs` JSON fields.
 
 ### 3.5 `window.SynthMod.Components` (`ui/components/*.js`)
 
@@ -209,7 +214,7 @@ All styling for these primitives and the two composed stages lives in `ui/compon
 | :--- | :--- | :--- |
 | **`dom.js`** | `window.SynthMod.Dom` (`escapeHtml`, `clamp`, `pad2`, `slugify`, `findParamIndex`, `formatHz`) | Shared pure ES2017 utilities consumed by all components, stages, shell, and showcase. |
 | **`curves.js`** | `getRoleColor(themeId, role)`<br>`renderFilterCurveSvg(cutoff, reso, themeId, compact)`<br>`renderEnvSvg(attack, decay, sustain, release, themeId, compact)` | Pure inline SVG generators for lowpass resonant filter curve and ADSR envelope polyline; cheap enough for direct 60 fps updates inside `onDragValue`. |
-| **`knob.js`** | `renderKnobSvg(val, opts)`<br>`renderKnobCardHtml(opts)`<br>`bindKnobCards(containerEl, store, opts)` | Rotary SVG dial (optional mod range arc on `fluid`/`console` + pickup ghost dot when `ghostVal >= 0 && Math.abs(ghostVal - val) > 2`), Console OLED well above knob, inline click-to-rename input/trigger, MIDI-Learn ring & `CC <n>` badge, ARIA `role="slider"`, mouse+touch vertical drag (`Shift` / `>40 px` horizontal = `4×` fine detent), `{ passive: false }` `touchmove`, mandatory `touchcancel` cleanup, double-click reset, Arrow key nudging, and HTML escaping via `SM.Dom.escapeHtml`. |
+| **`knob.js`** | `renderKnobSvg(val, opts)`<br>`renderKnobCardHtml(opts)`<br>`bindKnobCards(containerEl, store, opts)` | Rotary SVG dial (optional mod range arc + pickup ghost dot when `ghostVal >= 0 && Math.abs(ghostVal - val) > 2`), optional OLED scribble well above knob, inline click-to-rename input/trigger, MIDI-Learn ring & `CC <n>` badge, ARIA `role="slider"`, mouse+touch vertical drag (`Shift` / `>40 px` horizontal = `4×` fine detent), `{ passive: false }` `touchmove`, mandatory `touchcancel` cleanup, double-click reset, Arrow key nudging, and HTML escaping via `SM.Dom.escapeHtml`. |
 | **`part-strip.js`** | `renderPartStripHtml(store, opts)`<br>`bindPartStrip(containerEl, store, onAfterChange)` | Adaptive multitimbral/1-way selector (`.sm-ps*`): `opts.mode = 'compact'` (`Ch 01–04` + `1–16` select + optional `L1–L4`), `opts.mode = 'tracks'` (physical `01–16` XL-7 track strip). Auto-collapses into a calm **`Send to Hardware`** (`store.pushSnapshot()`) bar when `synth.oneWay === true` (`m1000`). |
 | **`mod-matrix.js`** | `renderModMatrixHtml(modRoutes, opts)` | Sparse active modulation / PatchCord rows (`.sm-mm*`) with bipolar meter bars and HTML escaping; `opts.variant = 'grid' \| 'compact'`, `opts.title`. Used by `custom-grid.js` (Deep mode) and `xl7-hardware-map.js` (PatchCords tab). |
 | **`midi-learn.js`** | `renderMidiLearnBannerHtml(store)`<br>`bindMidiLearnBanner(containerEl, store, onAfterChange)`<br>`renderControllerTableHtml(store)`<br>`bindControllerTable(containerEl, store, onAfterChange)` | Inline MIDI-Learn prompt + simulated CC input/bind control (`.sm-ml*`) and the reusable **2nd MIDI Knob-Controller Binding** table (`"Bind 8-Knob Box (CC 16–23)"` preset, `Clear All`, `Sim CC`). Used in `custom-grid.js` and `utility-tabs.js`. |
@@ -234,36 +239,35 @@ All styling for these primitives and the two composed stages lives in `ui/compon
 
 ### 3.7 Component Workbench (`ui/showcase/`)
 
-Zero-Node interactive gallery served at `http://localhost:8080/showcase/` (`ui/showcase/index.html` + `ui/showcase/showcase.js`) loading the shared stylesheets and primitive modules with a live **4-theme switcher** (`Braun`, `Swiss`, `Console`, `Fluid`) and **3-synth selector** (`xl7`, `p2000`, `m1000`). Exercises every component in isolation: Knob states (default, renamed, ghost-pickup, mod-arc, MIDI-Learn), Filter & Envelope Curves, PartStrip (compact, 16-track, 1-way sync), ModMatrix, PatchBar, BroadcastBar, and MidiLearn banner + controller table.
+Zero-Node interactive gallery served at `http://localhost:8080/showcase/` (`ui/showcase/index.html` + `ui/showcase/showcase.js`) loading the shared stylesheets and primitive modules with a live **3-skin switcher** (`Classic Hardware`, `Brushed Metal`, `Retro Vector P31`) and **3-synth selector** (`xl7`, `p2000`, `m1000`). Exercises every component in isolation: Knob states (default, renamed, ghost-pickup, mod-arc, MIDI-Learn), Filter & Envelope Curves, PartStrip (compact, 16-track, 1-way sync), ModMatrix, PatchBar, BroadcastBar, and MidiLearn banner + controller table.
 
 ---
 
 ## 4. Design Token System (`ui/shell/tokens.css`)
 
-All 4 themes are expressed strictly as CSS custom properties under `[data-theme="braun" | "swiss" | "console" | "fluid"]` with **zero neon glow** and **zero purple gradients**.
+All **3 decided visual skins** are expressed strictly as CSS custom properties under `[data-theme="hardware" | "metal" | "vector"]` with **zero neon halos** and **zero purple gradients** (replacing the earlier 4-theme `braun`/`swiss`/`console`/`fluid` draft).
 
-| Token | **Braun Studio** (`braun`) | **Swiss Blueprint** (`swiss`) | **Console Scribble-Strip** (`console`) | **Fluid Play Canvas** (`fluid`) | Purpose |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| `--sm-bg` | `#F3F1EC` | `#111214` | `#16191D` | `#141316` | Page background canvas |
-| `--sm-deck` | `#EAE6DE` | `#181A1E` | `#1F242B` | `#1D1C21` | Card / stage panel surface |
-| `--sm-well` | `#E2DDD3` | `#131519` | `#0D1014` | `#16151A` | Recessed display / OLED / input well |
-| `--sm-line` | `#D6D0C5` | `#2A2D34` | `#2D343E` | `#2C2A32` | Hairline border |
-| `--sm-ink` | `#1C1B18` | `#F4F3EF` | `#E8EDF2` | `#FAF8F5` | Primary readable text |
-| `--sm-muted` | `#5F5950` | `#939AA7` | `#94A0B0` | `#A29DAA` | Secondary labels & hints |
-| `--sm-accent` | `#D94E28` | `#F0A500` | `#4E9AF1` | `#E86F51` | Primary active control / tone role |
-| `--sm-sync` | `#2F6F5E` | `#52C48A` | `#4CC38A` | `#70C1B3` | Saved / synced / healthy state |
-| `--sm-mod` | `#3D6B82` | `#F0A500` | `#4E9AF1` | `#4EA8DE` | Modulation role accent |
-| `--sm-space` | `#2F6F5E` | `#B5C0CF` | `#5FB3A1` | `#70C1B3` | Space / FX role accent |
-| `--sm-ghost` | `#8C6D46` | `#C98B4A` | `#E05A47` | `#F2B84B` | Non-motorized hardware pickup dot |
-| `--sm-oled` | *(derived)* | *(derived)* | `#F2B84B` | *(derived)* | Console scribble-strip OLED text |
+| Token | **Classic Hardware** (`hardware`) | **Brushed Metal** (`metal`) | **Retro Vector P31** (`vector`) | Purpose |
+| :--- | :---: | :---: | :---: | :--- |
+| `--sm-bg` | `#15161A` | `#C6CCD4` | `#050806` | Page background canvas |
+| `--sm-deck` | `#1E2026` | `#D2D7DE` | `#050806` | Card / stage panel surface |
+| `--sm-well` | `#101216` | `#B4BBC5` | `#08100B` | Recessed display / OLED / input well |
+| `--sm-line` | `#30333C` | `#9AA2AE` | `#1C6B3A` | Hairline border |
+| `--sm-ink` | `#F6F4EE` | `#1E2228` | `#39E575` | Primary readable text |
+| `--sm-muted` | `#A2A5B0` | `#464E59` | `#29A656` | Secondary labels & hints |
+| `--sm-accent` | `#EAB308` | `#D94E28` | `#39E575` | Primary active control / tone role |
+| `--sm-sync` | `#52C48A` | `#1F6E56` | `#8AFFB0` | Saved / synced / healthy state |
+| `--sm-mod` | `#4EA8DE` | `#2E6F9E` | `#8AFFB0` | Modulation role accent |
+| `--sm-space` | `#52C48A` | `#1F7A61` | `#29A656` | Space / FX role accent |
+| `--sm-ghost` | `#F28B3C` | `#B8721E` | `#8AFFB0` | Non-motorized hardware pickup dot |
+| `--sm-oled` | `#EAB308` | `#EEF2F6` | `#8AFFB0` | Display / OLED scribble-strip text |
 
-*Additional derived tokens exposed for components:* `--sm-line-strong`, `--sm-accent-soft`, `--sm-sync-soft`, `--sm-radius`, `--sm-radius-lg`.
+*Additional derived tokens exposed for components:* `--sm-line-strong`, `--sm-accent-soft`, `--sm-sync-soft`, `--sm-radius`, `--sm-radius-lg`, plus hardware chassis tokens (`--sm-chassis`, `--sm-panel`, `--sm-lcd-*`, `--sm-knob-*`, `--sm-key-*`, `--sm-led-off`, `--sm-bevel-*`, `--sm-silk`).
 
-**Theme Surface Cues:**
-- `braun`: Warm matte tactile plates, disciplined spacing, crisp high-contrast legibility.
-- `swiss`: Stark `1 px` drafting hairlines, tabular precision grid, high-contrast amber index marks.
-- `console`: Recessed OLED scribble-strip well rendered **above** each knob displaying live renamed labels.
-- `fluid`: Soft rounded surfaces with live modulation range arcs drawn around active rotary dials.
+**Skin Surface Cues:**
+- `hardware`: Dark studio hardware chassis with amber silkscreen accents and recessed LCD well.
+- `metal`: Light brushed-metal panel with dark charcoal legends and crisp orange-red index marks.
+- `vector`: Tektronix P31 phosphor-green oscilloscope/vector aesthetic, `1 px` sharp hairlines, zero shadows, monospace readouts.
 
 ---
 
@@ -298,9 +302,9 @@ Aligned strictly with [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) (`M1A.4 �
 
 | Phase | Alignment | Scope & Exit Criteria |
 | :--- | :--- | :--- |
-| **`U1` — Zero-Node Scaffold, Componentization & Mock Mode** | `M1A.4` (Days 1–3) | - [x] Ship `ui/shell/{tokens.css,shell.css,synths.js,transport.js,store.js,index.html,app.js}`, `ui/components/{dom.js,components.css,curves.js,knob.js,part-strip.js,mod-matrix.js,midi-learn.js,broadcast-bar.js,patch-bar.js,utility-tabs.js}`, `ui/stages/{custom-grid.js,xl7-hardware-map.js}`, `ui/showcase/{index.html,showcase.js}`, `ui/README.md`<br>- [x] Extract all runtime `<style>` injection out of `ui/stages/*` into `ui/components/components.css` and shared helpers into `ui/components/dom.js`<br>- [x] Decouple backend protocol into `ui/shell/transport.js` (`#token=` fragment auth, `0x01–0x04` `encodeFrame0x53`/`decodeFrame0x53`, 200 ms echo suppression, 30–60 Hz throttling, Demo|Hub status pill)<br>- [x] Zero-Node Component Workbench at `http://localhost:8080/showcase/` (4 themes × 3 synths isolated demos)<br>- [ ] Re-verify componentized 15-script shell, `Transport` round-trips, and `/showcase/` HTTP 200 assets via `jsc` + static Safari 12 audit |
+| **`U1` — Zero-Node Scaffold, Componentization & Mock Mode** | `M1A.4` (Days 1–3) | - [x] Ship `ui/shell/{tokens.css,shell.css,synths.js,transport.js,store.js,index.html,app.js}`, `ui/components/{dom.js,components.css,curves.js,knob.js,part-strip.js,mod-matrix.js,midi-learn.js,broadcast-bar.js,patch-bar.js,utility-tabs.js}`, `ui/stages/{custom-grid.js,xl7-hardware-map.js}`, `ui/showcase/{index.html,showcase.js}`, `ui/README.md`<br>- [x] Extract all runtime `<style>` injection out of `ui/stages/*` into `ui/components/components.css` and shared helpers into `ui/components/dom.js`<br>- [x] Decouple backend protocol into `ui/shell/transport.js` (`#token=` fragment auth, `0x01–0x04` `encodeFrame0x53`/`decodeFrame0x53`, 200 ms echo suppression, 30–60 Hz throttling, Demo|Hub status pill)<br>- [x] Zero-Node Component Workbench at `http://localhost:8080/showcase/` (3 skins × 3 synths isolated demos)<br>- [ ] Re-verify componentized 15-script shell, `Transport` round-trips, and `/showcase/` HTTP 200 assets via `jsc` + static Safari 12 audit |
 | **`U2` — Hub `:48100` Live Binding** | `M1A.4` → `M1B` | - [ ] Connect `store.js` WS transport to `ws://<host>:48100/v1/ws` using `#token=` fragment pairing (never `?token=`)<br>- [ ] Decode inbound `0x02` (`param_delta`), `0x03` (`hw_knob_ghost`), and `0x04` (`param_unconfirmed`) 12-byte frames directly into `values` / `ghosts` / `unconfirmed`<br>- [ ] Enable `150–250 ms` per-parameter echo suppression + soft ease-out reconciliation<br>- [ ] Hydrate `Patches` / `Synths` / `Diagnostics` from Hub SQLite (`presets_fts`, `instrument_prefs`, `saved_configs`, `slot_leases`) and add live `soft_thru` / `daw_ownership` pills |
-| **`U3` — DAW / MIDI-CI / OSC Name Broadcast** | `M1B` → `M2` / `M3` | - [ ] Forward `renameControl()` events over `:48100` WS to `synthmod-bridge` (updating DAW automation slot labels), MIDI-CI PE `AllCtrlList` (`zmidi-ci-pe` in M3), OSC (`rosc`), and secondary browser screens<br>- [ ] Persist per-view / per-patch custom label maps inside `ui_views.view_json` & `saved_configs.state_json` (canonical 6-table DDL unchanged)<br>- [ ] Enforce read-only / clone-only UX on `saved_configs` rows where `kind = 'daw_recall'` (`readonly = 1`) |
+| **`U3` — DAW / MIDI-CI / OSC Name Broadcast** | `M1B` → `M2` / `M3` | - [ ] Forward `renameControl()` events over `:48100` WS to `synthmod-bridge` (updating DAW automation slot labels), MIDI-CI PE `AllCtrlList` (`zmidi-ci-pe` in M3), OSC (`rosc`), and secondary browser screens<br>- [ ] Persist per-view / per-patch custom label maps inside `ui_views.view_json` & `saved_configs.state_json` (canonical **8-table DDL** unchanged)<br>- [ ] Enforce read-only / clone-only UX on `saved_configs` rows where `kind = 'daw_recall'` (`readonly = 1`) |
 | **`U4` — 2nd-Controller MIDI-Learn & Community Hardware Maps** | `M2.3` → `M2.4` → `M3` | - [ ] Wire Hub DIN/USB MIDI CC input to live MIDI-Learn capture (auto-bind first turned knob on desk box when Learn mode is armed) and persist bindings per synth/view<br>- [ ] Promote Layout 2 (`Controller Map`) badge automatically when a knobless rack has active physical CC bindings<br>- [ ] Add `synthmod.view/v0.1` declarative wireframe engine (7 frozen primitives), `Configs & Views` tab + 4-field picker, and `synthmod.ui/v0.2` `"mode": "stage"` loader for community hardware maps (e.g., JV-1080, TX81Z, Virus) |
 
 ---
@@ -308,7 +312,7 @@ Aligned strictly with [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) (`M1A.4 �
 ## 7. Quick Local Verification Checklist
 
 1. **Static Safari 12 Audit:** Confirm zero `?.`, `??`, `#private`, `import`/`export`, `ResizeObserver`, `pointer*` events, Flexbox `gap`, `:where(`, external CDN URLs, or runtime `<style>` / `injectStyles` in `ui/`.
-2. **JavaScriptCore Syntax + Headless Smoke Test:** Execute every script (`shell`, `components`, `stages`, `showcase`) via `/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc` in exact 15-script `index.html` order; exercise `Transport.extractFragmentToken` (`#token=` vs `?token=`), `encodeFrame0x53`/`decodeFrame0x53` (`0x01–0x04`, negative `i16_le` + `u16_le`), `isEchoSuppressed`, `SM.Dom`, `PartStrip`, `ModMatrix`, `MidiLearn`, `BroadcastBar`, `store.connectHub`/`disconnectHub`, `selectSynth`/`setLayout` fallback, `renameControl`/`undo`, `switchAB`, `mutatePatch`, `savePatch`, both stages, and `showcase.js` across 4 themes × 3 synths.
+2. **JavaScriptCore Syntax + Headless Smoke Test:** Execute every script (`shell`, `components`, `stages`, `showcase`) via `/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc` in exact 15-script `index.html` order; exercise `Transport.extractFragmentToken` (`#token=` vs `?token=`), `encodeFrame0x53`/`decodeFrame0x53` (`0x01–0x04`, negative `i16_le` + `u16_le`), `isEchoSuppressed`, `SM.Dom`, `PartStrip`, `ModMatrix`, `MidiLearn`, `BroadcastBar`, `store.connectHub`/`disconnectHub`, `selectSynth`/`setLayout` fallback, `renameControl`/`undo`, `switchAB`, `mutatePatch`, `savePatch`, both stages, and `showcase.js` across 3 skins × 3 synths.
 3. **Zero-Node HTTP Preview:** Run `python3 -m http.server --directory ui 8080` and verify HTTP `200` with non-empty bodies on both:
    - `http://localhost:8080/shell/` (Main App Shell — add `?hub=http://127.0.0.1:48100#token=<secret>` to test live Hub wiring)
    - `http://localhost:8080/showcase/` (Zero-Node Component Workbench)

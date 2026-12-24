@@ -1,9 +1,9 @@
 # Synth Modernizer — Reference-Grounded Implementation Plan
 
-> **Status:** Pass 2 Reverse-Engineered & Ticket-Ready (`Phase 0 COMPLETE` · **Code Scaffolding On Hold** until green light)  
+> **Status:** `v0.1` Scaffold Implemented (`dff88c2`, Mock/Sim-Verified) · **Reconciled Against [ADVERSARIAL-REVIEW.md](ADVERSARIAL-REVIEW.md)** · Active Hardening Gates: **`R0 → R1 → R2`**  
 > **Date:** December 2026  
-> **Strategy:** **Variant A ("The Open Studio Hub")** first (`M0` → `M0.5` → `M1A` → decoupled `M1B` / `M2` → `M3`), **4-crate acyclic Cargo workspace**, zero-Node-capable `M1A` **Permanent Utility Shell**, and zero-`tokio` DAW Bridge (`1 std::thread` + synchronous `tungstenite`).  
-> **Companion Docs:** [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) · [product-variants-and-decision.md](decisions/product-variants-and-decision.md) · [MANIFEST.md](../reference-repos/MANIFEST.md)
+> **Strategy:** **Variant A ("The Open Studio Hub")** first, **4-crate acyclic Cargo workspace**, **permanently Zero-Node plain `ES2017` UI** (retiring the earlier `M2.1` Node/Preact rewrite), and zero-`tokio` DAW Bridge (`1 std::thread` + synchronous `tungstenite`).  
+> **Companion Docs:** [PLAN.md](PLAN.md) · [ADVERSARIAL-REVIEW.md](ADVERSARIAL-REVIEW.md) · [feature-roadmap-and-ux-curation.md](feature-roadmap-and-ux-curation.md) · [SPEC.md](SPEC.md) · [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) · [product-variants-and-decision.md](decisions/product-variants-and-decision.md) · [MANIFEST.md](../reference-repos/MANIFEST.md)
 
 ---
 
@@ -14,9 +14,9 @@
 | :--- | :---: | :--- | :--- |
 | **Apple Command Line Tools (`clang`)** | ✅ Installed | `Apple clang 21.0.0` (`arm64-apple-darwin25.6.0`) | Ready for native C/C++ builds (`rusqlite` bundled, `clap-wrapper` via `cc`). |
 | **Git** | ✅ Installed | `/usr/bin/git` `2.50.1` | Ready for monorepo init & git deps. |
-| **Rust (`rustc` / `cargo` / `rustup`)** | ⬜ Pending | Not installed (`~/.cargo/bin` absent) | Install **stable `≥1.88`** (`clap-wrapper-rs 0.18.0` uses `edition = "2024"`, `resolver = "3"` [`1.85+`]; `zetaohm-midi` MSRV is `1.88`). |
-| **`cargo-deny`** | ⬜ Pending | Not installed | Mandatory CI/local license & advisory gate from Day 1 (`M0`). |
-| **Node.js / `npm` / `esbuild`** | ⬜ Deferred (`M2.1`) | Not installed (`/opt/homebrew/bin` absent) | **NOT required for `M0`, `M0.5`, `M1A`, or `M1B`!** `M1A` ships plain `ES2017` JS/HTML/CSS directly. Needed only in `M2.1` to compile `preact@^10.26.6` + `@preact/signals` + TS → `--target=safari12`. |
+| **Rust (`rustc` / `cargo` / `rustup`)** | ✅ Installed | `rustc 1.100.1` | Workspace builds & passes `57/57` tests (`clap-wrapper-rs 0.18.0` uses `edition = "2024"`, `resolver = "3"`). |
+| **`cargo-deny`** | ✅ Installed | Passing (`cargo deny check`) | Advisories, bans, licenses & sources clean (minor dup warning: `windows_x86_64_msvc`). |
+| **Node.js / `npm` / `esbuild`** | ➖ Not Required (Retired) | — | **Zero-Node plain `ES2017` is permanently locked for core `ui/`.** Earlier `M2.1` Node/`esbuild`/Preact rewrite plan is retired; macOS `jsc` runs local UI smoke tests. |
 | **CMake** | ⬜ Optional | Not installed | **Only** needed if falling back from `clap-wrapper-rs` (`cc` crate) to direct `free-audio/clap-wrapper` CMake builds. |
 
 ### 1.2 Exact Day-0 Install Commands (Run on Green Light)
@@ -74,38 +74,42 @@ flowchart TD
     CORE --> BRIDGE
 ```
 
-### 2.1 Target Directory Tree (Created Starting `M0` — Not Yet On Disk)
+### 2.1 Directory Tree (Implemented On Disk at `dff88c2`)
 ```text
-synthmod/                          # Monorepo root
+.                                  # Monorepo root
 ├── .gitignore                     # Excludes reference-repos/, target/, node_modules/, *.syx, *.db
 ├── Cargo.toml                     # Workspace root (resolver = "3" for clap-wrapper-rs 0.18.0)
 ├── deny.toml                      # cargo-deny license, ban & RUSTSEC advisory gate
 ├── THIRD_PARTY_NOTICES.md         # Verbatim attributions + license texts
 ├── LICENSE-MIT / LICENSE-APACHE   # Dual-licensed core (specs & schemas CC0-1.0)
-├── docs/                          # SPEC.md, PLAN.md, IMPLEMENTATION-PLAN.md, decisions/, research/
+├── docs/                          # SPEC.md, PLAN.md, ADVERSARIAL-REVIEW.md, feature-roadmap-and-ux-curation.md, ...
 ├── profiles/
-│   ├── emu_xl7.synth.yaml         # Profile #1: E-MU XL-7 Command Station (16 ch, single Edit Buffer)
+│   ├── emu_xl7.synth.yaml         # Profile #1 (`full`): 736 params, 12/12 golden + 1/1 storage golden
 │   ├── emu_xl7_params.csv         # Adjacent RFC 4180 param table w/ mandatory layer_context (-1 | 0..3)
-│   └── fixtures/                  # Clean-room synthetic golden SysEx vectors (NO factory banks)
+│   ├── {emu_proteus2000,roland_jv1080,oberheim_matrix1000,waldorf_blofeld,
+│   │    sequential_prophet_rev2,yamaha_tx81z,generic_cc_synth}.synth.yaml  # `storage_stub` / alpha (6–22 params)
+│   └── templates/                 # Profile starter templates
+├── scripts/
+│   └── bundle-bridge.sh           # .clap / .vst3 / .component bundler & ad-hoc codesign helper
 ├── crates/
-│   ├── synthmod-core/             # [Crate 1] Profile engine, pure codecs/checksums, 0x53 & JSON wire types
-│   │   └── src/{profile,csv,hooks,golden,wire}.rs   # Zero async/HTTP/MIDI-IO/SQLite deps
+│   ├── synthmod-core/             # [Crate 1] Profile engine, storage, pure codecs/checksums, 0x53 & JSON wire
+│   │   └── src/{profile,csv_table,hooks,golden,storage,wire}.rs
 │   ├── synthmod-engine/           # [Crate 2] Unified headless engine (100% virtual-clock testable)
-│   │   └── src/{mux,q2_serializer,sysex_asm,shadow_state,soft_thru,recall,db}.rs
-│   └── synthmod-hub/              # [Crate 3] Daemon + unified CLI (`hub`, `profile test`, `dump`)
-│       └── src/{main,midi_io,server,auth,mdns,cli}.rs
+│   │   └── src/{clock,error,mux,q2_serializer,sysex_asm,shadow_state,soft_thru,
+│   │            recall,librarian,storage_sim,db}.rs   # 8-table SQLite+FTS5 DB!
+│   └── synthmod-hub/              # [Crate 3] Daemon + unified CLI (`hub`, `profile test/sim`, `token`, `dump`)
+│       └── src/{main,lib,midi_io,server,auth,mdns,cli}.rs
 ├── plugins/
 │   └── synthmod-bridge/           # [Crate 4] CLAP -> AUv2 (aufx) + VST3 (clap-wrapper-rs 0.18.0)
-│       ├── Cargo.toml             # MUST set nih_plug default-features = false! NO tokio dep!
+│       ├── Cargo.toml             # nih_plug default-features = false! NO tokio dep!
 │       ├── Info.auv2.plist        # type=aufx, sandboxSafe=true, network.client + hub.token read
 │       └── src/{lib,params,state,rt_queue,ws_thread}.rs  # 1 std::thread sync tungstenite + rtrb
-├── ui/
-│   ├── shell/                     # M1A: Plain ES2017 JS/HTML/CSS (ZERO Node/npm required!)
-│   │   ├── store.js               # Int32Array + Uint16Array LUT + 0x53 codec + 150–250ms echo suppr.
-│   │   └── tabs/                  # Patches, Synths (soft_thru + strip indicator), Hub & DAW
-│   ├── stage-debug/               # M1A: ~150 LOC flat <input type="range"> stub in #sm-stage-root
-│   ├── package.json               # Added in M2.1 ONLY: preact@^10.26.6 + @preact/signals + esbuild
-│   └── wireframe/                 # M2.2–2.4: synthmod.view/v0.1 7-primitive engine + 4 built-in views
+├── ui/                            # Permanently Zero-Node plain ES2017 (Safari 12 safe; NO package.json!)
+│   ├── shell/                     # app.js, index.html, shell.css, store.js, synths.js, tokens.css, transport.js
+│   ├── components/                # dom, curves, knob, part-strip, mod-matrix, midi-learn, broadcast-bar, patch-bar, utility-tabs
+│   ├── stages/                    # custom-grid.js, xl7-hardware-map.js
+│   ├── showcase/                  # Component workbench (/showcase/)
+│   └── tests/smoke-jsc.js         # macOS JavaScriptCore smoke suite (currently FAIL: 4 vs 3 themes — Gate R0)
 └── reference-repos/               # GITIGNORED local read-only harvest (18 permissive repos)
 ```
 *(Deferred to Phase 3: `crates/synthmod-agent/` for optional Linux far-rack Topology B via `zmidi-net`.)*
@@ -116,7 +120,7 @@ synthmod/                          # Monorepo root
 | :--- | :--- | :---: | :--- |
 | **`yaml_serde`** *(alt: `serde-saphyr`)* | Latest crates.io | `MIT OR Apache-2.0` | `synthmod-core`. Replaces archived `serde_yaml` & deprecated `serde_yml` (`RUSTSEC-2025-0068`). |
 | **`midly`** / **`wmidi`** | Latest crates.io | `Unlicense` / `MIT` | `synthmod-core`/`engine`. Zero-copy `.syx`/SMF parsing (`midly`) & zero-alloc RT MIDI 1.0 (`wmidi`). |
-| **`rusqlite`** | `bundled` + `fts5` | `MIT` | **`synthmod-engine` only.** Canonical 6-table DDL (`presets`, `presets_fts`, `instrument_prefs`, `saved_configs`, `slot_leases`, `ui_views`). |
+| **`rusqlite`** | `bundled` + `fts5` | `MIT` | **`synthmod-engine` only.** Canonical **8-table DDL** (`presets`, `presets_fts`, `instrument_prefs`, `saved_configs`, `slot_leases`, `ui_views`, **`hw_slots`**, **`hw_slot_backups`**). |
 | **`midir`** | **`v0.11.2`** (`be0ece3`) | `MIT` | **`synthmod-hub` only.** Virtual CoreMIDI/ALSA ports (`#[cfg(unix)]`). Optional `winmidi2` for Win11 25H2+. **MUST call `input.ignore(Ignore::None)`** so SysEx isn't dropped. |
 | **`axum`** + **`tokio-tungstenite`** | Latest compatible | `MIT` | **`synthmod-hub` only.** HTTP `/v1/*`, static Shell hosting, RFC 6455 WS `:48100`. |
 | **`mdns-sd`** | **`v0.23.0`** | `MIT OR Apache-2.0` | **`synthmod-hub` only.** Pure Rust, async-runtime-free `_synthmod._tcp.local` (`v=0.1`) advertisement. |
@@ -125,7 +129,7 @@ synthmod/                          # Monorepo root
 | **`nih-plug`** | Git rev **`de42101`** | `ISC` | **`synthmod-bridge` only.** Maintenance mode. `Cargo.toml:50` enables `default = ["vst3"]` (`vst3-sys` GPLv3 risk) — **MUST set `default-features = false`!** Add `assert_process_allocs` in dev builds. Backups: `nice-plug` or `prokopyl/clack`. |
 | **`clap-wrapper-rs`** | **`0.18.0`** (`1fc456c`, **`blepfx/clap-wrapper-rs`**) | `MIT OR Apache-2.0` | **`synthmod-bridge` only.** **NOT `0.20+`!** Uses `edition = "2024"`, `resolver = "3"`; pins `free-audio/clap-wrapper` **`c3a2531`** (`v0.18.0`), embeds MIT VST3 SDK 3.8.0+ & Apache-2.0 `AudioUnitSDK 1.1.0` (`C++17`, `-fno-char8_t`, `build.rs:145–146`) via `cc` (**max 4 AUv2/binary**). Override hook: `CLAP_WRAPPER_CPP_DIR`. |
 | **`free-audio/clap-wrapper`** *(audit)* | Tag `v0.18.0` (`c3a2531`) | `MIT` | **Issue #490 exact source status:** `wrapasauv2.cpp` accepts pre-init `RestoreState` (`L169–170`, `L2457`) and queues pre-init `SetParameter` (`L834–848`, `L1747–1761`), **but** `RestoreState` (`L2509`/`L2526`) does **not** call `setupParameters()`. Emit **`Task::RescanParamValues`** (`nih-plug/src/wrapper/clap/wrapper.rs:415–421`) to trigger `param_rescan()` (`wrapasauv2.cpp:679–718`). |
-| **`preact`** + **`@preact/signals`** *(M2.1)* | **`preact@^10.26.6`** + `@preact/signals` | `MIT` | **`ui/` Phase 2 only.** HEAD is `11.3.0` — pin `^10.26.6` for `signals` mangled-field match. Requires 3-line `queueMicrotask` polyfill + `esbuild --target=safari12` transpiling `node_modules`. |
+| **`preact`** + **`@preact/signals`** *(Retired)* | *N/A for core `ui/`* | `MIT` | **Retired for Core UI.** Core `ui/` is permanently Zero-Node plain `ES2017` (Safari 12 safe, `jsc` tested). Preact/esbuild remains optional only for third-party custom `StageHost` cartridges. |
 | **`zmidi-net`** + **`zmidi-ci-pe`** *(Ph3)* | `0.1.0-alpha.1` (`4a7c33f`, MSRV `1.88`) | `MIT` | Phase 3 feature-gated only (`M2-124-UM` Network MIDI 2.0 & `M2-103-UM` MIDI-CI PE). |
 
 ### 2.3 `AUHostingService` Sandbox & `Info.auv2.plist` `resourceUsage` (Verified From Source)
@@ -277,11 +281,27 @@ Once `M0.5` retires AUv2/VST3 toolchain/sandbox risk on Day 3 and `M1A` freezes 
   - Reason `External MIDI Instrument` + monitored `Audio Track` + VST3 Bridge (save/reopen recall, automation, zero port locks).
   - *(Defer Apple Developer ID notarization & optional Sparkle `.dmg` until public release.)*
 
-### `M2` — 7-Primitive Wireframe Stage & `"XL-7 4×4 Twin"` *(~2–3 Weeks, Independent Post-1A)*
-- **`M2.1` — Node/`esbuild` Setup & `safari12` Core:** Add `ui/package.json` (`preact@^10.26.6`, `@preact/signals`, `esbuild`, `typescript`), 3-line `queueMicrotask` polyfill *before* bundle boot, `esbuild --target=safari12` transpiling `node_modules`.
-- **`M2.2` — Declarative `synthmod.view/v0.1` Wireframe Engine (7 Frozen Primitives):** Plug directly into `#sm-stage-root` (zero Shell rewrite): `part_strip`, `knob_grid` (`0x03`/`0x04` arcs + `>40 px` fine detent + `touchcancel`), `fader_bank` (relative drag + `svg-slider` L575 fix), `filter_curve` (`dsssp` math), `env_graph` (6-stage DAHDSR), `mod_list` (sparse active-only), `control_row`.
-- **`M2.3` — 4 Built-In Named Views, `Configs & Views` Tab & 4-Field Picker:** `ui_views` SQLite merge, `[UI: <Name> ▾]` switcher, 4 built-in views (`"Universal Signal Flow"`, `"XL-7 4×4 Wireframe Twin"` separating 7-bit Quick-Edit A–P CCs `ctrl1..16` from Layer SysEx `1538` `0..255`, `"XL-7 16-Ch Mixer"`, `"Quick 8 Macros"`), immutable/clone-only `daw_recall` guardrails.
-- **`M2.4` — `StageHost` JS Stage Cartridge Loader (`synthmod.ui/v0.2` `"mode": "stage"`):** Classic `<script src="/uis/<ui_id>/stage.js">` IIFE loader + optional iPadOS `WKWebView` Kiosk Companion.
+### `M2` (Now Gate `R3`) — Schema-Driven Zero-Node Stage & 5 Essential Features *(~1–2 Weeks, Post-`R2`)*
+> **Reconciled Update:** Earlier `M2.1` Node/`esbuild` + `preact@^10.26.6` rewrite is **retired**. Core `ui/` stays Zero-Node plain `ES2017`.
+- **`R3.1` — Break the 16-Slot Ceiling (`ui/shell/store.js`):** Replace `uiSlotToWireIndex = new Array(16)` with schema-driven rendering over `/v1/instruments/{id}/schema` so all 736 XL-7 parameters (Z-Plane filters, 6-stage DAHDSRs, LFOs, 24 PatchCords) are accessible.
+- **`R3.2` — Declarative `synthmod.view/v0.1` (7 Frozen Primitives) + 4 Named Views + `StageHost` Loader:** Plug straight into `#sm-stage-root` under the **6 Anti-Clutter Laws** ([feature-roadmap-and-ux-curation.md](feature-roadmap-and-ux-curation.md)).
+- **`R3.3` — 5 Verified `ESSENTIAL` Features Only:** `1A` Hub 512-step Undo/`A|B`/Init (`history.rs`), `2A` Vault Insurance (`vault.rs` + 3 content-addressed tables), `2B` Read-Only Visual Diff (`diff.rs`), `3A` Scoped Smart Mutate (`mutate.rs`), `5` Collapsible 1-Tap `Q1` Audition Strip + 3-Layer Panic (`audition.rs`).
+
+### §4.1 Reality-Hardening Delta (`Gates R0 → R4` — Post-Adversarial Review)
+
+Exact code tickets required to move `dff88c2` from **mock/sim-verified alpha** to **live hardware & DAW-verified v0.1** (full line-level evidence in [ADVERSARIAL-REVIEW.md](ADVERSARIAL-REVIEW.md)):
+
+| Gate | Ticket | Exact File(s) & Lines | Required Fix |
+| :--- | :--- | :--- | :--- |
+| **`R0`** | `R0.1` Update `smoke-jsc.js` for decided 3 skins | `ui/tests/smoke-jsc.js:237,250` | Update assertion from 4 themes to the decided 3 skins (`hardware`, `metal`, `vector`) so `jsc ui/tests/smoke-jsc.js` passes. |
+| **`R0`** | `R0.2` Fix N× DAW MIDI note duplication | `crates/synthmod-hub/src/server.rs:444–458`, `L237` | Route `handle_daw_virtual_in` & `soft_thru` only to the port-owning primary instrument until Gate `R4` `MidiPortPool`. |
+| **`R1`** | `R1.1` Live DIN Librarian transport | `crates/synthmod-hub/src/server.rs:1653, 1710, 1794, 1847` | Implement `LiveDinTransport` for `LibrarianEngine` (stop routing `!midi.mock_mode` calls to `&mut inst.sim`). |
+| **`R1`** | `R1.2` Enforce `packet_delay_ms` on `Q2` | `crates/synthmod-engine/src/mux.rs:511–545` | `interval_ms = (len * 1000 / bps).max(wire_ms + pkt_delay_ms)` for slow vintage CPUs. |
+| **`R1`** | `R1.3` Physical XL-7 5-pin DIN gate | Live XL-7 hardware | Pass `0x0A`/`0x09` config, `0x0C`/`0x0B` scan, `K=1` sweeps (`≤3.84 ms`), RAM audition (`0` Flash), safe backup + `0A 01` unlock. |
+| **`R2`** | `R2.1` Fix 3 Tier 2B recall bugs | `server.rs:2965, 3021–3056`, `recall.rs:225, 262–274` | Load `dump_blobs` from SQLite; send Bank/PC **after** `Q3` completes; emit real async `RecallProgress`/`RecallResult`/`RecallCancel`. |
+| **`R2`** | `R2.2` DAW Bridge live test, config UI & write-back | `plugins/synthmod-bridge/src/{lib.rs:89–91, ws_thread.rs:483–484, state.rs:64–69, params.rs:30–63}`, `Info.auv2.plist`, `ui/` | Verify Logic `AUHostingService` token read + Reason `.vst3`; expose Bridge config/`AutomationMapUpdate` in `Utility → Hub & DAW`; replace hardcoded XL-7 `FIXED_MACROS`; wire HW/Web→DAW automation write-back (or scope honestly). |
+| **`R2`** | `R2.3` Resolve `auval` `aufx` vs `aumf` warning | `Info.auv2.plist` / `clap-wrapper` | Verify Logic behavior; either suppress `MusicDeviceMIDIEvent` or switch to `aumf`. |
+| **`R4`** | `R4.1` `MidiPortPool` + non-XL-7 `Q2Serializer` | `cli.rs:653`, `q2_serializer.rs:96–102, 195`, `profiles/oberheim_matrix1000.synth.yaml:48–71` | Per-instrument DIN/virtual ports w/ shared-port arbitration; add Roland `addr_4b` & Matrix-1000 `0x06` SysEx codecs; deepen `storage_stub` profiles. |
 
 ### `M3` — Multi-Synth Ecosystem, Importers & Standards *(Later)*
 - Profile #2 (**Roland JV-1080**, `audiocontrol` `Apache-2.0` + `hapax-instruments` `CC0-1.0`, **0 lines** of Hub/UI code!) + Profile #3 (**Matrix-1000 / TX81Z** 1-way mode); user-local CLI importers (`midi.guide` `CC-BY-SA-4.0`, `.epr`, `.midnam`, `.reabank`); deferred **`crates/synthmod-agent`** (`zmidi-net` `0.1.0-alpha.1` `MIT` `M2-124-UM` feature-gated); additive **MIDI-CI PE v1.1** (`zmidi-ci-pe` `0.1.0-alpha.1` `MIT`, tested w/ `MIDI2.0Workbench`) & `rosc` OSCQuery facade.
