@@ -27,7 +27,10 @@ export const CABLE_IDS = Object.freeze([
   'usb',
   'dinOutToIn',
   'dinInToOut',
+  'din2OutToIn',
+  'din2InToOut',
   'audioDirect',
+  'audio2Direct',
   'dawVirtual',
 ]);
 
@@ -56,12 +59,36 @@ const CABLE_SPECS = {
     routeKind: 'dinInner',
     hasPlug: true,
   },
+  din2OutToIn: {
+    from: { actor: 'interface', socket: 'din2Out' },
+    to: { actor: 'synth2', socket: 'midiIn' },
+    radius: 0.03,
+    plugKind: 'din',
+    routeKind: 'din2Inner',
+    hasPlug: true,
+  },
+  din2InToOut: {
+    from: { actor: 'synth2', socket: 'midiOut' },
+    to: { actor: 'interface', socket: 'din2In' },
+    radius: 0.03,
+    plugKind: 'din',
+    routeKind: 'din2Outer',
+    hasPlug: true,
+  },
   audioDirect: {
     from: { actor: 'synth', socket: 'audioOut' },
     to: { actor: 'audio', socket: 'audioIn' },
     radius: 0.026,
     plugKind: 'trs',
     routeKind: 'audio',
+    hasPlug: true,
+  },
+  audio2Direct: {
+    from: { actor: 'synth2', socket: 'audioOut' },
+    to: { actor: 'audio', socket: 'audioIn2' },
+    radius: 0.025,
+    plugKind: 'trs',
+    routeKind: 'audio2',
     hasPlug: true,
   },
   dawVirtual: {
@@ -166,27 +193,55 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
   const pts = [];
 
   if (kind === 'dinOuter') {
-    const backZ = Math.min(pA.z, pB.z) - 0.86;
+    const isDualSpan = Math.abs(pA.x - pB.x) > 3.5;
+    const backZ = Math.min(pA.z, pB.z) - (isDualSpan ? 1.1 : 0.86);
+    const yLane = isDualSpan ? 0.1 : 0.085;
     const midX = (pA.x + pB.x) * 0.5;
     pts.push(
       pA.clone(),
-      pA.clone().addScaledVector(nA, 0.34),
-      new Vector3(pA.x - 0.08, 0.11, backZ + 0.12),
-      new Vector3(midX, 0.085, backZ),
-      new Vector3(pB.x + 0.08, 0.11, backZ + 0.12),
-      pB.clone().addScaledVector(nB, 0.34),
+      pA.clone().addScaledVector(nA, isDualSpan ? 0.42 : 0.34),
+      new Vector3(pA.x - 0.08, yLane + 0.02, backZ + 0.14),
+      new Vector3(midX, yLane, backZ),
+      new Vector3(pB.x + 0.08, yLane + 0.02, backZ + 0.14),
+      pB.clone().addScaledVector(nB, isDualSpan ? 0.42 : 0.34),
       pB.clone()
     );
   } else if (kind === 'dinInner') {
-    const backZ = Math.min(pA.z, pB.z) - 0.44;
+    const isDualSpan = Math.abs(pA.x - pB.x) > 3.5;
+    const backZ = Math.min(pA.z, pB.z) - (isDualSpan ? 0.84 : 0.44);
+    const yLane = isDualSpan ? 0.16 : 0.21;
     const midX = (pA.x + pB.x) * 0.5;
     pts.push(
       pA.clone(),
-      pA.clone().addScaledVector(nA, 0.24),
-      new Vector3(pA.x + 0.06, 0.18, backZ + 0.08),
-      new Vector3(midX, 0.21, backZ),
-      new Vector3(pB.x - 0.06, 0.18, backZ + 0.08),
-      pB.clone().addScaledVector(nB, 0.24),
+      pA.clone().addScaledVector(nA, isDualSpan ? 0.32 : 0.24),
+      new Vector3(pA.x + 0.06, yLane - 0.02, backZ + 0.1),
+      new Vector3(midX, yLane, backZ),
+      new Vector3(pB.x - 0.06, yLane - 0.02, backZ + 0.1),
+      pB.clone().addScaledVector(nB, isDualSpan ? 0.32 : 0.24),
+      pB.clone()
+    );
+  } else if (kind === 'din2Inner') {
+    const backZ = Math.min(pA.z, pB.z) - 0.34;
+    const midX = (pA.x + pB.x) * 0.5;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.2),
+      new Vector3(pA.x - 0.05, 0.18, backZ + 0.07),
+      new Vector3(midX, 0.19, backZ),
+      new Vector3(pB.x + 0.05, 0.18, backZ + 0.07),
+      pB.clone().addScaledVector(nB, 0.2),
+      pB.clone()
+    );
+  } else if (kind === 'din2Outer') {
+    const backZ = Math.min(pA.z, pB.z) - 0.58;
+    const midX = (pA.x + pB.x) * 0.5;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.26),
+      new Vector3(pA.x + 0.06, 0.135, backZ + 0.09),
+      new Vector3(midX, 0.14, backZ),
+      new Vector3(pB.x - 0.06, 0.135, backZ + 0.09),
+      pB.clone().addScaledVector(nB, 0.26),
       pB.clone()
     );
   } else if (kind === 'usb') {
@@ -208,6 +263,17 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
       pA.clone().addScaledVector(nA, 0.24),
       new Vector3(midX + 0.16, 0.08, midZ + (bendX - midX) * 0.02),
       pB.clone().addScaledVector(nB, 0.24),
+      pB.clone()
+    );
+  } else if (kind === 'audio2') {
+    // Low second analog lead running smoothly from synth2 -> audio.audioIn2 below DIN loops
+    const midX = (pA.x + pB.x) * 0.5;
+    const midZ = (pA.z + pB.z) * 0.5;
+    pts.push(
+      pA.clone(),
+      pA.clone().addScaledVector(nA, 0.26),
+      new Vector3(midX - 0.12, 0.05, midZ - 0.22),
+      pB.clone().addScaledVector(nB, 0.34),
       pB.clone()
     );
   } else {
@@ -494,7 +560,13 @@ export function createCables(actors, sharedUniforms) {
 
     const pts = buildRoutePoints(entry.spec.routeKind, tmpPosA, tmpNormA, tmpPosB, tmpNormB);
     const curve = new CatmullRomCurve3(pts, false, 'catmullrom', 0.42);
-    const tubularSegs = entry.spec.routeKind === 'dinOuter' || entry.spec.routeKind === 'dinInner' ? 56 : 40;
+    const tubularSegs =
+      entry.spec.routeKind === 'dinOuter' ||
+      entry.spec.routeKind === 'dinInner' ||
+      entry.spec.routeKind === 'din2Outer' ||
+      entry.spec.routeKind === 'din2Inner'
+        ? 56
+        : 40;
     const newGeo = new TubeGeometry(curve, tubularSegs, entry.spec.radius, 8, false);
 
     entry.coreMesh.geometry.dispose();

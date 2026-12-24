@@ -1,8 +1,10 @@
 import {
   ACTOR_IDS,
   CABLE_IDS,
+  getComplementarySynthFormFactor,
   getDefaultSubsection,
   getDefaultVariation,
+  getGuideById,
   getScenarioById,
   getSectionById,
   normalizeSynthFormFactor,
@@ -16,7 +18,15 @@ function createBaseActors() {
       position: [-1.55, 0, 0.25],
       rotationYDeg: 0,
       emphasis: 'normal',
-      variant: 'default',
+      variant: 'groovebox',
+    },
+    synth2: {
+      visible: false,
+      opacity: 0,
+      position: [-0.35, 0, 0.45],
+      rotationYDeg: 0,
+      emphasis: 'normal',
+      variant: 'rack',
     },
     interface: {
       visible: false,
@@ -24,7 +34,7 @@ function createBaseActors() {
       position: [0.3, 0, 0.3],
       rotationYDeg: 0,
       emphasis: 'normal',
-      variant: 'default',
+      variant: 'single',
     },
     computer: {
       visible: false,
@@ -84,7 +94,28 @@ function createBaseCables() {
       pulse: 'none',
       dashed: false,
     },
+    din2OutToIn: {
+      progress: 0,
+      opacity: 0,
+      tone: 'ink',
+      pulse: 'none',
+      dashed: false,
+    },
+    din2InToOut: {
+      progress: 0,
+      opacity: 0,
+      tone: 'ink',
+      pulse: 'none',
+      dashed: false,
+    },
     audioDirect: {
+      progress: 0,
+      opacity: 0,
+      tone: 'ghost',
+      pulse: 'none',
+      dashed: false,
+    },
+    audio2Direct: {
       progress: 0,
       opacity: 0,
       tone: 'ghost',
@@ -115,18 +146,18 @@ function clamp01(value) {
   return value;
 }
 
-function normalizeSubsection(section, subsectionId) {
+function normalizeSubsection(section, subsectionId, guideId) {
   if (!section.subsections.length) return null;
   const match = section.subsections.find((sub) => sub.id === subsectionId);
-  return match ? match.id : getDefaultSubsection(section.id);
+  return match ? match.id : getDefaultSubsection(section.id, guideId);
 }
 
-function normalizeVariation(scenario, variationId) {
+function normalizeVariation(scenario, variationId, guideId) {
   const match = scenario.variations.find((item) => item.id === variationId);
-  return match ? match.id : getDefaultVariation(scenario.id);
+  return match ? match.id : getDefaultVariation(scenario.id, guideId);
 }
 
-function applyOverheadPose({ actors, cables, scenarioId, variationId }) {
+function applySingleOverheadPose({ actors, cables, scenarioId, variationId }) {
   let camera = {
     target: [0.1, 0, -0.35],
     azimuthDeg: 0,
@@ -644,31 +675,280 @@ function applyOverheadPose({ actors, cables, scenarioId, variationId }) {
   return { camera, wifiLink, callouts };
 }
 
-export function resolveScenePose({
+function applyDualOverheadPose({ actors, cables, scenarioId, variationId }) {
+  const isWorkstation = scenarioId === 'dual-workstation';
+  const isCompact =
+    variationId === 'compact-hub-ipad' || variationId === 'daw-compact-ipad';
+  const isSplit = variationId === 'split-screens';
+
+  setActor(actors, 'synth', {
+    visible: true,
+    opacity: 1,
+    position: [-3.45, 0, 0.65],
+    rotationYDeg: 0,
+    emphasis: 'active',
+  });
+  setActor(actors, 'synth2', {
+    visible: true,
+    opacity: 1,
+    position: [-0.35, 0, 0.65],
+    rotationYDeg: 0,
+    emphasis: 'active',
+  });
+  setActor(actors, 'interface', {
+    visible: true,
+    opacity: 1,
+    position: [1.95, 0, 0.5],
+    rotationYDeg: 0,
+    emphasis: 'normal',
+    variant: 'dual',
+  });
+  setActor(actors, 'computer', {
+    visible: true,
+    opacity: 1,
+    position: [3.85, 0, 0.45],
+    rotationYDeg: 0,
+    emphasis: isCompact || isSplit ? 'active' : 'normal',
+    variant: isCompact ? 'compact' : 'laptop',
+  });
+  setActor(actors, 'audio', {
+    visible: true,
+    opacity: isWorkstation ? 1 : 0.72,
+    position: [-3.25, 0, -2.35],
+    rotationYDeg: 0,
+    emphasis: isWorkstation ? 'active' : 'ghost',
+  });
+  setActor(actors, 'tablet', {
+    visible: true,
+    opacity: 1,
+    position: [0.55, 0, -2.25],
+    rotationYDeg: 0,
+    emphasis: 'active',
+  });
+
+  if (isWorkstation) {
+    setActor(actors, 'workstation', {
+      visible: true,
+      opacity: 1,
+      position: [3.85, 0, -2.35],
+      rotationYDeg: 0,
+      emphasis: 'active',
+    });
+  }
+
+  setCable(cables, 'usb', {
+    progress: 1,
+    opacity: 0.92,
+    tone: isCompact ? 'accent' : 'ink',
+    pulse: 'bidirectional',
+  });
+  setCable(cables, 'dinOutToIn', {
+    progress: 1,
+    opacity: 0.92,
+    tone: 'ink',
+    pulse: 'forward',
+  });
+  setCable(cables, 'dinInToOut', {
+    progress: 1,
+    opacity: 0.92,
+    tone: 'ink',
+    pulse: 'forward',
+  });
+  setCable(cables, 'din2OutToIn', {
+    progress: 1,
+    opacity: 0.95,
+    tone: isSplit ? 'accent' : 'ink',
+    pulse: 'forward',
+  });
+  setCable(cables, 'din2InToOut', {
+    progress: 1,
+    opacity: 0.95,
+    tone: isSplit ? 'accent' : 'ink',
+    pulse: 'forward',
+  });
+  setCable(cables, 'audioDirect', {
+    progress: 1,
+    opacity: isWorkstation ? 0.95 : 0.65,
+    tone: isWorkstation ? 'ink' : 'ghost',
+    pulse: isWorkstation ? 'forward' : 'none',
+  });
+  setCable(cables, 'audio2Direct', {
+    progress: 1,
+    opacity: isWorkstation ? 0.95 : 0.65,
+    tone: isWorkstation ? 'ink' : 'ghost',
+    pulse: isWorkstation ? 'forward' : 'none',
+  });
+
+  if (isWorkstation) {
+    setCable(cables, 'dawVirtual', {
+      progress: 1,
+      opacity: 1,
+      tone: 'accent',
+      pulse: 'bidirectional',
+      dashed: true,
+    });
+  }
+
+  const wifiLink = {
+    active: true,
+    fromActor: 'computer',
+    toActor: 'tablet',
+    tone: 'accent',
+  };
+
+  let callouts;
+  if (isWorkstation) {
+    callouts = [
+      {
+        id: 'dual-oh-tablet',
+        label: 'Wireless iPad',
+        sublabel: 'Zero cables',
+        actor: 'tablet',
+        socket: 'top',
+        offset: [0, 0.25, -1.25],
+        tone: 'accent',
+      },
+      {
+        id: 'dual-oh-audio',
+        label: 'Direct Audio',
+        sublabel: 'Both synths',
+        actor: 'audio',
+        socket: 'top',
+        offset: [-0.15, 0.25, -0.35],
+        tone: 'ok',
+      },
+      {
+        id: 'dual-oh-daw',
+        label: 'DAW',
+        sublabel: 'Virtual MIDI',
+        actor: 'workstation',
+        socket: 'top',
+        offset: [0.15, 0.25, -0.35],
+        tone: 'ink',
+      },
+      {
+        id: 'dual-oh-hub',
+        label: isCompact ? 'Dedicated Hub' : 'Local Hub',
+        sublabel: isCompact ? 'Spare Mac or Pi' : 'Owns 2 ports',
+        actor: 'computer',
+        socket: 'top',
+        offset: [0, 0.25, 0.85],
+        tone: 'ink',
+      },
+    ];
+  } else if (isSplit) {
+    callouts = [
+      {
+        id: 'dual-oh-s1',
+        label: 'Synth 1',
+        sublabel: 'Locked on Hub',
+        actor: 'synth',
+        socket: 'top',
+        offset: [0, 0.25, 0.95],
+        tone: 'ink',
+      },
+      {
+        id: 'dual-oh-tablet',
+        label: 'Wireless iPad',
+        sublabel: 'Locked on Synth 2',
+        actor: 'tablet',
+        socket: 'top',
+        offset: [0, 0.25, -1.15],
+        tone: 'accent',
+      },
+      {
+        id: 'dual-oh-hub',
+        label: 'Hub Screen',
+        sublabel: 'Local Wi-Fi',
+        actor: 'computer',
+        socket: 'top',
+        offset: [0, 0.25, 0.85],
+        tone: 'ok',
+      },
+    ];
+  } else if (isCompact) {
+    callouts = [
+      {
+        id: 'dual-oh-tablet',
+        label: 'Wireless iPad',
+        sublabel: 'Controls both',
+        actor: 'tablet',
+        socket: 'top',
+        offset: [0, 0.25, -1.15],
+        tone: 'accent',
+      },
+      {
+        id: 'dual-oh-hub',
+        label: 'Dedicated Hub',
+        sublabel: 'Spare Mac or Pi',
+        actor: 'computer',
+        socket: 'top',
+        offset: [0, 0.25, 0.85],
+        tone: 'accent',
+      },
+      {
+        id: 'dual-oh-audio',
+        label: 'Direct Audio',
+        sublabel: 'Untouched',
+        actor: 'audio',
+        socket: 'top',
+        offset: [-0.15, 0.25, -0.35],
+        tone: 'ink',
+      },
+    ];
+  } else {
+    callouts = [
+      {
+        id: 'dual-oh-tablet',
+        label: 'Wireless iPad',
+        sublabel: 'Auto-Follow',
+        actor: 'tablet',
+        socket: 'top',
+        offset: [0, 0.25, -1.15],
+        tone: 'accent',
+      },
+      {
+        id: 'dual-oh-box',
+        label: '2-Port MIDI',
+        sublabel: 'Both synths',
+        actor: 'interface',
+        socket: 'top',
+        offset: [0, 0.25, 0.85],
+        tone: 'ok',
+      },
+      {
+        id: 'dual-oh-audio',
+        label: 'Direct Audio',
+        sublabel: 'Both synths',
+        actor: 'audio',
+        socket: 'top',
+        offset: [-0.15, 0.25, -0.35],
+        tone: 'ink',
+      },
+    ];
+  }
+
+  const camera = {
+    target: [0.2, 0, -0.85],
+    azimuthDeg: 0,
+    elevationDeg: 89.5,
+    distance: 16,
+    frustumHeight: isWorkstation ? 12.6 : isCompact ? 11.4 : 11.8,
+    perspFactor: 0,
+  };
+
+  return { camera, wifiLink, callouts };
+}
+
+function resolveSingleSynthPose({
   sectionId,
   subsectionId,
-  scenarioId = 'simple',
+  scenarioId,
   variationId,
-  detailActive = false,
-  synthFormFactor = 'groovebox',
-} = {}) {
-  const section = getSectionById(sectionId);
-  const resolvedSectionId = section.id;
-  const resolvedSubsectionId = normalizeSubsection(section, subsectionId);
-  const scenario = getScenarioById(scenarioId);
-  const resolvedScenarioId = scenario.id;
-  const resolvedVariationId = normalizeVariation(scenario, variationId);
-  const resolvedSynthFormFactor = normalizeSynthFormFactor(synthFormFactor);
-  const resolvedDetailActive =
-    (resolvedSectionId === 'midi' &&
-      (Boolean(detailActive) || resolvedSubsectionId === 'pin-check-3d')) ||
-    ((resolvedSectionId === 'usb' || resolvedSectionId === 'live') &&
-      Boolean(detailActive));
-  const isOverhead = Boolean(section.isOverhead);
-
-  const actors = createBaseActors();
-  const cables = createBaseCables();
-
+  detailActive,
+  actors,
+  cables,
+}) {
   let camera;
   let gridOpacity = 0;
   let screenActive = false;
@@ -682,8 +962,8 @@ export function resolveScenePose({
   };
   let callouts;
 
-  if (resolvedSectionId === 'parts') {
-    if (resolvedSubsectionId === 'adapter-check') {
+  if (sectionId === 'parts') {
+    if (subsectionId === 'adapter-check') {
       setActor(actors, 'synth', {
         visible: true,
         opacity: 0.32,
@@ -796,7 +1076,7 @@ export function resolveScenePose({
         },
       ];
     }
-  } else if (resolvedSectionId === 'usb') {
+  } else if (sectionId === 'usb') {
     setActor(actors, 'synth', {
       visible: true,
       opacity: 0.52,
@@ -826,7 +1106,7 @@ export function resolveScenePose({
       pulse: 'forward',
       dashed: false,
     });
-    camera = resolvedDetailActive
+    camera = detailActive
       ? {
           target: [1.15, 0.24, 0.25],
           azimuthDeg: 28,
@@ -863,7 +1143,7 @@ export function resolveScenePose({
         tone: 'ink',
       },
     ];
-  } else if (resolvedSectionId === 'midi') {
+  } else if (sectionId === 'midi') {
     setActor(actors, 'synth', {
       visible: true,
       opacity: 1,
@@ -894,11 +1174,8 @@ export function resolveScenePose({
       dashed: false,
     });
 
-    if (
-      resolvedSubsectionId === 'in-to-out' ||
-      resolvedSubsectionId === 'pin-check-3d'
-    ) {
-      const isPinCheck = resolvedSubsectionId === 'pin-check-3d';
+    if (subsectionId === 'in-to-out' || subsectionId === 'pin-check-3d') {
+      const isPinCheck = subsectionId === 'pin-check-3d';
       setCable(cables, 'dinOutToIn', {
         progress: 1,
         opacity: isPinCheck ? 0.94 : 0.9,
@@ -981,7 +1258,7 @@ export function resolveScenePose({
       ];
     }
 
-    camera = resolvedDetailActive
+    camera = detailActive
       ? {
           target: [-0.55, 0.32, -0.45],
           azimuthDeg: 166,
@@ -998,8 +1275,8 @@ export function resolveScenePose({
           frustumHeight: 3.9,
           perspFactor: 0,
         };
-  } else if (resolvedSectionId === 'live') {
-    if (resolvedSubsectionId === 'open-screen') {
+  } else if (sectionId === 'live') {
+    if (subsectionId === 'open-screen') {
       setActor(actors, 'synth', {
         visible: true,
         opacity: 1,
@@ -1055,7 +1332,7 @@ export function resolveScenePose({
       });
       screenActive = true;
       knobSyncActive = true;
-      camera = resolvedDetailActive
+      camera = detailActive
         ? {
             target: [0.22, 0.32, 0.1],
             azimuthDeg: 22,
@@ -1155,7 +1432,7 @@ export function resolveScenePose({
         tone: 'accent',
         pulse: 'forward',
       });
-      camera = resolvedDetailActive
+      camera = detailActive
         ? {
             target: [-1.55, 0.28, -0.9],
             azimuthDeg: 142,
@@ -1206,19 +1483,759 @@ export function resolveScenePose({
     gridOpacity = 0.35;
     screenActive = true;
     knobSyncActive = true;
-    const overhead = applyOverheadPose({
+    const overhead = applySingleOverheadPose({
       actors,
       cables,
-      scenarioId: resolvedScenarioId,
-      variationId: resolvedVariationId,
+      scenarioId,
+      variationId,
     });
     camera = overhead.camera;
     wifiLink = overhead.wifiLink;
     callouts = overhead.callouts;
   }
 
-  // Keep synth form factor consistent across every pose
+  actors.interface.variant = 'single';
+
+  return {
+    camera,
+    gridOpacity,
+    screenActive,
+    badAdapterVisible,
+    knobSyncActive,
+    synth2KnobSyncActive: false,
+    wifiLink,
+    callouts,
+  };
+}
+
+function resolveDualSynthPose({
+  sectionId,
+  subsectionId,
+  scenarioId,
+  variationId,
+  detailActive,
+  actors,
+  cables,
+}) {
+  let camera;
+  let gridOpacity = 0;
+  let screenActive = false;
+  let badAdapterVisible = false;
+  let knobSyncActive = false;
+  let synth2KnobSyncActive = false;
+  let wifiLink = {
+    active: false,
+    fromActor: 'computer',
+    toActor: 'tablet',
+    tone: 'accent',
+  };
+  let callouts;
+
+  if (sectionId === 'parts') {
+    if (subsectionId === 'adapter-check') {
+      setActor(actors, 'synth', {
+        visible: true,
+        opacity: 0.28,
+        position: [-3.45, 0, 0.45],
+        rotationYDeg: 0,
+        emphasis: 'ghost',
+      });
+      setActor(actors, 'synth2', {
+        visible: true,
+        opacity: 0.28,
+        position: [-0.35, 0, 0.45],
+        rotationYDeg: 0,
+        emphasis: 'ghost',
+      });
+      setActor(actors, 'interface', {
+        visible: true,
+        opacity: 1,
+        position: [1.95, 0, 0.35],
+        rotationYDeg: 0,
+        emphasis: 'active',
+        variant: 'dual',
+      });
+      setActor(actors, 'computer', {
+        visible: true,
+        opacity: 0.28,
+        position: [4.35, 0, 0.3],
+        rotationYDeg: -14,
+        emphasis: 'ghost',
+        variant: 'laptop',
+      });
+      badAdapterVisible = true;
+      camera = {
+        target: [2.25, 0.28, 0.35],
+        azimuthDeg: 18,
+        elevationDeg: 24,
+        distance: 9,
+        frustumHeight: 4.1,
+        perspFactor: 0,
+      };
+      callouts = [
+        {
+          id: 'dual-parts-ok',
+          label: '2-Port USB-MIDI',
+          sublabel: 'Dedicated P1 + P2',
+          actor: 'interface',
+          socket: 'top',
+          offset: [-0.25, 0.58, 0],
+          tone: 'ok',
+        },
+        {
+          id: 'dual-parts-bad',
+          label: 'Generic Splitter',
+          sublabel: 'Drops patch data',
+          actor: 'interface',
+          socket: 'badAdapter',
+          offset: [0.35, 0.48, 0.1],
+          tone: 'ban',
+        },
+      ];
+    } else {
+      setActor(actors, 'synth', {
+        visible: true,
+        opacity: 1,
+        position: [-3.45, 0, 0.45],
+        rotationYDeg: 0,
+        emphasis: 'normal',
+      });
+      setActor(actors, 'synth2', {
+        visible: true,
+        opacity: 1,
+        position: [-0.35, 0, 0.45],
+        rotationYDeg: 0,
+        emphasis: 'normal',
+      });
+      setActor(actors, 'interface', {
+        visible: true,
+        opacity: 1,
+        position: [1.95, 0, 0.35],
+        rotationYDeg: 0,
+        emphasis: 'normal',
+        variant: 'dual',
+      });
+      setActor(actors, 'computer', {
+        visible: true,
+        opacity: 1,
+        position: [3.85, 0, 0.3],
+        rotationYDeg: -14,
+        emphasis: 'normal',
+        variant: 'laptop',
+      });
+      setActor(actors, 'tablet', {
+        visible: true,
+        opacity: 0.95,
+        position: [1.85, 0, -1.95],
+        rotationYDeg: 0,
+        emphasis: 'normal',
+      });
+      camera = {
+        target: [0.15, 0.35, -0.25],
+        azimuthDeg: 24,
+        elevationDeg: 28,
+        distance: 13,
+        frustumHeight: 6.4,
+        perspFactor: 0,
+      };
+      callouts = [
+        {
+          id: 'dual-p-s1',
+          label: '1 · Synth 1',
+          sublabel: '5-pin DIN rear',
+          actor: 'synth',
+          socket: 'top',
+          offset: [0, 0.45, 0.15],
+          tone: 'ink',
+        },
+        {
+          id: 'dual-p-s2',
+          label: '2 · Synth 2',
+          sublabel: '5-pin DIN rear',
+          actor: 'synth2',
+          socket: 'top',
+          offset: [0, 0.45, 0.15],
+          tone: 'ink',
+        },
+        {
+          id: 'dual-p-box',
+          label: '3 · 2-Port MIDI',
+          sublabel: 'Buffered box',
+          actor: 'interface',
+          socket: 'top',
+          offset: [0, 0.45, 0.25],
+          tone: 'ink',
+        },
+        {
+          id: 'dual-p-ipad',
+          label: '4 · iPad',
+          sublabel: 'Wireless screen',
+          actor: 'tablet',
+          socket: 'top',
+          offset: [0, 0.55, -0.2],
+          tone: 'accent',
+        },
+      ];
+    }
+  } else if (sectionId === 'usb') {
+    setActor(actors, 'synth', {
+      visible: true,
+      opacity: 0.42,
+      position: [-3.45, 0, 0.45],
+      rotationYDeg: 0,
+      emphasis: 'ghost',
+    });
+    setActor(actors, 'synth2', {
+      visible: true,
+      opacity: 0.42,
+      position: [-0.35, 0, 0.45],
+      rotationYDeg: 0,
+      emphasis: 'ghost',
+    });
+    setActor(actors, 'interface', {
+      visible: true,
+      opacity: 1,
+      position: [1.95, 0, 0.35],
+      rotationYDeg: 0,
+      emphasis: 'active',
+      variant: 'dual',
+    });
+    setActor(actors, 'computer', {
+      visible: true,
+      opacity: 1,
+      position: [3.85, 0, 0.3],
+      rotationYDeg: -14,
+      emphasis: 'active',
+      variant: 'laptop',
+    });
+    setCable(cables, 'usb', {
+      progress: 1,
+      opacity: 1,
+      tone: 'accent',
+      pulse: 'forward',
+      dashed: false,
+    });
+    camera = detailActive
+      ? {
+          target: [2.85, 0.26, 0.3],
+          azimuthDeg: 28,
+          elevationDeg: 16,
+          distance: 5.2,
+          frustumHeight: 2.5,
+          perspFactor: 0.88,
+        }
+      : {
+          target: [2.5, 0.32, 0.3],
+          azimuthDeg: 22,
+          elevationDeg: 25,
+          distance: 10,
+          frustumHeight: 4.8,
+          perspFactor: 0,
+        };
+    callouts = [
+      {
+        id: 'dual-usb-box',
+        label: '2-Port MIDI USB',
+        sublabel: 'Feeds P1 + P2',
+        actor: 'interface',
+        socket: 'usb',
+        offset: [-0.2, 0.58, 0.1],
+        tone: 'accent',
+      },
+      {
+        id: 'dual-usb-host',
+        label: 'Computer USB',
+        sublabel: 'PatchScreen Hub',
+        actor: 'computer',
+        socket: 'usb',
+        offset: [0.1, 0.58, 0],
+        tone: 'ink',
+      },
+    ];
+  } else if (sectionId === 'midi') {
+    setActor(actors, 'synth', {
+      visible: true,
+      opacity: subsectionId === 'synth2-port2' ? 0.72 : 1,
+      position: [-3.45, 0, 0.45],
+      rotationYDeg: 0,
+      emphasis: subsectionId === 'synth2-port2' ? 'normal' : 'active',
+    });
+    setActor(actors, 'synth2', {
+      visible: true,
+      opacity: subsectionId === 'synth1-port1' ? 0.42 : 1,
+      position: [-0.35, 0, 0.45],
+      rotationYDeg: 0,
+      emphasis: subsectionId === 'synth1-port1' ? 'ghost' : 'active',
+    });
+    setActor(actors, 'interface', {
+      visible: true,
+      opacity: 1,
+      position: [1.95, 0, 0.35],
+      rotationYDeg: 0,
+      emphasis: 'active',
+      variant: 'dual',
+    });
+    setActor(actors, 'computer', {
+      visible: true,
+      opacity: 0.42,
+      position: [3.85, 0, 0.3],
+      rotationYDeg: -14,
+      emphasis: 'ghost',
+      variant: 'laptop',
+    });
+    setCable(cables, 'usb', {
+      progress: 1,
+      opacity: 0.62,
+      tone: 'ink',
+      pulse: 'none',
+      dashed: false,
+    });
+
+    if (subsectionId === 'synth1-port1') {
+      setCable(cables, 'dinOutToIn', {
+        progress: 1,
+        opacity: 1,
+        tone: 'accent',
+        pulse: 'forward',
+      });
+      setCable(cables, 'dinInToOut', {
+        progress: 1,
+        opacity: 1,
+        tone: 'accent',
+        pulse: 'forward',
+      });
+      callouts = [
+        {
+          id: 'dual-m1-s1',
+          label: 'Synth 1 DIN',
+          sublabel: 'OUT ↔ IN',
+          actor: 'synth',
+          socket: 'midiOut',
+          offset: [0, 0.72, -0.2],
+          tone: 'accent',
+        },
+        {
+          id: 'dual-m1-p1',
+          label: 'Port 1',
+          sublabel: 'Dedicated pair',
+          actor: 'interface',
+          socket: 'dinOut',
+          offset: [0, 0.65, -0.15],
+          tone: 'accent',
+        },
+        {
+          id: 'dual-m1-usb',
+          label: 'Skip Old USB',
+          sublabel: 'Use rear DIN',
+          actor: 'synth',
+          socket: 'legacyUsb',
+          offset: [-0.25, -0.22, -0.25],
+          tone: 'ban',
+        },
+      ];
+    } else if (subsectionId === 'pin-check-3d') {
+      setCable(cables, 'dinOutToIn', {
+        progress: 1,
+        opacity: 0.94,
+        tone: 'ink',
+        pulse: 'forward',
+      });
+      setCable(cables, 'dinInToOut', {
+        progress: 1,
+        opacity: 0.94,
+        tone: 'ink',
+        pulse: 'bidirectional',
+      });
+      setCable(cables, 'din2OutToIn', {
+        progress: 1,
+        opacity: 1,
+        tone: 'accent',
+        pulse: 'forward',
+      });
+      setCable(cables, 'din2InToOut', {
+        progress: 1,
+        opacity: 1,
+        tone: 'accent',
+        pulse: 'bidirectional',
+      });
+      callouts = [
+        {
+          id: 'dual-m3-s1',
+          label: 'Port 1 ↔ Synth 1',
+          sublabel: 'Rear 2-way',
+          actor: 'synth',
+          socket: 'midiOut',
+          offset: [0.3, 0.85, -0.2],
+          tone: 'ink',
+        },
+        {
+          id: 'dual-m3-s2',
+          label: 'Port 2 ↔ Synth 2',
+          sublabel: 'Rear 2-way',
+          actor: 'synth2',
+          socket: 'midiOut',
+          offset: [0.1, 0.58, -0.2],
+          tone: 'accent',
+        },
+        {
+          id: 'dual-m3-box',
+          label: '4 Cables Done',
+          sublabel: 'Zero splitters',
+          actor: 'interface',
+          socket: 'din2In',
+          offset: [0, 0.82, -0.2],
+          tone: 'ok',
+        },
+      ];
+    } else {
+      // synth2-port2
+      setCable(cables, 'dinOutToIn', {
+        progress: 1,
+        opacity: 0.82,
+        tone: 'ink',
+        pulse: 'forward',
+      });
+      setCable(cables, 'dinInToOut', {
+        progress: 1,
+        opacity: 0.82,
+        tone: 'ink',
+        pulse: 'forward',
+      });
+      setCable(cables, 'din2OutToIn', {
+        progress: 1,
+        opacity: 1,
+        tone: 'accent',
+        pulse: 'forward',
+      });
+      setCable(cables, 'din2InToOut', {
+        progress: 1,
+        opacity: 1,
+        tone: 'accent',
+        pulse: 'forward',
+      });
+      callouts = [
+        {
+          id: 'dual-m2-s1',
+          label: 'Port 1 Done',
+          sublabel: 'Synth 1 linked',
+          actor: 'synth',
+          socket: 'midiOut',
+          offset: [0.2, 0.72, -0.2],
+          tone: 'ok',
+        },
+        {
+          id: 'dual-m2-s2',
+          label: 'Synth 2 DIN',
+          sublabel: 'OUT ↔ IN',
+          actor: 'synth2',
+          socket: 'midiOut',
+          offset: [0.15, 0.65, -0.2],
+          tone: 'accent',
+        },
+        {
+          id: 'dual-m2-p2',
+          label: 'Port 2',
+          sublabel: 'Dedicated pair',
+          actor: 'interface',
+          socket: 'din2Out',
+          offset: [-0.05, 0.72, -0.15],
+          tone: 'accent',
+        },
+      ];
+    }
+
+    camera = detailActive
+      ? {
+          target: [-0.65, 0.28, -0.25],
+          azimuthDeg: 168,
+          elevationDeg: 16,
+          distance: 8.2,
+          frustumHeight: 4.35,
+          perspFactor: 0.9,
+        }
+      : {
+          target: [-0.75, 0.32, -0.15],
+          azimuthDeg: 168,
+          elevationDeg: 23,
+          distance: 13,
+          frustumHeight: 5.5,
+          perspFactor: 0,
+        };
+  } else if (sectionId === 'ipad') {
+    const isAutoFollow = subsectionId === 'auto-follow';
+
+    setActor(actors, 'synth', {
+      visible: true,
+      opacity: 1,
+      position: [-3.45, 0, 0.45],
+      rotationYDeg: 0,
+      emphasis: isAutoFollow ? 'active' : 'normal',
+    });
+    setActor(actors, 'synth2', {
+      visible: true,
+      opacity: 1,
+      position: [-0.35, 0, 0.45],
+      rotationYDeg: 0,
+      emphasis: isAutoFollow ? 'active' : 'normal',
+    });
+    setActor(actors, 'interface', {
+      visible: true,
+      opacity: 0.92,
+      position: [1.95, 0, 0.35],
+      rotationYDeg: 0,
+      emphasis: 'normal',
+      variant: 'dual',
+    });
+    setActor(actors, 'computer', {
+      visible: true,
+      opacity: 1,
+      position: [3.85, 0, 0.3],
+      rotationYDeg: -14,
+      emphasis: 'active',
+      variant: 'laptop',
+    });
+    setActor(actors, 'tablet', {
+      visible: true,
+      opacity: 1,
+      position: [0.55, 0, -2.15],
+      rotationYDeg: 0,
+      emphasis: 'active',
+    });
+    setActor(actors, 'audio', {
+      visible: true,
+      opacity: isAutoFollow ? 0.85 : 0.42,
+      position: [-3.25, 0, -2.35],
+      rotationYDeg: 0,
+      emphasis: isAutoFollow ? 'normal' : 'ghost',
+    });
+
+    setCable(cables, 'usb', {
+      progress: 1,
+      opacity: 0.9,
+      tone: 'ink',
+      pulse: isAutoFollow ? 'bidirectional' : 'none',
+    });
+    setCable(cables, 'dinOutToIn', {
+      progress: 1,
+      opacity: 0.9,
+      tone: isAutoFollow ? 'accent' : 'ink',
+      pulse: isAutoFollow ? 'forward' : 'none',
+    });
+    setCable(cables, 'dinInToOut', {
+      progress: 1,
+      opacity: 0.9,
+      tone: 'ink',
+      pulse: isAutoFollow ? 'forward' : 'none',
+    });
+    setCable(cables, 'din2OutToIn', {
+      progress: 1,
+      opacity: 0.9,
+      tone: isAutoFollow ? 'accent' : 'ink',
+      pulse: isAutoFollow ? 'forward' : 'none',
+    });
+    setCable(cables, 'din2InToOut', {
+      progress: 1,
+      opacity: 0.9,
+      tone: 'ink',
+      pulse: isAutoFollow ? 'forward' : 'none',
+    });
+    setCable(cables, 'audioDirect', {
+      progress: 1,
+      opacity: isAutoFollow ? 0.85 : 0.45,
+      tone: isAutoFollow ? 'ink' : 'ghost',
+      pulse: isAutoFollow ? 'forward' : 'none',
+    });
+    setCable(cables, 'audio2Direct', {
+      progress: 1,
+      opacity: isAutoFollow ? 0.85 : 0.45,
+      tone: isAutoFollow ? 'ink' : 'ghost',
+      pulse: isAutoFollow ? 'forward' : 'none',
+    });
+
+    screenActive = true;
+    knobSyncActive = isAutoFollow;
+    synth2KnobSyncActive = isAutoFollow;
+    wifiLink = {
+      active: true,
+      fromActor: 'computer',
+      toActor: 'tablet',
+      tone: 'accent',
+    };
+
+    camera = detailActive
+      ? {
+          target: [0.05, 0.32, -0.4],
+          azimuthDeg: 20,
+          elevationDeg: 16,
+          distance: 9.2,
+          frustumHeight: 6.35,
+          perspFactor: 0.88,
+        }
+      : {
+          target: [0.2, 0.35, -0.55],
+          azimuthDeg: 22,
+          elevationDeg: 27,
+          distance: 13,
+          frustumHeight: isAutoFollow ? 7.5 : 7.2,
+          perspFactor: 0,
+        };
+
+    callouts = isAutoFollow
+      ? [
+          {
+            id: 'dual-live-s1',
+            label: 'Turn Either Synth',
+            sublabel: 'Moves in sync',
+            actor: 'synth',
+            socket: 'front',
+            offset: [0, 0.58, 0.15],
+            tone: 'accent',
+          },
+          {
+            id: 'dual-live-ipad',
+            label: 'Auto-Follow iPad',
+            sublabel: 'Zero cables',
+            actor: 'tablet',
+            socket: 'top',
+            offset: [0, 0.65, -0.35],
+            tone: 'accent',
+          },
+          {
+            id: 'dual-live-audio',
+            label: 'Direct Audio',
+            sublabel: 'Both synths',
+            actor: 'audio',
+            socket: 'top',
+            offset: [-0.15, 0.45, -0.25],
+            tone: 'ok',
+          },
+        ]
+      : [
+          {
+            id: 'dual-pair-ipad',
+            label: 'Wireless iPad',
+            sublabel: 'Local Wi-Fi only',
+            actor: 'tablet',
+            socket: 'top',
+            offset: [0, 0.65, -0.3],
+            tone: 'accent',
+          },
+          {
+            id: 'dual-pair-hub',
+            label: 'Local Hub',
+            sublabel: 'Same Wi-Fi',
+            actor: 'computer',
+            socket: 'screen',
+            offset: [0, 0.55, 0],
+            tone: 'ok',
+          },
+          {
+            id: 'dual-pair-audio',
+            label: 'Direct Audio',
+            sublabel: 'Bypasses iPad',
+            actor: 'audio',
+            socket: 'top',
+            offset: [-0.15, 0.42, -0.25],
+            tone: 'ink',
+          },
+        ];
+  } else {
+    gridOpacity = 0.35;
+    screenActive = true;
+    knobSyncActive = true;
+    synth2KnobSyncActive = true;
+    const overhead = applyDualOverheadPose({
+      actors,
+      cables,
+      scenarioId,
+      variationId,
+    });
+    camera = overhead.camera;
+    wifiLink = overhead.wifiLink;
+    callouts = overhead.callouts;
+  }
+
+  actors.interface.variant = 'dual';
+
+  return {
+    camera,
+    gridOpacity,
+    screenActive,
+    badAdapterVisible,
+    knobSyncActive,
+    synth2KnobSyncActive,
+    wifiLink,
+    callouts,
+  };
+}
+
+export function resolveScenePose({
+  guideId = 'single-synth',
+  sectionId,
+  subsectionId,
+  scenarioId,
+  variationId,
+  detailActive = false,
+  synthFormFactor = 'groovebox',
+  synth2FormFactor,
+} = {}) {
+  const guide = getGuideById(guideId);
+  const resolvedGuideId = guide.id;
+  const section = getSectionById(sectionId, resolvedGuideId);
+  const resolvedSectionId = section.id;
+  const resolvedSubsectionId = normalizeSubsection(
+    section,
+    subsectionId,
+    resolvedGuideId,
+  );
+  const scenario = getScenarioById(scenarioId, resolvedGuideId);
+  const resolvedScenarioId = scenario.id;
+  const resolvedVariationId = normalizeVariation(
+    scenario,
+    variationId,
+    resolvedGuideId,
+  );
+  const resolvedSynthFormFactor = normalizeSynthFormFactor(synthFormFactor);
+  const resolvedSynth2FormFactor = synth2FormFactor
+    ? normalizeSynthFormFactor(synth2FormFactor)
+    : getComplementarySynthFormFactor(resolvedSynthFormFactor);
+
+  const activeSub = section.subsections.find(
+    (sub) => sub.id === resolvedSubsectionId,
+  );
+  const hasClickableDetail = Boolean(section.detailView);
+  const resolvedDetailActive =
+    (hasClickableDetail && Boolean(detailActive)) ||
+    Boolean(activeSub?.isDetail);
+  const isOverhead = Boolean(section.isOverhead);
+
+  const actors = createBaseActors();
+  const cables = createBaseCables();
+
+  const resolved =
+    resolvedGuideId === 'dual-synth-ipad'
+      ? resolveDualSynthPose({
+          sectionId: resolvedSectionId,
+          subsectionId: resolvedSubsectionId,
+          scenarioId: resolvedScenarioId,
+          variationId: resolvedVariationId,
+          detailActive: resolvedDetailActive,
+          actors,
+          cables,
+        })
+      : resolveSingleSynthPose({
+          sectionId: resolvedSectionId,
+          subsectionId: resolvedSubsectionId,
+          scenarioId: resolvedScenarioId,
+          variationId: resolvedVariationId,
+          detailActive: resolvedDetailActive,
+          actors,
+          cables,
+        });
+
+  // Keep synth form factors consistent across every pose
   actors.synth.variant = resolvedSynthFormFactor;
+  actors.synth2.variant = resolvedSynth2FormFactor;
 
   // Ensure every ACTOR_ID and CABLE_ID is always normalized cleanly
   for (const id of ACTOR_IDS) {
@@ -1230,22 +2247,25 @@ export function resolveScenePose({
   }
 
   return {
+    guideId: resolvedGuideId,
     sectionId: resolvedSectionId,
     subsectionId: resolvedSubsectionId,
     scenarioId: resolvedScenarioId,
     variationId: resolvedVariationId,
     synthFormFactor: resolvedSynthFormFactor,
+    synth2FormFactor: resolvedSynth2FormFactor,
     detailActive: resolvedDetailActive,
     isOverhead,
-    camera,
-    gridOpacity,
-    screenActive,
-    badAdapterVisible,
-    knobSyncActive,
-    wifiLink,
+    camera: resolved.camera,
+    gridOpacity: resolved.gridOpacity,
+    screenActive: resolved.screenActive,
+    badAdapterVisible: resolved.badAdapterVisible,
+    knobSyncActive: resolved.knobSyncActive,
+    synth2KnobSyncActive: resolved.synth2KnobSyncActive,
+    wifiLink: resolved.wifiLink,
     actors,
     cables,
-    callouts,
+    callouts: resolved.callouts,
   };
 }
 

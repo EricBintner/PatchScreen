@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SECTIONS, OVERHEAD_SCENARIOS, SYNTH_FORM_FACTORS } from './sections';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  SETUP_GUIDES,
+  SYNTH_FORM_FACTORS,
+  getGuideById,
+  getComplementarySynthFormFactor,
+} from './sections';
 import { resolveScenePose } from './sceneState';
 import { SetupCanvas } from './SetupCanvas';
 import { SetupStaticFallback } from './SetupStaticFallback';
 import { getLenis } from '../lib/useSmoothScroll';
 import { GITHUB_URL, SYNTHS_URL, REQUEST_URL } from '../components/links';
 
-function getInitialSubsectionMap() {
+function getInitialSubsectionMap(sections) {
   const map = {};
-  for (const sec of SECTIONS) {
+  for (const sec of sections) {
     if (Array.isArray(sec.subsections) && sec.subsections.length > 0) {
       map[sec.id] = sec.subsections[0].id;
     }
@@ -16,14 +21,20 @@ function getInitialSubsectionMap() {
   return map;
 }
 
-function getInitialVariationMap() {
+function getInitialVariationMap(scenarios) {
   const map = {};
-  for (const sc of OVERHEAD_SCENARIOS) {
+  for (const sc of scenarios) {
     if (Array.isArray(sc.variations) && sc.variations.length > 0) {
       map[sc.id] = sc.variations[0].id;
     }
   }
   return map;
+}
+
+function readInitialGuideId() {
+  if (typeof window === 'undefined') return 'single-synth';
+  const param = new URLSearchParams(window.location.search).get('guide');
+  return param === 'dual-synth-ipad' ? 'dual-synth-ipad' : 'single-synth';
 }
 
 function renderCheckItems(section) {
@@ -90,12 +101,25 @@ function renderPartsList(section) {
  * the single continuous WebGL stage on capable clients when motion is enabled.
  */
 export function SetupGuide() {
-  const [activeSectionId, setActiveSectionId] = useState(SECTIONS[0].id);
-  const [subsectionBySection, setSubsectionBySection] = useState(getInitialSubsectionMap);
-  const [scenarioId, setScenarioId] = useState(OVERHEAD_SCENARIOS[0].id);
-  const [variationByScenario, setVariationByScenario] = useState(getInitialVariationMap);
+  const [guideId, setGuideId] = useState(readInitialGuideId);
+  const initialGuide = useMemo(() => getGuideById(guideId), [guideId]);
+  const [activeSectionId, setActiveSectionId] = useState(() => getGuideById(readInitialGuideId()).sections[0].id);
+  const [subsectionBySection, setSubsectionBySection] = useState(() =>
+    getInitialSubsectionMap(getGuideById(readInitialGuideId()).sections),
+  );
+  const [scenarioId, setScenarioId] = useState(() => getGuideById(readInitialGuideId()).overheadScenarios[0].id);
+  const [variationByScenario, setVariationByScenario] = useState(() =>
+    getInitialVariationMap(getGuideById(readInitialGuideId()).overheadScenarios),
+  );
   const [detailActive, setDetailActive] = useState(false);
   const [synthFormFactor, setSynthFormFactor] = useState('groovebox');
+  const [synth2Override, setSynth2Override] = useState(null);
+
+  const activeGuide = initialGuide;
+  const sections = activeGuide.sections;
+  const overheadScenarios = activeGuide.overheadScenarios;
+  const isDualGuide = activeGuide.id === 'dual-synth-ipad';
+  const synth2FormFactor = synth2Override || getComplementarySynthFormFactor(synthFormFactor);
 
   // SSR-safe: false in Node so prerendered HTML emits SetupStaticFallback cleanly.
   const [motionOk, setMotionOk] = useState(
@@ -124,28 +148,31 @@ export function SetupGuide() {
   }, []);
 
   const activeIndex = useMemo(
-    () => Math.max(0, SECTIONS.findIndex((s) => s.id === activeSectionId)),
-    [activeSectionId],
+    () => Math.max(0, sections.findIndex((s) => s.id === activeSectionId)),
+    [sections, activeSectionId],
   );
-  const activeSection = SECTIONS[activeIndex] || SECTIONS[0];
+  const activeSection = sections[activeIndex] || sections[0];
   const activeSubsectionId = subsectionBySection[activeSectionId];
   const activeScenario = useMemo(
-    () => OVERHEAD_SCENARIOS.find((s) => s.id === scenarioId) || OVERHEAD_SCENARIOS[0],
-    [scenarioId],
+    () => overheadScenarios.find((s) => s.id === scenarioId) || overheadScenarios[0],
+    [overheadScenarios, scenarioId],
   );
-  const activeVariationId = variationByScenario[activeScenario.id];
+  const activeVariationId = variationByScenario[activeScenario.id] || activeScenario.variations[0]?.id;
 
   const pose = useMemo(
     () =>
       resolveScenePose({
+        guideId: activeGuide.id,
         sectionId: activeSectionId,
         subsectionId: activeSubsectionId,
         scenarioId: activeScenario.id,
         variationId: activeVariationId,
         detailActive: Boolean(activeSection.detailView) && detailActive,
         synthFormFactor,
+        synth2FormFactor,
       }),
     [
+      activeGuide.id,
       activeSectionId,
       activeSubsectionId,
       activeSection.detailView,
@@ -153,8 +180,37 @@ export function SetupGuide() {
       activeVariationId,
       detailActive,
       synthFormFactor,
+      synth2FormFactor,
     ],
   );
+
+  const handleSelectGuide = useCallback((nextGuideId) => {
+    const nextGuide = getGuideById(nextGuideId);
+    programmaticScrollUntilRef.current = Date.now() + 800;
+    setGuideId(nextGuide.id);
+    setActiveSectionId(nextGuide.sections[0].id);
+    setSubsectionBySection(getInitialSubsectionMap(nextGuide.sections));
+    setScenarioId(nextGuide.overheadScenarios[0].id);
+    setVariationByScenario(getInitialVariationMap(nextGuide.overheadScenarios));
+    setDetailActive(false);
+
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (nextGuide.id === 'single-synth') {
+        url.searchParams.delete('guide');
+      } else {
+        url.searchParams.set('guide', nextGuide.id);
+      }
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+
+      const lenis = getLenis();
+      if (lenis) {
+        lenis.scrollTo(0, { duration: 0.5 });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  }, []);
 
   const selectSection = useCallback(
     (sectionId, { scroll = true, resetDetail = true } = {}) => {
@@ -182,12 +238,12 @@ export function SetupGuide() {
 
   const handleStep = useCallback(
     (delta) => {
-      const nextIdx = Math.max(0, Math.min(SECTIONS.length - 1, activeIndex + delta));
+      const nextIdx = Math.max(0, Math.min(sections.length - 1, activeIndex + delta));
       if (nextIdx !== activeIndex) {
-        selectSection(SECTIONS[nextIdx].id, { scroll: true });
+        selectSection(sections[nextIdx].id, { scroll: true });
       }
     },
-    [activeIndex, selectSection],
+    [sections, activeIndex, selectSection],
   );
 
   // Activate one section at a time as the user scrolls
@@ -207,7 +263,7 @@ export function SetupGuide() {
 
         let bestId = null;
         let bestRatio = 0;
-        for (const sec of SECTIONS) {
+        for (const sec of sections) {
           const r = ratios.get(sec.id) || 0;
           if (r > bestRatio) {
             bestRatio = r;
@@ -236,7 +292,7 @@ export function SetupGuide() {
     }
 
     return () => observer.disconnect();
-  }, []);
+  }, [sections]);
 
   // Keyboard ← / → navigation
   useEffect(() => {
@@ -283,19 +339,21 @@ export function SetupGuide() {
             <SetupCanvas pose={pose} onError={handleWebGLError} />
           ) : (
             <SetupStaticFallback
+              guideId={activeGuide.id}
               sectionId={activeSectionId}
               subsectionId={activeSubsectionId}
               scenarioId={activeScenario.id}
               variationId={activeVariationId}
               detailActive={Boolean(pose.detailActive)}
               synthFormFactor={synthFormFactor}
+              synth2FormFactor={synth2FormFactor}
             />
           )}
 
           {/* Top-right compact 3-pill Synth Form-Factor Switcher (clear of top-left badge on 390px) */}
           <div
             role="group"
-            aria-label="Synth form factor"
+            aria-label={isDualGuide ? 'Synth 1 form factor' : 'Synth form factor'}
             className="absolute top-4 right-4 z-30 inline-flex items-center rounded-[4px] border border-hairline-strong/80 bg-canvas/92 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)]"
           >
             {SYNTH_FORM_FACTORS.map((ff) => {
@@ -347,7 +405,7 @@ export function SetupGuide() {
               <button
                 type="button"
                 onClick={() => handleStep(1)}
-                disabled={activeIndex === SECTIONS.length - 1}
+                disabled={activeIndex === sections.length - 1}
                 className="h-8 px-2.5 rounded-[4px] border border-hairline-strong bg-canvas/95 font-mono text-[11px] text-ink hover:border-ink disabled:opacity-35 disabled:pointer-events-none transition-colors"
                 aria-label="Next step"
               >
@@ -359,16 +417,51 @@ export function SetupGuide() {
 
         {/* Discrete Step Column (right on desktop, below sticky stage on mobile) */}
         <div className="relative z-10 px-5 sm:px-8 lg:px-8 xl:px-10 pb-20">
-          {/* Compact Intro + Clickable Section Index Rail (01–05) */}
+          {/* Setup Combination Switcher + Compact Intro + Clickable Section Index Rail (01–05) */}
           <div className="pt-8 pb-6 lg:pt-10 border-b border-hairline">
+            <div
+              role="tablist"
+              aria-label="Setup combinations"
+              className="mb-6 grid grid-cols-2 gap-1.5 rounded-[5px] border border-hairline-strong bg-raised p-1"
+            >
+              {SETUP_GUIDES.map((guide) => {
+                const isGuideActive = guide.id === activeGuide.id;
+                return (
+                  <button
+                    key={guide.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isGuideActive}
+                    onClick={() => handleSelectGuide(guide.id)}
+                    className={`px-3 py-2 rounded-[4px] text-left transition-colors ${
+                      isGuideActive
+                        ? 'bg-canvas text-ink border border-hairline-strong shadow-[0_1px_0_rgba(255,255,255,0.6)]'
+                        : 'text-ink-secondary border border-transparent hover:text-ink'
+                    }`}
+                  >
+                    <span className="block font-mono text-[10px] tracking-[0.08em] uppercase text-accent tabular-nums">
+                      {guide.number}
+                    </span>
+                    <span className="block text-xs font-semibold leading-tight mt-0.5">
+                      <span className="sm:hidden">{guide.shortLabel}</span>
+                      <span className="hidden sm:inline">{guide.label}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
             <p className="eyebrow">Hardware Setup Guide</p>
             <h1 className="mt-2 text-3xl sm:text-4xl font-bold tracking-[var(--tracking-display)] leading-[1.06] text-ink">
-              Plug in once.
-              <br />
-              Patch on glass.
+              {activeGuide.headline.split('\n').map((line, lineIdx, arr) => (
+                <Fragment key={lineIdx}>
+                  {line}
+                  {lineIdx < arr.length - 1 && <br />}
+                </Fragment>
+              ))}
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-ink-secondary max-w-md">
-              Five quick steps from unplugged cables to a live, two-way hardware screen—plus overhead studio layouts when you grow.
+              {activeGuide.intro}
             </p>
 
             {/* Clickable 01–05 Index Rail */}
@@ -376,7 +469,7 @@ export function SetupGuide() {
               aria-label="Setup steps"
               className="mt-6 flex items-center gap-1.5 flex-wrap"
             >
-              {SECTIONS.map((sec) => {
+              {sections.map((sec) => {
                 const isActive = sec.id === activeSectionId;
                 return (
                   <button
@@ -402,12 +495,14 @@ export function SetupGuide() {
 
           {/* 5 Discrete Step Blocks (one active at a time via IntersectionObserver) */}
           <ol ref={listRef} className="divide-y divide-hairline">
-            {SECTIONS.map((section, idx) => {
+            {sections.map((section, idx) => {
               const isActive = section.id === activeSectionId;
               const selectedSub = subsectionBySection[section.id];
               const subObj = section.subsections?.find((s) => s.id === selectedSub);
               const subText = subObj?.description || subObj?.summary || subObj?.body;
               const isDetailOn = isActive && Boolean(pose.detailActive);
+              const nonDetailSubs = (section.subsections || []).filter((s) => !s.isDetail);
+              const exitTargetSub = nonDetailSubs[nonDetailSubs.length - 1] || section.subsections?.[0];
 
               return (
                 <li
@@ -476,6 +571,43 @@ export function SetupGuide() {
                     </div>
                   )}
 
+                  {/* Guide 02 Step 01: Synth 2 form-factor selector */}
+                  {isDualGuide && section.id === 'parts' && (
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[10.5px] uppercase tracking-[0.06em] text-ink-secondary">
+                        Synth 2:
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Synth 2 form factor"
+                        className="inline-flex items-center rounded-[4px] border border-hairline-strong bg-raised p-0.5"
+                      >
+                        {SYNTH_FORM_FACTORS.map((ff) => {
+                          const isS2Active = synth2FormFactor === ff.id;
+                          return (
+                            <button
+                              key={ff.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSynth2Override(ff.id);
+                              }}
+                              aria-pressed={isS2Active}
+                              className={`px-2.5 py-1 rounded-[3px] font-mono text-[10.5px] tracking-[0.03em] transition-colors ${
+                                isS2Active
+                                  ? 'bg-ink text-canvas font-semibold'
+                                  : 'text-ink-secondary hover:text-ink'
+                              }`}
+                            >
+                              <span className="sm:hidden">{ff.shortLabel}</span>
+                              <span className="hidden sm:inline">{ff.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Active Subsection Detail Note */}
                   {isActive && subText && (
                     <p className="mt-3 rounded-[4px] border border-hairline bg-raised/65 px-3 py-2.5 text-[13px] leading-relaxed text-ink">
@@ -492,10 +624,10 @@ export function SetupGuide() {
                           e.stopPropagation();
                           if (isDetailOn) {
                             setDetailActive(false);
-                            if (subObj?.isDetail) {
+                            if (subObj?.isDetail && exitTargetSub) {
                               setSubsectionBySection((prev) => ({
                                 ...prev,
-                                [section.id]: section.id === 'midi' ? 'in-to-out' : section.subsections[0].id,
+                                [section.id]: exitTargetSub.id,
                               }));
                             }
                           } else {
@@ -535,7 +667,7 @@ export function SetupGuide() {
                         aria-label="Studio layout scenarios"
                         className="grid grid-cols-2 gap-1.5 rounded-[5px] border border-hairline-strong bg-raised p-1"
                       >
-                        {OVERHEAD_SCENARIOS.map((sc) => {
+                        {overheadScenarios.map((sc) => {
                           const isScActive = sc.id === scenarioId;
                           return (
                             <button
@@ -631,7 +763,7 @@ export function SetupGuide() {
                   {/* Step footer row */}
                   <div className="mt-7 flex items-center justify-between pt-4 border-t border-hairline/70">
                     <span className="font-mono text-[11px] text-ink-secondary tabular-nums">
-                      Step {idx + 1} of {SECTIONS.length}
+                      Step {idx + 1} of {sections.length}
                     </span>
                     <div className="flex items-center gap-2">
                       {idx > 0 && (
@@ -639,23 +771,23 @@ export function SetupGuide() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            selectSection(SECTIONS[idx - 1].id, { scroll: true });
+                            selectSection(sections[idx - 1].id, { scroll: true });
                           }}
                           className="font-mono text-[11px] text-ink-secondary hover:text-ink transition-colors"
                         >
                           ← Back
                         </button>
                       )}
-                      {idx < SECTIONS.length - 1 && (
+                      {idx < sections.length - 1 && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            selectSection(SECTIONS[idx + 1].id, { scroll: true });
+                            selectSection(sections[idx + 1].id, { scroll: true });
                           }}
                           className="btn-secondary h-8 px-3 text-xs font-mono"
                         >
-                          Step {SECTIONS[idx + 1].number} →
+                          Step {sections[idx + 1].number} →
                         </button>
                       )}
                     </div>

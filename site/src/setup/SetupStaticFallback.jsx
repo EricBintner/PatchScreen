@@ -635,21 +635,407 @@ function OverheadDiagram({ scenarioId, variationId, synthFormFactor }) {
   );
 }
 
+function DualPartsDiagram({ subsectionId, synthFormFactor, synth2FormFactor }) {
+  const s1Tag = getSynthTag(synthFormFactor);
+  const s2Tag = getSynthTag(synth2FormFactor);
+  if (subsectionId === 'adapter-check') {
+    return (
+      <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Adapter check comparing 2-port buffered USB-MIDI interface against generic unbranded splitters and cables">
+        {/* Good card */}
+        <rect x="44" y="54" width="256" height="304" rx="6" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="64" y="72" width="44" height="22" rx="3" fill={OK} />
+        <text x="86" y="87" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="12" fontWeight="700" fill="#FFFFFF">✓</text>
+        <text x="120" y="87" fontFamily="ui-monospace, monospace" fontSize="11" fontWeight="700" letterSpacing="0.06em" fill={INK}>2-PORT BUFFERED</text>
+
+        <rect x="78" y="148" width="188" height="72" rx="5" fill={CANVAS} stroke={INK} strokeWidth="2" />
+        <circle cx="106" cy="176" r="4" fill={ACCENT} />
+        <circle cx="106" cy="194" r="4" fill={INK} />
+        <text x="182" y="179" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="10" fontWeight="700" fill={INK}>2-PORT MIDI</text>
+        <text x="182" y="195" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fill={MUTED}>P1 + P2 BUFFERS</text>
+        <path d="M 108 220 L 108 266" stroke={INK} strokeWidth="2.2" />
+        <path d="M 136 220 L 136 266" stroke={INK} strokeWidth="2.2" />
+        <path d="M 208 220 L 208 266" stroke={ACCENT} strokeWidth="2.2" />
+        <path d="M 236 220 L 236 266" stroke={ACCENT} strokeWidth="2.2" />
+        <text x="122" y="284" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>PORT 1</text>
+        <text x="222" y="284" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={ACCENT}>PORT 2</text>
+        <path d="M 172 148 L 172 118" stroke={ACCENT} strokeWidth="2.4" />
+        <rect x="160" y="106" width="24" height="14" rx="2" fill={CANVAS} stroke={ACCENT} strokeWidth="1.8" />
+        <text x="172" y="330" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="10" fill={MUTED}>Dedicated 2-way sync per synth</text>
+
+        {/* Bad card */}
+        <rect x="340" y="54" width="256" height="304" rx="6" fill={CANVAS} stroke={ACCENT} strokeWidth="2" strokeDasharray="6 4" />
+        <rect x="360" y="72" width="44" height="22" rx="3" fill={ACCENT} />
+        <text x="382" y="87" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="12" fontWeight="700" fill="#FFFFFF">✗</text>
+        <text x="416" y="87" fontFamily="ui-monospace, monospace" fontSize="11" fontWeight="700" letterSpacing="0.06em" fill={INK}>$5 SPLITTER / CABLE</text>
+
+        <circle cx="468" cy="184" r="34" fill={RAISE} stroke={HAIR} strokeWidth="1.8" />
+        <text x="468" y="191" textAnchor="middle" fontFamily="sans-serif" fontSize="24" fill={MUTED}>♪</text>
+        <path d="M 438 206 C 414 238, 414 256, 428 282" fill="none" stroke={HAIR} strokeWidth="2" strokeDasharray="4 4" />
+        <path d="M 498 206 C 522 238, 522 256, 508 282" fill="none" stroke={HAIR} strokeWidth="2" strokeDasharray="4 4" />
+        <line x1="418" y1="138" x2="518" y2="232" stroke={ACCENT} strokeWidth="3.2" strokeLinecap="round" />
+        <line x1="518" y1="138" x2="418" y2="232" stroke={ACCENT} strokeWidth="3.2" strokeLinecap="round" />
+        <text x="468" y="330" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="10" fill={MUTED}>Drops patch data silently</text>
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Dual-synth parts list: two hardware synths, 2-port buffered USB-MIDI interface, computer hub, and wireless iPad">
+      {/* Synth 1 */}
+      <g transform="translate(42, 68)">
+        {synthFormFactor === 'rack' && <SynthRackEars w={162} h={92} />}
+        <rect x="0" y="0" width="162" height={synthFormFactor === 'rack' ? 80 : 102} rx="6" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="14" y="14" width="74" height="22" rx="2" fill={OLED} />
+        {synthFormFactor === 'keyboard' ? (
+          <SynthKeysStrip x={12} y={54} w={138} h={34} />
+        ) : (
+          [0, 1, 2].map((i) => <circle key={i} cx={108 + i * 18} cy={26} r="6.5" fill={CANVAS} stroke={INK} strokeWidth="1.4" />)
+        )}
+        <text x="0" y="-10" fontFamily="ui-monospace, monospace" fontSize="10" fontWeight="700" letterSpacing="0.06em" fill={INK}>SYNTH 1 · {s1Tag}</text>
+      </g>
+
+      {/* Synth 2 */}
+      <g transform="translate(238, 68)">
+        {synth2FormFactor === 'rack' && <SynthRackEars w={162} h={92} />}
+        <rect x="0" y="0" width="162" height={synth2FormFactor === 'rack' ? 80 : 102} rx="6" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="14" y="14" width="74" height="22" rx="2" fill={OLED} />
+        {synth2FormFactor === 'keyboard' ? (
+          <SynthKeysStrip x={12} y={54} w={138} h={34} />
+        ) : (
+          [0, 1, 2].map((i) => <circle key={i} cx={108 + i * 18} cy={26} r="6.5" fill={CANVAS} stroke={INK} strokeWidth="1.4" />)
+        )}
+        <text x="0" y="-10" fontFamily="ui-monospace, monospace" fontSize="10" fontWeight="700" letterSpacing="0.06em" fill={INK}>SYNTH 2 · {s2Tag}</text>
+      </g>
+
+      {/* Computer Hub */}
+      <g transform="translate(436, 68)">
+        <rect x="16" y="0" width="136" height="84" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="26" y="10" width="116" height="64" rx="2" fill={CANVAS} stroke={INK} strokeWidth="1.4" />
+        <rect x="34" y="18" width="100" height="16" rx="2" fill={OLED} />
+        <path d="M 4 84 L 164 84 L 152 102 L 16 102 Z" fill={RAISE} stroke={INK} strokeWidth="1.8" />
+        <text x="16" y="-10" fontFamily="ui-monospace, monospace" fontSize="10" fontWeight="700" letterSpacing="0.06em" fill={INK}>1× HUB COMPUTER</text>
+      </g>
+
+      {/* 2-Port USB-MIDI Interface */}
+      <g transform="translate(48, 258)">
+        <rect x="0" y="0" width="212" height="78" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <circle cx="24" cy="28" r="4.5" fill={ACCENT} />
+        <circle cx="24" cy="50" r="4.5" fill={INK} />
+        <text x="116" y="36" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="11" fontWeight="700" fill={INK}>2-PORT MIDI</text>
+        <text x="116" y="52" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fill={MUTED}>P1 + P2 BUFFERED</text>
+        <text x="0" y="-12" fontFamily="ui-monospace, monospace" fontSize="10" fontWeight="700" letterSpacing="0.06em" fill={INK}>1× 2-PORT INTERFACE</text>
+      </g>
+
+      {/* 4x DIN Cables */}
+      <g transform="translate(292, 258)">
+        <rect x="0" y="0" width="136" height="78" rx="5" fill={CANVAS} stroke={HAIR} strokeWidth="1.4" strokeDasharray="4 4" />
+        {[18, 32, 46, 60].map((cy, idx) => (
+          <line key={cy} x1="18" y1={cy} x2="118" y2={cy} stroke={idx < 2 ? INK : ACCENT} strokeWidth="2.4" />
+        ))}
+        <text x="0" y="-12" fontFamily="ui-monospace, monospace" fontSize="10" fontWeight="700" letterSpacing="0.06em" fill={INK}>4× DIN CABLES</text>
+      </g>
+
+      {/* Wireless iPad (100% open air, zero wires) */}
+      <WirelessTabletGlyph x={474} y={258} w={110} h={74} active />
+    </svg>
+  );
+}
+
+function DualUsbDiagram() {
+  return (
+    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="One USB cable connects the 2-port buffered MIDI interface to the computer hub">
+      <g transform="translate(324, 96)">
+        <rect x="20" y="0" width="212" height="138" rx="6" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="34" y="14" width="184" height="110" rx="3" fill={CANVAS} stroke={INK} strokeWidth="1.5" />
+        <rect x="46" y="28" width="160" height="24" rx="2" fill={OLED} />
+        <text x="58" y="44" fontFamily="ui-monospace, monospace" fontSize="10" fill={OLED_INK}>2-PORT HUB READY</text>
+        <path d="M 4 138 L 248 138 L 230 166 L 22 166 Z" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="0" y="147" width="12" height="10" rx="2" fill={ACCENT} />
+        <text x="126" y="200" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="11" fontWeight="700" letterSpacing="0.06em" fill={INK}>COMPUTER (HUB)</text>
+      </g>
+
+      <g transform="translate(56, 174)">
+        <rect x="0" y="0" width="166" height="92" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <circle cx="24" cy="34" r="4.5" fill={ACCENT} />
+        <circle cx="24" cy="58" r="4.5" fill={INK} />
+        <text x="92" y="42" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="11" fontWeight="700" fill={INK}>2-PORT MIDI</text>
+        <text x="92" y="58" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fill={MUTED}>P1 + P2</text>
+        <text x="83" y="120" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="10.5" fontWeight="700" letterSpacing="0.06em" fill={INK}>ONE USB LINK</text>
+      </g>
+
+      <path d="M 222 220 C 272 220, 276 248, 326 248" fill="none" stroke={ACCENT} strokeWidth="4" strokeLinecap="round" />
+      <polygon points="318,242 330,248 318,254" fill={ACCENT} />
+      <rect x="240" y="192" width="60" height="22" rx="3" fill={ACCENT} />
+      <text x="270" y="207" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="10" fontWeight="700" letterSpacing="0.06em" fill="#FFFFFF">USB</text>
+    </svg>
+  );
+}
+
+function DualMidiDiagram({ subsectionId, detailActive, synthFormFactor, synth2FormFactor }) {
+  const showSynth2 = subsectionId === 'synth2-port2' || subsectionId === 'pin-check-3d';
+  const isDetail = detailActive || subsectionId === 'pin-check-3d';
+  const s1Tag = getSynthTag(synthFormFactor);
+  const s2Tag = getSynthTag(synth2FormFactor);
+  return (
+    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Dual synth rear panels wired to Port 1 and Port 2 on a 2-port USB-MIDI interface">
+      {isDetail && (
+        <rect x="24" y="24" width="592" height="372" rx="4" fill="none" stroke={ACCENT} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.55" />
+      )}
+
+      {/* Synth 1 Rear Panel (left -> Port 1) */}
+      <g transform="translate(46, 56)">
+        <rect x="0" y="0" width="256" height="122" rx="6" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <text x="14" y="22" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" letterSpacing="0.06em" fill={MUTED}>
+          SYNTH 1 · {s1Tag}
+        </text>
+        <DinPort cx={76} cy={78} r={isDetail ? 22 : 18} active={!showSynth2} label="IN" />
+        <DinPort cx={166} cy={78} r={isDetail ? 22 : 18} active={!showSynth2} label="OUT" />
+      </g>
+
+      {/* Synth 2 Rear Panel (right -> Port 2) */}
+      <g transform="translate(338, 56)" opacity={showSynth2 ? 1 : 0.45}>
+        <rect x="0" y="0" width="256" height="122" rx="6" fill={RAISE} stroke={showSynth2 ? INK : HAIR} strokeWidth="2" />
+        <text x="14" y="22" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" letterSpacing="0.06em" fill={MUTED}>
+          SYNTH 2 · {s2Tag}
+        </text>
+        <DinPort cx={90} cy={78} r={isDetail ? 22 : 18} active={showSynth2} label="IN" />
+        <DinPort cx={180} cy={78} r={isDetail ? 22 : 18} active={showSynth2} label="OUT" />
+      </g>
+
+      {/* 2-Port MIDI Interface below */}
+      <g transform="translate(96, 286)">
+        <rect x="0" y="0" width="448" height="86" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <DinPort cx={58} cy={46} r={14} active={!showSynth2} />
+        <DinPort cx={142} cy={46} r={14} active={!showSynth2} />
+        <line x1="224" y1="16" x2="224" y2="70" stroke={HAIR} strokeWidth="1" strokeDasharray="3 3" />
+        <DinPort cx={306} cy={46} r={14} active={showSynth2} />
+        <DinPort cx={390} cy={46} r={14} active={showSynth2} />
+        <text x="100" y="20" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={!showSynth2 ? ACCENT : INK}>PORT 1 (OUT / IN)</text>
+        <text x="348" y="20" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={showSynth2 ? ACCENT : MUTED}>PORT 2 (OUT / IN)</text>
+      </g>
+
+      {/* Port 1 -> Synth 1 */}
+      <path d="M 154 316 C 154 252, 122 232, 122 156" fill="none" stroke={showSynth2 ? INK : ACCENT} strokeWidth="3" />
+      <path d="M 238 316 C 238 252, 212 232, 212 156" fill="none" stroke={showSynth2 ? INK : ACCENT} strokeWidth="3" />
+
+      {/* Port 2 -> Synth 2 */}
+      <path
+        d="M 402 316 C 402 252, 428 232, 428 156"
+        fill="none"
+        stroke={showSynth2 ? ACCENT : HAIR}
+        strokeWidth={showSynth2 ? 3.2 : 2}
+        strokeDasharray={showSynth2 ? undefined : '4 4'}
+        opacity={showSynth2 ? 1 : 0.4}
+      />
+      <path
+        d="M 486 316 C 486 252, 518 232, 518 156"
+        fill="none"
+        stroke={showSynth2 ? ACCENT : HAIR}
+        strokeWidth={showSynth2 ? 3.2 : 2}
+        strokeDasharray={showSynth2 ? undefined : '4 4'}
+        opacity={showSynth2 ? 1 : 0.4}
+      />
+
+      <rect x="252" y="220" width="136" height="22" rx="3" fill={isDetail ? INK : ACCENT} />
+      <text x="320" y="235" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" letterSpacing="0.04em" fill="#FFFFFF">
+        {isDetail ? 'DUAL 2-WAY PINOUT' : showSynth2 ? 'P1 + P2 ACTIVE' : 'PORT 1 → SYNTH 1'}
+      </text>
+    </svg>
+  );
+}
+
+function DualIpadDiagram({ subsectionId }) {
+  const isAutoFollow = subsectionId === 'auto-follow';
+  return (
+    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Wirelessly connect an iPad over local Wi-Fi with zero cables to control both synths">
+      {/* Synth 1 + Synth 2 (left) */}
+      <g transform="translate(52, 74)">
+        <rect x="0" y="0" width="160" height="86" rx="5" fill={RAISE} stroke={isAutoFollow ? ACCENT : INK} strokeWidth="2" />
+        <rect x="14" y="14" width="76" height="22" rx="2" fill={OLED} />
+        <circle cx="124" cy="36" r="12" fill={CANVAS} stroke={isAutoFollow ? ACCENT : INK} strokeWidth="2" />
+        <text x="80" y="70" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" fill={INK}>SYNTH 1</text>
+      </g>
+      <g transform="translate(52, 238)">
+        <rect x="0" y="0" width="160" height="86" rx="5" fill={RAISE} stroke={isAutoFollow ? ACCENT : INK} strokeWidth="2" />
+        <rect x="14" y="14" width="76" height="22" rx="2" fill={OLED} />
+        <circle cx="124" cy="36" r="12" fill={CANVAS} stroke={isAutoFollow ? ACCENT : INK} strokeWidth="2" />
+        <text x="80" y="70" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" fill={INK}>SYNTH 2</text>
+      </g>
+
+      {/* Hub Computer (center) */}
+      <g transform="translate(268, 150)">
+        <rect x="0" y="0" width="122" height="96" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="12" y="12" width="98" height="58" rx="2" fill={OLED} />
+        <text x="61" y="46" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fill={OLED_INK}>HUB</text>
+        <text x="61" y="114" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" fill={INK}>PATCHSCREEN</text>
+      </g>
+
+      {/* Wired 2-way MIDI links into Hub */}
+      <path d="M 212 117 L 268 182" stroke={INK} strokeWidth="2.4" />
+      <path d="M 212 281 L 268 214" stroke={INK} strokeWidth="2.4" />
+
+      {/* Cable-free iPad (right — open air on ALL 4 edges!) */}
+      <WirelessTabletGlyph x={472} y={160} w={118} h={82} active />
+      <WifiArcs x1={394} y1={198} x2={466} y2={198} />
+
+      {isAutoFollow && (
+        <g>
+          <rect x="466" y="118" width="130" height="22" rx="3" fill={ACCENT} />
+          <text x="531" y="133" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill="#FFFFFF">AUTO-FOLLOW LIVE</text>
+        </g>
+      )}
+    </svg>
+  );
+}
+
+function DualOverheadDiagram({ scenarioId, variationId, synthFormFactor, synth2FormFactor }) {
+  const isWorkstation = scenarioId === 'dual-workstation';
+  const isCompactHost = variationId === 'compact-hub-ipad' || variationId === 'daw-compact-ipad';
+  const s1Tag = getSynthTag(synthFormFactor);
+  const s2Tag = getSynthTag(synth2FormFactor);
+
+  return (
+    <svg
+      viewBox="0 0 640 420"
+      className="w-full h-full"
+      role="img"
+      aria-label={`Overhead dual-synth diagram for ${isWorkstation ? 'DAW plus two synths and iPad' : 'two synths and iPad'}`}
+    >
+      <DraftingGrid visible />
+
+      {/* Synth 1 (top-left) */}
+      <g transform="translate(46, 56)">
+        <rect x="0" y="0" width="150" height="82" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="12" y="12" width="68" height="20" rx="2" fill={OLED} />
+        <text x="75" y="-8" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" fill={INK}>SYNTH 1 · {s1Tag}</text>
+      </g>
+
+      {/* Synth 2 (top-center) */}
+      <g transform="translate(228, 56)">
+        <rect x="0" y="0" width="150" height="82" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+        <rect x="12" y="12" width="68" height="20" rx="2" fill={OLED} />
+        <text x="75" y="-8" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" fill={INK}>SYNTH 2 · {s2Tag}</text>
+      </g>
+
+      {/* 2-Port MIDI Interface */}
+      <g transform="translate(174, 178)">
+        <rect x="0" y="0" width="128" height="52" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.8" />
+        <circle cx="18" cy="20" r="3" fill={ACCENT} />
+        <circle cx="18" cy="32" r="3" fill={INK} />
+        <text x="72" y="30" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>2-PORT MIDI</text>
+      </g>
+
+      {/* Wired 2-way DIN loops */}
+      <path d="M 121 138 L 204 178" stroke={INK} strokeWidth="2.2" />
+      <path d="M 303 138 L 268 178" stroke={ACCENT} strokeWidth="2.2" />
+
+      {/* Hub Computer or Spare Mac / Pi */}
+      {isCompactHost ? (
+        <g transform="translate(350, 166)">
+          <rect x="0" y="0" width="90" height="72" rx="9" fill={RAISE} stroke={INK} strokeWidth="2" />
+          <circle cx="45" cy="36" r="8" fill={CANVAS} stroke={INK} strokeWidth="1.4" />
+          <text x="45" y="90" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>SPARE MAC / PI</text>
+        </g>
+      ) : (
+        <g transform="translate(342, 162)">
+          <rect x="0" y="0" width="114" height="80" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+          <rect x="10" y="10" width="94" height="48" rx="2" fill={OLED} />
+          <text x="57" y="96" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>HUB COMPUTER</text>
+        </g>
+      )}
+      <line x1="302" y1="204" x2={isCompactHost ? 350 : 342} y2="204" stroke={INK} strokeWidth="2.4" />
+
+      {/* Audio I/F (bottom-left) */}
+      <g transform="translate(46, 290)">
+        <rect x="0" y="0" width="166" height="68" rx="5" fill={RAISE} stroke={HAIR} strokeWidth="1.8" />
+        <circle cx="46" cy="34" r="15" fill={CANVAS} stroke={HAIR} strokeWidth="1.5" />
+        <circle cx="120" cy="34" r="15" fill={CANVAS} stroke={HAIR} strokeWidth="1.5" />
+        <text x="83" y="86" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={MUTED}>
+          {isWorkstation ? 'AUDIO INTERFACE' : 'SPEAKERS / MIXER'}
+        </text>
+      </g>
+      <path d="M 88 138 L 88 290" stroke={HAIR} strokeWidth="1.8" strokeDasharray="4 4" />
+      <path d="M 244 138 L 154 290" stroke={HAIR} strokeWidth="1.8" strokeDasharray="4 4" />
+
+      {/* Optional DAW block */}
+      {isWorkstation && (
+        <g>
+          <g transform="translate(260, 286)">
+            <rect x="0" y="0" width="144" height="72" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+            <rect x="12" y="14" width="120" height="9" rx="2" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
+            <rect x="12" y="30" width="84" height="9" rx="2" fill={ACCENT} opacity="0.85" />
+            <rect x="28" y="46" width="104" height="9" rx="2" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
+            <text x="72" y="88" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>DAW + NOTES</text>
+          </g>
+          <line x1="212" y1="324" x2="260" y2="324" stroke={HAIR} strokeWidth="2" strokeDasharray="4 4" />
+          <line x1="388" y1="242" x2="360" y2="286" stroke={ACCENT} strokeWidth="2" strokeDasharray="4 4" />
+        </g>
+      )}
+
+      {/* Wireless iPad (100% cable-free, open air on all 4 sides) */}
+      <WirelessTabletGlyph x={488} y={264} w={106} h={74} active />
+      <WifiArcs x1={isCompactHost ? 442 : 458} y1={212} x2={528} y2={258} />
+    </svg>
+  );
+}
+
 /**
  * Crisp 2-color World B IKEA inline SVG technical diagrams.
  * Used for SSR prerendering, prefers-reduced-motion users, and no-WebGL fallback.
  */
 export function SetupStaticFallback({
+  guideId = 'single-synth',
   sectionId = 'parts',
   subsectionId,
   scenarioId = 'simple',
   variationId = 'single-computer',
   detailActive = false,
   synthFormFactor = 'groovebox',
+  synth2FormFactor = 'rack',
   className = '',
 }) {
   let diagram;
-  if (sectionId === 'parts') {
+  if (guideId === 'dual-synth-ipad') {
+    if (sectionId === 'parts') {
+      diagram = (
+        <DualPartsDiagram
+          subsectionId={subsectionId}
+          synthFormFactor={synthFormFactor}
+          synth2FormFactor={synth2FormFactor}
+        />
+      );
+    } else if (sectionId === 'usb') {
+      diagram = <DualUsbDiagram />;
+    } else if (sectionId === 'midi') {
+      diagram = (
+        <DualMidiDiagram
+          subsectionId={subsectionId}
+          detailActive={detailActive}
+          synthFormFactor={synthFormFactor}
+          synth2FormFactor={synth2FormFactor}
+        />
+      );
+    } else if (sectionId === 'ipad') {
+      diagram = <DualIpadDiagram subsectionId={subsectionId} />;
+    } else if (sectionId === 'overhead') {
+      diagram = (
+        <DualOverheadDiagram
+          scenarioId={scenarioId}
+          variationId={variationId}
+          synthFormFactor={synthFormFactor}
+          synth2FormFactor={synth2FormFactor}
+        />
+      );
+    } else {
+      diagram = (
+        <DualPartsDiagram
+          subsectionId="inventory"
+          synthFormFactor={synthFormFactor}
+          synth2FormFactor={synth2FormFactor}
+        />
+      );
+    }
+  } else if (sectionId === 'parts') {
     diagram = <PartsDiagram subsectionId={subsectionId} synthFormFactor={synthFormFactor} />;
   } else if (sectionId === 'usb') {
     diagram = <UsbDiagram />;

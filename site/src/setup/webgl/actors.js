@@ -29,6 +29,7 @@ import {
 
 export const ACTOR_IDS = Object.freeze([
   'synth',
+  'synth2',
   'interface',
   'computer',
   'tablet',
@@ -586,9 +587,10 @@ function buildSynthRearPanel(
   };
 }
 
-function buildSynthActor(sharedUniforms) {
+function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {}) {
   const root = new Group();
-  root.name = 'actor:synth';
+  root.name = `actor:${id}`;
+  const isSecondary = id === 'synth2';
 
   const variantControllers = {};
 
@@ -1338,7 +1340,7 @@ function buildSynthActor(sharedUniforms) {
   }
 
   return {
-    id: 'synth',
+    id,
     root,
     sockets: activeSockets,
     setVariant,
@@ -1351,11 +1353,12 @@ function buildSynthActor(sharedUniforms) {
     getOpacity: () => currentOpacity,
     update(time, state) {
       const ctrl = variantControllers[variant];
-      const syncing = Boolean(state.knobSyncActive);
-      const active = Boolean(state.screenActive || state.knobSyncActive);
-      ctrl.oledReadout.update(time, { active, syncing });
+      const syncing = Boolean(isSecondary ? state.synth2KnobSyncActive : state.knobSyncActive);
+      const active = Boolean(state.screenActive || syncing);
+      const phasedTime = time + phaseOffset;
+      ctrl.oledReadout.update(phasedTime, { active, syncing });
 
-      const spinAngle = syncing ? Math.sin(time * 2.1) * 0.95 : -0.35;
+      const spinAngle = syncing ? Math.sin(phasedTime * 2.1) * 0.95 : -0.35;
       if (ctrl.spinAxis === 'z') {
         ctrl.knobSpinner.rotation.z = spinAngle;
       } else {
@@ -1369,9 +1372,13 @@ function buildSynthActor(sharedUniforms) {
         ctrl.knobTickMat.color.set(syncing ? PALETTE.accent : PALETTE.ink);
       }
 
-      const dinInActive = Boolean(state.dinOutToInActive);
-      const dinOutActive = Boolean(state.dinInToOutActive);
-      const audioActive = Boolean(state.audioActive);
+      const dinInActive = Boolean(
+        isSecondary ? state.synth2DinOutToInActive : state.dinOutToInActive
+      );
+      const dinOutActive = Boolean(
+        isSecondary ? state.synth2DinInToOutActive : state.dinInToOutActive
+      );
+      const audioActive = Boolean(isSecondary ? state.synth2AudioActive : state.audioActive);
 
       ctrl.rear.midiInRing.userData.hiddenByState = !dinInActive;
       ctrl.rear.midiInRing.opacity = dinInActive ? currentOpacity : 0;
@@ -1392,31 +1399,30 @@ function buildInterfaceActor(sharedUniforms) {
   const root = new Group();
   root.name = 'actor:interface';
 
-  const W = 0.88;
   const H = 0.24;
-  const D = 0.54;
 
-  // Main buffered USB-MIDI box
-  addBoxPart(root, sharedUniforms, {
-    w: W,
+  // ---- Variant A: Single-Port Buffered USB-MIDI Interface (default) ----
+  const singleGroup = new Group();
+  const sW = 0.88;
+  const sD = 0.54;
+
+  addBoxPart(singleGroup, sharedUniforms, {
+    w: sW,
     h: H,
-    d: D,
+    d: sD,
     y: H / 2,
     color: PALETTE.canvas,
     lineWidth: 1.85,
   });
-
-  // Subtle recessed top band
-  addBoxPart(root, sharedUniforms, {
-    w: W - 0.12,
+  addBoxPart(singleGroup, sharedUniforms, {
+    w: sW - 0.12,
     h: 0.012,
-    d: D - 0.16,
+    d: sD - 0.16,
     y: H + 0.002,
     color: PALETTE.raised,
     lineWidth: 1.15,
   });
-
-  addLabelPlate(root, 'MIDI I/F', {
+  addLabelPlate(singleGroup, 'MIDI I/F', {
     w: 0.62,
     h: 0.16,
     x: -0.05,
@@ -1427,47 +1433,186 @@ function buildInterfaceActor(sharedUniforms) {
     font: '700 40px ui-monospace, SFMono-Regular, Menlo, monospace',
   });
 
-  // Status LED dot on top deck
-  const ledMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
-  const led = new Mesh(new CircleGeometry(0.036, 16), ledMat);
-  led.rotation.x = -Math.PI / 2;
-  led.position.set(0.28, H + 0.014, -0.09);
-  led.renderOrder = 5;
-  root.add(led);
+  const singleLedMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
+  const singleLed = new Mesh(new CircleGeometry(0.036, 16), singleLedMat);
+  singleLed.rotation.x = -Math.PI / 2;
+  singleLed.position.set(0.28, H + 0.014, -0.09);
+  singleLed.renderOrder = 5;
+  singleGroup.add(singleLed);
 
-  // DIN OUT & DIN IN twin sockets on -Z rear face (normal [0, 0, -1]) facing rear alongside synth
-  const dinOutSock = addDinSocket(root, sharedUniforms, {
+  const singleDinOut = addDinSocket(singleGroup, sharedUniforms, {
     x: -0.2,
     y: H / 2,
-    z: -D / 2 - 0.002,
+    z: -sD / 2 - 0.002,
     ry: Math.PI,
   });
-  const dinInSock = addDinSocket(root, sharedUniforms, {
+  const singleDinIn = addDinSocket(singleGroup, sharedUniforms, {
     x: 0.2,
     y: H / 2,
-    z: -D / 2 - 0.002,
+    z: -sD / 2 - 0.002,
     ry: Math.PI,
   });
 
-  // USB jack on +X right side (normal [1, 0, 0]) pointing cleanly toward host computer
-  addBoxPart(root, sharedUniforms, {
+  addBoxPart(singleGroup, sharedUniforms, {
     w: 0.03,
     h: 0.085,
     d: 0.16,
-    x: W / 2 + 0.012,
+    x: sW / 2 + 0.012,
     y: H / 2,
     z: 0,
     color: PALETTE.oledBorder,
     lineWidth: 1.25,
   });
-  const usbSlot = new Mesh(
+  const singleUsbSlot = new Mesh(
     new PlaneGeometry(0.11, 0.042),
     createFlatFillMaterial(PALETTE.oled, { depthWrite: false })
   );
-  usbSlot.position.set(W / 2 + 0.029, H / 2, 0);
-  usbSlot.rotation.y = Math.PI / 2;
-  usbSlot.renderOrder = 4;
-  root.add(usbSlot);
+  singleUsbSlot.position.set(sW / 2 + 0.029, H / 2, 0);
+  singleUsbSlot.rotation.y = Math.PI / 2;
+  singleUsbSlot.renderOrder = 4;
+  singleGroup.add(singleUsbSlot);
+  root.add(singleGroup);
+
+  // ---- Variant B: Dual-Port (2-Port) Buffered USB-MIDI Interface ----
+  const dualGroup = new Group();
+  const dW = 1.44;
+  const dD = 0.62;
+
+  addBoxPart(dualGroup, sharedUniforms, {
+    w: dW,
+    h: H,
+    d: dD,
+    y: H / 2,
+    color: PALETTE.canvas,
+    lineWidth: 1.9,
+  });
+  addBoxPart(dualGroup, sharedUniforms, {
+    w: dW - 0.14,
+    h: 0.012,
+    d: dD - 0.16,
+    y: H + 0.002,
+    color: PALETTE.raised,
+    lineWidth: 1.15,
+  });
+  addLabelPlate(dualGroup, '2-PORT MIDI', {
+    w: 0.94,
+    h: 0.15,
+    x: 0,
+    y: H + 0.012,
+    z: 0.07,
+    rx: -Math.PI / 2,
+    fg: PALETTE.ink,
+    font: '700 36px ui-monospace, SFMono-Regular, Menlo, monospace',
+    texW: 320,
+    texH: 64,
+  });
+
+  // Dual status LEDs (P2 left -> synth2, P1 right -> synth)
+  const p2LedMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
+  const p2Led = new Mesh(new CircleGeometry(0.032, 16), p2LedMat);
+  p2Led.rotation.x = -Math.PI / 2;
+  p2Led.position.set(-0.33, H + 0.014, -0.14);
+  p2Led.renderOrder = 5;
+  dualGroup.add(p2Led);
+  addLabelPlate(dualGroup, 'P2', {
+    w: 0.16,
+    h: 0.075,
+    x: -0.33,
+    y: H + 0.014,
+    z: -0.04,
+    rx: -Math.PI / 2,
+    fg: PALETTE.inkSecondary,
+    font: '700 44px ui-monospace, SFMono-Regular, Menlo, monospace',
+    texW: 128,
+    texH: 64,
+  });
+
+  const p1LedMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
+  const p1Led = new Mesh(new CircleGeometry(0.032, 16), p1LedMat);
+  p1Led.rotation.x = -Math.PI / 2;
+  p1Led.position.set(0.33, H + 0.014, -0.14);
+  p1Led.renderOrder = 5;
+  dualGroup.add(p1Led);
+  addLabelPlate(dualGroup, 'P1', {
+    w: 0.16,
+    h: 0.075,
+    x: 0.33,
+    y: H + 0.014,
+    z: -0.04,
+    rx: -Math.PI / 2,
+    fg: PALETTE.inkSecondary,
+    font: '700 44px ui-monospace, SFMono-Regular, Menlo, monospace',
+    texW: 128,
+    texH: 64,
+  });
+
+  // 4 rear -Z 5-pin DIN semicircle sockets ordered for zero-crossing nested U-loops:
+  // Left pair (Port 2 -> synth2): din2Out (-0.48), din2In (-0.18)
+  // Right pair (Port 1 -> synth): dinOut (+0.18), dinIn (+0.48)
+  const dualDinScale = 0.78;
+  const dualDin2Out = addDinSocket(dualGroup, sharedUniforms, {
+    x: -0.48,
+    y: H / 2,
+    z: -dD / 2 - 0.002,
+    ry: Math.PI,
+  });
+  dualDin2Out.group.scale.setScalar(dualDinScale);
+
+  const dualDin2In = addDinSocket(dualGroup, sharedUniforms, {
+    x: -0.18,
+    y: H / 2,
+    z: -dD / 2 - 0.002,
+    ry: Math.PI,
+  });
+  dualDin2In.group.scale.setScalar(dualDinScale);
+
+  const dualDinOut = addDinSocket(dualGroup, sharedUniforms, {
+    x: 0.18,
+    y: H / 2,
+    z: -dD / 2 - 0.002,
+    ry: Math.PI,
+  });
+  dualDinOut.group.scale.setScalar(dualDinScale);
+
+  const dualDinIn = addDinSocket(dualGroup, sharedUniforms, {
+    x: 0.48,
+    y: H / 2,
+    z: -dD / 2 - 0.002,
+    ry: Math.PI,
+  });
+  dualDinIn.group.scale.setScalar(dualDinScale);
+
+  // Subtle rear divider between Port 2 and Port 1
+  const divider = new Mesh(
+    new PlaneGeometry(0.012, 0.15),
+    createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false, side: DoubleSide })
+  );
+  divider.position.set(0, H / 2, -dD / 2 - 0.008);
+  divider.renderOrder = 4;
+  dualGroup.add(divider);
+
+  // Right +X USB port
+  addBoxPart(dualGroup, sharedUniforms, {
+    w: 0.03,
+    h: 0.085,
+    d: 0.16,
+    x: dW / 2 + 0.012,
+    y: H / 2,
+    z: 0,
+    color: PALETTE.oledBorder,
+    lineWidth: 1.25,
+  });
+  const dualUsbSlot = new Mesh(
+    new PlaneGeometry(0.11, 0.042),
+    createFlatFillMaterial(PALETTE.oled, { depthWrite: false })
+  );
+  dualUsbSlot.position.set(dW / 2 + 0.029, H / 2, 0);
+  dualUsbSlot.rotation.y = Math.PI / 2;
+  dualUsbSlot.renderOrder = 4;
+  dualGroup.add(dualUsbSlot);
+
+  dualGroup.visible = false;
+  root.add(dualGroup);
 
   // Checkmark badge (shown subtly beside buffered box when badAdapterVisible is true)
   const okBadge = new Group();
@@ -1494,7 +1639,6 @@ function buildInterfaceActor(sharedUniforms) {
   const badAdapterGroup = new Group();
   badAdapterGroup.position.set(0.95, 0, 0.06);
 
-  // Cheap teardrop dongle body
   addCylPart(badAdapterGroup, sharedUniforms, {
     radiusTop: 0.13,
     radiusBottom: 0.13,
@@ -1506,8 +1650,6 @@ function buildInterfaceActor(sharedUniforms) {
     lineWidth: 1.3,
     outlinePx: 1.2,
   });
-
-  // Tangled cheap lead coil
   const coilPts = [
     new Vector3(-0.12, 0.04, 0),
     new Vector3(-0.32, 0.05, 0.12),
@@ -1518,7 +1660,6 @@ function buildInterfaceActor(sharedUniforms) {
   const coilGeo = new TubeGeometry(new CatmullRomCurve3(coilPts), 24, 0.018, 6, false);
   badAdapterGroup.add(new Mesh(coilGeo, createFlatFillMaterial(PALETTE.hairlineStrong)));
 
-  // Bold vermilion X centered and leveled cleanly over the puck (overhead + 3/4 view)
   addCrossMark(badAdapterGroup, {
     size: 0.32,
     thickness: 0.056,
@@ -1540,22 +1681,73 @@ function buildInterfaceActor(sharedUniforms) {
   badAdapterGroup.visible = false;
   root.add(badAdapterGroup);
 
-  const sockets = {
-    dinOut: { pos: new Vector3(-0.2, H / 2, -D / 2 - 0.045), normal: new Vector3(0, 0, -1) },
-    dinIn: { pos: new Vector3(0.2, H / 2, -D / 2 - 0.045), normal: new Vector3(0, 0, -1) },
-    usb: { pos: new Vector3(W / 2 + 0.042, H / 2, 0), normal: new Vector3(1, 0, 0) },
+  const singleSockets = {
+    dinOut: { pos: new Vector3(-0.2, H / 2, -sD / 2 - 0.045), normal: new Vector3(0, 0, -1) },
+    dinIn: { pos: new Vector3(0.2, H / 2, -sD / 2 - 0.045), normal: new Vector3(0, 0, -1) },
+    din2Out: { pos: new Vector3(-0.2, H / 2, -sD / 2 - 0.045), normal: new Vector3(0, 0, -1) },
+    din2In: { pos: new Vector3(0.2, H / 2, -sD / 2 - 0.045), normal: new Vector3(0, 0, -1) },
+    usb: { pos: new Vector3(sW / 2 + 0.042, H / 2, 0), normal: new Vector3(1, 0, 0) },
     top: { pos: new Vector3(0, H + 0.06, 0), normal: new Vector3(0, 1, 0) },
     badAdapter: { pos: new Vector3(0.95, 0.24, 0.06), normal: new Vector3(0, 1, 0) },
   };
+  const dualSockets = {
+    din2Out: { pos: new Vector3(-0.48, H / 2, -dD / 2 - 0.036), normal: new Vector3(0, 0, -1) },
+    din2In: { pos: new Vector3(-0.18, H / 2, -dD / 2 - 0.036), normal: new Vector3(0, 0, -1) },
+    dinOut: { pos: new Vector3(0.18, H / 2, -dD / 2 - 0.036), normal: new Vector3(0, 0, -1) },
+    dinIn: { pos: new Vector3(0.48, H / 2, -dD / 2 - 0.036), normal: new Vector3(0, 0, -1) },
+    usb: { pos: new Vector3(dW / 2 + 0.042, H / 2, 0), normal: new Vector3(1, 0, 0) },
+    top: { pos: new Vector3(0, H + 0.06, 0), normal: new Vector3(0, 1, 0) },
+    badAdapter: { pos: new Vector3(1.08, 0.24, 0.45), normal: new Vector3(0, 1, 0) },
+  };
 
+  let variant = 'single';
   let currentOpacity = 1;
+  const activeSockets = {
+    dinOut: { pos: singleSockets.dinOut.pos.clone(), normal: singleSockets.dinOut.normal.clone() },
+    dinIn: { pos: singleSockets.dinIn.pos.clone(), normal: singleSockets.dinIn.normal.clone() },
+    din2Out: { pos: singleSockets.din2Out.pos.clone(), normal: singleSockets.din2Out.normal.clone() },
+    din2In: { pos: singleSockets.din2In.pos.clone(), normal: singleSockets.din2In.normal.clone() },
+    usb: { pos: singleSockets.usb.pos.clone(), normal: singleSockets.usb.normal.clone() },
+    top: { pos: singleSockets.top.pos.clone(), normal: singleSockets.top.normal.clone() },
+    badAdapter: {
+      pos: singleSockets.badAdapter.pos.clone(),
+      normal: singleSockets.badAdapter.normal.clone(),
+    },
+  };
+
+  function applyVariantVisibility() {
+    singleGroup.visible = variant === 'single';
+    dualGroup.visible = variant === 'dual';
+  }
+
+  function setVariant(nextVariant) {
+    const resolved = nextVariant === 'dual' ? 'dual' : 'single';
+    if (resolved === variant) return;
+    variant = resolved;
+    const src = variant === 'dual' ? dualSockets : singleSockets;
+    for (const k of Object.keys(activeSockets)) {
+      activeSockets[k].pos.copy(src[k].pos);
+      activeSockets[k].normal.copy(src[k].normal);
+    }
+    badAdapterGroup.position.set(
+      variant === 'dual' ? 1.08 : 0.95,
+      0,
+      variant === 'dual' ? 0.45 : 0.06
+    );
+    applyActorOpacity(root, currentOpacity);
+    applyVariantVisibility();
+  }
+
   return {
     id: 'interface',
     root,
-    sockets,
+    sockets: activeSockets,
+    setVariant,
+    getVariant: () => variant,
     setOpacity(op) {
       currentOpacity = op;
       applyActorOpacity(root, op);
+      applyVariantVisibility();
     },
     getOpacity: () => currentOpacity,
     update(time, state) {
@@ -1563,15 +1755,31 @@ function buildInterfaceActor(sharedUniforms) {
       badAdapterGroup.visible = showBad;
       okBadge.visible = showBad;
 
-      const active = Boolean(state.usbActive || state.dinOutToInActive || state.dinInToOutActive);
-      ledMat.color.set(active ? PALETTE.accent : PALETTE.inkSecondary);
-
       const outActive = Boolean(state.dinOutToInActive);
       const inActive = Boolean(state.dinInToOutActive);
-      dinOutSock.activeRingMat.userData.hiddenByState = !outActive;
-      dinOutSock.activeRingMat.opacity = outActive ? currentOpacity : 0;
-      dinInSock.activeRingMat.userData.hiddenByState = !inActive;
-      dinInSock.activeRingMat.opacity = inActive ? currentOpacity : 0;
+      const out2Active = Boolean(state.synth2DinOutToInActive);
+      const in2Active = Boolean(state.synth2DinInToOutActive);
+
+      const p1Active = Boolean(state.usbActive || outActive || inActive);
+      const p2Active = Boolean(state.usbActive || out2Active || in2Active);
+
+      singleLedMat.color.set(p1Active ? PALETTE.accent : PALETTE.inkSecondary);
+      p1LedMat.color.set(p1Active ? PALETTE.accent : PALETTE.inkSecondary);
+      p2LedMat.color.set(p2Active ? PALETTE.accent : PALETTE.inkSecondary);
+
+      singleDinOut.activeRingMat.userData.hiddenByState = !outActive;
+      singleDinOut.activeRingMat.opacity = outActive ? currentOpacity : 0;
+      singleDinIn.activeRingMat.userData.hiddenByState = !inActive;
+      singleDinIn.activeRingMat.opacity = inActive ? currentOpacity : 0;
+
+      dualDinOut.activeRingMat.userData.hiddenByState = !outActive;
+      dualDinOut.activeRingMat.opacity = outActive ? currentOpacity : 0;
+      dualDinIn.activeRingMat.userData.hiddenByState = !inActive;
+      dualDinIn.activeRingMat.opacity = inActive ? currentOpacity : 0;
+      dualDin2Out.activeRingMat.userData.hiddenByState = !out2Active;
+      dualDin2Out.activeRingMat.opacity = out2Active ? currentOpacity : 0;
+      dualDin2In.activeRingMat.userData.hiddenByState = !in2Active;
+      dualDin2In.activeRingMat.opacity = in2Active ? currentOpacity : 0;
     },
   };
 }
@@ -1987,7 +2195,8 @@ function buildAudioActor(sharedUniforms) {
   }
 
   const sockets = {
-    audioIn: { pos: new Vector3(0, 0.12, 0.30), normal: new Vector3(0, 0, 1) },
+    audioIn: { pos: new Vector3(-0.18, 0.12, 0.3), normal: new Vector3(0, 0, 1) },
+    audioIn2: { pos: new Vector3(0.18, 0.12, 0.3), normal: new Vector3(0, 0, 1) },
     usbLink: { pos: new Vector3(0.48, 0.12, 0), normal: new Vector3(1, 0, 0) },
     top: { pos: new Vector3(0, 0.58, -0.08), normal: new Vector3(0, 1, 0) },
   };
@@ -2144,7 +2353,8 @@ function buildWorkstationActor(sharedUniforms) {
 
 export function createActors(sharedUniforms) {
   return {
-    synth: buildSynthActor(sharedUniforms),
+    synth: buildSynthActor(sharedUniforms, { id: 'synth', phaseOffset: 0 }),
+    synth2: buildSynthActor(sharedUniforms, { id: 'synth2', phaseOffset: 1.65 }),
     interface: buildInterfaceActor(sharedUniforms),
     computer: buildComputerActor(sharedUniforms),
     tablet: buildTabletActor(sharedUniforms),

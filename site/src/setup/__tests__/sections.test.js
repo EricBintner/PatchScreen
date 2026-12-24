@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   ACTOR_IDS,
   CABLE_IDS,
+  DUAL_SYNTH_SCENARIOS,
+  DUAL_SYNTH_SECTIONS,
   OVERHEAD_SCENARIOS,
   SECTIONS,
+  SETUP_GUIDES,
   SYNTH_FORM_FACTORS,
+  getComplementarySynthFormFactor,
   getDefaultSubsection,
   getDefaultVariation,
+  getGuideById,
   getScenarioById,
   getSectionById,
   normalizeSynthFormFactor,
@@ -19,6 +24,8 @@ import {
 const BANNED_TERMS = [
   'SynthMod',
   'synthmod',
+  'MidiPortPool',
+  'Gate R4',
   'Q0',
   'Q1',
   'Q2',
@@ -54,13 +61,14 @@ function projectPoint(matrix, x, y, z) {
   return [cx / cw, cy / cw];
 }
 
-function allPoseConfigs() {
+function allPoseConfigsForGuide(guide) {
   const configs = [];
-  for (const section of SECTIONS) {
+  for (const section of guide.sections) {
     if (section.isOverhead) {
-      for (const scenario of OVERHEAD_SCENARIOS) {
+      for (const scenario of guide.overheadScenarios) {
         for (const variation of scenario.variations) {
           configs.push({
+            guideId: guide.id,
             sectionId: section.id,
             scenarioId: scenario.id,
             variationId: variation.id,
@@ -70,11 +78,13 @@ function allPoseConfigs() {
     } else if (section.subsections.length) {
       for (const sub of section.subsections) {
         configs.push({
+          guideId: guide.id,
           sectionId: section.id,
           subsectionId: sub.id,
         });
         if (section.detailView) {
           configs.push({
+            guideId: guide.id,
             sectionId: section.id,
             subsectionId: sub.id,
             detailActive: true,
@@ -82,17 +92,32 @@ function allPoseConfigs() {
         }
       }
     } else {
-      configs.push({ sectionId: section.id });
+      configs.push({ guideId: guide.id, sectionId: section.id });
       if (section.detailView) {
-        configs.push({ sectionId: section.id, detailActive: true });
+        configs.push({
+          guideId: guide.id,
+          sectionId: section.id,
+          detailActive: true,
+        });
       }
     }
   }
   return configs;
 }
 
-describe('setup sections and sceneState', () => {
-  it('defines all 5 sections, subsections, 2 scenarios, and 5 variations', () => {
+function allPoseConfigs() {
+  return SETUP_GUIDES.flatMap((guide) => allPoseConfigsForGuide(guide));
+}
+
+describe('setup sections, guides, and sceneState', () => {
+  it('defines both guides, all sections, subsections, scenarios, variations, and form factors', () => {
+    expect(SETUP_GUIDES.map((g) => g.id)).toEqual([
+      'single-synth',
+      'dual-synth-ipad',
+    ]);
+    expect(getGuideById('unknown').id).toBe('single-synth');
+    expect(getGuideById('dual-synth-ipad').number).toBe('02');
+
     expect(SECTIONS.map((s) => s.id)).toEqual([
       'parts',
       'usb',
@@ -132,14 +157,27 @@ describe('setup sections and sceneState', () => {
     });
     expect(SECTIONS[4].isOverhead).toBe(true);
 
-    expect(SYNTH_FORM_FACTORS.map((f) => f.id)).toEqual([
-      'groovebox',
-      'rack',
-      'keyboard',
+    expect(DUAL_SYNTH_SECTIONS.map((s) => s.id)).toEqual([
+      'parts',
+      'usb',
+      'midi',
+      'ipad',
+      'overhead',
     ]);
-    expect(normalizeSynthFormFactor('rack')).toBe('rack');
-    expect(normalizeSynthFormFactor('keyboard')).toBe('keyboard');
-    expect(normalizeSynthFormFactor('unknown')).toBe('groovebox');
+    expect(DUAL_SYNTH_SECTIONS[0].subsections.map((s) => s.id)).toEqual([
+      'inventory',
+      'adapter-check',
+    ]);
+    expect(DUAL_SYNTH_SECTIONS[2].subsections.map((s) => s.id)).toEqual([
+      'synth1-port1',
+      'synth2-port2',
+      'pin-check-3d',
+    ]);
+    expect(DUAL_SYNTH_SECTIONS[2].subsections[2].isDetail).toBe(true);
+    expect(DUAL_SYNTH_SECTIONS[3].subsections.map((s) => s.id)).toEqual([
+      'pair-ipad',
+      'auto-follow',
+    ]);
 
     expect(OVERHEAD_SCENARIOS.map((s) => s.id)).toEqual([
       'simple',
@@ -155,19 +193,53 @@ describe('setup sections and sceneState', () => {
       'studio-tablet',
     ]);
 
+    expect(DUAL_SYNTH_SCENARIOS.map((s) => s.id)).toEqual([
+      'dual-simple',
+      'dual-workstation',
+    ]);
+    expect(DUAL_SYNTH_SCENARIOS[0].variations.map((v) => v.id)).toEqual([
+      'auto-follow',
+      'split-screens',
+      'compact-hub-ipad',
+    ]);
+    expect(DUAL_SYNTH_SCENARIOS[1].variations.map((v) => v.id)).toEqual([
+      'daw-dual-ipad',
+      'daw-compact-ipad',
+    ]);
+
+    expect(SYNTH_FORM_FACTORS.map((f) => f.id)).toEqual([
+      'groovebox',
+      'rack',
+      'keyboard',
+    ]);
+    expect(normalizeSynthFormFactor('rack')).toBe('rack');
+    expect(normalizeSynthFormFactor('keyboard')).toBe('keyboard');
+    expect(normalizeSynthFormFactor('unknown')).toBe('groovebox');
+    expect(getComplementarySynthFormFactor('groovebox')).toBe('rack');
+    expect(getComplementarySynthFormFactor('rack')).toBe('keyboard');
+    expect(getComplementarySynthFormFactor('keyboard')).toBe('groovebox');
+
     expect(getSectionById('midi').number).toBe('03');
+    expect(getSectionById('ipad', 'dual-synth-ipad').number).toBe('04');
     expect(getDefaultSubsection('parts')).toBe('inventory');
     expect(getDefaultSubsection('usb')).toBeNull();
     expect(getScenarioById('workstation').number).toBe('B');
+    expect(getScenarioById('dual-workstation', 'dual-synth-ipad').number).toBe(
+      'B',
+    );
     expect(getDefaultVariation('simple')).toBe('single-computer');
+    expect(getDefaultVariation('dual-simple', 'dual-synth-ipad')).toBe(
+      'auto-follow',
+    );
   });
 
-  it('includes every ACTOR_ID and CABLE_ID with valid 0..1 ranges in every pose', () => {
+  it('includes every ACTOR_ID and CABLE_ID with valid 0..1 ranges in every pose across both guides', () => {
     const configs = allPoseConfigs();
-    expect(configs.length).toBeGreaterThanOrEqual(12);
+    expect(configs.length).toBeGreaterThanOrEqual(30);
 
     for (const cfg of configs) {
       const pose = resolveScenePose(cfg);
+      expect(pose.guideId).toBe(cfg.guideId);
       expect(pose.sectionId).toBe(cfg.sectionId);
       expect(Object.keys(pose.actors)).toEqual(ACTOR_IDS);
       expect(Object.keys(pose.cables)).toEqual(CABLE_IDS);
@@ -194,6 +266,21 @@ describe('setup sections and sceneState', () => {
 
       expect(pose.gridOpacity).toBeGreaterThanOrEqual(0);
       expect(pose.gridOpacity).toBeLessThanOrEqual(1);
+      expect(typeof pose.synth2KnobSyncActive).toBe('boolean');
+
+      // Single-synth guide never shows synth2 or second-synth cables
+      if (pose.guideId === 'single-synth') {
+        expect(pose.actors.synth2.visible).toBe(false);
+        expect(pose.actors.synth2.opacity).toBe(0);
+        expect(pose.actors.interface.variant).toBe('single');
+        expect(pose.cables.din2OutToIn.progress).toBe(0);
+        expect(pose.cables.din2InToOut.progress).toBe(0);
+        expect(pose.cables.audio2Direct.progress).toBe(0);
+        expect(pose.synth2KnobSyncActive).toBe(false);
+      } else {
+        expect(pose.actors.interface.variant).toBe('dual');
+        expect(pose.actors.synth2.visible).toBe(true);
+      }
     }
 
     const dedicated = resolveScenePose({
@@ -203,19 +290,35 @@ describe('setup sections and sceneState', () => {
     });
     expect(dedicated.actors.computer.variant).toBe('compact');
     expect(dedicated.gridOpacity).toBe(0.35);
-    expect(resolveScenePose({ sectionId: 'parts' }).gridOpacity).toBe(0);
+
+    const dualCompact = resolveScenePose({
+      guideId: 'dual-synth-ipad',
+      sectionId: 'overhead',
+      scenarioId: 'dual-simple',
+      variationId: 'compact-hub-ipad',
+    });
+    expect(dualCompact.actors.computer.variant).toBe('compact');
+    expect(dualCompact.wifiLink.active).toBe(true);
+
     expect(
-      resolveScenePose({ sectionId: 'parts', subsectionId: 'adapter-check' })
-        .badAdapterVisible,
+      resolveScenePose({
+        guideId: 'dual-synth-ipad',
+        sectionId: 'parts',
+        subsectionId: 'adapter-check',
+      }).badAdapterVisible,
     ).toBe(true);
     expect(
-      resolveScenePose({ sectionId: 'live', subsectionId: 'open-screen' })
-        .knobSyncActive,
+      resolveScenePose({
+        guideId: 'dual-synth-ipad',
+        sectionId: 'ipad',
+        subsectionId: 'auto-follow',
+      }).synth2KnobSyncActive,
     ).toBe(true);
   });
 
-  it('propagates synthFormFactor to every resolved pose and actors.synth.variant', () => {
+  it('propagates synthFormFactor and synth2FormFactor cleanly across both guides', () => {
     for (const formFactor of SYNTH_FORM_FACTORS) {
+      const complementary = getComplementarySynthFormFactor(formFactor.id);
       for (const cfg of allPoseConfigs()) {
         const pose = resolveScenePose({
           ...cfg,
@@ -223,38 +326,41 @@ describe('setup sections and sceneState', () => {
         });
         expect(pose.synthFormFactor).toBe(formFactor.id);
         expect(pose.actors.synth.variant).toBe(formFactor.id);
+        expect(pose.synth2FormFactor).toBe(complementary);
+        expect(pose.actors.synth2.variant).toBe(complementary);
       }
     }
 
-    const fallbackPose = resolveScenePose({
-      sectionId: 'parts',
-      synthFormFactor: 'invalid-model',
+    const explicitPair = resolveScenePose({
+      guideId: 'dual-synth-ipad',
+      sectionId: 'midi',
+      synthFormFactor: 'keyboard',
+      synth2FormFactor: 'keyboard',
     });
-    expect(fallbackPose.synthFormFactor).toBe('groovebox');
-    expect(fallbackPose.actors.synth.variant).toBe('groovebox');
+    expect(explicitPair.actors.synth.variant).toBe('keyboard');
+    expect(explicitPair.actors.synth2.variant).toBe('keyboard');
   });
 
-  it('activates perspective detailActive on usb, midi (incl. 03.c), and live only', () => {
-    for (const section of SECTIONS) {
-      const pose = resolveScenePose({
-        sectionId: section.id,
-        detailActive: true,
-      });
-      if (
-        section.id === 'usb' ||
-        section.id === 'midi' ||
-        section.id === 'live'
-      ) {
-        expect(pose.detailActive).toBe(true);
-        expect(pose.camera.perspFactor).toBeGreaterThanOrEqual(0.88);
-        expect(pose.camera.perspFactor).toBeLessThanOrEqual(0.9);
-      } else {
-        expect(pose.detailActive).toBe(false);
-        expect(pose.camera.perspFactor).toBe(0);
+  it('activates perspective detailActive on 02, 03 (incl. 03.c), and 04 in both guides', () => {
+    for (const guide of SETUP_GUIDES) {
+      for (const section of guide.sections) {
+        const pose = resolveScenePose({
+          guideId: guide.id,
+          sectionId: section.id,
+          detailActive: true,
+        });
+        if (section.detailView) {
+          expect(pose.detailActive).toBe(true);
+          expect(pose.camera.perspFactor).toBeGreaterThanOrEqual(0.88);
+          expect(pose.camera.perspFactor).toBeLessThanOrEqual(0.9);
+        } else {
+          expect(pose.detailActive).toBe(false);
+          expect(pose.camera.perspFactor).toBe(0);
+        }
       }
     }
 
-    // 03.c timeline-triggered detail view activates even when detailActive=false
+    // Guide 01: 03.c auto-detail
     const pinCheck = resolveScenePose({
       sectionId: 'midi',
       subsectionId: 'pin-check-3d',
@@ -269,12 +375,25 @@ describe('setup sections and sceneState', () => {
     expect(pinCheck.cables.dinInToOut.tone).toBe('accent');
     expect(pinCheck.cables.dinInToOut.pulse).toBe('bidirectional');
 
-    // usb detail camera
-    const usbDetail = resolveScenePose({
-      sectionId: 'usb',
-      detailActive: true,
+    // Guide 02: 03.c auto-detail shows all 4 DIN crossovers
+    const dualPinCheck = resolveScenePose({
+      guideId: 'dual-synth-ipad',
+      sectionId: 'midi',
+      subsectionId: 'pin-check-3d',
+      detailActive: false,
     });
-    expect(usbDetail.camera).toEqual({
+    expect(dualPinCheck.detailActive).toBe(true);
+    expect(dualPinCheck.camera.perspFactor).toBe(0.9);
+    expect(dualPinCheck.camera.frustumHeight).toBe(4.35);
+    expect(dualPinCheck.cables.dinOutToIn.progress).toBe(1);
+    expect(dualPinCheck.cables.dinInToOut.progress).toBe(1);
+    expect(dualPinCheck.cables.din2OutToIn.progress).toBe(1);
+    expect(dualPinCheck.cables.din2InToOut.progress).toBe(1);
+
+    // Guide 01 detail cameras
+    expect(
+      resolveScenePose({ sectionId: 'usb', detailActive: true }).camera,
+    ).toEqual({
       target: [1.15, 0.24, 0.25],
       azimuthDeg: 28,
       elevationDeg: 16,
@@ -282,14 +401,13 @@ describe('setup sections and sceneState', () => {
       frustumHeight: 2.35,
       perspFactor: 0.88,
     });
-
-    // live direct-audio (04.a) and open-screen (04.b) detail cameras
-    const liveAudioDetail = resolveScenePose({
-      sectionId: 'live',
-      subsectionId: 'direct-audio',
-      detailActive: true,
-    });
-    expect(liveAudioDetail.camera).toEqual({
+    expect(
+      resolveScenePose({
+        sectionId: 'live',
+        subsectionId: 'direct-audio',
+        detailActive: true,
+      }).camera,
+    ).toEqual({
       target: [-1.55, 0.28, -0.9],
       azimuthDeg: 142,
       elevationDeg: 18,
@@ -297,18 +415,48 @@ describe('setup sections and sceneState', () => {
       frustumHeight: 2.85,
       perspFactor: 0.88,
     });
-
-    const liveScreenDetail = resolveScenePose({
-      sectionId: 'live',
-      subsectionId: 'open-screen',
-      detailActive: true,
-    });
-    expect(liveScreenDetail.camera).toEqual({
+    expect(
+      resolveScenePose({
+        sectionId: 'live',
+        subsectionId: 'open-screen',
+        detailActive: true,
+      }).camera,
+    ).toEqual({
       target: [0.22, 0.32, 0.1],
       azimuthDeg: 22,
       elevationDeg: 15,
       distance: 6.4,
       frustumHeight: 3.55,
+      perspFactor: 0.88,
+    });
+
+    // Guide 02 detail cameras
+    expect(
+      resolveScenePose({
+        guideId: 'dual-synth-ipad',
+        sectionId: 'usb',
+        detailActive: true,
+      }).camera,
+    ).toEqual({
+      target: [2.85, 0.26, 0.3],
+      azimuthDeg: 28,
+      elevationDeg: 16,
+      distance: 5.2,
+      frustumHeight: 2.5,
+      perspFactor: 0.88,
+    });
+    expect(
+      resolveScenePose({
+        guideId: 'dual-synth-ipad',
+        sectionId: 'ipad',
+        detailActive: true,
+      }).camera,
+    ).toEqual({
+      target: [0.05, 0.32, -0.4],
+      azimuthDeg: 20,
+      elevationDeg: 16,
+      distance: 9.2,
+      frustumHeight: 6.35,
       perspFactor: 0.88,
     });
   });
@@ -365,15 +513,22 @@ describe('setup sections and sceneState', () => {
     }
   });
 
-  it('keeps the tablet 100% wireless across all poses and callouts', () => {
-    const configs = allPoseConfigs();
-    for (const cfg of configs) {
+  it('keeps the tablet/iPad 100% wireless across all poses and callouts in both guides', () => {
+    for (const cfg of allPoseConfigs()) {
       const pose = resolveScenePose(cfg);
-      const expectWifi =
-        pose.isOverhead &&
-        (pose.variationId === 'wireless-tablet' ||
-          pose.variationId === 'studio-tablet');
-      expect(pose.wifiLink.active).toBe(expectWifi);
+      if (pose.guideId === 'single-synth') {
+        const expectWifi =
+          pose.isOverhead &&
+          (pose.variationId === 'wireless-tablet' ||
+            pose.variationId === 'studio-tablet');
+        expect(pose.wifiLink.active).toBe(expectWifi);
+      } else {
+        const expectWifi = pose.sectionId === 'ipad' || pose.isOverhead;
+        expect(pose.wifiLink.active).toBe(expectWifi);
+      }
+
+      expect(pose.wifiLink.fromActor).toBe('computer');
+      expect(pose.wifiLink.toActor).toBe('tablet');
 
       for (const callout of pose.callouts) {
         if (callout.actor === 'tablet') {
@@ -383,10 +538,9 @@ describe('setup sections and sceneState', () => {
     }
   });
 
-  it('contains zero internal codenames or protocol jargon in user-facing copy', () => {
+  it('contains zero internal codenames or protocol jargon in any user-facing copy', () => {
     const strings = [
-      ...collectStrings(SECTIONS),
-      ...collectStrings(OVERHEAD_SCENARIOS),
+      ...collectStrings(SETUP_GUIDES),
       ...collectStrings(SYNTH_FORM_FACTORS),
     ];
     for (const cfg of allPoseConfigs()) {

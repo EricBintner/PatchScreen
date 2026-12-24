@@ -100,6 +100,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     screenActive: false,
     badAdapterVisible: false,
     knobSyncActive: false,
+    synth2KnobSyncActive: false,
     detailActive: false,
     isOverhead: false,
     dawActive: false,
@@ -247,13 +248,20 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       screenActive: miscState.screenActive,
       badAdapterVisible: miscState.badAdapterVisible,
       knobSyncActive: miscState.knobSyncActive,
+      synth2KnobSyncActive: miscState.synth2KnobSyncActive,
       usbActive: cableTweens.usb.opacity > 0.25 && cableTweens.usb.progress > 0.2,
       dinOutToInActive:
         cableTweens.dinOutToIn.opacity > 0.25 && cableTweens.dinOutToIn.progress > 0.2,
       dinInToOutActive:
         cableTweens.dinInToOut.opacity > 0.25 && cableTweens.dinInToOut.progress > 0.2,
+      synth2DinOutToInActive:
+        cableTweens.din2OutToIn.opacity > 0.25 && cableTweens.din2OutToIn.progress > 0.2,
+      synth2DinInToOutActive:
+        cableTweens.din2InToOut.opacity > 0.25 && cableTweens.din2InToOut.progress > 0.2,
       audioActive:
         cableTweens.audioDirect.opacity > 0.55 && cableTweens.audioDirect.progress > 0.2,
+      synth2AudioActive:
+        cableTweens.audio2Direct.opacity > 0.55 && cableTweens.audio2Direct.progress > 0.2,
       wifiActive: miscState.wifiOpacity > 0.15,
       dawActive: miscState.dawActive && !reducedMotion,
     };
@@ -280,7 +288,12 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
 
   function hasActiveAnimation() {
     if (reducedMotion) return false;
-    if (miscState.knobSyncActive || miscState.wifiOpacity > 0.01 || miscState.dawActive) {
+    if (
+      miscState.knobSyncActive ||
+      miscState.synth2KnobSyncActive ||
+      miscState.wifiOpacity > 0.01 ||
+      miscState.dawActive
+    ) {
       return true;
     }
     for (const id of CABLE_IDS) {
@@ -332,6 +345,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     miscState.screenActive = Boolean(pose.screenActive);
     miscState.badAdapterVisible = Boolean(pose.badAdapterVisible);
     miscState.knobSyncActive = Boolean(pose.knobSyncActive);
+    miscState.synth2KnobSyncActive = Boolean(pose.synth2KnobSyncActive);
     miscState.dawActive = Boolean(
       pose.actors?.workstation?.visible && pose.actors.workstation.opacity > 0.1
     );
@@ -386,6 +400,12 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
 
       if (id === 'synth' && actors.synth.setVariant) {
         actors.synth.setVariant(target.variant || 'groovebox');
+      }
+      if (id === 'synth2' && actors.synth2?.setVariant) {
+        actors.synth2.setVariant(target.variant || 'rack');
+      }
+      if (id === 'interface' && actors.interface?.setVariant) {
+        actors.interface.setVariant(target.variant || 'single');
       }
       if (id === 'computer' && actors.computer.setVariant) {
         actors.computer.setVariant(target.variant || 'laptop');
