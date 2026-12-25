@@ -21,13 +21,14 @@
 ## 1. Active Hardening Gates (`R0 → R1 → R2 → R3 → R4`)
 
 ### Gate `R0` — Baseline Hygiene & Immediate MIDI Safety (`1–2 days`)
-- [x] **Fix UI theme test drift:** Verified passing on `HEAD` (`jsc ui/tests/smoke-jsc.js`: 671 assertions, 0 failed) with the 3 locked visual skins (`hardware`, `metal`, `vector`) in `ui/shell/synths.js` & `tokens.css`.
-- [x] **Fix `N×` DAW MIDI note duplication bug:** Updated `HubState::handle_daw_virtual_in` (and added `handle_daw_virtual_in_for`) in `crates/synthmod-hub/src/server.rs` so incoming virtual-port DAW notes route strictly to the target/primary port-owning instrument instead of looping across all loaded profiles (with multi-instrument regression test).
-- [x] **Explicit profile readiness metadata:** Added `ProfileReadiness` (`full | storage_stub | draft`) and `parameter_count` on `InstrumentSummary` (`/v1/instruments`) and UI badges so starter 6–22 param storage stubs are never mistaken for full parameter editors.
+- [x] **Fix UI theme test drift:** Verified passing on `HEAD` (`d09b8a8`: `jsc ui/tests/smoke-jsc.js`: **`1,134` assertions, `0` failed**; `cargo test --workspace`: **`79/79` passed**) with the 3 locked visual skins (`hardware`, `metal`, `vector`) in `ui/shell/synths.js` & `tokens.css`.
+- [x] **Fix `N×` DAW MIDI note duplication bug:** Updated `HubState::handle_daw_virtual_in` (and added `handle_daw_virtual_in_for`, `c923a00`, `crates/synthmod-hub/src/server.rs:466–517`) so incoming virtual-port DAW notes route strictly to the target/primary port-owning instrument (`inst_slot == 0`) instead of looping across all loaded profiles.
+- [x] **Explicit profile readiness metadata:** Added `ProfileReadiness` (`full | storage_stub | draft`) and `parameter_count` on `InstrumentSummary` (`/v1/instruments`) and UI badges. *(Note: `Profile::readiness()` at `profile.rs:820–835` needs tightening so `korg_ms2000` isn't auto-marked `full` from `>=25` params while `storage.verification: draft` and `44` NRPNs remain unserialized.)*
 
 ### Gate `R1` — Real Hardware Gate: Live 5-Pin DIN + Dynamic Expansion Discovery (`3–5 days`)
 - [ ] **Wire `LiveDinTransport` for `LibrarianEngine`:** Replace `&mut inst.sim` in `hw_scan_handler`, `hw_pull_handler`, `hw_write_handler`, and `hw_restore_backup_handler` (`crates/synthmod-hub/src/server.rs:1650–1860`) with a real `MidiBridge` + `SysexAssembler` single-in-flight transport whenever `!midi.mock_mode` (retaining `VirtualSynthSim` strictly for `--no-midi` / offline demo & CI).
-- [ ] **Enforce `packet_delay_ms` on `Q2` live edits:** Update `PriorityMux::poll_tx()` (`crates/synthmod-engine/src/mux.rs:511–545`) so `Q2` pacing respects `interval_ms = (len * 1000 / bps).max(wire_ms + pkt_delay_ms)`, protecting vintage UART buffers during rapid knob sweeps.
+- [ ] **Enforce `packet_delay_ms` on `Q2` live edits:** Update `PriorityMux::poll_tx()` (`crates/synthmod-engine/src/mux.rs:511–531`) — currently applies `packet_delay_ms` only on `Q3` `enqueue_q3_dump` (`L396–416`) — so `Q2` pacing respects `interval_ms = (len * 1000 / bps).max(wire_ms + pkt_delay_ms)`, protecting vintage UART buffers during rapid knob sweeps.
+- [ ] **Generalize `is_emu_sysex` DAW Virtual Out strip (`sysex_asm.rs:98–100`):** Strip non-E-MU SysEx (`F0 41 ...` Roland, `F0 43 ...` Yamaha, `F0 10 ...` Oberheim) from DAW Virtual Out so multi-synth SysEx never leaks back to DAW MIDI tracks.
 - [ ] **Generalized Runtime Hardware Discovery & Manual Expansion Selector:**
   - Parse hardware config responses (starting with E-MU `0x0A → 0x09` SIMM ROM discovery + standard `F0 7E <dev> 06 01/02 F7` Device Identity firmware version) into runtime `HardwareOverlay` records stored per `inst_id` in SQLite `instrument_prefs`.
   - Allow manual expansion board / firmware selection in `Utility → Synths` for 1-way MIDI setups or synths whose expansion boards cannot be queried over SysEx (e.g., older SR-JV80 / PCM card hosts without bidirectional DIN wired).
@@ -42,12 +43,13 @@
   2. Sequence Bank/Program Change selection *after* `Q3` bulk upload finishes instead of enqueueing in `Q1` ahead of `Q3` (`recall.rs:262–274`).
   3. Emit real asynchronous `RecallProgress` and `RecallResult` from the `Q3` drain loop with working `RecallCancel`.
 - [ ] **Profile-driven DAW Bridge macros & config UI:** Replace XL-7-hardcoded `FIXED_MACROS` (`plugins/synthmod-bridge/src/params.rs`) with dynamic profile-driven `automatable_priority` mapping, and add Bridge instance configuration (`inst_id`, `tier`, `allow_flash_writes`, `AutomationMapUpdate`) under `Utility → Hub & DAW`.
-- [ ] **Inbound HW/Web → DAW automation write-back:** Connect `WsToAudioEvent` (`plugins/synthmod-bridge/src/lib.rs:89`) + `GestureBegin`/`GestureEnd` to host parameter automation write-back.
+- [ ] **Inbound HW/Web → DAW automation write-back:** Connect `WsToAudioEvent` (`plugins/synthmod-bridge/src/lib.rs:89`) + push **`GestureBegin`/`GestureEnd` in `ws_thread.rs`** (currently never pushed!) to host parameter automation write-back.
 - [ ] **Live host sandbox verification:** Test `SynthModBridge.component` inside Logic Pro `AUHostingService` (confirming `Info.auv2.plist` token read + localhost WS; resolve minor `aufx` vs `aumf` `auval` warning) and `SynthModBridge.vst3` inside Reason.
 - [ ] **Remote LAN Hub config in `synthmod-bridge`:** Persist configurable `hub_url` + pairing token in `PluginChunkV1` / plugin config so a modern USB4 workstation DAW can recall patches on a standalone LAN Hub without moving MIDI cables.
 
 ### Gate `R3` — Uncapped Schema-Driven UI & 5 Essential Features (`1–2 weeks`)
 - [x] **Remove 16-slot UI cap (`ui/shell/store.js`):** Controls now size dynamically from `/v1/instruments/{id}/schema` + `paramKeyToSlot` lookup so any synth—whether 12 params, 81 params (`ms2000`), 736 params (`xl7`), or 3,000+ params across expansion boards—binds cleanly without fixed slot ceilings.
+- [ ] **Fix `ShadowState::hw_ghost_values` pickup crossing & `Profile::readiness()` heuristic:** Replace exact-equality `== Some(&value)` (`crates/synthmod-engine/src/shadow_state.rs:297`) with crossed-interval detection, and tighten `Profile::readiness()` (`crates/synthmod-core/src/profile.rs:820–835`) so `korg_ms2000` is not auto-labeled `full` with `44` unserialized NRPNs / `draft` storage.
 - [ ] **Ship the 5 Essential UX features (under the 6 Anti-Clutter Laws):**
   - [ ] `1A` Hub-side 512-step Undo/Redo, `A | B` Compare, and safe `Init Patch`
   - [ ] `2A` Full-Bank / CR2032 Battery-Death Insurance Vault (content-addressed SHA-256 `.syx` dedup, pause-on-play)
@@ -57,7 +59,7 @@
 
 ### Gate `R4` — Multi-Port / Multi-Synth Engine & Non-E-MU Deep Profiles (`Phase 3`)
 - [ ] **`MidiPortPool` (multi-cable & 32-channel `A+B` support):** Support multiple simultaneous USB-MIDI ports (e.g., Proteus 2000 / XV-5080 dual `MIDI IN A+B` 32-channel operation, or XL-7 + JV-1080 + Matrix-1000 running in parallel) plus shared-cable daisy-chain `sysex_device_id` arbitration.
-- [ ] **Generalize `Q2Serializer` live-edit codecs (`crates/synthmod-engine/src/q2_serializer.rs`):** Add Roland 4-byte addressed `DT1` (`addr_4b`), Oberheim single-param SysEx (`F0 10 06 06`), Yamaha parameter-change frames, and 14-bit NRPN live editing.
+- [ ] **Generalize `Q2Serializer` live-edit codecs (`crates/synthmod-engine/src/q2_serializer.rs:96–102, 176–221`):** Implement **`CodecKind::MidiNrpn`** (fixes `korg_ms2000` `44/81` broken NRPNs), wire **`Profile::encode_addressed_sysex`** (fixes `roland_jv1080` `6/6` `dt1_write` params), add **Oberheim Matrix-1000 `F0 10 06 06`** (`0/12` `fast_path_cc` today) & **Yamaha TX81Z `VCED`/`ACED`** (`0/11` `fast_path_cc` today), and generalize `decode_sysex_frame` beyond `"param_edit"`.
 - [ ] **Promote starter profiles from `storage_stub` → `full`:** Deepen Roland JV-1080 (+ SR-JV80 board overlays), Oberheim Matrix-1000 (`1.11` + `1.20` firmware overlay), Waldorf Blofeld, Sequential Prophet Rev2, and Yamaha TX81Z.
 - [ ] **Optional External Sequencer / Network MIDI (RTP-MIDI) In selector:** Per-instrument input selector allowing a standalone Hub to merge incoming LAN workstation notes (`Network Session` / `rtpmidid`) into `Q0/Q1` alongside its local virtual DAW port.
 - [ ] **Zero-dependency inline SVG QR code renderer in Settings:** Render a crisp inline SVG QR code inside the **"Pair iPad / Second Screen"** card alongside the copyable LAN pairing URL (Safari-12-safe ES2017, zero external deps).
@@ -101,3 +103,24 @@ See [docs/HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md](docs/HARDWARE-DESIGN-
 ### Part 2 — Inline Visual Hardware Panel Editor (`P4 → P5`, Shipped Core)
 - [x] **`P4` Phase 2A — In-Place Layout Tweaker (`Edit` Mode):** Quiet `Edit Layout` button on Hardware View, copy-on-edit persistence in SQLite `ui_views` (`PUT /v1/instruments/{id}/panels/{id}` & `DELETE` reset, plus `localStorage` offline fallback), Inspector drawer, drag + iPad tactile nudge moves, section/`tab_group` manager, 50-step Undo/Redo, and deterministic `Export .panel.yaml` / `Copy YAML`.
 - [x] **`P5` Phase 2B — Full Visual Faceplate Studio:** Blank/Duplicate/Import panels, palette drag-to-cell snap preview (+ 1-tap iPad add), multi-viewport (`Desktop 1440` / `iPad 1024` / `Compact 768`) + 3-skin simulator, clean-room local memory-only Reference Photo Trace Overlay, `v1.5` primitives (`wheel`, `xy_pad`, `joystick`, `patch_bay`), and PR CI GFM + ASCII layout summary (`synthmod panel test --all --markdown-summary`). *(Future nice-to-have: headless browser PR screenshot bot.)*
+
+---
+
+## 5. Dedicated Hardware MIDI Controller Programmer Mode (`C1 → C3`, Post-`R1`/`R2` / Gate `R4`)
+
+See [docs/DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](docs/DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md) for the full 10-point adversarial stress-test, wire-math budgets, market validation, and clean-room 3-file YAML drafts.
+
+### `C1` — Hub-Side `ControllerPort`, Translation & 1-Second Physical Learn
+- [ ] Define `synthmod.controller/v1` (`.controller.yaml`: CCs, feedback rules, bank buttons) & `synthmod.controller_map/v1` (`.map.yaml`: pages `A–D` mapped to canonical profile `param` IDs + `part_target: "active" | 0 | 1..32`).
+- [ ] Build headless `ControllerRouter` (`crates/synthmod-engine/src/controller_router.rs`) with per-`(controller_id, physical_control_id)` raw pot state, 7-bit/14-bit CC, NRPN, 3 relative modes (`twos_complement`, `binary_offset`, `sign_magnitude`), crossed-interval `pickup` / `scaled` / `jump` takeover, bipolar `64→0` center snap, `dt` accel (`1×..16×`), and `ticks_per_step = 6` enum accumulator.
+- [ ] Assign `client_id = "ctrl:<id>"` with rolling `250 ms` gesture lease to arbitrate cleanly against screen drags, synth knobs, and DAW automation (depends on `R2.2` `GestureBegin`/`GestureEnd` in `ws_thread.rs`).
+- [ ] Wire `ControllerPort` inside `MidiPortPool` with ALSA suffix / Windows `MIDIIN2` normalization, optional `F0 7E 7F 06 01 F7` Device Inquiry matching, graceful unplug recovery, and `controller_activity` WS event for 1-second physical Learn.
+
+### `C2` — Bidirectional Feedback, Bank Paging & Scribble-Strip Companion Panels
+- [ ] Echo `ShadowState` diffs back to controller MIDI Out (LED rings, RGB role color, motorized faders) with `150 ms` active-turn TX suppression lease and `last_sent_ring_val` diff cache.
+- [ ] Ship pure `synthmod.panel/v1` companion starter grids (`4×4` Twister, `8×2` BeatStep, `8×3 + 8` Launch Control XL) with `tab_group` pages `A–D` and bold scribble-strip units (`Hz`, `dB`, enum names) — **zero MIDI bytes in `.panel.yaml`**.
+
+### `C3` — Visual Binding, Validator CLI & Community Map Packs
+- [ ] Add 1-second Learn-to-cell binding inside `ui/stages/panel-editor.js` + deterministic `.map.yaml` export.
+- [ ] Add `synthmod controller test` CLI validator & PR CI hygiene check for `.controller.yaml` and `.map.yaml`.
+- [ ] Curate shareable community controller × synth packs (Twister, BeatStep, Launch Control XL, BCR2000) and optional multi-synth performance pages.
