@@ -1,6 +1,6 @@
 # PatchScreen — Adversarial UX Review (`ui/` Live ES2017 Codebase)
 
-> **Status:** `P0`/`P1` Unblocked UI Pass Implemented — See [05-implementation-progress-and-open-questions.md](05-implementation-progress-and-open-questions.md) (`S-01`..`S-08` & Gates `R1–R4` Pending Sign-Off)  
+> **Status:** Dec 23–24 Waves + UX Lock-In Pass Implemented (`S-01`, `S-02`, `S-03`, `S-07` Locked) — See [05-implementation-progress-and-open-questions.md](05-implementation-progress-and-open-questions.md) & [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)  
 > **Scope:** `ui/` live zero-Node `ES2017` codebase (`shell/`, `components/`, `stages/`) evaluated across E-MU XL-7, E-MU Proteus 2000, and Oberheim Matrix-1000 (+ secondary roster references JV-1080, Blofeld, Prophet Rev2, TX81Z)  
 > **Date:** December 2026  
 > **Source:** 3-Angle Read-Only Adversarial UX Swarm (`#71`, `#72`, `#73`)  
@@ -33,7 +33,7 @@ Read in order `01 → 04` for a full pass, or jump straight to the document matc
 | **02** | [02-ui-declutter-and-consolidation.md](02-ui-declutter-and-consolidation.md) | Whole-card/readout duplication, vertical pixel budget, Utility IA restructure & ranked cut list | `D-` | `12` duplication clusters · `~140–234 px` `Standard` / `~107 px` outer (`+ ~44–68 px` inner) `Hardware` · `11` ranked actions (`P0–P2`) | Visual layout cleanup, responsive iPad fit & IA |
 | **03** | [03-missing-workflows-and-bugs.md](03-missing-workflows-and-bugs.md) | Missing studio workflows, severity-ranked safety/correctness bugs & end-to-end friction walkthroughs | `W-` · `B-` | `10` missing workflows (`W-01..W-10`) · `9` bugs (`B-01..B-09`, incl. 1 Critical, 4 High) | Prioritizing safety fixes, store/UI wiring & backend tickets |
 | **04** | [04-ui-layout-types-evaluation.md](04-ui-layout-types-evaluation.md) | Stress-test of 2-layout model, 5 candidate new UI types, archetype matrix & header nav options | — | `2 YES` · `2 MERGE` · `1 NO` · `7` synth columns across `4` archetypes | Product scope & top-bar navigation sign-off |
-| **05** | [05-implementation-progress-and-open-questions.md](05-implementation-progress-and-open-questions.md) | Implementation ledger for unblocked `P0`/`P1` UI fixes & detailed open design/gate questions | `S-` | `B-01..B-09`, `C-01..C-11`, `L-01..L-42`, `T-01..T-12`, `A-01..A-09` implemented · `8` paused items (`S-01..S-08`) | Tracking shipped fixes & signing off paused decisions |
+| **05** | [05-implementation-progress-and-open-questions.md](05-implementation-progress-and-open-questions.md) | Implementation ledger (Dec 22–24 waves + UX Lock-In) & deferred post-MVP gate tracker | `S-` | `B/C/L/T/A` + Design System + Lock-In implemented · `4` locked (`S-01/02/03/07`) · `4` deferred (`S-04/05/06/08`) | Tracking shipped fixes & deferred decisions |
 
 ---
 
@@ -61,40 +61,27 @@ Cross-doc remediation items mapped strictly against the backend/hardware hardeni
 | Priority | Theme | Cross-Doc Item IDs | Aligned `ADVERSARIAL-REVIEW` Gate | Scope & Dependency Note |
 | :---: | :--- | :--- | :---: | :--- |
 | **`P0`** | **Safety, Correctness & High-Impact Pixel Relief** *(UI-only or tiny bug fixes)* | ✅ **`B-01`** (2-step `Write to Slot` / `Delete`)<br>✅ **`B-03`** (honest save-failure status)<br>✅ **`B-04`** (strict `selectPatch`, no `patches[0]` fallback)<br>✅ **`B-05`** (`data-sm-keep-focus` guard)<br>✅ **`B-08`**, **`B-09`** (`.sm-patch-bar` flex, `'hardware'` fallback, TX81Z FM preview)<br>✅ **`D-01`..`D-03` (`P0` cuts)** & **`W-01`** (persistent status pill) | **Gate `R0`** *(UI done; `smoke-jsc.js` verification in progress)* | Landed in `ui/` ([05 §1](05-implementation-progress-and-open-questions.md)). Closes data-loss traps, restores typing focus, and reclaims **`~140–234 px` (`Standard`) / `~107 px` outer (`+ ~44–68 px` inner, `Hardware`)**. |
-| **`P1`** | **Calm Copy, IA Deduplication & Local Editing Ergonomics** | ✅ **`L-01..L-42`** & **`T-01..T-12`** (plain-English copy & canonical glossary)<br>✅ **`A-01..A-09`** (visible discovery cues)<br>✅ **`D-04`..`D-12` (`P1/P2` cuts)** *(deduplicated; tab merge paused at `S-01`)*<br>✅ **`W-02`** (Patch `<`/`>` steppers + `Browse…`), **`W-04`**, **`W-05`** (`Init`/`Revert`/`Copy A→B`/`Redo`), **`W-10`** (`HW Name: X/max` + `Label Sync` toggle) | **Gate `R0`–`R1` prep** *(UI done; full `1A` Hub Undo in Gate `R3`)* | Landed in `ui/` ([05 §1](05-implementation-progress-and-open-questions.md)). Tab-merge naming (`S-01`), Patch Browser style (`S-02`), and final brand confirmation (`S-07`) remain open. |
-| **`P2`** | **Core Studio Workflows & Promoted Views** *(requires real backend/wire support)* | 🟡 **`B-02`** (client persistence done; CC 07 wire emit pending `S-03`)<br>🟡 **`B-06`** (honest `L1..L4` tooltip done; true layer isolation pending `S-05`)<br>🟡 **`W-08`** (`MIDI In/Out Port` UI fields done; OS port listing pending `R4`)<br>⬜ **`W-03`** (`Q1` Audition + Panic — `S-04`), **`W-07`** (`Multi / Mixer` — `S-03`), **`W-02` full** (promoted `Patches` — `S-02`) | **Gates `R1` → `R2` → `R3`** *(respects live XL-7 & Logic/Reason exits first)* | Tracked in [05 §2](05-implementation-progress-and-open-questions.md). Gated behind **`R1` (physical XL-7 DIN)** and **`R2` (Logic Pro / Reason Total Recall)** per [ADVERSARIAL-REVIEW.md](../ADVERSARIAL-REVIEW.md). |
-| **`P3`** | **Deep Customization, 2nd-Controller Routing & Multi-Synth Parity** | ⬜ **`W-06`** (`Standard` parameter remapping — `S-05`)<br>⬜ **`W-09`** (`MidiPortPool` external CC router + grid shapes — `S-06`; `B-07` Hardware-toggle trap already fixed!)<br>⬜ **Focus / Perform & Writable Mod Matrix** (`S-08`)<br>⬜ **Non-XL-7 codecs & deep profiles** (JV-1080, Matrix-1000, TX81Z) | **Gates `R3` → `R4`** *(Phase 3 multi-synth engine)* | Explicitly excludes standalone **Controller Twin** skinning (verdict: `NO` in [04](04-ui-layout-types-evaluation.md)) and Phase 2.5/3 Nice-to-Haves until `R3` completes. |
+| **`P1`** | **Calm Copy, IA Deduplication & Local Editing Ergonomics** | ✅ **`L-01..L-42`** & **`T-01..T-12`** (plain-English copy & canonical glossary)<br>✅ **`A-01..A-09`** (visible discovery cues)<br>✅ **`D-04`..`D-12` (`P1/P2` cuts)** + **`S-01`** (`2-tab Setup \| Diagnostics` Gear bar)<br>✅ **`W-02`** (steppers + slide-out Patch Drawer `S-02`), **`W-04`**, **`W-05`**, **`W-10`** (`S-07` `PatchScreen` + `Label Sync`) | **Gate `R0`–`R1` prep** *(UI done; full `1A` Hub Undo in Gate `R3`)* | Landed in `ui/` ([05 §1](05-implementation-progress-and-open-questions.md)). `S-01`, `S-02`, `S-03`, and `S-07` are locked & implemented (Dec 24). |
+| **`P2`** | **Core Studio Workflows & Promoted Views** *(requires real backend/wire support)* | ✅ **`W-08`** (live OS `MIDI In/Out` port dropdowns + hot-rebind + pairing, Dec 23)<br>✅ **`S-02` & `S-03` UI** (slide-out Patch Drawer + flat console tabs + `multi-mixer.js` client state)<br>🟡 **`B-02`** (client persistence done; CC 07 wire emit in `R1–R3`)<br>🟡 **`B-06`** (honest `L1..L4` tooltip; true layer isolation in `R3`)<br>⬜ **`W-03`** (MIDI-only `Q1` Audition + Panic — **`S-04`**, Gate `R3`) | **Gates `R1` → `R2` → `R3`** *(respects live XL-7 & Logic/Reason exits first)* | Tracked in [05 §2](05-implementation-progress-and-open-questions.md). Gated behind **`R1` (physical XL-7 DIN)** and **`R2` (Logic Pro / Reason Total Recall)** per [ADVERSARIAL-REVIEW.md](../ADVERSARIAL-REVIEW.md). |
+| **`P3`** | **Deep Customization, Dedicated Controller Mode & Multi-Synth Parity** | ⬜ **`W-06`** (`Standard` parameter remapping — **`S-05`**, deferred)<br>⬜ **`W-09`** (Hub-side `ControllerPort` dedicated programmer mode — **`S-06`**, see [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md))<br>⬜ **Focus / Perform & Writable Mod Matrix** (**`S-08`**, post-`R3`/`R4`; MS2000 Virtual Patch 1–4 already renders inside `panel_renderer`)<br>⬜ **Non-XL-7 codecs & deep profiles** (JV-1080, Matrix-1000, TX81Z) | **Gates `R3` → `R4`** *(Phase 3 multi-synth engine)* | Explicitly excludes standalone **Controller Twin** skinning (verdict: `NO` in [04](04-ui-layout-types-evaluation.md)) and Phase 2.5/3 Nice-to-Haves until `R3` completes. |
 
 ---
 
-## §4. Open Product Decisions for User Sign-Off
+## §4. Product Decisions Status (`S-01`..`S-08`)
 
-> Full options, recommendations, dependencies, and decision checkboxes for all **8 paused items (`S-01`..`S-08`)** live in [05-implementation-progress-and-open-questions.md §2](05-implementation-progress-and-open-questions.md#2-items-paused-on-design-planning-or-hardwarebackend-gates-s-01s-08). Check off or annotate each summary decision below:
+> Full rationale, implementation pointers, and deferral gates live in [05-implementation-progress-and-open-questions.md §2](05-implementation-progress-and-open-questions.md#2-decision--deferral-status-s-01s-08):
 
-- [ ] **1. Reconcile Header & Tab Structure with Anti-Clutter Laws 1, 2, and 4** ([feature-roadmap-and-ux-curation.md](../feature-roadmap-and-ux-curation.md))  
-  The UX declutter audit (`02`) proposes collapsing 4 Gear tabs into `Setup` + `Diagnostics` and promoting `Patches`, while Anti-Clutter **Law 1** freezes the top bar at 5 slots (`42 px`), **Law 2** freezes Utility at 4 tabs (`Patches · Configs & Views · Synths · Hub & DAW`), and **Law 4** freezes the main Stage Action Ribbon at 5 right-side pills (`44 px`). Confirm whether to:
-  - *(Option A)* Keep Law 1/2/4 strictly (4 Utility tabs, **zero** new top-bar buttons; `Patches` via Patch Bar `Browse…` → `Utility → Patches`, `Hub Connection` moved under `Synths`/`Hub & DAW`), **or**
-  - *(Option B)* Revise Law 2 to **3 top-level destinations** (`Patches` · `Setup` · `Diagnostics`) merging `Settings` + `Synths & MIDI` + `Hub Connection`.
+- [x] **1. Gear Tab Structure (`S-01` — LOCKED & IMPLEMENTED):** Collapsed to **2 tabs: `Setup` \| `Diagnostics`** (`Patches` removed from Gear tablist).
 
-- [ ] **2. Patch Browser Entry Point (Slide-Over Drawer vs. Full View)**  
-  Both `02` and `03`/`04` recommend promoting `Patches` out of the Gear menu via a direct `Browse…` button (plus `<`/`>` prev/next steppers) in the Patch Bar. Confirm whether `Browse…` should open:
-  - *(Option A)* A **full view** (`Utility → Patches` with `[Library | HW Memory]` sub-tabs — best for scanning 640–1,000 patches on laptop/iPad), **or**
-  - *(Option B)* A **slide-over drawer** keeping knobs and `Note Audition` visible beside the list.
+- [x] **2. Patch Browser Entry Point (`S-02` — LOCKED & IMPLEMENTED):** Minimal **slide-out Patch Drawer** over full-screen editors (`460 px` on `≥768 px`, full-width on `<768 px`) via Patch Bar `Browse…`.
 
-- [ ] **3. `Multi / Mixer` Placement for Multitimbral Synths (XL-7, Proteus 2000)**  
-  `04` rates `Multi / Mixer` as **`YES`** (auto-hidden on mono-timbral Matrix-1000). Confirm placement:
-  - *(Option A)* A **3rd view pill** in the compact main view switcher (`Standard | Hardware | Mixer`, hiding `Hardware` on knobless racks and hiding `Mixer` on mono-timbral synths), **or**
-  - *(Option B)* A mode inside the `Part Strip` / `Standard` view so the view switcher remains strictly 2 options (`Standard | Hardware`).
+- [x] **3. `Multi / Mixer` & View Switcher (`S-03`/`S-03b`/`S-03c` — LOCKED & IMPLEMENTED):** Minimal **flat console view tabs** (text + `2 px` underline, zero pill boxes) beside Gear, auto-hiding unavailable views (`XL-7`/`MS2000`: `Standard · Hardware · Mixer`; `Proteus 2000`: `Standard · Mixer`; `Matrix-1000`: hidden completely), plus `ui/stages/multi-mixer.js`.
 
-- [ ] **4. Broadcast Bar Relocation (`broadcast-bar.js`)**  
-  The permanent `LIVE NAME BROADCAST` footer consumes `~42–56 px` even when idle (`!last`). Confirm whether to:
-  - *(Option A)* Remove the permanent bar; show a **compact transient pill / toast** only after a rename and keep full history in **`Diagnostics` event log** *(recommended by `02`)*, **or**
-  - *(Option B)* Keep a **collapsible 1-line strip** with an explicit mute / target picker (`DAW`, `MIDI-CI / OSC`, `OLED`) for live studio rigs that actively rename knobs mid-session.
+- [x] **4. Broadcast Bar Relocation (`C-02` — LOCKED & IMPLEMENTED):** Removed permanent idle footer; replaced with a dismissible 1-line `Label Sync` confirmation strip on rename + full history in `Diagnostics` event log.
 
-- [ ] **5. Naming, Canonical Glossary & Brand Confirmation**  
-  Confirm adoption of the canonical glossary in [01-linguistics-and-terminology-audit.md](01-linguistics-and-terminology-audit.md) §5 (1 noun per concept, 1 verb per action, e.g., `Patch`, `Device` or `Synth`, `Channel`, `Essential Controls (8)` instead of `"8 Macros"`, zero `Tier 2B` / `S3` / `U2` leaks) and confirm the **user-facing product brand name**:
-  - **Hard rule:** Zero `"SYNTHMOD"` in user-facing UI chrome, badges, or dialogs.
-  - Confirm **`PatchScreen`** (already used in [README.md](../../README.md)) vs. an alternate final name (`TBD`).
+- [x] **5. Naming, Single `Label Sync` Toggle & Brand (`S-07` — LOCKED & IMPLEMENTED):** **`PatchScreen`** user-facing brand (zero `"SYNTHMOD"` / `"SynthMod"`, incl. `index.html` header `aria-label="PatchScreen Navigation"`), calm single `Label Sync` toggle, and auto-hidden unavailable view tabs.
+
+- [ ] **6. Deferred Gate Items (`S-04`, `S-05`, `S-06`, `S-08`):** MIDI-only `Q1` Audition (`R3`), parameter remapping / `L1..L4` isolation (`R3`/post-MVP), Hub-side dedicated controller programmer mode ([DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)), and `Focus`/writable `Mod Matrix` (post-`R3`/`R4`).
 
 ---
 

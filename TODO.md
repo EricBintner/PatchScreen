@@ -61,6 +61,7 @@
 - [ ] **Promote starter profiles from `storage_stub` → `full`:** Deepen Roland JV-1080 (+ SR-JV80 board overlays), Oberheim Matrix-1000 (`1.11` + `1.20` firmware overlay), Waldorf Blofeld, Sequential Prophet Rev2, and Yamaha TX81Z.
 - [ ] **Optional External Sequencer / Network MIDI (RTP-MIDI) In selector:** Per-instrument input selector allowing a standalone Hub to merge incoming LAN workstation notes (`Network Session` / `rtpmidid`) into `Q0/Q1` alongside its local virtual DAW port.
 - [ ] **Zero-dependency inline SVG QR code renderer in Settings:** Render a crisp inline SVG QR code inside the **"Pair iPad / Second Screen"** card alongside the copyable LAN pairing URL (Safari-12-safe ES2017, zero external deps).
+- [ ] **Post-MVP Dedicated Controller Programmer Mode (`C1 → C2 → C3`):** Hub-side `ControllerPort` (CC/14-bit/NRPN/relative modes, pickup/takeover, bidirectional LED ring feedback, 1-sec physical Learn, portable `synthmod.controller_map/v1` files) — see [docs/DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](docs/DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md).
 
 ---
 

@@ -1,9 +1,9 @@
 # PatchScreen — UX Implementation Progress Log & Open Design Questions
 
-> **Status:** Active Progress Log (`P0`/`P1` Unblocked UI Pass Implemented · `ui/tests/smoke-jsc.js` & Gate `R1–R4` Verification Pending)  
-> **Scope:** `ui/` live zero-Node `ES2017` codebase (`shell/`, `components/`, `stages/`)  
+> **Status:** Active Progress Log (Dec 23–24 Waves + UX Lock-In Pass Implemented · Post-MVP Items Tracked in [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md))  
+> **Scope:** `ui/` live zero-Node `ES2017` codebase (`shell/`, `components/`, `stages/`, `showcase/`)  
 > **Date:** December 2026  
-> **Companion Docs:** [README.md](README.md) · [01-linguistics-and-terminology-audit.md](01-linguistics-and-terminology-audit.md) · [02-ui-declutter-and-consolidation.md](02-ui-declutter-and-consolidation.md) · [03-missing-workflows-and-bugs.md](03-missing-workflows-and-bugs.md) · [04-ui-layout-types-evaluation.md](04-ui-layout-types-evaluation.md) · [ADVERSARIAL-REVIEW.md](../ADVERSARIAL-REVIEW.md) · [feature-roadmap-and-ux-curation.md](../feature-roadmap-and-ux-curation.md)
+> **Companion Docs:** [README.md](README.md) · [01-linguistics-and-terminology-audit.md](01-linguistics-and-terminology-audit.md) · [02-ui-declutter-and-consolidation.md](02-ui-declutter-and-consolidation.md) · [03-missing-workflows-and-bugs.md](03-missing-workflows-and-bugs.md) · [04-ui-layout-types-evaluation.md](04-ui-layout-types-evaluation.md) · [ADVERSARIAL-REVIEW.md](../ADVERSARIAL-REVIEW.md) · [feature-roadmap-and-ux-curation.md](../feature-roadmap-and-ux-curation.md) · [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)
 
 ---
 
@@ -73,87 +73,64 @@ All unblocked `P0`/`P1` client-side UX, safety, declutter, copy, and affordance 
 | **`W-02`** | **Implemented (Patch Bar Triggers)** | `ui/shell/store.js`, `ui/components/patch-bar.js` | Added `store.stepPatch(-1 \| +1)`, `<` / `>` steppers (`data-sm-patch-prev`/`data-sm-patch-next`), and `Browse…` (`data-sm-patch-browse` → `store.openUtility('patches')`). *Presentation decision (drawer vs. full view) tracked in `S-02`.* |
 | **`W-04`** | **Implemented** | `ui/shell/store.js`, `ui/components/patch-bar.js` | Added `store.revertPatch()`, `store.initPatch()`, and `store.copyAB(fromSlot, toSlot)` wired into compact `[A \| B \| ▾]` menu (`Copy A → B`, `Copy B → A`, `Revert to Saved`, `Init Patch`). |
 | **`W-05`** | **Implemented** | `ui/shell/store.js`, `ui/shell/app.js`, `ui/components/patch-bar.js` | Upgraded Undo snapshots to full patch context (`patchId`, `patchName`, `patchCategory`, `patchTags`, `valuesA`, `valuesB`, `savedValues`, `labels`, `savedLabels`, `dirty`, `activeAB`, `hwLink`, `hwSyncState`). Added `redoStack` / `canRedo()` / `redo()`, inline `[Redo]` button inside `.sm-toast`, `Redo` item in `[A\|B\|▾]` menu, and global `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` shortcuts. |
-| **`W-08`** | **Implemented (UI Fields)** | `ui/components/utility-tabs.js`, `ui/components/components.css` | Exposed `MIDI In Port` and `MIDI Out Port` inputs (`.sm-settings-ports`) in the single authoritative `Synth Settings` card, backed by `store.getSynthSettings()` / `updateSynthSettings()`. *Note: dynamic dropdown population from OS ports awaits Hub `MidiPortPool` in Gate `R4`.* |
+| **`W-08`** | **Implemented (Live OS Dropdowns)** | `ui/components/utility-tabs.js`, `crates/synthmod-hub/src/` | Upgraded from manual text inputs to live OS MIDI port dropdowns via `GET /v1/midi/ports` with runtime hot-rebind on `PUT /v1/instruments/{id}/settings` (Dec 23 wave). |
 | **`W-10`** | **Implemented** | `ui/shell/store.js`, `ui/components/patch-bar.js`, `ui/components/broadcast-bar.js`, `ui/components/utility-tabs.js` | Added live `HW Name: X/max` counter (`data-sm-save-name-counter`) with truncation preview inside Save popover using `name_max_len`. Added persisted `isBroadcastEnabled()` / `setBroadcastEnabled(bool)` `Label Sync` toggle in `Settings` (skips outward `sendControlRename` and broadcast log when `false`). |
+
+### 1.6 Post-Dec 22 Waves & UX Lock-In Pass (Dec 23–24)
+
+| Wave | Status | Key Files / Capabilities Shipped |
+| :--- | :---: | :--- |
+| **Live MIDI Port Discovery & LAN Pairing (Dec 23)** | **Implemented** | `GET /v1/midi/ports`, runtime hot-rebind (`PUT /v1/instruments/{id}/settings`), `GET /v1/hub/pairing`, `This Computer (Hub)` / `Screen Client (Remote)` role badge, `Pair iPad / Second Screen` card, `My Rig (On This Hub)` vs. `All Supported Synths`, and guided `No MIDI Interface Detected` empty state (`W-08` upgraded to live OS dropdowns). |
+| **Hardware Control Design System & `synthmod.panel/v1` (`P1–P5`, Dec 24)** | **Implemented** | `schemas/synthmod.panel.v1.schema.json`, `crates/synthmod-core/src/panel.rs`, `ui/components/controls-basic.js`, `ui/components/controls-display.js`, `ui/stages/panel-renderer.js`, `ui/stages/panel-editor.js` (`SM.PanelEditor` + deterministic YAML export), `panels/emu_xl7.panel.yaml`, 81-control **Korg MS2000** (`profiles/korg_ms2000.synth.yaml` + `panels/korg_ms2000.panel.yaml` incl. Virtual Patch 1–4 & 16-step Mod Seq), uncapped dynamic schema lookup in `ui/shell/store.js`, Two-Axis `Protocol × Panel Fidelity` status-pill tooltips in `ui/shell/app.js`, `/showcase/` Panel Sandbox, and `20`-script `ui/shell/index.html`. |
+| **UX Lock-In Wave (Dec 24)** | **Implemented** | **`S-01`:** Gear collapsed to **2 tabs (`Setup` \| `Diagnostics`)**; `Patches` removed from Gear tablist.<br>**`S-02`:** Minimal **slide-out Patch Drawer** over full-screen editors (`460 px` on `≥768 px`, full-width on `<768 px`).<br>**`S-03`/`S-03b`/`S-03c`:** Minimal **flat console view tabs** (text + `2 px` active underline, zero pill boxes) beside Gear, auto-hiding unavailable views (`XL-7` / `MS2000`: `Standard · Hardware · Mixer`; `Proteus 2000`: `Standard · Mixer`; `Matrix-1000`: hidden completely since `Standard` is the only view), plus full-screen `ui/stages/multi-mixer.js` (`Part`, `Patch`, `Vol`, `Pan`, `Mute`, `Edit`).<br>**`S-07`:** **`PatchScreen`** user-facing brand (zero `"SYNTHMOD"` / `"SynthMod"`, incl. `index.html` header `aria-label="PatchScreen Navigation"`), calm single `Label Sync` toggle, auto-hidden unavailable view tabs. |
 
 ---
 
-## §2. Items Paused on Design Planning or Hardware/Backend Gates (`S-01`..`S-08`)
+## §2. Decision & Deferral Status (`S-01`..`S-08`)
 
-These 8 items were intentionally **not** forced into code during the unblocked pass because they require either a **product design sign-off** or **live backend / hardware gates** (`R1–R4` in [ADVERSARIAL-REVIEW.md](../ADVERSARIAL-REVIEW.md)).
+4 decisions are now **locked & implemented** (`S-01`, `S-02`, `S-03`, `S-07`); the remaining 4 are cleanly **deferred** to explicit post-MVP / hardware gates (`S-04`, `S-05`, `S-06`, `S-08`).
 
-### `S-01` — Utility Tab Consolidation vs. Anti-Clutter Law 2
-- **Why paused:** Deduplication is already done (`Synth Settings` lives only in `Synths & MIDI`, `Desktop Hub Connection` moved into `Settings`, `Test CC Input` moved into `Diagnostics`), while **keeping all 4 existing tab IDs stable** (`settings`, `patches`, `synths`, `diagnostics`) to avoid breaking saved expectations or violating Anti-Clutter Law 2 (`feature-roadmap-and-ux-curation.md`) before sign-off.
-- **Options:**
-  - *(A)* Keep Law 2 strictly (4 Utility tabs, zero new top-bar buttons; `Patches` reached via Patch Bar `Browse…`, `Settings` eventually renamed/aligned to `Configs & Views` / `Hub & DAW` per Law 2).
-  - *(B)* Revise Law 2 to **3 destinations** (`Patches` · `Setup` · `Diagnostics`), merging `Settings` + `Synths & MIDI` + `Desktop Hub Connection` into `Setup`.
-- **Recommendation:** **Option (B)** for current alpha simplicity, or align explicitly onto Law 2's 4 named tabs once `Configs & Views` exists in Gate `R3`.
-- **Dependency / Gate:** User design decision (UI-only rename/merge).
-- [ ] **Decision recorded (`S-01`):** `Option A` / `Option B`
+### `S-01` — Utility Tab Consolidation *(LOCKED & IMPLEMENTED — Dec 24)*
+- **Decision:** Collapsed Gear to **2 tabs: `Setup` \| `Diagnostics`** (`Patches` removed from Gear tablist and promoted to the slide-out Patch Drawer via `Browse…`).
+- **Implementation:** `Setup` merges `Visual Skin`, `Desktop Hub Connection` + pairing card, `Label Sync`, concise routing summary, `My Rig`, single authoritative `Synth Settings` (live `MIDI In`/`Out` dropdowns), `All Supported Synths`, and `External Controller Mapping`. `Diagnostics` stays focused on telemetry, `Test CC Input`, `Internal Link Self-Test (0x53)`, and `Label Sync Event Log`.
+- [x] **Locked (`S-01`):** `2-Tab Gear (Setup | Diagnostics)` — implemented.
 
-### `S-02` — Patch Browser Presentation & Stepper Scope (`W-02`)
-- **Why paused:** `Browse…` and `<`/`>` steppers now work, opening `Utility → Patches`. Whether `Browse…` should switch screens or open a slide-over drawer — and whether `<`/`>` steps through the active filtered search set or the current bank — affects daily browsing ergonomics across 640–1,000 patches.
-- **Options:**
-  - *(A)* **Full view** (`Utility → Patches` with `[Library | Synth Memory (Beta)]` sub-tabs) — maximum scan area on laptops/iPads.
-  - *(B)* **Slide-over drawer** — keeps knobs visible beside the list while auditioning.
-  - *Stepper scope:* **(i)** Current bank/category list vs. **(ii)** last active search filter result set.
-- **Recommendation:** Full view on compact/mobile screens + optional slide-over drawer on wide desktops (`≥1280 px`), with `<`/`>` following the active filter/bank list.
-- **Dependency / Gate:** User design decision (enhances smoothly alongside `R3` full-schema UI).
-- [ ] **Decision recorded (`S-02`):** `Full View` / `Drawer` · Steppers: `Bank` / `Filtered`
+### `S-02` — Patch Browser Presentation *(LOCKED & IMPLEMENTED — Dec 24)*
+- **Decision:** Minimal **slide-out Patch Drawer** mounted over full-screen visual editors (`460 px` right slide-over on `≥768 px`, full-width on `<768 px`) via `Browse…` in the Patch Bar — keeping editors mounted underneath.
+- **Implementation:** `renderPatchDrawerHtml` / `bindPatchDrawer` (`ui/components/utility-tabs.js`) + `isPatchDrawerOpen` / `openPatchDrawer` / `closePatchDrawer` / `togglePatchDrawer` (`ui/shell/store.js`). Clicking `Load` or `×` closes the drawer; `Preview on Synth`, search, tag filtering, and sub-tab switches keep it open.
+- [x] **Locked (`S-02`):** `Slide-Out Patch Drawer (460 px / full-width mobile)` — implemented.
 
-### `S-03` — Multitimbral `Multi / Mixer` View (`W-07` & Wire Backing for `B-02`)
-- **Why paused:** `B-02` now persists XL-7 `Mixer Vol` locally via `store.getChannelVolume`/`setChannelVolume`, preventing silent reset on view switch — **but** a true multitimbral overview (16-part Preset + Vol + Pan + Mute + FX Sends) for XL-7 and Proteus 2000 requires a navigation placement decision and live `ShadowState`/CC `07`/`10`/`91`/`93` backend emission.
-- **Options:**
-  - *(A)* **3rd view pill** in top-right switcher (`Standard | Hardware | Mixer`), hiding `Hardware` on knobless racks and hiding `Mixer` on mono-timbral Matrix-1000.
-  - *(B)* **In-stage mode** toggle inside `Standard` / `Part Strip` so top-bar switcher stays strictly 2 pills (`Standard | Hardware`).
-- **Recommendation:** **Option (A)** (matches `04-ui-layout-types-evaluation.md` §4 Option A — still max 3 view pills on XL-7, 2 on Proteus 2000, 1 on Matrix-1000). Define mandatory v1 strip controls: `Preset`, `Vol` (CC 7), `Pan` (CC 10), `Mute`, `FX A/B Sends`.
-- **Dependency / Gate:** User design decision + Gate **`R1–R3`** (`ShadowState` CC wire emit + `Q2` verification).
-- [ ] **Decision recorded (`S-03`):** `Top-Bar Pill` / `In-Stage Mode`
+### `S-03` — Multitimbral `Multi / Mixer` View & Flat Console Tabs *(LOCKED & IMPLEMENTED — Dec 24)*
+- **Decision (`S-03` / `S-03b` / `S-03c`):** Minimal **flat console view tabs** (plain text + `2 px` active underline, zero pill boxes) beside Gear, **auto-hiding unavailable views**:
+  - `XL-7` / `MS2000`: `Standard · Hardware · Mixer`
+  - `Proteus 2000`: `Standard · Mixer`
+  - `Matrix-1000`: view tabs **hidden completely** (`Standard` is the only view)
+- **Implementation:** New `ui/stages/multi-mixer.js` (`Part`, `Patch`, `Vol`, `Pan`, `Mute`, `Edit`) backed by persisted per-synth channel state (`getChannelVolume`/`setChannelVolume`, `getChannelPan`/`setChannelPan`, `isChannelMuted`/`setChannelMuted`, `getChannelPatchName`/`setChannelPatch`). Live Hub CC `07`/`10`/`91`/`93` wire emit stays synced with Gate `R1–R3`.
+- [x] **Locked (`S-03`):** `Flat Console Tabs + Full-Screen Multi Mixer Stage` — implemented.
 
-### `S-04` — Hands-Free `Q1` Note / Chord Audition & 3-Layer MIDI Panic (`W-03`)
-- **Why paused:** Keyboardless rack owners (Proteus 2000, Matrix-1000, JV-1080, TX81Z) need a 1-tap `[▶ | C3]` test note/chord/riff + Hold + All Notes Off Panic, which requires the Hub `Q1` audition wire handler (`audition.rs`, `feature-roadmap-and-ux-curation.md` item `5`).
-- **Options:**
-  - *(A)* Live MIDI-only `Q1` Audition (`Note · Maj · Min · m7 · Riff`, disabled/greyed when offline).
-  - *(B)* Live MIDI `Q1` when connected + optional simple WebAudio preview tone in Demo mode.
-- **Recommendation:** **Option (A)** (keeps the product honest about real synth sound — zero synthetic WebAudio confusion in Demo mode).
+### `S-04` — Hands-Free `Q1` Note / Chord Audition & 3-Layer MIDI Panic *(DEFERRED → Gate `R3`)*
+- **Decision:** **MIDI-only** `Q1` Audition (`Note · Maj · Min · m7 · Riff` + Hold + 3-Layer Panic) — honest real hardware audio, **zero fake WebAudio tone** in Demo mode.
 - **Dependency / Gate:** Gate **`R3`** (`M2.1` `audition.rs` + `Q1` bypass of DAW Virtual Out / `soft_thru`).
-- [ ] **Decision recorded (`S-04`):** `MIDI-Only` / `MIDI + Demo Tone`
+- [ ] **Deferred (`S-04`):** `MIDI-only Q1 Audition` queued for Gate `R3`.
 
-### `S-05` — `Standard` Parameter Remapping (`W-06`) & Per-Layer `L1..L4` Scoping (`B-06`)
-- **Why paused:** Both require backend schema/persistence design before UI edits: `W-06` lets users remap, reorder, or hide controls beyond the 16 hardcoded Quick-Edit slots (`emu_xl7.synth.yaml` has **736** parameters), and `B-06` isolates `L1..L4` Layer edits instead of patch-level Quick Edit.
-- **Options:**
-  - *Remap persistence:* **(A)** Per-synth default layout · **(B)** Per-patch layout · **(C)** Named Views (`ui_views` table).
-  - *Layer scoping:* Keep `Quick Edit` explicitly labeled patch-level while adding true `L1..L4` isolation inside Gate `R3` schema-driven deep controls (`layer1.*`..`layer4.*`).
-- **Recommendation:** Named Views (**C**) for reusable custom layouts + strict separation of patch-level `Quick Edit` CCs from absolute `L1..L4` SysEx (`ui-architecture-and-concepts-plan.md` §6.2).
-- **Dependency / Gate:** Gate **`R3`** (schema-driven rendering over `/v1/instruments/{id}/schema`).
-- [ ] **Decision recorded (`S-05`):** `Per-Synth` / `Per-Patch` / `Named Views`
+### `S-05` — `Standard` Parameter Remapping (`W-06`) & Per-Layer `L1..L4` Scoping *(DEFERRED OUT OF MVP)*
+- **Status:** Deferred out of MVP into post-MVP **`DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md`** (and deep `layer1..4.*` schema-driven editing in Gate `R3`), keeping the v0.1 MVP lean while preserving the honest `L1..L4` tooltip today.
+- [ ] **Deferred (`S-05`):** See [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md) & Gate `R3`.
 
-### `S-06` — End-to-End External Physical Controller Routing (`W-09`)
-- **Why paused:** Today's `bindings[uiSlot] = cc` handles visual mapping & display, and `B-07` removed the `Hardware`-toggle trap — **but** real Safari 12/iPad-compatible incoming CC routing needs Hub-side MIDI input capture (zero WebMIDI in browser!).
-- **Options:**
-  - *(A)* Hub-side routing via `MidiPortPool` with configurable port, channel, relative encoder mode (`abs`, `rel_2c`, `rel_bin`), and takeover (`pickup` / `jump`).
-  - *(B)* Add grid-shape selector (`4×2`, `4×4`, `8×2`) inside `Standard` view so knobless racks mirror any desk box without skinning third-party hardware (`Controller Twin` rejected in `04`).
-- **Recommendation:** Both **(A)** + **(B)** in Gate **`R4`** (zero standalone third-party controller skins).
-- **Dependency / Gate:** Gate **`R4`** (`MidiPortPool` in `synthmod-hub`).
-- [ ] **Decision recorded (`S-06`):** `Approved for R4` / `Adjust scope`
+### `S-06` — End-to-End Physical External Controller Routing (`W-09`) *(DEFERRED OUT OF MVP)*
+- **Status:** Deferred out of MVP into the dedicated post-MVP architecture blueprint: **[DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)** (Hub-side `ControllerPort` inside `MidiPortPool`, 7-bit/14-bit CC/NRPN/3 relative encoder modes, `pickup`/`scaled`/`jump` takeover, LED ring feedback, `controller_activity` 1-sec Learn, and portable `synthmod.controller_map/v1` files).
+- [ ] **Deferred (`S-06`):** Tracked as post-MVP `C1 → C2 → C3` in [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md).
 
-### `S-07` — Label Sync Granularity, Disabled `Hardware` Button & Final Brand Name
-- **Why paused:** Small policy/polish choices left flexible during the unblocked pass:
-  - *Label Sync:* Single global `Label Sync` toggle (implemented) vs. per-target checkboxes (`DAW`, `MIDI-CI / OSC`, `Controller Screen`).
-  - *`Hardware` button on knobless racks:* Keep visible with `aria-disabled="true"` + helpful toast (implemented) vs. auto-hide completely on knobless synths.
-  - *Product brand:* Confirm **`PatchScreen`** (already used in root [README.md](../../README.md)) as the final user-facing name vs. an alternate `TBD`. (**Hard rule:** zero `"SYNTHMOD"` in user-facing UI.)
-- **Recommendation:** Single `Label Sync` toggle (keep Settings calm), keep `aria-disabled` + toast (teaches discoverability without silent missing buttons), and lock **`PatchScreen`**.
-- **Dependency / Gate:** User design decision (UI-only).
-- [ ] **Decision recorded (`S-07`):** `Label Sync` · `Hardware Btn` · `Brand: PatchScreen / TBD`
+### `S-07` — Brand Name, `Label Sync` Toggle & Auto-Hidden Tabs *(LOCKED & IMPLEMENTED — Dec 24)*
+- **Decision:**
+  - User-facing product brand locked to **`PatchScreen`** (zero `"SYNTHMOD"` / `"SynthMod"` in rendered UI, including `ui/shell/index.html:13` `aria-label="PatchScreen Navigation"`).
+  - Calm single **`Label Sync`** toggle in `Setup` (no per-protocol checkbox clutter).
+  - Auto-hidden unavailable view tabs (replacing `aria-disabled` `Hardware` button clutter on knobless racks).
+- [x] **Locked (`S-07`):** `PatchScreen` brand + single `Label Sync` toggle + auto-hidden unavailable tabs — implemented.
 
-### `S-08` — `Focus / Perform` Tablet Mode & Writable `Mod Matrix`
-- **Why paused:** In `04-ui-layout-types-evaluation.md`, `Perform / Macro Strip` was rated **`MERGE`** into `Essential (8)` and `Modulation / Routing` was rated **`MERGE`** into `Deep (16)` / XL-7 OLED `PatchCords` tab once writable. Neither warrants a top-level view today; writable `Mod Matrix` requires a Hub SysEx cord-write contract.
-- **Options:**
-  - *(A)* Add a compact `Focus` toggle inside `Essential (8)` (oversized touch knobs for 7–10" tablets) after `S-04` Audition lands.
-  - *(B)* Upgrade `mod-matrix.js` to editable `Source / Dest / Amt` rows only once `emu_xl7` + non-XL-7 cord-write codecs are live-tested.
-- **Recommendation:** Defer both behind Gate **`R3`** (`Focus`) and Gate **`R4+`** (writable `Mod Matrix`).
-- **Dependency / Gate:** Gates **`R3`–`R4+`**.
-- [ ] **Decision recorded (`S-08`):** `Approved` / `Reprioritize`
+### `S-08` — `Focus / Perform` Tablet Mode & Writable `Mod Matrix` *(DEFERRED → Post-`R3`/`R4`)*
+- **Status:** Deferred post-`R3`/`R4`. Note that **Korg MS2000 Virtual Patch 1–4** already renders cleanly inside the universal `panel_renderer` (`panels/korg_ms2000.panel.yaml`); generic writable `Mod Matrix` cord editing awaits Gate `R4+` cord-write SysEx codecs, and `Focus / Perform` tablet sizing awaits `S-04` Audition in Gate `R3`.
+- [ ] **Deferred (`S-08`):** Tracked for post-`R3`/`R4+`.
 
 ---
 
@@ -161,8 +138,8 @@ These 8 items were intentionally **not** forced into code during the unblocked p
 
 Every change in §1 strictly respected all repository and runtime invariants:
 
-- **Asset Count (`ui/shell/index.html`):** Untouched — strictly **3 CSS** (`tokens.css`, `shell.css`, `components.css`) + **15 classic JS** scripts (`e2e_server.rs` invariant intact).
+- **Asset Count (`ui/shell/index.html`):** Strictly **3 CSS** (`tokens.css`, `shell.css`, `components.css`) + **20 classic JS** scripts (incl. `controls-basic.js`, `controls-display.js`, `panel-editor.js`, `panel-renderer.js`, and new `multi-mixer.js`; within `e2e_server.rs` `15..=22` invariant).
 - **Safari 12 / `ES2017` Zero-Node Compatibility:** Pure `var`/`function` IIFEs; zero `import`/`export`, `?.`, `??`, `ResizeObserver`, `#private` fields, external URLs, `:where()`, or `gap:` inside any `display: flex` block.
 - **Wire & Persistence Compatibility:** `window.SynthMod`, `synthmod.*` storage keys, and internal `"synthmod.backup/v1"` JSON backup schema value remain unchanged.
-- **Top-Bar Labels & Brand Hygiene:** `[ Standard | Hardware | ⚙ ]` labels preserved (no `"Panel"` reintroduced); zero user-facing `"SYNTHMOD"` / `"SynthMod"` strings emitted.
-- **Strict Scope:** Zero edits to `crates/`, `plugins/`, `profiles/`, `docs/SPEC.md`, `docs/IMPLEMENTATION-PLAN.md`, `docs/PLAN.md`, `docs/ADVERSARIAL-REVIEW.md`, or `docs/feature-roadmap-and-ux-curation.md`.
+- **Top-Bar Labels & Brand Hygiene:** Flat console view tabs (`Standard` / `Hardware` / `Mixer`, auto-hidden when unavailable, zero `"Panel"` reintroduced) + standalone Gear (`Setup` \| `Diagnostics`); zero user-facing `"SYNTHMOD"` / `"SynthMod"` strings emitted.
+- **Strict Scope:** Zero unintended edits to `crates/`, `plugins/`, `profiles/`, `panels/`, `schemas/`, `docs/SPEC.md`, `docs/IMPLEMENTATION-PLAN.md`, `docs/PLAN.md`, `docs/ADVERSARIAL-REVIEW.md`, or `docs/feature-roadmap-and-ux-curation.md`.

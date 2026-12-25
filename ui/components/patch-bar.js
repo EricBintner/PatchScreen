@@ -281,7 +281,7 @@
         if (!hwEnabled) {
           gateNotice = '<div class="sm-hw-gate-note">' +
             '<span>Synth memory writes are OFF by default for safety.</span> ' +
-            '<button type="button" class="sm-btn sm-btn-sm" data-sm-save-open-settings="1">Enable in Synths &amp; MIDI</button>' +
+            '<button type="button" class="sm-btn sm-btn-sm" data-sm-save-open-settings="1">Enable in Setup</button>' +
             '</div>';
         }
 
@@ -333,6 +333,7 @@
 
     var canStep = patches.length > 1;
     var stepDisabled = canStep ? '' : ' disabled="disabled"';
+    var drawerOpen = Boolean(store && typeof store.isPatchDrawerOpen === 'function' && store.isPatchDrawerOpen());
 
     return '' +
       '<section class="sm-patch-bar-wrap" aria-label="Patch bar">' +
@@ -345,7 +346,7 @@
       '</select>' +
       '<button type="button" class="sm-btn sm-btn-sm sm-patch-step-btn" data-sm-patch-next="1"' + stepDisabled + ' aria-label="Next patch" title="Next patch">&gt;</button>' +
       '</div>' +
-      '<button type="button" class="sm-btn sm-btn-sm sm-patch-browse-btn" data-sm-patch-browse="1" title="Search and browse patch library">Browse&hellip;</button>' +
+      '<button type="button" class="sm-btn sm-btn-sm sm-patch-browse-btn' + (drawerOpen ? ' is-active' : '') + '" data-sm-patch-browse="1" aria-expanded="' + (drawerOpen ? 'true' : 'false') + '" title="Search and browse patch library">Browse&hellip;</button>' +
       '<span class="sm-dirty-pill ' + dirtyCls + '" aria-live="polite">' +
       '<span class="sm-dirty-dot" aria-hidden="true"></span>' +
       '<span>' + dirtyText + '</span>' +
@@ -407,7 +408,9 @@
       browseBtn.addEventListener('click', function () {
         state.saveOpen = false;
         state.abMenuOpen = false;
-        if (typeof store.openUtility === 'function') {
+        if (typeof store.togglePatchDrawer === 'function') {
+          store.togglePatchDrawer();
+        } else if (typeof store.openUtility === 'function') {
           store.openUtility('patches');
         }
         notify();
@@ -633,7 +636,7 @@
       openSettingsBtn.addEventListener('click', function () {
         state.saveOpen = false;
         if (typeof store.openUtility === 'function') {
-          store.openUtility('synths');
+          store.openUtility('setup');
         }
         notify();
       });

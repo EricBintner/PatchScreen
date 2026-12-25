@@ -127,6 +127,8 @@
   }
 
   var DEFAULT_MIXER_VOLUMES = [110, 96, 88, 102, 74, 80, 92, 68, 84, 76, 90, 62, 78, 86, 70, 94];
+  var DEFAULT_MIXER_PANS = [64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64];
+  var DEFAULT_MIXER_MUTES = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
 
   /* ---- Schema-driven dynamic UI slot (0..N-1) <-> Hub wire index/paramId/key maps ---- */
   function buildDefaultWireMaps(def, schemaParamCount) {
@@ -514,6 +516,15 @@
       var savedMix = (persisted.mixerVolumes && Array.isArray(persisted.mixerVolumes[sid]) && persisted.mixerVolumes[sid].length >= 16)
         ? cloneArray(persisted.mixerVolumes[sid].slice(0, 16))
         : cloneArray(DEFAULT_MIXER_VOLUMES);
+      var savedPans = (persisted.mixerPans && Array.isArray(persisted.mixerPans[sid]) && persisted.mixerPans[sid].length >= 16)
+        ? cloneArray(persisted.mixerPans[sid].slice(0, 16))
+        : cloneArray(DEFAULT_MIXER_PANS);
+      var savedMutes = (persisted.mixerMutes && Array.isArray(persisted.mixerMutes[sid]) && persisted.mixerMutes[sid].length >= 16)
+        ? cloneArray(persisted.mixerMutes[sid].slice(0, 16))
+        : cloneArray(DEFAULT_MIXER_MUTES);
+      var savedMixPatches = (persisted.mixerPatches && persisted.mixerPatches[sid] && typeof persisted.mixerPatches[sid] === 'object')
+        ? cloneObj(persisted.mixerPatches[sid])
+        : {};
 
       synthStates[sid] = {
         patches: allPatches,
@@ -540,6 +551,9 @@
         activePart: def.parts[0] || 1,
         activeLayer: def.layers.length ? def.layers[0] : 'L1',
         mixerVolumes: savedMix,
+        mixerPans: savedPans,
+        mixerMutes: savedMutes,
+        mixerPatches: savedMixPatches,
         syncStatus: def.oneWay ? 'Ready (send-only)' : 'Synced'
       };
     }
@@ -547,7 +561,9 @@
     var listeners = [];
     var backupSeq = 1;
     var screen = 'main';
-    var utilityTab = 'patches';
+    var utilityTab = 'setup';
+    var patchDrawerOpen = false;
+    var patchDrawerSubTab = 'library';
     var learnMode = false;
     var learnTargetIndex = -1;
     var broadcastLog = [];
@@ -896,6 +912,9 @@
       var settingsOut = {};
       var backupsOut = {};
       var mixerOut = {};
+      var mixerPansOut = {};
+      var mixerMutesOut = {};
+      var mixerPatchesOut = {};
       for (var i = 0; i < synthIds.length; i++) {
         var sid = synthIds[i];
         var sst = synthStates[sid];
@@ -910,6 +929,9 @@
         settingsOut[sid] = sst.settings;
         backupsOut[sid] = sst.hwBackups.slice(0, 20);
         mixerOut[sid] = cloneArray(sst.mixerVolumes || DEFAULT_MIXER_VOLUMES);
+        mixerPansOut[sid] = cloneArray(sst.mixerPans || DEFAULT_MIXER_PANS);
+        mixerMutesOut[sid] = cloneArray(sst.mixerMutes || DEFAULT_MIXER_MUTES);
+        mixerPatchesOut[sid] = cloneObj(sst.mixerPatches || {});
       }
       safeWriteStorage({
         themeId: themeId,
@@ -923,6 +945,9 @@
         settings: settingsOut,
         hwBackups: backupsOut,
         mixerVolumes: mixerOut,
+        mixerPans: mixerPansOut,
+        mixerMutes: mixerMutesOut,
+        mixerPatches: mixerPatchesOut,
         userPanels: deepCloneJson(userPanelsBySynth),
         activePanelIds: cloneObj(activePanelIdsBySynth)
       });
@@ -2264,9 +2289,50 @@
     };
 
     store.openUtility = function (tab) {
+      patchDrawerOpen = false;
       screen = 'utility';
-      if (tab === 'settings' || tab === 'patches' || tab === 'synths' || tab === 'diagnostics') {
+      if (tab === 'setup' || tab === 'settings' || tab === 'patches' || tab === 'synths' || tab === 'diagnostics') {
         utilityTab = tab;
+      }
+      emit();
+    };
+
+    store.isPatchDrawerOpen = function () {
+      return Boolean(patchDrawerOpen);
+    };
+
+    store.getPatchDrawerSubTab = function () {
+      return patchDrawerSubTab;
+    };
+
+    store.openPatchDrawer = function (subTab) {
+      patchDrawerOpen = true;
+      if (subTab === 'library' || subTab === 'hw') {
+        patchDrawerSubTab = subTab;
+      }
+      if (screen === 'utility') {
+        screen = 'main';
+      }
+      emit();
+    };
+
+    store.closePatchDrawer = function () {
+      if (!patchDrawerOpen) return;
+      patchDrawerOpen = false;
+      emit();
+    };
+
+    store.togglePatchDrawer = function (subTab) {
+      if (patchDrawerOpen) {
+        patchDrawerOpen = false;
+      } else {
+        patchDrawerOpen = true;
+        if (subTab === 'library' || subTab === 'hw') {
+          patchDrawerSubTab = subTab;
+        }
+        if (screen === 'utility') {
+          screen = 'main';
+        }
       }
       emit();
     };
@@ -2566,6 +2632,8 @@
       currentState().wireMaps = buildDefaultWireMaps(def);
       if (layoutId === 'hardware_map' && !def.hasHardwareMap) {
         layoutId = 'custom_grid';
+      } else if (layoutId === 'multi_mixer' && !def.multitimbral) {
+        layoutId = 'custom_grid';
       }
       syncTypedArraysFromState();
       if (transport && isHubConnected()) {
@@ -2602,6 +2670,8 @@
       var def = currentSynth();
       if (nextLayout === 'hardware_map' && def && def.hasHardwareMap) {
         layoutId = 'hardware_map';
+      } else if (nextLayout === 'multi_mixer' && def && def.multitimbral) {
+        layoutId = 'multi_mixer';
       } else {
         layoutId = 'custom_grid';
       }
@@ -2633,7 +2703,7 @@
     };
 
     store.setUtilityTab = function (tab) {
-      if (tab === 'settings' || tab === 'patches' || tab === 'synths' || tab === 'diagnostics') {
+      if (tab === 'setup' || tab === 'settings' || tab === 'patches' || tab === 'synths' || tab === 'diagnostics') {
         utilityTab = tab;
         emit();
       }
@@ -3753,6 +3823,89 @@
         emit();
       }
       return next;
+    };
+
+    store.getChannelPan = function (ch) {
+      var st = currentState();
+      var idx = clamp(ch, 1, 16) - 1;
+      if (!st.mixerPans || st.mixerPans.length < 16) {
+        st.mixerPans = cloneArray(DEFAULT_MIXER_PANS);
+      }
+      return st.mixerPans[idx];
+    };
+
+    store.setChannelPan = function (ch, pan) {
+      var st = currentState();
+      var idx = clamp(ch, 1, 16) - 1;
+      var next = clamp(pan, 0, 127);
+      if (!st.mixerPans || st.mixerPans.length < 16) {
+        st.mixerPans = cloneArray(DEFAULT_MIXER_PANS);
+      }
+      if (st.mixerPans[idx] !== next) {
+        st.mixerPans[idx] = next;
+        persistAll();
+        emit();
+      }
+      return next;
+    };
+
+    store.isChannelMuted = function (ch) {
+      var st = currentState();
+      var idx = clamp(ch, 1, 16) - 1;
+      if (!st.mixerMutes || st.mixerMutes.length < 16) {
+        st.mixerMutes = cloneArray(DEFAULT_MIXER_MUTES);
+      }
+      return Boolean(st.mixerMutes[idx]);
+    };
+
+    store.setChannelMuted = function (ch, muted) {
+      var st = currentState();
+      var idx = clamp(ch, 1, 16) - 1;
+      var next = Boolean(muted);
+      if (!st.mixerMutes || st.mixerMutes.length < 16) {
+        st.mixerMutes = cloneArray(DEFAULT_MIXER_MUTES);
+      }
+      if (Boolean(st.mixerMutes[idx]) !== next) {
+        st.mixerMutes[idx] = next;
+        persistAll();
+        emit();
+      }
+      return next;
+    };
+
+    store.getChannelPatchName = function (ch) {
+      var st = currentState();
+      var partNum = clamp(ch, 1, 16);
+      var ap = activePresets[String(partNum)];
+      if (hasHydratedFromHub && ap && ap.name) {
+        return String(ap.name);
+      }
+      var assignedId = st.mixerPatches && st.mixerPatches[String(partNum)];
+      if (assignedId) {
+        var assigned = findPatchById(st, assignedId);
+        if (assigned && assigned.name) return String(assigned.name);
+      }
+      if (st.patches && st.patches.length > 0) {
+        var fallbackPatch = st.patches[(partNum - 1) % st.patches.length];
+        if (fallbackPatch && fallbackPatch.name) return String(fallbackPatch.name);
+      }
+      return 'Init';
+    };
+
+    store.setChannelPatch = function (ch, patchId) {
+      var st = currentState();
+      var partNum = clamp(ch, 1, 16);
+      if (!st.mixerPatches || typeof st.mixerPatches !== 'object') {
+        st.mixerPatches = {};
+      }
+      st.mixerPatches[String(partNum)] = String(patchId || '');
+      if (partNum === st.activePart && findPatchById(st, patchId)) {
+        store.selectPatch(patchId);
+        return true;
+      }
+      persistAll();
+      emit();
+      return true;
     };
 
     store.encodeFrame0x53 = encode0x53;

@@ -56,10 +56,22 @@
       return;
     }
 
+    var drawerRoot = document.getElementById('sm-drawer-root');
+    if (!drawerRoot) {
+      var appEl = document.getElementById('sm-app');
+      if (appEl && typeof document.createElement === 'function' && typeof appEl.appendChild === 'function') {
+        drawerRoot = document.createElement('div');
+        drawerRoot.id = 'sm-drawer-root';
+        drawerRoot.className = 'sm-drawer-root';
+        appEl.appendChild(drawerRoot);
+      }
+    }
+
     var store = SM.createStore();
     var utilityUiState = {
       searchQuery: '',
-      tagFilter: ''
+      tagFilter: '',
+      patchSubTab: 'library'
     };
     var activeStageId = null;
     var activeStage = null;
@@ -68,6 +80,7 @@
     var lastLayout = null;
     var lastUtilityTab = null;
     var lastTheme = null;
+    var lastDrawerOpen = false;
 
     function countBindings() {
       var bindings = store.getControllerBindings();
@@ -194,12 +207,34 @@
       synthOptsHtml += '<option value="__manage__">+ Manage Synths…</option>';
 
       var hasHw = Boolean(synth.hasHardwareMap);
-      var gridActive = screen === 'main' && (!hasHw || layout === 'custom_grid');
-      var hwActive = screen === 'main' && hasHw && layout === 'hardware_map';
+      var isMulti = Boolean(synth.multitimbral);
       var settingsActive = screen === 'utility';
-      var hwDisabledAttr = hasHw
-        ? ' title="' + escapeHtml('Hardware faceplate · ' + buildAxisTooltip(synth)) + '"'
-        : ' aria-disabled="true" title="' + escapeHtml(synth.shortName + ' has no front-panel knob layout — use Standard view with MIDI Learn. · ' + buildAxisTooltip(synth)) + '"';
+      var views = [{ id: 'custom_grid', label: 'Standard', tip: 'Standard control panel · ' + buildAxisTooltip(synth) }];
+      if (hasHw) {
+        views.push({ id: 'hardware_map', label: 'Hardware', tip: 'Hardware faceplate · ' + buildAxisTooltip(synth) });
+      }
+      if (isMulti) {
+        views.push({ id: 'multi_mixer', label: 'Mixer', tip: 'Multitimbral part mixer · ' + buildAxisTooltip(synth) });
+      }
+
+      var tabsHtml = '';
+      if (views.length > 1) {
+        var tabItems = '';
+        for (var vi = 0; vi < views.length; vi++) {
+          var v = views[vi];
+          var vActive = (screen === 'main' && layout === v.id) || (screen === 'main' && v.id === 'custom_grid' && layout !== 'hardware_map' && layout !== 'multi_mixer');
+          if (v.id === 'hardware_map' && !hasHw) vActive = false;
+          if (v.id === 'multi_mixer' && !isMulti) vActive = false;
+          tabItems +=
+            '<button type="button" class="sm-console-tab' + (vActive ? ' is-active' : '') + '" ' +
+              'data-sm-layout="' + escapeHtml(v.id) + '" ' +
+              'title="' + escapeHtml(v.tip) + '" ' +
+              'aria-pressed="' + (vActive ? 'true' : 'false') + '">' +
+              escapeHtml(v.label) +
+            '</button>';
+        }
+        tabsHtml = '<nav class="sm-console-tabs" aria-label="View">' + tabItems + '</nav>';
+      }
 
       var gearSvg =
         '<svg class="sm-gear-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -207,17 +242,13 @@
           '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .66.26 1.3.73 1.77.47.47 1.11.73 1.77.73H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>' +
         '</svg>';
 
-      var viewGroupHtml =
-        '<div class="sm-seg" role="group" aria-label="View">' +
-          '<button type="button" class="sm-seg-btn' + (gridActive ? ' is-active' : '') + '" ' +
-            'data-sm-layout="custom_grid" aria-pressed="' + (gridActive ? 'true' : 'false') + '">Standard</button>' +
-          '<button type="button" class="sm-seg-btn' + (hwActive ? ' is-active' : '') + (!hasHw ? ' is-disabled' : '') + '" ' +
-            'data-sm-layout="hardware_map" aria-pressed="' + (hwActive ? 'true' : 'false') + '"' + hwDisabledAttr + '>Hardware</button>' +
-          '<button type="button" class="sm-seg-btn sm-gear-btn' + (settingsActive ? ' is-active' : '') + '" ' +
-            'data-sm-screen="settings" aria-label="Settings" title="Settings" aria-pressed="' + (settingsActive ? 'true' : 'false') + '">' +
-            gearSvg +
-          '</button>' +
-        '</div>';
+      var gearHtml =
+        '<button type="button" class="sm-icon-btn sm-gear-btn' + (settingsActive ? ' is-active' : '') + '" ' +
+          'data-sm-screen="settings" aria-label="Setup" title="Setup &amp; Diagnostics" aria-pressed="' + (settingsActive ? 'true' : 'false') + '">' +
+          gearSvg +
+        '</button>';
+
+      var viewGroupHtml = tabsHtml + gearHtml;
 
       var hubControlsHtml = '';
       if (!hasHw && bindingCount > 0) {
@@ -316,7 +347,7 @@
             if (store.getScreen() === 'utility') {
               store.setScreen('main');
             } else {
-              store.openUtility('settings');
+              store.openUtility('setup');
             }
           } else {
             store.setScreen('main');
@@ -359,10 +390,50 @@
     function resolveStageId() {
       var synth = store.getSynth();
       var layout = store.getLayout();
+      if (layout === 'multi_mixer' && synth.multitimbral) {
+        return 'multi_mixer';
+      }
       if (layout === 'hardware_map' && synth.hasHardwareMap && synth.hardwareMapId) {
         return synth.hardwareMapId;
       }
       return 'custom_grid';
+    }
+
+    function renderDrawer() {
+      if (!drawerRoot) return;
+      var open = typeof store.isPatchDrawerOpen === 'function' && store.isPatchDrawerOpen();
+      if (!open || !SM.Components || typeof SM.Components.renderPatchDrawerHtml !== 'function') {
+        if (lastDrawerOpen || drawerRoot.innerHTML) {
+          drawerRoot.innerHTML = '';
+        }
+        lastDrawerOpen = false;
+        return;
+      }
+      if (!lastDrawerOpen && typeof store.getPatchDrawerSubTab === 'function') {
+        utilityUiState.patchSubTab = store.getPatchDrawerSubTab();
+      }
+      drawerRoot.innerHTML =
+        '<div class="sm-drawer-backdrop" data-sm-drawer-backdrop="1" aria-hidden="true"></div>' +
+        '<aside class="sm-patch-drawer" role="dialog" aria-label="Patch Library">' +
+          SM.Components.renderPatchDrawerHtml(store, utilityUiState) +
+        '</aside>';
+      lastDrawerOpen = true;
+
+      var backdrop = drawerRoot.querySelector('[data-sm-drawer-backdrop]');
+      if (backdrop) {
+        backdrop.addEventListener('click', function () {
+          if (typeof store.closePatchDrawer === 'function') {
+            store.closePatchDrawer();
+          }
+        });
+      }
+      if (typeof SM.Components.bindPatchDrawer === 'function') {
+        SM.Components.bindPatchDrawer(drawerRoot, store, utilityUiState, function () {
+          if (typeof store.isPatchDrawerOpen === 'function' && store.isPatchDrawerOpen()) {
+            renderDrawer();
+          }
+        });
+      }
     }
 
     function renderUtility() {
@@ -463,10 +534,10 @@
       var prevTheme = lastTheme;
       var screen = store.getScreen();
       var utilTab = store.getUtilityTab();
+      var activeEl = document.activeElement;
       applyTheme();
       renderHeader();
       if (screen === 'utility') {
-        var activeEl = document.activeElement;
         var insideStage = activeEl && stageRoot.contains && stageRoot.contains(activeEl);
         var keepFocus = Boolean(insideStage && isTextInputElement(activeEl));
         var sameContext = (lastScreen === 'utility' && lastUtilityTab === utilTab && prevTheme === lastTheme);
@@ -476,15 +547,27 @@
       } else {
         renderBody();
       }
+      var insideDrawer = drawerRoot && activeEl && drawerRoot.contains && drawerRoot.contains(activeEl);
+      var keepDrawerFocus = Boolean(insideDrawer && isTextInputElement(activeEl) && lastDrawerOpen && store.isPatchDrawerOpen && store.isPatchDrawerOpen() && prevTheme === lastTheme);
+      if (!keepDrawerFocus) {
+        renderDrawer();
+      }
       renderToast();
     }
 
     if (typeof document.addEventListener === 'function') {
       document.addEventListener('keydown', function (ev) {
         if (!ev) return;
+        var key = String(ev.key || '').toLowerCase();
+        if (key === 'escape') {
+          if (typeof store.isPatchDrawerOpen === 'function' && store.isPatchDrawerOpen()) {
+            ev.preventDefault();
+            store.closePatchDrawer();
+          }
+          return;
+        }
         var mod = ev.metaKey || ev.ctrlKey;
         if (!mod || ev.altKey) return;
-        var key = String(ev.key || '').toLowerCase();
         if (key !== 'z') return;
         if (isEditableTarget(ev.target || document.activeElement)) return;
         if (ev.shiftKey) {
