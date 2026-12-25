@@ -19,12 +19,12 @@ use synthmod_bridge::rt_queue::{
     normalized_to_raw, raw_to_normalized, AudioToWsEvent, RtQueuePair, SlotMappingTable,
     WsToAudioEvent, RT_QUEUE_CAPACITY,
 };
-use synthmod_bridge::state::{new_default_chunk, BridgeChunkField};
-use synthmod_bridge::ws_thread::{BridgeWsConfig, WsThreadHandle};
-use synthmod_bridge::SynthModBridge;
-use synthmod_core::profile::BinaryEncoding;
+use synthmod_bridge::state::{new_default_chunk, BridgeChunkField, PluginChunkV1};
+use synthmod_bridge::ws_thread::{BridgeWsConfig, WsThreadHandle, DEFAULT_WS_URL};
+use synthmod_bridge::{SynthModBridge, GESTURE_RELEASE_BLOCKS};
+use synthmod_core::profile::{BinaryEncoding, Profile};
 use synthmod_core::wire::{
-    BinaryFrame, BinaryFrameType, ClaimMode, ClientKind, InstrumentSummary, PluginChunkV1,
+    BinaryFrame, BinaryFrameType, ClaimMode, ClientKind, InstrumentSummary,
     RecallPartState, RecallTier, SubscribeParts, WireEnvelope, WireMessage, PLUGIN_CHUNK_SCHEMA,
 };
 use tungstenite::Message;
@@ -265,6 +265,7 @@ fn rtrb_and_mock_sync_ws_handshake_and_binary_roundtrip() {
             reconnect_initial: Duration::from_millis(50),
             reconnect_max: Duration::from_millis(200),
             io_poll_timeout: Duration::from_millis(10),
+            ..BridgeWsConfig::default()
         },
         Arc::clone(&chunk_field),
         Arc::clone(&mappings),
@@ -701,6 +702,7 @@ fn welcome_resolves_legacy_inst_id_hydrates_state_and_replays_on_reload() {
             reconnect_initial: Duration::from_millis(50),
             reconnect_max: Duration::from_millis(200),
             io_poll_timeout: Duration::from_millis(10),
+            ..BridgeWsConfig::default()
         },
         Arc::clone(&chunk_field),
         Arc::clone(&mappings),
@@ -766,4 +768,361 @@ fn welcome_resolves_legacy_inst_id_hydrates_state_and_replays_on_reload() {
 
     server_thread.join().expect("mock hub exited cleanly");
     handle.stop();
+}
+
+#[test]
+fn hub_url_persists_backward_compatibly_and_drives_lan_connection() {
+    // 1. Default chunk initializes hub_url to ws://127.0.0.1:48100/v1/ws.
+    let def = new_default_chunk();
+    assert_eq!(def.hub_url.as_deref(), Some(DEFAULT_WS_URL));
+    assert_eq!(def.effective_hub_url(), DEFAULT_WS_URL);
+
+    // 2. Legacy chunk JSON without `hub_url` deserializes cleanly and falls back to DEFAULT_WS_URL.
+    let legacy_json = r#"{
+        "schema": "synthmod.chunk/v1",
+        "project_key": "proj-legacy-no-url",
+        "inst_id": "xl7",
+        "mode": "multi",
+        "bridge_label": "SynthMod Bridge",
+        "tier": "tier1_multi_macro"
+    }"#;
+    let decoded_legacy: PluginChunkV1 =
+        serde_json::from_str(legacy_json).expect("legacy chunk without hub_url must deserialize");
+    assert_eq!(decoded_legacy.hub_url, None);
+    assert_eq!(decoded_legacy.effective_hub_url(), DEFAULT_WS_URL);
+
+    let field = Arc::new(BridgeChunkField::default());
+    let params = SynthModParams::new(Arc::clone(&field));
+    field.set(decoded_legacy);
+    assert_eq!(field.snapshot().hub_url.as_deref(), Some(DEFAULT_WS_URL));
+
+    // 3. Custom LAN `hub_url` round-trips through serialize_fields/deserialize_fields AND connects!
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock LAN hub");
+    let lan_port = listener.local_addr().unwrap().port();
+    let lan_url = format!("ws://127.0.0.1:{}/v1/ws", lan_port);
+
+    let mut lan_chunk = new_default_chunk();
+    lan_chunk.project_key = "proj-lan-hub".to_string();
+    lan_chunk.hub_url = Some(lan_url.clone());
+    field.set(lan_chunk);
+
+    let serialized = params.serialize_fields();
+    let params2 = SynthModParams::new(Arc::new(BridgeChunkField::default()));
+    params2.deserialize_fields(&serialized);
+    assert_eq!(params2.chunk.snapshot().hub_url.as_deref(), Some(lan_url.as_str()));
+
+    let server_thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept bridge via chunk.hub_url");
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut ws = tungstenite::accept(stream).expect("ws handshake");
+        match ws.read().expect("read hello") {
+            Message::Text(t) => {
+                let env: WireEnvelope = serde_json::from_str(&t).unwrap();
+                assert!(matches!(env.message, WireMessage::Hello { .. }));
+            }
+            other => panic!("expected Hello, got {other:?}"),
+        }
+        let _ = ws.close(None);
+    });
+
+    // Keep BridgeWsConfig.ws_url at DEFAULT_WS_URL (:48100) so connection MUST use chunk.hub_url!
+    let mut bridge = SynthModBridge::with_ws_config(
+        BridgeWsConfig {
+            ws_url: DEFAULT_WS_URL.to_string(),
+            token_path: None,
+            explicit_token: Some("lan-token".to_string()),
+            client_name: "LAN Bridge".to_string(),
+            reconnect_initial: Duration::from_millis(40),
+            reconnect_max: Duration::from_millis(120),
+            io_poll_timeout: Duration::from_millis(10),
+            ..BridgeWsConfig::default()
+        },
+        params2.chunk.snapshot(),
+    );
+    let mut l = [0.0f32; 4];
+    let mut r = [0.0f32; 4];
+    bridge.process_stereo_passthrough_samples(&mut l, &mut r);
+
+    server_thread.join().expect("LAN mock hub received connection via chunk.hub_url");
+}
+
+#[test]
+fn gesture_begin_end_and_inbound_ws_to_audio_writeback_roundtrip() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock hub");
+    let port = listener.local_addr().unwrap().port();
+    let ws_url = format!("ws://127.0.0.1:{}/v1/ws", port);
+
+    let server_thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept bridge");
+        stream.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+        let mut ws = tungstenite::accept(stream).expect("ws handshake");
+
+        // 1. Read Hello and reply Welcome (inst_slot = 1).
+        let _ = ws.read().expect("read hello");
+        let welcome = WireEnvelope::new(
+            None,
+            WireMessage::Welcome {
+                hub_id: "mock-hub".to_string(),
+                client_id: "c-gesture".to_string(),
+                ui_bundle_hash: "sha256:test".to_string(),
+                instruments: vec![InstrumentSummary {
+                    inst_id: "xl7".to_string(),
+                    inst_slot: 1,
+                    profile_id: "emu.xl7_command_station".to_string(),
+                    schema_hash: "sha256:schema".to_string(),
+                    display_name: "E-MU XL-7".to_string(),
+                    two_way: true,
+                    online: true,
+                    readiness: Default::default(),
+                    parameter_count: 736,
+                }],
+            },
+        );
+        ws.send(Message::Text(serde_json::to_string(&welcome).unwrap().into()))
+            .unwrap();
+
+        // Drain the 5 initial handshake frames.
+        for _ in 0..5 {
+            let _ = ws.read().expect("read handshake");
+        }
+
+        // 2. Push remote GestureBegin + 0x53 ParamDelta (slot 1, Filter Reso index 11 = 96) + GestureEnd
+        //    from Hub -> Bridge, verifying process() drains WsToAudioEvent and does NOT echo ParamSet back!
+        let remote_begin = WireEnvelope::new(
+            None,
+            WireMessage::GestureBegin {
+                inst_id: "xl7".to_string(),
+                part: 1,
+                param_id: "layer1.filter.resonance".to_string(),
+            },
+        );
+        ws.send(Message::Text(serde_json::to_string(&remote_begin).unwrap().into()))
+            .unwrap();
+
+        let delta = BinaryFrame {
+            frame_type: BinaryFrameType::ParamDelta,
+            inst_slot: 1,
+            part: 1,
+            param_index: 11,
+            raw_value: 96,
+            rev: 3,
+        };
+        ws.send(Message::Binary(
+            delta.encode(BinaryEncoding::U16Le).unwrap().to_vec().into(),
+        ))
+        .unwrap();
+
+        let remote_end = WireEnvelope::new(
+            None,
+            WireMessage::GestureEnd {
+                inst_id: "xl7".to_string(),
+                part: 1,
+                param_id: "layer1.filter.resonance".to_string(),
+                final_value: serde_json::json!(96),
+            },
+        );
+        ws.send(Message::Text(serde_json::to_string(&remote_end).unwrap().into()))
+            .unwrap();
+
+        // 3. Expect GestureBegin -> 0x53 ParamSet -> GestureEnd from Bridge when DAW automates slot 0!
+        let mut saw_gbegin = false;
+        let mut saw_param_set = false;
+        let mut saw_gend = false;
+
+        for _ in 0..16 {
+            match ws.read().expect("read gesture sequence") {
+                Message::Text(t) => {
+                    let env: WireEnvelope = serde_json::from_str(&t).unwrap();
+                    match env.message {
+                        WireMessage::GestureBegin {
+                            inst_id,
+                            part,
+                            param_id,
+                        } => {
+                            assert_eq!(inst_id, "xl7");
+                            assert_eq!(part, 1);
+                            assert_eq!(param_id, "layer1.filter.cutoff");
+                            saw_gbegin = true;
+                        }
+                        WireMessage::GestureEnd {
+                            inst_id,
+                            part,
+                            param_id,
+                            final_value,
+                        } => {
+                            assert_eq!(inst_id, "xl7");
+                            assert_eq!(part, 1);
+                            assert_eq!(param_id, "layer1.filter.cutoff");
+                            assert_eq!(final_value, serde_json::json!(200));
+                            saw_gend = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                Message::Binary(b) => {
+                    let frame = BinaryFrame::decode(&b, BinaryEncoding::U16Le).unwrap();
+                    assert_eq!(frame.frame_type, BinaryFrameType::ParamSet);
+                    assert_eq!(frame.param_index, 10, "inbound slot 1 write-back must NOT echo!");
+                    assert_eq!(frame.raw_value, 200);
+                    saw_param_set = true;
+                }
+                _ => {}
+            }
+        }
+
+        assert!(saw_gbegin, "expected GestureBegin over WS");
+        assert!(saw_param_set, "expected 0x53 ParamSet over WS");
+        assert!(saw_gend, "expected GestureEnd over WS");
+        let _ = ws.close(None);
+    });
+
+    let mut chunk = new_default_chunk();
+    chunk.hub_url = Some(ws_url.clone());
+    let mut bridge = SynthModBridge::with_ws_config(
+        BridgeWsConfig {
+            ws_url,
+            token_path: None,
+            explicit_token: Some("gesture-token".to_string()),
+            client_name: "Gesture Bridge".to_string(),
+            reconnect_initial: Duration::from_millis(40),
+            reconnect_max: Duration::from_millis(120),
+            io_poll_timeout: Duration::from_millis(10),
+            ..BridgeWsConfig::default()
+        },
+        chunk,
+    );
+
+    let mut l = [0.0f32; 16];
+    let mut r = [0.0f32; 16];
+
+    // Wait for Welcome + inbound ParamDelta (slot 1 = 96 / 127) and drain via process()!
+    let expected_norm = raw_to_normalized(96, 0, 127);
+    let mut applied = false;
+    for _ in 0..120 {
+        bridge.process_stereo_passthrough_samples(&mut l, &mut r);
+        if bridge.slot_mappings().get(0).inst_slot == 1
+            && (bridge.synth_params().slot_normalized(1) - expected_norm).abs() < 1e-5
+            && !bridge.synth_params().is_remote_gesture_active(1)
+        {
+            applied = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        applied,
+        "inbound WsToAudioEvent did not update atomic slot 1 normalized value in process()"
+    );
+    assert!(bridge.inbound_events_processed() >= 3);
+
+    // Simulate DAW automation sweep on slot 0 (`layer1.filter.cutoff`, 0..255 -> 200),
+    // then run `GESTURE_RELEASE_BLOCKS` steady process cycles to auto-release GestureEnd!
+    bridge
+        .synth_params()
+        .set_slot_normalized_atomic(0, raw_to_normalized(200, 0, 255));
+    for _ in 0..(GESTURE_RELEASE_BLOCKS + 2) {
+        bridge.process_stereo_passthrough_samples(&mut l, &mut r);
+    }
+
+    server_thread.join().expect("mock hub verified GestureBegin + ParamSet + GestureEnd");
+}
+
+#[test]
+fn welcome_hydrates_profile_driven_macros_for_non_xl7_synth() {
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let ms2000 = Profile::load_from_path(&repo_root.join("profiles/korg_ms2000.synth.yaml"))
+        .expect("korg_ms2000.synth.yaml must load");
+    let ms2000_schema = ms2000.to_compiled_schema();
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock hub");
+    let port = listener.local_addr().unwrap().port();
+    let ws_url = format!("ws://127.0.0.1:{}/v1/ws", port);
+
+    let server_thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept bridge");
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut ws = tungstenite::accept(stream).expect("ws handshake");
+        let _ = ws.read().expect("read hello");
+
+        let welcome = WireEnvelope::new(
+            None,
+            WireMessage::Welcome {
+                hub_id: "mock-hub".to_string(),
+                client_id: "c-ms2000".to_string(),
+                ui_bundle_hash: "sha256:test".to_string(),
+                instruments: vec![InstrumentSummary {
+                    inst_id: "ms2000".to_string(),
+                    inst_slot: 0,
+                    profile_id: "korg.ms2000".to_string(),
+                    schema_hash: ms2000_schema.schema_hash.clone(),
+                    display_name: "Korg MS2000".to_string(),
+                    two_way: true,
+                    online: true,
+                    readiness: Default::default(),
+                    parameter_count: ms2000_schema.parameters.len(),
+                }],
+            },
+        );
+        ws.send(Message::Text(serde_json::to_string(&welcome).unwrap().into()))
+            .unwrap();
+
+        let mut saw_hydrated_map = false;
+        for _ in 0..5 {
+            if let Message::Text(t) = ws.read().expect("read handshake") {
+                let env: WireEnvelope = serde_json::from_str(&t).unwrap();
+                if let WireMessage::AutomationMapUpdate { inst_id, slots, .. } = env.message {
+                    assert_eq!(inst_id, "ms2000");
+                    assert_eq!(slots.len(), 128);
+                    assert_ne!(
+                        slots[0].param_id, "layer1.filter.cutoff",
+                        "MS2000 Welcome must replace XL-7 default fixed macro map"
+                    );
+                    assert!(!slots[0].param_id.is_empty());
+                    assert!(!slots[0].host_label.is_empty());
+                    saw_hydrated_map = true;
+                }
+            }
+        }
+        assert!(saw_hydrated_map, "expected hydrated AutomationMapUpdate for korg.ms2000");
+        let _ = ws.close(None);
+    });
+
+    let mut preloaded = BTreeMap::new();
+    preloaded.insert("korg.ms2000".to_string(), ms2000.to_compiled_schema());
+
+    let mut chunk = new_default_chunk();
+    chunk.inst_id = "ms2000".to_string();
+    let chunk_field = Arc::new(BridgeChunkField::new(chunk));
+    let mappings = Arc::new(SlotMappingTable::new());
+    let queues = RtQueuePair::new(RT_QUEUE_CAPACITY);
+
+    let mut handle = WsThreadHandle::spawn(
+        BridgeWsConfig {
+            ws_url,
+            token_path: None,
+            explicit_token: Some("ms2000-token".to_string()),
+            client_name: "MS2000 Bridge".to_string(),
+            reconnect_initial: Duration::from_millis(40),
+            reconnect_max: Duration::from_millis(120),
+            io_poll_timeout: Duration::from_millis(10),
+            preloaded_schemas: preloaded,
+        },
+        Arc::clone(&chunk_field),
+        Arc::clone(&mappings),
+        queues.audio_rx,
+        queues.ws_tx,
+    );
+
+    server_thread.join().expect("mock hub verified MS2000 macro hydration");
+    handle.stop();
+
+    let snap = chunk_field.snapshot();
+    assert_eq!(snap.inst_id, "ms2000");
+    assert_ne!(snap.automation_map[0].param_id, "layer1.filter.cutoff");
+    assert!(mappings.get(0).mapped);
 }

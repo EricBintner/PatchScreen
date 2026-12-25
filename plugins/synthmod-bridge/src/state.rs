@@ -9,11 +9,111 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use nih_plug::params::persist::PersistentField;
 use serde::{Deserialize, Serialize};
+use synthmod_core::profile::{BinaryEncoding, CompiledParameter, CompiledSchema};
 use synthmod_core::wire::{
-    AutomationSlot, ClaimMode, PLUGIN_CHUNK_SCHEMA, PluginChunkV1, RecallPartState, RecallTier,
+    AutomationSlot, ClaimMode, PLUGIN_CHUNK_SCHEMA, PluginChunkV1 as CorePluginChunkV1,
+    RecallPartState, RecallTier,
 };
 
-use crate::params::{FIXED_MACROS, SLOT_COUNT, USER_MACRO_COUNT};
+use crate::params::{FIXED_MACRO_COUNT, FIXED_MACROS, SLOT_COUNT, USER_MACRO_COUNT};
+use crate::rt_queue::SlotTarget;
+use crate::ws_thread::DEFAULT_WS_URL;
+
+/// Sparse plugin state chunk saved inside Logic Pro / Reason project files (`synthmod.chunk/v1`),
+/// extended backward-compatibly with optional `hub_url` for LAN Hub recall.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginChunkV1 {
+    pub schema: String,
+    pub project_key: String,
+    pub inst_id: String,
+    pub mode: ClaimMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u8>,
+    pub bridge_label: String,
+    pub tier: RecallTier,
+    #[serde(default)]
+    pub allow_flash_writes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused_edit_part: Option<u8>,
+    #[serde(default)]
+    pub parts: Vec<RecallPartState>,
+    #[serde(default)]
+    pub automation_map: Vec<AutomationSlot>,
+    #[serde(default)]
+    pub slot_values: BTreeMap<u16, f32>,
+    #[serde(default)]
+    pub hub_url: Option<String>,
+}
+
+impl Default for PluginChunkV1 {
+    fn default() -> Self {
+        Self {
+            schema: PLUGIN_CHUNK_SCHEMA.to_string(),
+            project_key: String::new(),
+            inst_id: String::new(),
+            mode: ClaimMode::Multi,
+            part: None,
+            bridge_label: "SynthMod Bridge".to_string(),
+            tier: RecallTier::Tier1MultiMacro,
+            allow_flash_writes: false,
+            focused_edit_part: None,
+            parts: Vec::new(),
+            automation_map: Vec::new(),
+            slot_values: BTreeMap::new(),
+            hub_url: Some(DEFAULT_WS_URL.to_string()),
+        }
+    }
+}
+
+impl PluginChunkV1 {
+    /// Returns the configured LAN/local Hub WebSocket URL, defaulting to `ws://127.0.0.1:48100/v1/ws`.
+    pub fn effective_hub_url(&self) -> &str {
+        self.hub_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_WS_URL)
+    }
+}
+
+impl From<CorePluginChunkV1> for PluginChunkV1 {
+    fn from(c: CorePluginChunkV1) -> Self {
+        Self {
+            schema: c.schema,
+            project_key: c.project_key,
+            inst_id: c.inst_id,
+            mode: c.mode,
+            part: c.part,
+            bridge_label: c.bridge_label,
+            tier: c.tier,
+            allow_flash_writes: c.allow_flash_writes,
+            focused_edit_part: c.focused_edit_part,
+            parts: c.parts,
+            automation_map: c.automation_map,
+            slot_values: c.slot_values,
+            hub_url: Some(DEFAULT_WS_URL.to_string()),
+        }
+    }
+}
+
+impl From<PluginChunkV1> for CorePluginChunkV1 {
+    fn from(c: PluginChunkV1) -> Self {
+        Self {
+            schema: c.schema,
+            project_key: c.project_key,
+            inst_id: c.inst_id,
+            mode: c.mode,
+            part: c.part,
+            bridge_label: c.bridge_label,
+            tier: c.tier,
+            allow_flash_writes: c.allow_flash_writes,
+            focused_edit_part: c.focused_edit_part,
+            parts: c.parts,
+            automation_map: c.automation_map,
+            slot_values: c.slot_values,
+        }
+    }
+}
 
 static PROJECT_KEY_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -71,7 +171,145 @@ pub fn new_default_chunk() -> PluginChunkV1 {
         parts: Vec::new(),
         automation_map: default_automation_map(),
         slot_values: Default::default(),
+        hub_url: Some(DEFAULT_WS_URL.to_string()),
     }
+}
+
+/// Checks whether `slots` still carry the unmodified default XL-7 fixed macro assignments.
+pub fn is_default_xl7_automation_map(slots: &[AutomationSlot]) -> bool {
+    if slots.is_empty() {
+        return true;
+    }
+    slots
+        .first()
+        .is_some_and(|s| s.param_id == FIXED_MACROS[0].param_id && s.fixed)
+}
+
+/// Builds a profile-driven 128-slot automation map and atomic `SlotTarget` table from `CompiledSchema`,
+/// ranking automatable parameters by `(automatable_priority, index)`.
+pub fn automation_map_from_schema(
+    schema: &CompiledSchema,
+    inst_slot: u8,
+    default_part: u8,
+) -> (Vec<AutomationSlot>, Vec<SlotTarget>) {
+    let mut slots = Vec::with_capacity(SLOT_COUNT);
+    let mut targets = Vec::with_capacity(SLOT_COUNT);
+
+    if schema.meta.id == "emu.xl7_command_station" || schema.meta.id == "emu.proteus_2000" {
+        for (i, m) in FIXED_MACROS.iter().enumerate() {
+            let matched = schema.parameters.iter().find(|p| p.id == m.param_id);
+            let (param_index, min, max, signed, label) = match matched {
+                Some(p) => (
+                    p.index,
+                    p.range[0],
+                    p.range[1],
+                    p.binary_encoding == BinaryEncoding::I16Le || p.range[0] < 0,
+                    m.label.to_string(),
+                ),
+                None => (m.param_index, m.min, m.max, m.min < 0, m.label.to_string()),
+            };
+            slots.push(AutomationSlot {
+                slot: i as u16,
+                host_label: label,
+                target_part: default_part,
+                param_id: m.param_id.to_string(),
+                fixed: true,
+            });
+            targets.push(SlotTarget {
+                mapped: true,
+                signed,
+                inst_slot,
+                part: default_part,
+                param_index,
+                min,
+                max,
+            });
+        }
+    } else {
+        let mut candidates: Vec<&CompiledParameter> = schema
+            .parameters
+            .iter()
+            .filter(|p| p.binary_encoding != BinaryEncoding::JsonOnly && p.automatable_priority > 0)
+            .collect();
+        if candidates.len() < FIXED_MACRO_COUNT {
+            for p in &schema.parameters {
+                if p.binary_encoding != BinaryEncoding::JsonOnly
+                    && p.automatable_priority == 0
+                    && !candidates.iter().any(|c| c.index == p.index)
+                {
+                    candidates.push(p);
+                }
+            }
+        }
+        candidates.sort_by_key(|p| {
+            let prio = if p.automatable_priority == 0 {
+                u8::MAX
+            } else {
+                p.automatable_priority
+            };
+            (prio, p.index)
+        });
+
+        for i in 0..FIXED_MACRO_COUNT {
+            if let Some(p) = candidates.get(i) {
+                slots.push(AutomationSlot {
+                    slot: i as u16,
+                    host_label: p.label.clone(),
+                    target_part: default_part,
+                    param_id: p.id.clone(),
+                    fixed: true,
+                });
+                targets.push(SlotTarget {
+                    mapped: true,
+                    signed: p.binary_encoding == BinaryEncoding::I16Le || p.range[0] < 0,
+                    inst_slot,
+                    part: default_part,
+                    param_index: p.index,
+                    min: p.range[0],
+                    max: p.range[1],
+                });
+            } else {
+                slots.push(AutomationSlot {
+                    slot: i as u16,
+                    host_label: format!("Macro {}", i + 1),
+                    target_part: default_part,
+                    param_id: String::new(),
+                    fixed: true,
+                });
+                targets.push(SlotTarget {
+                    mapped: false,
+                    signed: false,
+                    inst_slot,
+                    part: default_part,
+                    param_index: 0,
+                    min: 0,
+                    max: 127,
+                });
+            }
+        }
+    }
+
+    for i in 0..USER_MACRO_COUNT {
+        let slot_idx = FIXED_MACRO_COUNT + i;
+        slots.push(AutomationSlot {
+            slot: slot_idx as u16,
+            host_label: format!("User Macro {}", i + 1),
+            target_part: default_part,
+            param_id: String::new(),
+            fixed: false,
+        });
+        targets.push(SlotTarget {
+            mapped: false,
+            signed: false,
+            inst_slot,
+            part: default_part,
+            param_index: 0,
+            min: 0,
+            max: 127,
+        });
+    }
+
+    (slots, targets)
 }
 
 /// Thread-safe persistent chunk holder shared between `nih_plug` state callbacks and the WS thread.
@@ -169,6 +407,13 @@ impl<'a> PersistentField<'a, PluginChunkV1> for BridgeChunkField {
         }
         if new_value.automation_map.is_empty() {
             new_value.automation_map = default_automation_map();
+        }
+        if new_value
+            .hub_url
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+        {
+            new_value.hub_url = Some(DEFAULT_WS_URL.to_string());
         }
         {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());

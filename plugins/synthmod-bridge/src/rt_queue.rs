@@ -26,6 +26,16 @@ pub enum AudioToWsEvent {
         signed: bool,
         mapped: bool,
     },
+    GestureBegin {
+        slot: u16,
+        part: u8,
+    },
+    GestureEnd {
+        slot: u16,
+        normalized: f32,
+        part: u8,
+        raw_value: i32,
+    },
     Transport {
         playing: bool,
         bpm_bits: u64,
@@ -104,6 +114,7 @@ pub struct SlotMappingTable {
     min: [AtomicI32; SLOT_COUNT],
     max: [AtomicI32; SLOT_COUNT],
     remote_norm: [AtomicF32; SLOT_COUNT],
+    remote_gesture: [AtomicBool; SLOT_COUNT],
     connected: AtomicBool,
 }
 
@@ -138,11 +149,13 @@ impl SlotMappingTable {
             AtomicI32::new(FIXED_MACROS.get(i).map(|m| m.max).unwrap_or(127))
         });
         let remote_norm = std::array::from_fn(|_| AtomicF32::new(0.0));
+        let remote_gesture = std::array::from_fn(|_| AtomicBool::new(false));
         Self {
             meta,
             min,
             max,
             remote_norm,
+            remote_gesture,
             connected: AtomicBool::new(false),
         }
     }
@@ -211,6 +224,22 @@ impl SlotMappingTable {
             self.remote_norm[slot].load(Ordering::Acquire)
         } else {
             0.0
+        }
+    }
+
+    #[inline]
+    pub fn set_remote_gesture(&self, slot: usize, active: bool) {
+        if slot < SLOT_COUNT {
+            self.remote_gesture[slot].store(active, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    pub fn is_remote_gesture_active(&self, slot: usize) -> bool {
+        if slot < SLOT_COUNT {
+            self.remote_gesture[slot].load(Ordering::Acquire)
+        } else {
+            false
         }
     }
 }

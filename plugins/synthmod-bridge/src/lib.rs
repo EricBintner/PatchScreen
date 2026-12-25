@@ -26,18 +26,26 @@ use nih_plug::wrapper::clap::{
 
 use crate::params::{SynthModParams, SLOT_COUNT};
 use crate::rt_queue::{
-    normalized_to_raw, AudioToWsEvent, RtQueuePair, SlotMappingTable, RT_QUEUE_CAPACITY,
+    normalized_to_raw, AudioToWsEvent, RtQueuePair, SlotMappingTable, WsToAudioEvent,
+    RT_QUEUE_CAPACITY,
 };
-use crate::state::BridgeChunkField;
+use crate::state::{new_default_chunk, BridgeChunkField, PluginChunkV1};
 use crate::ws_thread::{BridgeWsConfig, WsThreadHandle};
+
+/// Number of unchanged audio blocks before an auto-started parameter gesture releases its Hub lease.
+pub const GESTURE_RELEASE_BLOCKS: u16 = 8;
 
 pub struct SynthModBridge {
     params: Arc<SynthModParams>,
     mappings: Arc<SlotMappingTable>,
     audio_tx: rtrb::Producer<AudioToWsEvent>,
-    ws_rx: rtrb::Consumer<rt_queue::WsToAudioEvent>,
+    ws_rx: rtrb::Consumer<WsToAudioEvent>,
     _ws_thread: WsThreadHandle,
+    last_host_norm: [f32; SLOT_COUNT],
     last_sent_norm: [f32; SLOT_COUNT],
+    active_gestures: [bool; SLOT_COUNT],
+    gesture_idle_blocks: [u16; SLOT_COUNT],
+    inbound_events_processed: u64,
     last_transport_playing: bool,
     last_transport_bpm_bits: u64,
     last_transport_has_bpm: bool,
@@ -46,17 +54,25 @@ pub struct SynthModBridge {
 
 impl Default for SynthModBridge {
     fn default() -> Self {
-        let chunk = Arc::new(BridgeChunkField::default());
+        Self::with_ws_config(BridgeWsConfig::default(), new_default_chunk())
+    }
+}
+
+impl SynthModBridge {
+    /// Constructs a bridge instance with explicit WS config and initial chunk state.
+    pub fn with_ws_config(config: BridgeWsConfig, initial_chunk: PluginChunkV1) -> Self {
+        let chunk = Arc::new(BridgeChunkField::new(initial_chunk));
         let params = Arc::new(SynthModParams::new(Arc::clone(&chunk)));
         let mappings = Arc::new(SlotMappingTable::new());
         let queues = RtQueuePair::new(RT_QUEUE_CAPACITY);
         let ws_thread = WsThreadHandle::spawn(
-            BridgeWsConfig::default(),
+            config,
             Arc::clone(&chunk),
             Arc::clone(&mappings),
             queues.audio_rx,
             queues.ws_tx,
         );
+        let last_host_norm = std::array::from_fn(|i| params.host_slot_normalized(i));
         let last_sent_norm = std::array::from_fn(|i| params.slot_normalized(i));
         let last_chunk_generation = chunk.generation();
 
@@ -66,16 +82,75 @@ impl Default for SynthModBridge {
             audio_tx: queues.audio_tx,
             ws_rx: queues.ws_rx,
             _ws_thread: ws_thread,
+            last_host_norm,
             last_sent_norm,
+            active_gestures: [false; SLOT_COUNT],
+            gesture_idle_blocks: [0; SLOT_COUNT],
+            inbound_events_processed: 0,
             last_transport_playing: false,
             last_transport_bpm_bits: 0,
             last_transport_has_bpm: false,
             last_chunk_generation,
         }
     }
-}
 
-impl SynthModBridge {
+    #[inline]
+    pub fn synth_params(&self) -> &Arc<SynthModParams> {
+        &self.params
+    }
+
+    #[inline]
+    pub fn slot_mappings(&self) -> &Arc<SlotMappingTable> {
+        &self.mappings
+    }
+
+    #[inline]
+    pub fn inbound_events_processed(&self) -> u64 {
+        self.inbound_events_processed
+    }
+
+    /// Wait-free explicit parameter gesture start from the DAW audio/control thread.
+    #[inline]
+    pub fn begin_gesture(&mut self, slot: usize) {
+        if slot >= SLOT_COUNT {
+            return;
+        }
+        if !self.active_gestures[slot] {
+            self.active_gestures[slot] = true;
+            self.gesture_idle_blocks[slot] = 0;
+            let target = self.mappings.get(slot);
+            if target.mapped {
+                let _ = self.audio_tx.push(AudioToWsEvent::GestureBegin {
+                    slot: slot as u16,
+                    part: target.part,
+                });
+            }
+        }
+    }
+
+    /// Wait-free explicit parameter gesture end from the DAW audio/control thread.
+    #[inline]
+    pub fn end_gesture(&mut self, slot: usize) {
+        if slot >= SLOT_COUNT {
+            return;
+        }
+        if self.active_gestures[slot] {
+            self.active_gestures[slot] = false;
+            self.gesture_idle_blocks[slot] = 0;
+            let norm = self.params.slot_normalized(slot);
+            let target = self.mappings.get(slot);
+            if target.mapped {
+                let raw_value = normalized_to_raw(norm, target.min, target.max);
+                let _ = self.audio_tx.push(AudioToWsEvent::GestureEnd {
+                    slot: slot as u16,
+                    normalized: norm,
+                    part: target.part,
+                    raw_value,
+                });
+            }
+        }
+    }
+
     /// Runs one pass-through cycle over a slice of stereo samples (exposed for unit tests).
     #[inline]
     pub fn process_stereo_passthrough_samples(&mut self, left: &mut [f32], right: &mut [f32]) {
@@ -85,9 +160,47 @@ impl SynthModBridge {
 
     #[inline]
     fn sync_rt_queues(&mut self, playing: bool, tempo: Option<f64>) {
-        // 1. Drain inbound WS events (wait-free, zero allocations).
-        while let Ok(_evt) = self.ws_rx.pop() {
-            // Host automation feedback / gesture forwarding is handled outside `process()`.
+        // 1. Drain inbound WS events (wait-free, zero allocations, zero locks).
+        while let Ok(ev) = self.ws_rx.pop() {
+            self.inbound_events_processed = self.inbound_events_processed.wrapping_add(1);
+            match ev {
+                WsToAudioEvent::RemoteParamValue {
+                    slot, normalized, ..
+                } => {
+                    let idx = slot as usize;
+                    if idx < SLOT_COUNT {
+                        let clamped = normalized.clamp(0.0, 1.0);
+                        self.params.set_slot_normalized_atomic(idx, clamped);
+                        self.mappings.set_remote_norm(idx, clamped);
+                        if !self.active_gestures[idx] {
+                            self.last_sent_norm[idx] = clamped;
+                        }
+                    }
+                }
+                WsToAudioEvent::GestureBegin { slot } => {
+                    let idx = slot as usize;
+                    if idx < SLOT_COUNT {
+                        self.params.set_remote_gesture_atomic(idx, true);
+                        self.mappings.set_remote_gesture(idx, true);
+                    }
+                }
+                WsToAudioEvent::GestureEnd { slot, normalized } => {
+                    let idx = slot as usize;
+                    if idx < SLOT_COUNT {
+                        let clamped = normalized.clamp(0.0, 1.0);
+                        self.params.set_remote_gesture_atomic(idx, false);
+                        self.mappings.set_remote_gesture(idx, false);
+                        self.params.set_slot_normalized_atomic(idx, clamped);
+                        self.mappings.set_remote_norm(idx, clamped);
+                        if !self.active_gestures[idx] {
+                            self.last_sent_norm[idx] = clamped;
+                        }
+                    }
+                }
+                WsToAudioEvent::ConnectionState { connected } => {
+                    self.mappings.set_connected(connected);
+                }
+            }
         }
 
         // 2. Detect chunk reloads (atomic Acquire load only, no mutex!).
@@ -116,12 +229,28 @@ impl SynthModBridge {
             });
         }
 
-        // 4. Forward changed automation slots (wait-free atomic loads + SPSC push).
+        // 4. Sync host FloatParam automation & forward changed slots with GestureBegin/GestureEnd leases.
         for slot in 0..SLOT_COUNT {
+            let host_norm = self.params.host_slot_normalized(slot);
+            if (host_norm - self.last_host_norm[slot]).abs() > 1e-6 {
+                self.last_host_norm[slot] = host_norm;
+                self.params.set_slot_normalized_atomic(slot, host_norm);
+            }
+
             let norm = self.params.slot_normalized(slot);
             if (norm - self.last_sent_norm[slot]).abs() > 1e-5 {
-                self.last_sent_norm[slot] = norm;
                 let target = self.mappings.get(slot);
+                if !self.active_gestures[slot] {
+                    self.active_gestures[slot] = true;
+                    if target.mapped {
+                        let _ = self.audio_tx.push(AudioToWsEvent::GestureBegin {
+                            slot: slot as u16,
+                            part: target.part,
+                        });
+                    }
+                }
+                self.gesture_idle_blocks[slot] = 0;
+                self.last_sent_norm[slot] = norm;
                 let raw_value = normalized_to_raw(norm, target.min, target.max);
                 let _ = self.audio_tx.push(AudioToWsEvent::ParamChange {
                     slot: slot as u16,
@@ -133,6 +262,22 @@ impl SynthModBridge {
                     signed: target.signed,
                     mapped: target.mapped,
                 });
+            } else if self.active_gestures[slot] {
+                self.gesture_idle_blocks[slot] = self.gesture_idle_blocks[slot].saturating_add(1);
+                if self.gesture_idle_blocks[slot] >= GESTURE_RELEASE_BLOCKS {
+                    self.active_gestures[slot] = false;
+                    self.gesture_idle_blocks[slot] = 0;
+                    let target = self.mappings.get(slot);
+                    if target.mapped {
+                        let raw_value = normalized_to_raw(norm, target.min, target.max);
+                        let _ = self.audio_tx.push(AudioToWsEvent::GestureEnd {
+                            slot: slot as u16,
+                            normalized: norm,
+                            part: target.part,
+                            raw_value,
+                        });
+                    }
+                }
             }
         }
     }

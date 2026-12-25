@@ -5,7 +5,7 @@
 //! -> `recall_snapshot`, and bridges lock-free `rtrb v0.4` queues with 12-byte `0x53` binary frames.
 
 use std::collections::BTreeMap;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,18 +14,21 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rtrb::{Consumer, Producer};
-use synthmod_core::profile::BinaryEncoding;
+use synthmod_core::profile::{BinaryEncoding, CompiledSchema};
 use synthmod_core::wire::{
-    BinaryFrame, BinaryFrameType, ClientKind, RecallPartState, SubscribeParts, TransportSource,
-    WireEnvelope, WireMessage,
+    AutomationSlot, BinaryFrame, BinaryFrameType, ClientKind, InstrumentSummary, RecallPartState,
+    SubscribeParts, TransportSource, WireEnvelope, WireMessage,
 };
 use tungstenite::protocol::WebSocket;
 use tungstenite::Message;
 
+use crate::params::FIXED_MACROS;
 use crate::rt_queue::{
-    raw_to_normalized, AudioToWsEvent, SlotMappingTable, WsToAudioEvent,
+    raw_to_normalized, AudioToWsEvent, SlotMappingTable, SlotTarget, WsToAudioEvent,
 };
-use crate::state::BridgeChunkField;
+use crate::state::{
+    automation_map_from_schema, is_default_xl7_automation_map, BridgeChunkField, PluginChunkV1,
+};
 
 pub const DEFAULT_WS_URL: &str = "ws://127.0.0.1:48100/v1/ws";
 
@@ -39,6 +42,7 @@ pub struct BridgeWsConfig {
     pub reconnect_initial: Duration,
     pub reconnect_max: Duration,
     pub io_poll_timeout: Duration,
+    pub preloaded_schemas: BTreeMap<String, CompiledSchema>,
 }
 
 impl Default for BridgeWsConfig {
@@ -51,8 +55,28 @@ impl Default for BridgeWsConfig {
             reconnect_initial: Duration::from_millis(250),
             reconnect_max: Duration::from_secs(5),
             io_poll_timeout: Duration::from_millis(15),
+            preloaded_schemas: BTreeMap::new(),
         }
     }
+}
+
+/// Resolves the target Hub WebSocket URL: custom `chunk.hub_url` (e.g. LAN Hub) overrides the
+/// default localhost URL while allowing explicit test `config.ws_url` overrides when `chunk.hub_url`
+/// is left at default.
+pub fn resolve_ws_url(config: &BridgeWsConfig, chunk: &PluginChunkV1) -> String {
+    if let Some(url) = chunk
+        .hub_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && url != DEFAULT_WS_URL
+    {
+        return url.to_string();
+    }
+    if !config.ws_url.trim().is_empty() {
+        return config.ws_url.trim().to_string();
+    }
+    DEFAULT_WS_URL.to_string()
 }
 
 /// Resolves `~/.synthmod/hub.token` without extra crates.
@@ -126,8 +150,8 @@ fn parse_ws_host_port(url: &str) -> Option<(String, u16)> {
     }
 }
 
-fn connect_ws_sync(config: &BridgeWsConfig) -> io::Result<WebSocket<TcpStream>> {
-    let (host, port) = parse_ws_host_port(&config.ws_url)
+fn connect_ws_sync(ws_url: &str, io_poll_timeout: Duration) -> io::Result<WebSocket<TcpStream>> {
+    let (host, port) = parse_ws_host_port(ws_url)
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "invalid ws_url"))?;
     let addr = (host.as_str(), port)
         .to_socket_addrs()?
@@ -135,11 +159,163 @@ fn connect_ws_sync(config: &BridgeWsConfig) -> io::Result<WebSocket<TcpStream>> 
         .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "could not resolve host"))?;
     let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500))?;
     stream.set_nodelay(true)?;
-    stream.set_read_timeout(Some(config.io_poll_timeout))?;
+    stream.set_read_timeout(Some(io_poll_timeout))?;
     stream.set_write_timeout(Some(Duration::from_millis(500)))?;
-    let (ws, _resp) = tungstenite::client::client(config.ws_url.as_str(), stream)
+    let (ws, _resp) = tungstenite::client::client(ws_url, stream)
         .map_err(|e| io::Error::other(e.to_string()))?;
     Ok(ws)
+}
+
+fn fetch_compiled_schema_sync(ws_url: &str, inst_id: &str, token: &str) -> Option<CompiledSchema> {
+    let (host, port) = parse_ws_host_port(ws_url)?;
+    let addr = (host.as_str(), port).to_socket_addrs().ok()?.next()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(80)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(80)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(80)));
+    let host_hdr = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let req = format!(
+        "GET /v1/instruments/{inst_id}/schema HTTP/1.1\r\nHost: {host_hdr}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut buf = Vec::new();
+    stream.read_to_end(&mut buf).ok()?;
+    let raw = std::str::from_utf8(&buf).ok()?;
+    let (head, body) = raw.split_once("\r\n\r\n")?;
+    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+        return None;
+    }
+    serde_json::from_str::<CompiledSchema>(body).ok()
+}
+
+fn resolve_slot_param_id(chunk: &BridgeChunkField, slot: u16) -> Option<String> {
+    let from_chunk = chunk.snapshot().automation_map.into_iter().find_map(|s| {
+        if s.slot == slot && !s.param_id.is_empty() {
+            Some(s.param_id)
+        } else {
+            None
+        }
+    });
+    if from_chunk.is_some() {
+        return from_chunk;
+    }
+    FIXED_MACROS
+        .get(slot as usize)
+        .map(|m| m.param_id.to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn find_slot_by_param_id(
+    chunk: &BridgeChunkField,
+    mappings: &SlotMappingTable,
+    part: u8,
+    param_id: &str,
+) -> Option<(u16, SlotTarget)> {
+    let snap = chunk.snapshot();
+    for s in &snap.automation_map {
+        if s.param_id == param_id {
+            let t = mappings.get(s.slot as usize);
+            if t.mapped && t.part == part {
+                return Some((s.slot, t));
+            }
+        }
+    }
+    for (idx, m) in FIXED_MACROS.iter().enumerate() {
+        if m.param_id == param_id {
+            let t = mappings.get(idx);
+            if t.mapped && t.part == part {
+                return Some((idx as u16, t));
+            }
+        }
+    }
+    None
+}
+
+fn hydrate_macros_for_instrument(
+    config: &BridgeWsConfig,
+    ws_url: &str,
+    token: &str,
+    inst: &InstrumentSummary,
+    chunk: &BridgeChunkField,
+    mappings: &SlotMappingTable,
+    schema_cache: &mut BTreeMap<String, CompiledSchema>,
+) {
+    let preloaded = config
+        .preloaded_schemas
+        .get(&inst.profile_id)
+        .or_else(|| config.preloaded_schemas.get(&inst.inst_id))
+        .cloned();
+
+    let schema_opt = if let Some(s) = preloaded {
+        Some(s)
+    } else if let Some(cached) = schema_cache.get(&inst.profile_id).cloned() {
+        Some(cached)
+    } else if inst.profile_id != "emu.xl7_command_station" {
+        fetch_compiled_schema_sync(ws_url, &inst.inst_id, token)
+    } else {
+        None
+    };
+
+    let Some(schema) = schema_opt else {
+        return;
+    };
+    schema_cache.insert(inst.profile_id.clone(), schema.clone());
+
+    let snap = chunk.snapshot();
+    let default_part = snap.part.unwrap_or(1).max(1);
+    let should_replace_map =
+        inst.profile_id != "emu.xl7_command_station" && is_default_xl7_automation_map(&snap.automation_map);
+
+    if should_replace_map || snap.automation_map.is_empty() {
+        let (slots, targets) = automation_map_from_schema(&schema, inst.inst_slot, default_part);
+        for (idx, target) in targets.into_iter().enumerate() {
+            mappings.set(idx, target);
+        }
+        chunk.update(|c| c.automation_map = slots);
+    } else {
+        sync_mappings_from_slots(&snap.automation_map, &schema, inst.inst_slot, mappings);
+    }
+}
+
+fn sync_mappings_from_slots(
+    slots: &[AutomationSlot],
+    schema: &CompiledSchema,
+    inst_slot: u8,
+    mappings: &SlotMappingTable,
+) {
+    for s in slots {
+        let idx = s.slot as usize;
+        if s.param_id.is_empty() {
+            mappings.set(
+                idx,
+                SlotTarget {
+                    mapped: false,
+                    signed: false,
+                    inst_slot,
+                    part: s.target_part.max(1),
+                    param_index: 0,
+                    min: 0,
+                    max: 127,
+                },
+            );
+        } else if let Some(p) = schema.parameters.iter().find(|p| p.id == s.param_id) {
+            mappings.set(
+                idx,
+                SlotTarget {
+                    mapped: p.binary_encoding != BinaryEncoding::JsonOnly,
+                    signed: p.binary_encoding == BinaryEncoding::I16Le || p.range[0] < 0,
+                    inst_slot,
+                    part: s.target_part.max(1),
+                    param_index: p.index,
+                    min: p.range[0],
+                    max: p.range[1],
+                },
+            );
+        }
+    }
 }
 
 fn send_json(ws: &mut WebSocket<TcpStream>, seq: &mut u64, msg: WireMessage) -> Result<(), tungstenite::Error> {
@@ -243,6 +419,7 @@ fn run_ws_loop(
 ) {
     let mut backoff = config.reconnect_initial;
     let mut last_transport: (bool, Option<f64>) = (false, None);
+    let mut schema_cache: BTreeMap<String, CompiledSchema> = config.preloaded_schemas.clone();
 
     while !shutdown.load(Ordering::Acquire) {
         let token = config
@@ -258,7 +435,8 @@ fn run_ws_loop(
             continue;
         };
 
-        let mut ws = match connect_ws_sync(&config) {
+        let active_ws_url = resolve_ws_url(&config, &chunk.snapshot());
+        let mut ws = match connect_ws_sync(&active_ws_url, config.io_poll_timeout) {
             Ok(ws) => ws,
             Err(_) => {
                 mappings.set_connected(false);
@@ -271,6 +449,7 @@ fn run_ws_loop(
         // Reset backoff on TCP/WS connect.
         backoff = config.reconnect_initial;
         let mut seq: u64 = 0;
+        let session_token = token.clone();
 
         if send_json(
             &mut ws,
@@ -289,6 +468,8 @@ fn run_ws_loop(
 
         let mut handshake_sent = false;
         let mut active_inst_id = chunk.snapshot().inst_id;
+        let mut active_profile_id = String::new();
+        let mut active_inst_slot: u8 = 0;
 
         mappings.set_connected(true);
         let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: true });
@@ -296,6 +477,7 @@ fn run_ws_loop(
         while !shutdown.load(Ordering::Acquire) {
             // 1. Drain outbound events from the RT audio thread.
             let mut write_failed = false;
+            let mut reconnect_for_new_url = false;
             while let Ok(evt) = audio_rx.pop() {
                 match evt {
                     AudioToWsEvent::ParamChange {
@@ -337,6 +519,56 @@ fn run_ws_loop(
                             break;
                         }
                     }
+                    AudioToWsEvent::GestureBegin { slot, part } => {
+                        if let Some(param_id) = resolve_slot_param_id(&chunk, slot)
+                            && send_json(
+                                &mut ws,
+                                &mut seq,
+                                WireMessage::GestureBegin {
+                                    inst_id: active_inst_id.clone(),
+                                    part,
+                                    param_id,
+                                },
+                            )
+                            .is_err()
+                        {
+                            write_failed = true;
+                            break;
+                        }
+                    }
+                    AudioToWsEvent::GestureEnd {
+                        slot,
+                        normalized,
+                        part,
+                        raw_value,
+                    } => {
+                        if let Some(param_id) = resolve_slot_param_id(&chunk, slot) {
+                            let target = mappings.get(slot as usize);
+                            if target.mapped {
+                                chunk.record_live_param(
+                                    part,
+                                    &target.param_index.to_string(),
+                                    raw_value,
+                                    Some((slot, normalized)),
+                                );
+                            }
+                            if send_json(
+                                &mut ws,
+                                &mut seq,
+                                WireMessage::GestureEnd {
+                                    inst_id: active_inst_id.clone(),
+                                    part,
+                                    param_id,
+                                    final_value: serde_json::json!(raw_value),
+                                },
+                            )
+                            .is_err()
+                            {
+                                write_failed = true;
+                                break;
+                            }
+                        }
+                    }
                     AudioToWsEvent::Transport {
                         playing,
                         bpm_bits,
@@ -365,7 +597,13 @@ fn run_ws_loop(
                         }
                     }
                     AudioToWsEvent::ChunkReloaded { .. } => {
-                        active_inst_id = chunk.snapshot().inst_id;
+                        let snap = chunk.snapshot();
+                        let desired_url = resolve_ws_url(&config, &snap);
+                        if desired_url != active_ws_url {
+                            reconnect_for_new_url = true;
+                            break;
+                        }
+                        active_inst_id = snap.inst_id;
                         if send_handshake_sequence(
                             &mut ws,
                             &mut seq,
@@ -382,7 +620,7 @@ fn run_ws_loop(
                     }
                 }
             }
-            if write_failed {
+            if write_failed || reconnect_for_new_url {
                 break;
             }
 
@@ -403,8 +641,19 @@ fn run_ws_loop(
                                     .or_else(|| instruments.first())
                                 {
                                     active_inst_id = inst.inst_id.clone();
+                                    active_profile_id = inst.profile_id.clone();
+                                    active_inst_slot = inst.inst_slot;
                                     chunk.update(|c| c.inst_id = inst.inst_id.clone());
                                     mappings.set_inst_slot_all(inst.inst_slot);
+                                    hydrate_macros_for_instrument(
+                                        &config,
+                                        &active_ws_url,
+                                        &session_token,
+                                        inst,
+                                        &chunk,
+                                        &mappings,
+                                        &mut schema_cache,
+                                    );
                                 }
                                 if !handshake_sent {
                                     if send_handshake_sequence(
@@ -468,20 +717,62 @@ fn run_ws_loop(
                                                     slot as u16,
                                                     normalized.clamp(0.0, 1.0),
                                                 );
+                                                let _ = ws_tx.push(
+                                                    WsToAudioEvent::RemoteParamValue {
+                                                        slot: slot as u16,
+                                                        normalized,
+                                                        inst_slot,
+                                                        part,
+                                                        param_index,
+                                                        raw_value: raw,
+                                                    },
+                                                );
                                             }
                                         }
                                     }
                                 });
                             }
                             WireMessage::AutomationMapUpdate { slots, .. } => {
+                                if let Some(schema) = schema_cache.get(&active_profile_id) {
+                                    sync_mappings_from_slots(
+                                        &slots,
+                                        schema,
+                                        active_inst_slot,
+                                        &mappings,
+                                    );
+                                }
                                 chunk.update(|c| c.automation_map = slots);
+                            }
+                            WireMessage::GestureBegin { part, param_id, .. } => {
+                                if let Some((slot, _)) =
+                                    find_slot_by_param_id(&chunk, &mappings, part, &param_id)
+                                {
+                                    let _ = ws_tx.push(WsToAudioEvent::GestureBegin { slot });
+                                }
+                            }
+                            WireMessage::GestureEnd {
+                                part,
+                                param_id,
+                                final_value,
+                                ..
+                            } => {
+                                if let Some((slot, target)) =
+                                    find_slot_by_param_id(&chunk, &mappings, part, &param_id)
+                                    && let Some(raw_i64) = final_value.as_i64()
+                                    && let Ok(raw) = i32::try_from(raw_i64)
+                                {
+                                    let normalized =
+                                        raw_to_normalized(raw, target.min, target.max);
+                                    let _ = ws_tx.push(WsToAudioEvent::GestureEnd {
+                                        slot,
+                                        normalized,
+                                    });
+                                }
                             }
                             WireMessage::PartClaimAck { .. }
                             | WireMessage::RecallProgress { .. }
                             | WireMessage::RecallResult { .. }
-                            | WireMessage::Error { .. }
-                            | WireMessage::GestureBegin { .. }
-                            | WireMessage::GestureEnd { .. } => {}
+                            | WireMessage::Error { .. } => {}
                             _ => {}
                         }
                     }

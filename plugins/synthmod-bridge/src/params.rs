@@ -2,14 +2,15 @@
 //! persistent `#[persist = "synthmod-chunk"]` (`synthmod.chunk/v1`) field.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use atomic_float::AtomicF32;
 use nih_plug::params::internals::ParamPtr;
 use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::*;
-use synthmod_core::wire::PluginChunkV1;
 
-use crate::state::BridgeChunkField;
+use crate::state::{BridgeChunkField, PluginChunkV1};
 
 pub const FIXED_MACRO_COUNT: usize = 32;
 pub const USER_MACRO_COUNT: usize = 96;
@@ -64,10 +65,13 @@ pub const FIXED_MACROS: [FixedMacroDef; FIXED_MACRO_COUNT] = [
 
 pub const PERSIST_CHUNK_KEY: &str = "synthmod-chunk";
 
-/// Plugin parameters: persistent `synthmod-chunk` plus 128 static heap-pinned `FloatParam` slots.
+/// Plugin parameters: persistent `synthmod-chunk` plus 128 static heap-pinned `FloatParam` slots
+/// and wait-free atomic mirrors for RT-safe inbound `WsToAudioEvent` write-back.
 pub struct SynthModParams {
     pub chunk: Arc<BridgeChunkField>,
     pub slots: Box<[FloatParam; SLOT_COUNT]>,
+    live_norm: Box<[AtomicF32; SLOT_COUNT]>,
+    remote_gesture: Box<[AtomicBool; SLOT_COUNT]>,
 }
 
 impl Default for SynthModParams {
@@ -78,7 +82,7 @@ impl Default for SynthModParams {
 
 impl SynthModParams {
     pub fn new(chunk: Arc<BridgeChunkField>) -> Self {
-        let slots = Box::new(std::array::from_fn(|i| {
+        let slots: Box<[FloatParam; SLOT_COUNT]> = Box::new(std::array::from_fn(|i| {
             if let Some(m) = FIXED_MACROS.get(i) {
                 let default_norm = crate::rt_queue::raw_to_normalized(m.default_raw, m.min, m.max);
                 FloatParam::new(m.label, default_norm, FloatRange::Linear { min: 0.0, max: 1.0 })
@@ -90,12 +94,54 @@ impl SynthModParams {
                     .with_value_to_string(formatters::v2s_f32_percentage(0))
             }
         }));
-        Self { chunk, slots }
+        let live_norm = Box::new(std::array::from_fn(|i| {
+            AtomicF32::new(slots[i].unmodulated_normalized_value())
+        }));
+        let remote_gesture = Box::new(std::array::from_fn(|_| AtomicBool::new(false)));
+        Self {
+            chunk,
+            slots,
+            live_norm,
+            remote_gesture,
+        }
+    }
+
+    /// Reads the host-side `FloatParam` unmodulated normalized value (`[0.0, 1.0]`).
+    #[inline]
+    pub fn host_slot_normalized(&self, slot: usize) -> f32 {
+        self.slots[slot].unmodulated_normalized_value()
+    }
+
+    /// Reads the authoritative wait-free normalized value (`[0.0, 1.0]`) for `slot`,
+    /// reflecting both DAW host automation and inbound HW/Web `WsToAudioEvent` write-backs.
+    #[inline]
+    pub fn slot_normalized(&self, slot: usize) -> f32 {
+        self.live_norm[slot].load(Ordering::Acquire)
+    }
+
+    /// Wait-free, zero-alloc atomic slot write used by `process()` for inbound `WsToAudioEvent`
+    /// write-backs and programmatic DAW automation tests.
+    #[inline]
+    pub fn set_slot_normalized_atomic(&self, slot: usize, normalized: f32) {
+        if slot < SLOT_COUNT {
+            self.live_norm[slot].store(normalized.clamp(0.0, 1.0), Ordering::Release);
+        }
     }
 
     #[inline]
-    pub fn slot_normalized(&self, slot: usize) -> f32 {
-        self.slots[slot].unmodulated_normalized_value()
+    pub fn set_remote_gesture_atomic(&self, slot: usize, active: bool) {
+        if slot < SLOT_COUNT {
+            self.remote_gesture[slot].store(active, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    pub fn is_remote_gesture_active(&self, slot: usize) -> bool {
+        if slot < SLOT_COUNT {
+            self.remote_gesture[slot].load(Ordering::Acquire)
+        } else {
+            false
+        }
     }
 }
 

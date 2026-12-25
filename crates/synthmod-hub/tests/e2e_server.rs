@@ -14,7 +14,7 @@ use synthmod_core::wire::{
 use synthmod_engine::{EngineDb, PresetRecord, sha256_hex};
 use synthmod_hub::auth::{HostAllowlist, load_or_create_token};
 use synthmod_hub::midi_io::{DEFAULT_VIRTUAL_PORT_NAME, MidiBridge};
-use synthmod_hub::server::{HubState, bind_and_prepare, build_router};
+use synthmod_hub::server::{HubState, bind_and_prepare, build_router, compute_ui_bundle_hash};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
@@ -1695,7 +1695,8 @@ async fn midi_ports_pairing_info_and_settings_rebind_metadata() {
     // 4. PUT /v1/instruments/xl7/settings persists ports and returns active MIDI state.
     let put_body = serde_json::json!({
         "midi_in_port": "MOTU 828mkII MIDI Port",
-        "midi_out_port": "MOTU 828mkII MIDI Port"
+        "midi_out_port": "MOTU 828mkII MIDI Port",
+        "packet_delay_ms": 25
     })
     .to_string();
     let (code, _, body) = srv
@@ -1710,9 +1711,14 @@ async fn midi_ports_pairing_info_and_settings_rebind_metadata() {
     let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(saved["settings"]["midi_in_port"], "MOTU 828mkII MIDI Port");
     assert_eq!(saved["settings"]["midi_out_port"], "MOTU 828mkII MIDI Port");
+    assert_eq!(saved["settings"]["packet_delay_ms"], 25);
     assert!(saved.get("active_midi_in").is_some());
     assert!(saved.get("active_midi_out").is_some());
     assert_eq!(saved["midi_mock_mode"], true);
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        assert_eq!(guard.instruments["xl7"].mux.q2_packet_delay_ms(), 25);
+    }
 }
 
 #[test]
@@ -2052,4 +2058,559 @@ async fn panels_crud_override_precedence_and_validation_e2e() {
         )
         .await;
     assert_eq!(code, 404);
+}
+
+impl TestServer {
+    async fn start_with_midi(
+        profiles: Vec<(String, String, u8, Profile)>,
+        midi: MidiBridge,
+        live_din_timeout_ms: u64,
+    ) -> Self {
+        let token = synthmod_hub::auth::generate_token_hex();
+        let db = EngineDb::open_in_memory().expect("in-memory sqlite db");
+        let ui_dir = repo_root().join("ui");
+        let allowlist = HostAllowlist::new(0, vec![]);
+        let state = HubState::new("test-hub", token.clone(), allowlist, ui_dir, db, midi, profiles)
+            .with_live_din_timeout_ms(live_din_timeout_ms);
+        let (listener, addr, state) = bind_and_prepare("127.0.0.1:0".parse().unwrap(), state)
+            .await
+            .expect("bind :0");
+        let app = build_router(state.clone());
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        Self {
+            addr,
+            token,
+            state,
+            handle,
+        }
+    }
+}
+
+#[tokio::test]
+async fn rest_ping_and_audition_contracts_e2e() {
+    // 1. Mock mode server (`--no-midi`).
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // Auth required (401) and unknown instrument (404).
+    let (c, _, _) = srv.raw_http_req("POST", "/v1/instruments/xl7/ping", &[], None).await;
+    assert_eq!(c, 401);
+    let (c, _, _) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/audition", &[], Some("{\"action\":\"note_on\"}"))
+        .await;
+    assert_eq!(c, 401);
+    let (c, _, _) = srv
+        .raw_http_req("POST", "/v1/instruments/unknown/ping", &auth, None)
+        .await;
+    assert_eq!(c, 404);
+
+    // Ping accepts empty body AND optional `{}` body in mock_sim mode.
+    let (code, _, body) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/ping", &auth, None)
+        .await;
+    assert_eq!(code, 200, "empty-body ping failed: {body}");
+    let p1: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(p1["ok"], true);
+    assert_eq!(p1["inst_id"], "xl7");
+    assert_eq!(p1["mode"], "mock_sim");
+    assert!(p1["rx_bytes"].as_u64().unwrap() > 0);
+    assert!(p1["latency_ms"].is_u64());
+    assert!(p1["detail"].as_str().is_some_and(|s| !s.is_empty()));
+
+    let (code2, _, body2) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/ping", &auth, Some("{}"))
+        .await;
+    assert_eq!(code2, 200, "json-body ping failed: {body2}");
+    assert!(
+        srv.state
+            .midi
+            .mock_din_out_log()
+            .contains(&vec![0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7])
+    );
+
+    // Audition: note_on (defaults: notes=[60], velocity=100, part=1), chord, note_off, panic.
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/audition",
+            &auth,
+            Some("{\"action\":\"note_on\"}"),
+        )
+        .await;
+    assert_eq!(code, 200, "audition note_on failed: {body}");
+    let a1: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(a1["ok"], true);
+    assert_eq!(a1["inst_id"], "xl7");
+    assert_eq!(a1["action"], "note_on");
+    assert_eq!(a1["queued_messages"], 1);
+    assert!(
+        srv.state
+            .midi
+            .mock_din_out_log()
+            .contains(&vec![0x90, 60, 100])
+    );
+    assert!(
+        srv.state.midi.mock_daw_out_log().is_empty(),
+        "audition notes MUST NEVER echo to DAW Virtual Out"
+    );
+
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/audition",
+            &auth,
+            Some("{\"action\":\"chord\",\"notes\":[60,64,67],\"velocity\":95,\"part\":2}"),
+        )
+        .await;
+    assert_eq!(code, 200);
+    let a2: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(a2["queued_messages"], 3);
+
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/audition",
+            &auth,
+            Some("{\"action\":\"note_off\",\"notes\":[60,64,67],\"part\":2}"),
+        )
+        .await;
+    assert_eq!(code, 200);
+    let a3: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(a3["queued_messages"], 3);
+
+    let before_panic_len = srv.state.midi.mock_din_out_log().len();
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/audition",
+            &auth,
+            Some("{\"action\":\"panic\",\"part\":1}"),
+        )
+        .await;
+    assert_eq!(code, 200, "audition panic failed: {body}");
+    let a4: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(a4["action"], "panic");
+    assert_eq!(a4["queued_messages"], 3);
+    let panic_slice: Vec<u8> = srv.state.midi.mock_din_out_log()[before_panic_len..]
+        .iter()
+        .flatten()
+        .copied()
+        .collect();
+    // Contains CC 64=0, CC 120=0, CC 123=0 (with or without Running Status).
+    assert!(panic_slice.windows(2).any(|w| w == [64, 0]));
+    assert!(panic_slice.windows(2).any(|w| w == [120, 0]));
+    assert!(panic_slice.windows(2).any(|w| w == [123, 0]));
+    assert!(srv.state.midi.mock_daw_out_log().is_empty());
+
+    // 2. Unbound live mode (`!mock_mode`, no DIN ports connected) -> ping returns `no_midi_port`, hw/scan returns 503.
+    let unbound_srv = TestServer::start_with_midi(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        MidiBridge::unbound_live_for_test(DEFAULT_VIRTUAL_PORT_NAME),
+        80,
+    )
+    .await;
+    let unbound_bearer = format!("Bearer {}", unbound_srv.token);
+    let unbound_auth = [("Authorization", unbound_bearer.as_str())];
+    let (pcode, _, pbody) = unbound_srv
+        .raw_http_req("POST", "/v1/instruments/xl7/ping", &unbound_auth, None)
+        .await;
+    assert_eq!(pcode, 200);
+    let p_unbound: serde_json::Value = serde_json::from_str(&pbody).unwrap();
+    assert_eq!(p_unbound["ok"], false);
+    assert_eq!(p_unbound["mode"], "no_midi_port");
+
+    let (scode, _, sbody) = unbound_srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/scan",
+            &unbound_auth,
+            Some("{\"bank_id\":\"user0\",\"max_slots\":1}"),
+        )
+        .await;
+    assert_eq!(scode, 503, "expected 503 when unbound in !mock_mode, got {scode}: {sbody}");
+    assert!(sbody.contains("HARDWARE_OFFLINE"));
+
+    // 3. Live DIN mode (`!mock_mode`, DIN In + Out bound) -> ping exchanges real Universal Device Inquiry!
+    let live_midi =
+        MidiBridge::live_loopback_for_test(DEFAULT_VIRTUAL_PORT_NAME, "UM-ONE In", "UM-ONE Out");
+    let live_srv = TestServer::start_with_midi(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        live_midi.clone(),
+        250,
+    )
+    .await;
+    let live_bearer = format!("Bearer {}", live_srv.token);
+    let live_auth = [("Authorization", live_bearer.as_str())];
+
+    let responder_state = live_srv.state.clone();
+    let responder = tokio::spawn(async move {
+        for _ in 0..50 {
+            if responder_state
+                .midi
+                .mock_din_out_log()
+                .contains(&vec![0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7])
+            {
+                responder_state.handle_raw_din_in(
+                    &[
+                        0xF0, 0x7E, 0x00, 0x06, 0x02, 0x18, 0x04, 0x00, 0x03, 0x00, 0x32, 0x30,
+                        0x30, 0x30, 0xF7,
+                    ],
+                    1000,
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    let (lcode, _, lbody) = live_srv
+        .raw_http_req("POST", "/v1/instruments/xl7/ping", &live_auth, Some("{}"))
+        .await;
+    responder.await.unwrap();
+    assert_eq!(lcode, 200, "live ping failed: {lbody}");
+    let lp: serde_json::Value = serde_json::from_str(&lbody).unwrap();
+    assert_eq!(lp["ok"], true);
+    assert_eq!(lp["mode"], "live_din");
+    assert_eq!(lp["rx_bytes"], 15);
+}
+
+#[tokio::test]
+async fn live_din_transport_librarian_scan_and_pull_e2e() {
+    let profile = load_xl7_profile();
+    let live_midi =
+        MidiBridge::live_loopback_for_test(DEFAULT_VIRTUAL_PORT_NAME, "UM-ONE In", "UM-ONE Out");
+    let srv = TestServer::start_with_midi(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, profile.clone())],
+        live_midi,
+        400,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // Background simulated hardware synth answering 5-pin DIN SysEx requests over `handle_raw_din_in`.
+    let responder_state = srv.state.clone();
+    let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_clone = stop_flag.clone();
+    let responder = tokio::spawn(async move {
+        use synthmod_engine::{HwTransport, VirtualSynthSim};
+        let mut hw_unit = VirtualSynthSim::from_profile(&profile);
+        let bank = profile.storage.as_ref().unwrap().bank_by_id("user0").unwrap().clone();
+        let mut processed = 0usize;
+        while !stop_clone.load(std::sync::atomic::Ordering::Acquire) {
+            let log = responder_state.midi.mock_din_out_log();
+            while processed < log.len() {
+                let frame = &log[processed];
+                processed += 1;
+                // E-MU 0x0C fast name query: F0 18 0F dev 55 0C 01 slot_lo slot_hi rom_lo rom_hi F7
+                if frame.len() >= 12
+                    && frame.starts_with(&[0xF0, 0x18, 0x0F, 0x00, 0x55, 0x0C])
+                {
+                    let slot = (frame[7] as u16) | ((frame[8] as u16) << 7);
+                    let name = hw_unit.query_name(&profile, 0, &bank, slot).unwrap();
+                    let mut reply = vec![0xF0, 0x18, 0x0F, 0x00, 0x55, 0x0B, 0x01, frame[7], frame[8], 0x00, 0x00];
+                    let mut nb = vec![b' '; 16];
+                    for (i, b) in name.bytes().take(16).enumerate() {
+                        nb[i] = b & 0x7F;
+                    }
+                    reply.extend_from_slice(&nb);
+                    reply.push(0xF7);
+                    responder_state.handle_raw_din_in(&reply, 2000 + slot as u64);
+                }
+                // E-MU 0x11 0x04 preset dump request -> feed all 7 chunked 0x10 0x04 SysEx packets!
+                else if frame.len() >= 12
+                    && frame.starts_with(&[0xF0, 0x18, 0x0F, 0x00, 0x55, 0x11, 0x04])
+                {
+                    let slot = (frame[7] as u16) | ((frame[8] as u16) << 7);
+                    let packets = hw_unit.request_dump(&profile, 0, &bank, slot).unwrap();
+                    for (idx, pkt) in packets.into_iter().enumerate() {
+                        responder_state.handle_raw_din_in(&pkt, 3000 + idx as u64);
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    // 1. Live DIN bank name scan (`max_slots = 2`).
+    let (scode, _, sbody) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/scan",
+            &auth,
+            Some("{\"bank_id\":\"user0\",\"mode\":\"names\",\"max_slots\":2}"),
+        )
+        .await;
+    assert_eq!(scode, 200, "live DIN scan failed: {sbody}");
+    let scan_json: serde_json::Value = serde_json::from_str(&sbody).unwrap();
+    assert_eq!(scan_json["scanned"], 2);
+
+    // 2. Live DIN multi-packet slot pull (`user0:0`, 7 chunked packets -> 1502 unpacked bytes!).
+    let (pcode, _, pbody) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/pull",
+            &auth,
+            Some("{\"bank_id\":\"user0\",\"slot\":0,\"save_to_library\":true}"),
+        )
+        .await;
+    stop_flag.store(true, std::sync::atomic::Ordering::Release);
+    responder.await.unwrap();
+
+    assert_eq!(pcode, 200, "live DIN pull failed: {pbody}");
+    let pull_json: serde_json::Value = serde_json::from_str(&pbody).unwrap();
+    assert!(pull_json["bytes_received"].as_u64().unwrap() > 1500);
+    assert_eq!(pull_json["patch"]["name"], "bas:Acid Sub 04");
+}
+
+#[tokio::test]
+async fn tier2b_recall_populates_sqlite_dump_blobs_and_recall_cancel_stops_q3_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+
+    // Seed a multi-packet SysEx preset blob (> 600 B so Q3 splits into multiple 243 B chunks).
+    let mut big_blob = vec![0xF0, 0x18, 0x0F, 0x00, 0x55, 0x10, 0x04];
+    big_blob.extend(std::iter::repeat_n(0x2A, 620));
+    big_blob.push(0xF7);
+    let blob_sha = sha256_hex(&big_blob);
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        guard
+            .db
+            .insert_preset(&PresetRecord {
+                preset_id: "p-tier2b-deep".into(),
+                inst_profile_id: "emu.xl7_command_station".into(),
+                name: "Deep Scratch Patch".into(),
+                category: "Lead".into(),
+                source_bank: "user".into(),
+                tags: "deep tier2b".into(),
+                rom_id: Some(0),
+                raw_blob: big_blob,
+                sha256: blob_sha.clone(),
+                is_favorite: false,
+                created_at: 10,
+                updated_at: 10,
+            })
+            .expect("insert deep preset");
+    }
+
+    let (mut screen, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen").await;
+    let sub = WireEnvelope::new(
+        Some(2),
+        WireMessage::Subscribe {
+            inst_id: "xl7".into(),
+            parts: Default::default(),
+            follow_hw_touch: false,
+        },
+    );
+    screen
+        .send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+        .await
+        .unwrap();
+    let _snap = screen.next().await.unwrap().unwrap();
+
+    let (mut bridge, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::DawBridge, "Bridge").await;
+
+    // 1. Cold Tier 2B RecallSnapshot referencing SQLite preset SHA-256 (must hydrate dump_blobs from DB!).
+    let recall = WireEnvelope::new(
+        Some(77),
+        WireMessage::RecallSnapshot {
+            inst_id: "xl7".into(),
+            project_key: "proj-tier2b".into(),
+            tier: RecallTier::Tier2bScratchSlots,
+            parts: vec![RecallPartState {
+                part: 1,
+                bank_cc0: None,
+                bank_cc32: None,
+                program: None,
+                values: BTreeMap::new(),
+                deep_blob_sha256: Some(blob_sha.clone()),
+            }],
+            focused_edit_part: None,
+            allow_flash_writes: true,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(serde_json::to_string(&recall).unwrap().into()))
+        .await
+        .unwrap();
+
+    let rr_txt = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .expect("recall_result timeout")
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let rr_env: WireEnvelope = serde_json::from_str(&rr_txt).unwrap();
+    match rr_env.message {
+        WireMessage::RecallResult {
+            status,
+            flash_writes_count,
+            ..
+        } => {
+            assert_eq!(status, RecallStatus::Ok);
+            assert_eq!(flash_writes_count, 1);
+        }
+        other => panic!("expected Tier 2B RecallResult Ok, got {other:?}"),
+    }
+
+    // Subscribed screen receives cancelable RecallProgress, and remaining Q3 packets stay queued.
+    let prog_txt = tokio::time::timeout(Duration::from_secs(2), screen.next())
+        .await
+        .expect("recall_progress timeout")
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let prog_env: WireEnvelope = serde_json::from_str(&prog_txt).unwrap();
+    assert!(matches!(
+        prog_env.message,
+        WireMessage::RecallProgress {
+            cancelable: true,
+            ..
+        }
+    ));
+
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        let inst = guard.instruments.get("xl7").unwrap();
+        assert!(
+            inst.mux.q3_packets_remaining() >= 2,
+            "expected remaining Q3 packets awaiting 150ms pacing, got {}",
+            inst.mux.q3_packets_remaining()
+        );
+    }
+
+    // 2. Send RecallCancel targeting seq 77 -> cancels pending Q3 job and emits immediate Canceled result!
+    let cancel = WireEnvelope::new(
+        Some(78),
+        WireMessage::RecallCancel {
+            inst_id: "xl7".into(),
+            target_seq: 77,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(serde_json::to_string(&cancel).unwrap().into()))
+        .await
+        .unwrap();
+
+    let cancel_txt = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .expect("canceled recall_result timeout")
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let cancel_env: WireEnvelope = serde_json::from_str(&cancel_txt).unwrap();
+    assert_eq!(cancel_env.seq, Some(77));
+    match cancel_env.message {
+        WireMessage::RecallResult {
+            status,
+            project_key,
+            ..
+        } => {
+            assert_eq!(status, RecallStatus::Canceled);
+            assert_eq!(project_key, "proj-tier2b");
+        }
+        other => panic!("expected Canceled RecallResult, got {other:?}"),
+    }
+
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        let inst = guard.instruments.get("xl7").unwrap();
+        assert_eq!(
+            inst.mux.q3_packets_remaining(),
+            0,
+            "RecallCancel must clear all remaining Q3 dump packets immediately"
+        );
+    }
+}
+
+#[test]
+fn ui_bundle_hash_tracks_shell_components_stages_and_showcase_deterministically() {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tmp_ui = std::env::temp_dir().join(format!(
+        "synthmod_ui_bundle_hash_test_{}_{}",
+        std::process::id(),
+        nanos
+    ));
+    for sub in ["shell", "components/nested", "stages", "showcase"] {
+        std::fs::create_dir_all(tmp_ui.join(sub)).unwrap();
+    }
+
+    std::fs::write(tmp_ui.join("shell/index.html"), b"<!doctype html><title>v1</title>").unwrap();
+    std::fs::write(tmp_ui.join("shell/tokens.css"), b":root { --a: 1; }").unwrap();
+    std::fs::write(tmp_ui.join("shell/app.js"), b"window.SynthMod = {};").unwrap();
+    std::fs::write(tmp_ui.join("components/qr-code.js"), b"// qr v1").unwrap();
+    std::fs::write(tmp_ui.join("components/nested/widget.css"), b".w {}").unwrap();
+    std::fs::write(tmp_ui.join("stages/multi-mixer.js"), b"// mixer v1").unwrap();
+    std::fs::write(tmp_ui.join("showcase/index.html"), b"<!doctype html>showcase v1").unwrap();
+    std::fs::write(tmp_ui.join("components/README.md"), b"ignored non-web asset").unwrap();
+    std::fs::write(tmp_ui.join("shell/.DS_Store"), b"ignored dotfile").unwrap();
+
+    let h0 = compute_ui_bundle_hash(&tmp_ui);
+    assert!(h0.starts_with("sha256:"), "expected sha256 prefix, got {h0}");
+    assert_eq!(h0.len(), 7 + 64);
+    assert_eq!(
+        compute_ui_bundle_hash(&tmp_ui),
+        h0,
+        "bundle hash must be deterministic across invocations"
+    );
+
+    // Non-web assets and dotfiles must not perturb the UI bundle hash.
+    std::fs::write(tmp_ui.join("components/README.md"), b"updated docs").unwrap();
+    std::fs::write(tmp_ui.join("shell/.DS_Store"), b"updated dotfile").unwrap();
+    assert_eq!(compute_ui_bundle_hash(&tmp_ui), h0);
+
+    // Edits in shell/, components/, nested components/, stages/, and showcase/ must each change the hash.
+    std::fs::write(tmp_ui.join("shell/app.js"), b"window.SynthMod = { v: 2 };").unwrap();
+    let h_shell = compute_ui_bundle_hash(&tmp_ui);
+    assert_ne!(h_shell, h0, "shell/*.js edit must update ui_bundle_hash");
+
+    std::fs::write(tmp_ui.join("components/qr-code.js"), b"// qr v2").unwrap();
+    let h_comp = compute_ui_bundle_hash(&tmp_ui);
+    assert_ne!(h_comp, h_shell, "components/*.js edit must update ui_bundle_hash");
+
+    std::fs::write(tmp_ui.join("components/nested/widget.css"), b".w { color: red; }").unwrap();
+    let h_nested = compute_ui_bundle_hash(&tmp_ui);
+    assert_ne!(
+        h_nested, h_comp,
+        "nested components/**/*.css edit must update ui_bundle_hash"
+    );
+
+    std::fs::write(tmp_ui.join("stages/multi-mixer.js"), b"// mixer v2 (32 parts)").unwrap();
+    let h_stage = compute_ui_bundle_hash(&tmp_ui);
+    assert_ne!(h_stage, h_nested, "stages/*.js edit must update ui_bundle_hash");
+
+    std::fs::write(tmp_ui.join("showcase/index.html"), b"<!doctype html>showcase v2").unwrap();
+    let h_showcase = compute_ui_bundle_hash(&tmp_ui);
+    assert_ne!(
+        h_showcase, h_stage,
+        "showcase/*.html edit must update ui_bundle_hash"
+    );
+
+    std::fs::write(tmp_ui.join("stages/new-stage.js"), b"// brand new stage").unwrap();
+    let h_added = compute_ui_bundle_hash(&tmp_ui);
+    assert_ne!(
+        h_added, h_showcase,
+        "adding a new .js asset must update ui_bundle_hash"
+    );
+
+    let _ = std::fs::remove_dir_all(&tmp_ui);
 }

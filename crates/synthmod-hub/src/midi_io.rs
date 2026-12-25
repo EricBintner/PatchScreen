@@ -7,11 +7,15 @@
 //! - Gracefully runs in mock-DIN mode if no physical MIDI interface is attached or `--no-midi`
 //!   is passed.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc as std_mpsc};
+use std::time::{Duration, Instant};
 
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use synthmod_core::profile::{FrameToken, Profile};
+use synthmod_core::storage::{PostWriteAction, StorageBank, TransferKind};
 use synthmod_engine::{
-    AssembledEvent, DinRouteResult, SoftThruMode, SoftThruRouter, SysexAssembler,
+    AssembledEvent, DinRouteResult, EngineError, HwTransport, SoftThruMode, SoftThruRouter,
+    SysexAssembler, build_unlock_footer,
 };
 use tokio::sync::mpsc;
 
@@ -290,6 +294,8 @@ struct MidiBridgeInner {
     /// Captured outbound packets (used in mock-DIN mode and diagnostics).
     mock_din_out_log: Vec<Vec<u8>>,
     mock_daw_out_log: Vec<Vec<u8>>,
+    /// Subscribers receiving every complete incoming physical DIN SysEx (`0xF0..0xF7`) frame.
+    sysex_taps: Vec<std_mpsc::Sender<Vec<u8>>>,
 }
 
 impl MidiBridge {
@@ -311,6 +317,60 @@ impl MidiBridge {
                 hardware_out_port: None,
                 mock_din_out_log: Vec::new(),
                 mock_daw_out_log: Vec::new(),
+                sysex_taps: Vec::new(),
+            })),
+            virtual_port_name: virtual_port_name.into(),
+        }
+    }
+
+    /// Creates a simulated live-DIN bridge (non-mock, with named virtualized IN/OUT ports)
+    /// for deterministic unit and integration testing of `LiveDinTransport` without touching OS CoreMIDI.
+    pub fn live_loopback_for_test(
+        virtual_port_name: impl Into<String>,
+        in_port: impl Into<String>,
+        out_port: impl Into<String>,
+    ) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(MidiBridgeInner {
+                hw_in_conn: None,
+                hw_out_conn: None,
+                virt_in_conn: None,
+                virt_out_conn: None,
+                soft_thru: SoftThruRouter::new(SoftThruMode::Auto),
+                din_parser: MidiStreamParser::new(),
+                daw_parser: MidiStreamParser::new(),
+                allow_hw_open: true,
+                rx_tx: None,
+                mock_mode: false,
+                hardware_in_port: Some(in_port.into()),
+                hardware_out_port: Some(out_port.into()),
+                mock_din_out_log: Vec::new(),
+                mock_daw_out_log: Vec::new(),
+                sysex_taps: Vec::new(),
+            })),
+            virtual_port_name: virtual_port_name.into(),
+        }
+    }
+
+    /// Creates a non-mock bridge with no hardware DIN ports bound (for testing 503 / `no_midi_port` handling).
+    pub fn unbound_live_for_test(virtual_port_name: impl Into<String>) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(MidiBridgeInner {
+                hw_in_conn: None,
+                hw_out_conn: None,
+                virt_in_conn: None,
+                virt_out_conn: None,
+                soft_thru: SoftThruRouter::new(SoftThruMode::Auto),
+                din_parser: MidiStreamParser::new(),
+                daw_parser: MidiStreamParser::new(),
+                allow_hw_open: true,
+                rx_tx: None,
+                mock_mode: false,
+                hardware_in_port: None,
+                hardware_out_port: None,
+                mock_din_out_log: Vec::new(),
+                mock_daw_out_log: Vec::new(),
+                sysex_taps: Vec::new(),
             })),
             virtual_port_name: virtual_port_name.into(),
         }
@@ -378,6 +438,7 @@ impl MidiBridge {
                 hardware_out_port: hw_out_name,
                 mock_din_out_log: Vec::new(),
                 mock_daw_out_log: Vec::new(),
+                sysex_taps: Vec::new(),
             })),
             virtual_port_name: virtual_port_name.to_string(),
         }
@@ -385,6 +446,27 @@ impl MidiBridge {
 
     pub fn is_mock_mode(&self) -> bool {
         self.inner.lock().map(|g| g.mock_mode).unwrap_or(true)
+    }
+
+    pub fn is_hw_access_enabled(&self) -> bool {
+        self.inner.lock().map(|g| g.allow_hw_open).unwrap_or(false)
+    }
+
+    /// Returns `true` when live (non-mock) mode is active AND both physical DIN In and Out ports are bound.
+    pub fn has_bidirectional_din(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|g| !g.mock_mode && g.hardware_in_port.is_some() && g.hardware_out_port.is_some())
+            .unwrap_or(false)
+    }
+
+    /// Subscribes a synchronous channel tap receiving every assembled physical DIN SysEx (`0xF0..0xF7`) frame.
+    pub fn subscribe_sysex_tap(&self) -> std_mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = std_mpsc::channel();
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.sysex_taps.push(tx);
+        }
+        rx
     }
 
     pub fn hardware_in_port(&self) -> Option<String> {
@@ -509,6 +591,11 @@ impl MidiBridge {
         let msgs_to_route = inner.din_parser.feed(raw_bytes);
 
         for msg in msgs_to_route {
+            if msg.first() == Some(&0xF0) && !inner.sysex_taps.is_empty() {
+                inner
+                    .sysex_taps
+                    .retain(|tx| tx.send(msg.clone()).is_ok());
+            }
             let route = inner.soft_thru.route_din_message(&msg, now_ms);
             if let Some(to_daw) = &route.to_daw_virtual_out {
                 if let Some(conn) = inner.virt_out_conn.as_mut() {
@@ -601,6 +688,429 @@ pub fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Default per-packet timeout for live 5-pin DIN SysEx requests/ACKs.
+pub const DEFAULT_LIVE_DIN_TIMEOUT_MS: u64 = 800;
+
+/// Single-in-flight physical 5-pin DIN SysEx transport implementing [`HwTransport`].
+///
+/// Backed by [`MidiBridge`] physical DIN TX and an `mpsc` RX SysEx tap fed by incoming DIN bytes:
+/// - Drains stale RX SysEx frames before each request.
+/// - Enforces per-frame timeout + `1x` retry (configurable for deterministic unit tests).
+/// - Supports Universal Device Inquiry (`F0 7E <dev> 06 01 F7`), fast name queries, single-packet,
+///   bank-container, multi-block addressed (`RQ1`/`DT1`), and closed-loop multi-packet chunked transfers.
+pub struct LiveDinTransport {
+    midi: MidiBridge,
+    rx: std_mpsc::Receiver<Vec<u8>>,
+    timeout: Duration,
+    retries: usize,
+}
+
+impl LiveDinTransport {
+    pub fn new(midi: MidiBridge) -> Self {
+        Self::with_timeout(
+            midi,
+            Duration::from_millis(DEFAULT_LIVE_DIN_TIMEOUT_MS),
+            1,
+        )
+    }
+
+    pub fn with_timeout(midi: MidiBridge, timeout: Duration, retries: usize) -> Self {
+        let rx = midi.subscribe_sysex_tap();
+        Self {
+            midi,
+            rx,
+            timeout,
+            retries,
+        }
+    }
+
+    /// Discards any stale SysEx frames buffered prior to the next request.
+    pub fn drain_stale_rx(&mut self) {
+        while self.rx.try_recv().is_ok() {}
+    }
+
+    fn recv_until<F>(&mut self, deadline: Instant, mut predicate: F) -> Option<Vec<u8>>
+    where
+        F: FnMut(&[u8]) -> bool,
+    {
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let rem = deadline.saturating_duration_since(now);
+            match self.rx.recv_timeout(rem) {
+                Ok(frame) => {
+                    if predicate(&frame) {
+                        return Some(frame);
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
+    /// Sends Universal Non-Realtime Device Inquiry (`F0 7E <dev_id> 06 01 F7`) and waits for
+    /// an Identity Reply (`F0 7E <dev> 06 02 ... F7`) with timeout + retry.
+    pub fn ping_device_inquiry(&mut self, device_id: u8) -> Result<Vec<u8>, EngineError> {
+        let dev = device_id & 0x7F;
+        let req = [0xF0, 0x7E, dev, 0x06, 0x01, 0xF7];
+        for _attempt in 0..=self.retries {
+            self.drain_stale_rx();
+            self.midi.send_din_out(&req);
+            let deadline = Instant::now() + self.timeout;
+            if let Some(reply) = self.recv_until(deadline, |f| {
+                f.len() >= 6
+                    && f[0] == 0xF0
+                    && f[1] == 0x7E
+                    && (dev == 0x7F || f[2] == dev || f[2] == 0x7F)
+                    && f[3] == 0x06
+                    && f[4] == 0x02
+                    && f.last() == Some(&0xF7)
+            }) {
+                return Ok(reply);
+            }
+        }
+        Err(EngineError::TransferFailed(format!(
+            "Universal Device Inquiry (device_id=0x{dev:02X}) timed out after {} attempt(s)",
+            self.retries + 1
+        )))
+    }
+}
+
+fn matches_token_prefix(frame: &[u8], pattern: &[FrameToken], device_id: u8) -> bool {
+    if frame.len() < pattern.len() {
+        return false;
+    }
+    for (idx, tok) in pattern.iter().enumerate() {
+        match tok {
+            FrameToken::Byte(b) if frame[idx] != *b => return false,
+            FrameToken::Var(v) if v == "$device_id" && frame[idx] != (device_id & 0x7F) => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+fn matches_discovery_prefix(frame: &[u8], expected: &[u8], device_id: u8) -> bool {
+    if expected.is_empty() {
+        return frame.first() == Some(&0xF0) && frame.last() == Some(&0xF7);
+    }
+    if frame.len() < expected.len() {
+        return false;
+    }
+    for (idx, &b) in expected.iter().enumerate() {
+        if b == 0xF7 {
+            break;
+        }
+        if idx == 3 && b == 0x00 {
+            if frame[idx] != (device_id & 0x7F) && frame[idx] != 0x00 {
+                return false;
+            }
+        } else if frame[idx] != b {
+            return false;
+        }
+    }
+    frame.last() == Some(&0xF7)
+}
+
+impl HwTransport for LiveDinTransport {
+    fn send_discovery(
+        &mut self,
+        profile: &Profile,
+        device_id: u8,
+    ) -> Result<Option<Vec<u8>>, EngineError> {
+        let Some(storage) = &profile.storage else {
+            return Ok(None);
+        };
+        let Some(disc) = &storage.discovery else {
+            return Ok(None);
+        };
+        if disc.request.is_empty() {
+            return Ok(None);
+        }
+        let mut req = disc.request.clone();
+        if req.len() >= 4 && req[0] == 0xF0 && req[1] == 0x18 && req[2] == 0x0F {
+            req[3] = device_id & 0x7F;
+        }
+        for _attempt in 0..=self.retries {
+            self.drain_stale_rx();
+            self.midi.send_din_out(&req);
+            let deadline = Instant::now() + self.timeout;
+            if let Some(reply) = self.recv_until(deadline, |f| {
+                matches_discovery_prefix(f, &disc.response_match, device_id)
+            }) {
+                return Ok(Some(reply));
+            }
+        }
+        Err(EngineError::TransferFailed(format!(
+            "hardware discovery timed out for '{}'",
+            profile.meta.id
+        )))
+    }
+
+    fn query_name(
+        &mut self,
+        profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+    ) -> Result<String, EngineError> {
+        let storage = profile
+            .storage
+            .as_ref()
+            .ok_or_else(|| EngineError::StorageUnsupported(profile.meta.id.clone()))?;
+        let nq = storage
+            .name_query
+            .as_ref()
+            .ok_or_else(|| EngineError::StorageUnsupported("missing name_query".into()))?;
+        let req = storage.render_name_query_frame(device_id, bank, slot)?;
+
+        for _attempt in 0..=self.retries {
+            self.drain_stale_rx();
+            self.midi.send_din_out(&req);
+            let deadline = Instant::now() + self.timeout;
+            if let Some(frame) = self.recv_until(deadline, |f| {
+                f.last() == Some(&0xF7)
+                    && f.len() > nq.name_offset
+                    && matches_token_prefix(f, &nq.response_match, device_id)
+            }) {
+                let end = if nq.name_len > 0 {
+                    (nq.name_offset + nq.name_len).min(frame.len().saturating_sub(1))
+                } else {
+                    frame.len().saturating_sub(1)
+                };
+                if end < nq.name_offset {
+                    continue;
+                }
+                let raw_slice = &frame[nq.name_offset..end];
+                let mut name = String::with_capacity(raw_slice.len());
+                for &b in raw_slice {
+                    let ch = b & 0x7F;
+                    if (0x20..=0x7E).contains(&ch) {
+                        name.push(ch as char);
+                    } else {
+                        name.push(' ');
+                    }
+                }
+                return Ok(name.trim_end().to_string());
+            }
+        }
+        Err(EngineError::TransferFailed(format!(
+            "hardware name query timed out for bank '{}' slot {}",
+            bank.id, slot
+        )))
+    }
+
+    fn request_dump(
+        &mut self,
+        profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+    ) -> Result<Vec<Vec<u8>>, EngineError> {
+        let storage = profile
+            .storage
+            .as_ref()
+            .ok_or_else(|| EngineError::StorageUnsupported(profile.meta.id.clone()))?;
+        let req = storage.render_request_frame(device_id, bank, slot)?;
+
+        for _attempt in 0..=self.retries {
+            self.drain_stale_rx();
+            self.midi.send_din_out(&req);
+
+            match storage.transfer.kind {
+                TransferKind::SinglePacket | TransferKind::BankContainer => {
+                    let deadline = Instant::now() + self.timeout;
+                    let mut candidate: Option<Vec<u8>> = None;
+                    while Instant::now() < deadline {
+                        let rem = deadline.saturating_duration_since(Instant::now());
+                        let Ok(frame) = self.rx.recv_timeout(rem) else {
+                            break;
+                        };
+                        if storage.unpack_dump(std::slice::from_ref(&frame)).is_ok() {
+                            candidate = Some(frame);
+                            break;
+                        }
+                    }
+                    if let Some(frame) = candidate {
+                        return Ok(vec![frame]);
+                    }
+                }
+                TransferKind::MultiPacketChunked | TransferKind::MultiBlockAddressed => {
+                    let mut frames: Vec<Vec<u8>> = Vec::new();
+                    let mut aborted = false;
+                    loop {
+                        let deadline = Instant::now() + self.timeout;
+                        let rem = deadline.saturating_duration_since(Instant::now());
+                        let Ok(frame) = self.rx.recv_timeout(rem) else {
+                            break;
+                        };
+                        if let Some(cl) = storage.transfer.closed_loop
+                            && frame.len() == 7
+                            && frame[0] == 0xF0
+                            && frame.last() == Some(&0xF7)
+                        {
+                            let cmd = frame[5];
+                            if cmd == cl.eof {
+                                let ack = [0xF0, frame[1], frame[2], device_id & 0x7F, frame[4], cl.ack, 0xF7];
+                                self.midi.send_din_out(&ack);
+                                break;
+                            }
+                            if cmd == cl.wait {
+                                continue;
+                            }
+                            if cmd == cl.cancel || cmd == cl.nak {
+                                aborted = true;
+                                break;
+                            }
+                        }
+
+                        if frame.len() <= storage.packing.payload_offset + 1 {
+                            continue;
+                        }
+                        if let Some(cl) = storage.transfer.closed_loop
+                            && frame.len() >= 6
+                        {
+                            let ack = [0xF0, frame[1], frame[2], device_id & 0x7F, frame[4], cl.ack, 0xF7];
+                            self.midi.send_din_out(&ack);
+                        }
+                        frames.push(frame);
+                        if storage.unpack_dump(&frames).is_ok() {
+                            return Ok(frames);
+                        }
+                    }
+                    if !aborted && !frames.is_empty() && storage.unpack_dump(&frames).is_ok() {
+                        return Ok(frames);
+                    }
+                }
+            }
+        }
+
+        Err(EngineError::TransferFailed(format!(
+            "SysEx dump request timed out for bank '{}' slot {}",
+            bank.id, slot
+        )))
+    }
+
+    fn write_dump(
+        &mut self,
+        profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+        frames: &[Vec<u8>],
+    ) -> Result<Vec<u8>, EngineError> {
+        let storage = profile
+            .storage
+            .as_ref()
+            .ok_or_else(|| EngineError::StorageUnsupported(profile.meta.id.clone()))?;
+        storage.check_slot_writable(&bank.id, slot)?;
+
+        let pause_ms = storage
+            .quirks
+            .inter_packet_pause_ms
+            .max(profile.capabilities.packet_delay_ms.default);
+        let mut acks = Vec::new();
+
+        for (idx, frame) in frames.iter().enumerate() {
+            if let Some(cl) = storage.transfer.closed_loop {
+                let mut packet_acked = false;
+                for _attempt in 0..=self.retries {
+                    self.drain_stale_rx();
+                    self.midi.send_din_out(frame);
+                    let mut deadline = Instant::now() + self.timeout;
+                    while Instant::now() < deadline {
+                        let rem = deadline.saturating_duration_since(Instant::now());
+                        let Ok(resp) = self.rx.recv_timeout(rem) else {
+                            break;
+                        };
+                        if resp.len() >= 7 && resp[0] == 0xF0 && resp.last() == Some(&0xF7) {
+                            let code = resp[5];
+                            if code == cl.wait {
+                                deadline = Instant::now() + self.timeout;
+                                continue;
+                            }
+                            if code == cl.ack {
+                                acks.push(cl.ack);
+                                packet_acked = true;
+                                break;
+                            }
+                            if code == cl.nak || code == cl.cancel {
+                                break;
+                            }
+                        }
+                    }
+                    if packet_acked {
+                        break;
+                    }
+                }
+                if !packet_acked {
+                    return Err(EngineError::TransferFailed(format!(
+                        "closed-loop write packet {idx}/{} received no ACK (0x{:02X})",
+                        frames.len(),
+                        cl.ack
+                    )));
+                }
+            } else {
+                self.midi.send_din_out(frame);
+            }
+
+            if idx + 1 < frames.len() && pause_ms > 0 {
+                std::thread::sleep(Duration::from_millis(pause_ms as u64));
+            }
+        }
+
+        if storage.quirks.pause_after_write_ms > 0 {
+            std::thread::sleep(Duration::from_millis(storage.quirks.pause_after_write_ms as u64));
+        }
+
+        let _ = device_id;
+        Ok(acks)
+    }
+
+    fn post_write(
+        &mut self,
+        profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+        _slot: u16,
+        action: PostWriteAction,
+    ) -> Result<(), EngineError> {
+        match action {
+            PostWriteAction::None => {}
+            PostWriteAction::EmuUnlockFooter => {
+                let rom_id = bank.rom_id.unwrap_or(0);
+                let footer = build_unlock_footer(device_id, rom_id)?;
+                self.midi.send_din_out(&footer);
+            }
+            PostWriteAction::RequestEditBuffer => {
+                if let Some(tokens) = profile
+                    .storage
+                    .as_ref()
+                    .and_then(|s| s.edit_buffer.as_ref())
+                    .and_then(|eb| eb.request.as_ref())
+                {
+                    let mut req = Vec::with_capacity(tokens.len());
+                    for tok in tokens {
+                        match tok {
+                            FrameToken::Byte(b) => req.push(*b),
+                            FrameToken::Var(v) if v == "$device_id" => req.push(device_id & 0x7F),
+                            _ => {}
+                        }
+                    }
+                    if req.first() == Some(&0xF0) && req.last() == Some(&0xF7) {
+                        self.midi.send_din_out(&req);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,5 +1184,39 @@ mod tests {
 
         let loopback_only = vec!["IAC Driver Bus 1".to_string()];
         assert_eq!(select_port_index(&loopback_only, "SynthMod XL-7", None), Some(0));
+    }
+
+    #[test]
+    fn live_din_transport_drains_stale_frames_and_retries_device_inquiry() {
+        let bridge = MidiBridge::live_loopback_for_test("SynthMod XL-7", "Mock DIN In", "Mock DIN Out");
+        let mut transport = LiveDinTransport::with_timeout(
+            bridge.clone(),
+            Duration::from_millis(80),
+            1,
+        );
+
+        // Inject a stale unrelated SysEx frame before the ping request; it must be drained cleanly.
+        bridge.process_din_in(&[0xF0, 0x7D, 0x00, 0x99, 0xF7], 10);
+
+        // Let attempt 0 time out (80 ms), then inject valid Device Inquiry reply during attempt 1 retry.
+        let responder = bridge.clone();
+        let worker = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(105));
+            responder.process_din_in(
+                &[0xF0, 0x7E, 0x00, 0x06, 0x02, 0x18, 0x04, 0x00, 0x03, 0x00, 0x31, 0x30, 0x30, 0x30, 0xF7],
+                120,
+            );
+        });
+
+        let reply = transport.ping_device_inquiry(0x00).expect("retry should succeed");
+        worker.join().unwrap();
+        assert_eq!(reply[0], 0xF0);
+        assert_eq!(reply[1], 0x7E);
+        assert_eq!(reply[4], 0x02);
+        // Attempt 0 + Attempt 1 both transmitted Universal Device Inquiry.
+        let sent = bridge.mock_din_out_log();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], vec![0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7]);
+        assert_eq!(sent[1], vec![0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7]);
     }
 }
