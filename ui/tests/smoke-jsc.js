@@ -209,7 +209,7 @@ MockWebSocket.prototype._error = function () {
 var WebSocket = MockWebSocket;
 window.WebSocket = MockWebSocket;
 
-/* ---------- 1. Load all 19 scripts in exact index.html order ---------- */
+/* ---------- 1. Load all 20 scripts in exact index.html order ---------- */
 var loadOrder = [
   'ui/shell/synths.js',
   'ui/shell/transport.js',
@@ -229,6 +229,7 @@ var loadOrder = [
   'ui/stages/xl7-hardware-map.js',
   'ui/stages/panel-editor.js',
   'ui/stages/panel-renderer.js',
+  'ui/stages/multi-mixer.js',
   'ui/shell/app.js'
 ];
 
@@ -242,14 +243,38 @@ assert(SM.THEMES && SM.THEMES.length === 3, '3 themes loaded');
 assert(SM.SYNTHS && SM.SYNTHS.xl7 && SM.SYNTHS.p2000 && SM.SYNTHS.m1000, '3-synth triad loaded');
 assert(typeof SM.Stages.get('custom_grid') === 'function', 'custom_grid stage registered');
 assert(typeof SM.Stages.get('xl7_hardware_map') === 'function', 'xl7_hardware_map stage registered');
+assert(typeof SM.Stages.get('multi_mixer') === 'function', 'multi_mixer stage registered');
 assert(typeof SM.Components.renderUtilityHtml === 'function', 'utility-tabs loaded');
+assert(typeof SM.Components.renderPatchDrawerHtml === 'function', 'renderPatchDrawerHtml loaded');
+assert(typeof SM.Components.bindPatchDrawer === 'function', 'bindPatchDrawer loaded');
+assertEq(loadOrder.length, 20, '20 scripts loaded matching index.html');
 var hdrHtml = docElements['sm-header'].innerHTML;
 assert(hdrHtml.indexOf('data-sm-synth-select') !== -1, 'app.js renders synth select');
 assert(hdrHtml.indexOf('sm-status-pill') !== -1, 'app.js renders status pill');
-assert(hdrHtml.indexOf('>Standard<') !== -1, 'app.js renders Standard button');
-assert(hdrHtml.indexOf('>Hardware<') !== -1, 'app.js renders Hardware button');
-assert(hdrHtml.indexOf('aria-label="Settings"') !== -1, 'app.js renders Settings gear');
+assert(hdrHtml.indexOf('sm-console-tabs') !== -1, 'app.js renders flat console tabs for xl7');
+assert(hdrHtml.indexOf('sm-console-tab') !== -1, 'app.js renders .sm-console-tab buttons');
+assert(hdrHtml.indexOf('>Standard<') !== -1, 'app.js renders Standard tab');
+assert(hdrHtml.indexOf('>Hardware<') !== -1, 'app.js renders Hardware tab');
+assert(hdrHtml.indexOf('>Mixer<') !== -1, 'app.js renders Mixer tab');
+assert(hdrHtml.indexOf('aria-label="Setup"') !== -1, 'app.js renders standalone Setup gear button');
 assert(hdrHtml.indexOf('SynthMod') === -1 && hdrHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in header');
+
+/* Header auto-hide behavior across xl7, ms2000, p2000, m1000 */
+SM._store.selectSynth('ms2000');
+var msHdr = docElements['sm-header'].innerHTML;
+assert(msHdr.indexOf('sm-console-tabs') !== -1, 'ms2000 renders .sm-console-tabs');
+assert(msHdr.indexOf('>Standard<') !== -1 && msHdr.indexOf('>Hardware<') !== -1 && msHdr.indexOf('>Mixer<') !== -1, 'ms2000 shows Standard, Hardware, Mixer');
+assert(msHdr.indexOf('aria-label="Setup"') !== -1, 'ms2000 renders Setup gear button');
+SM._store.selectSynth('p2000');
+var p2kHdr = docElements['sm-header'].innerHTML;
+assert(p2kHdr.indexOf('sm-console-tabs') !== -1, 'p2000 renders .sm-console-tabs');
+assert(p2kHdr.indexOf('>Standard<') !== -1 && p2kHdr.indexOf('>Mixer<') !== -1, 'p2000 shows Standard and Mixer');
+assert(p2kHdr.indexOf('>Hardware<') === -1, 'p2000 omits Hardware tab');
+SM._store.selectSynth('m1000');
+var m1kHdr = docElements['sm-header'].innerHTML;
+assert(m1kHdr.indexOf('sm-console-tabs') === -1, 'm1000 omits .sm-console-tabs completely');
+assert(m1kHdr.indexOf('aria-label="Setup"') !== -1, 'm1000 still renders standalone Setup gear button');
+SM._store.selectSynth('xl7');
 
 /* ---------- 2. Offline U1 Demo Mode across 3 skins x 3 synths ---------- */
 var demoStore = SM.createStore();
@@ -286,18 +311,29 @@ for (var ti = 0; ti < themes.length; ti++) {
     assert(cgHost.innerHTML.length > 100, 'custom_grid renders for ' + sid + '/' + themes[ti]);
     cgStage.unmount();
 
-    demoStore.setUtilityTab('settings');
-    var settingsTabHtml = SM.Components.renderUtilityHtml(demoStore, {});
-    assert(settingsTabHtml.indexOf('Desktop Hub Connection') !== -1, 'settings tab shows Desktop Hub Connection');
-    assert(settingsTabHtml.indexOf('data-sm-settings-dev-id') === -1, 'settings tab does not duplicate Synth Settings');
+    demoStore.setUtilityTab('setup');
+    var setupTabHtml = SM.Components.renderUtilityHtml(demoStore, {});
+    var setupTablistMatch = setupTabHtml.match(/role="tablist"[\s\S]*?<\/div>/);
+    assert(Boolean(setupTablistMatch), 'Gear bar renders tablist');
+    var setupTablist = setupTablistMatch[0];
+    assert(setupTablist.indexOf('>Setup<') !== -1 && setupTablist.indexOf('>Diagnostics<') !== -1, 'Gear bar renders Setup and Diagnostics tabs');
+    assert(setupTablist.indexOf('Patches') === -1 && setupTablist.indexOf('data-sm-util-tab="patches"') === -1, 'Gear tablist has zero Patches tab');
+    assertEq((setupTablist.match(/role="tab"/g) || []).length, 2, 'Gear tablist has strictly 2 tabs');
+    assert(setupTabHtml.indexOf('Visual Skin') !== -1, 'Setup tab shows Visual Skin');
+    assert(setupTabHtml.indexOf('Desktop Hub Connection') !== -1, 'Setup tab shows Desktop Hub Connection');
+    assert(setupTabHtml.indexOf('All Supported Synths') !== -1, 'Setup tab shows All Supported Synths');
+    assert(setupTabHtml.indexOf('External Controller Mapping') !== -1, 'Setup tab shows External Controller Mapping');
+    assert(setupTabHtml.indexOf('MIDI Thru:') !== -1, 'Setup tab shows MIDI Thru pill');
+    assert(setupTabHtml.indexOf('Control Source:') !== -1, 'Setup tab shows Control Source pill');
+    assertEq((setupTabHtml.match(/data-sm-settings-dev-id/g) || []).length, 1, 'Setup tab renders single Synth Settings card');
 
     demoStore.setUtilityTab('patches');
-    assert(SM.Components.renderUtilityHtml(demoStore, {}).indexOf('sm-util-patch-card') !== -1, 'patches tab renders');
+    assert(SM.Components.renderUtilityHtml(demoStore, {}).indexOf('sm-util-patch-card') !== -1, 'legacy patches tab render still works');
     demoStore.setUtilityTab('synths');
     var synthsHtml = SM.Components.renderUtilityHtml(demoStore, {});
-    assert(synthsHtml.indexOf('MIDI Thru:') !== -1, 'synths tab shows MIDI Thru pill');
-    assert(synthsHtml.indexOf('Control Source:') !== -1, 'synths tab shows Control Source pill');
-    assert(synthsHtml.indexOf('data-sm-settings-dev-id') !== -1, 'synths tab renders Synth Settings once');
+    assert(synthsHtml.indexOf('MIDI Thru:') !== -1, 'synths alias routes to unified Setup with MIDI Thru pill');
+    assert(synthsHtml.indexOf('Control Source:') !== -1, 'synths alias routes to unified Setup with Control Source pill');
+    assertEq((synthsHtml.match(/data-sm-settings-dev-id/g) || []).length, 1, 'synths alias renders single Synth Settings card');
     demoStore.setUtilityTab('diagnostics');
     var diagHtml = SM.Components.renderUtilityHtml(demoStore, {});
     assert(diagHtml.indexOf('Internal Link Self-Test (0x53)') !== -1, 'diagnostics tab shows 0x53 self-test');
@@ -1641,6 +1677,149 @@ fetch = undefined;
   assertEq(edStore.deleteUserPanel('ms2000', 'official.korg_ms2000.hardware').ok, true, 'deleteUserPanel succeeds');
   assertEq(edStore.getPanel('ms2000').name, SM.PANELS.ms2000.name, 'deleteUserPanel restores official base');
   assertEq(edStore.getPanel('ms2000')._source, 'panel_file', 'restored base tagged panel_file');
+})();
+
+/* ---------- 16b. Slide-out Patch Drawer & Multi Mixer Stage ---------- */
+(function () {
+  var dmStore = SM.createStore();
+  dmStore.selectSynth('xl7');
+  assertEq(dmStore.getScreen(), 'main', 'drawer test starts on main screen');
+  assertEq(dmStore.isPatchDrawerOpen(), false, 'patch drawer starts closed');
+
+  /* open / close / toggle / subTab */
+  dmStore.openPatchDrawer();
+  assertEq(dmStore.isPatchDrawerOpen(), true, 'openPatchDrawer opens drawer');
+  assertEq(dmStore.getScreen(), 'main', 'openPatchDrawer keeps screen main');
+  var drawerHtml = SM.Components.renderPatchDrawerHtml(dmStore, {});
+  assert(drawerHtml.indexOf('sm-patch-drawer-head') !== -1, 'renderPatchDrawerHtml renders drawer header');
+  assert(drawerHtml.indexOf('data-sm-drawer-close') !== -1, 'renderPatchDrawerHtml renders close button');
+  assert(drawerHtml.indexOf('sm-util-patch-card') !== -1, 'renderPatchDrawerHtml renders patch cards');
+  assert(drawerHtml.indexOf('Patches') !== -1 && drawerHtml.indexOf('XL-7') !== -1, 'drawer header titles active synth');
+  assert(drawerHtml.indexOf('SynthMod') === -1 && drawerHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in patch drawer');
+
+  dmStore.closePatchDrawer();
+  assertEq(dmStore.isPatchDrawerOpen(), false, 'closePatchDrawer closes drawer');
+  dmStore.togglePatchDrawer('hw');
+  assertEq(dmStore.isPatchDrawerOpen(), true, 'togglePatchDrawer opens drawer');
+  assertEq(dmStore.getPatchDrawerSubTab(), 'hw', 'togglePatchDrawer sets hw sub-tab');
+  var hwDrawerHtml = SM.Components.renderPatchDrawerHtml(dmStore, {});
+  assert(hwDrawerHtml.indexOf('Synth Memory (Beta)') !== -1, 'drawer hw sub-tab renders Synth Memory');
+  dmStore.togglePatchDrawer();
+  assertEq(dmStore.isPatchDrawerOpen(), false, 'second togglePatchDrawer closes drawer');
+
+  /* openUtility closes drawer; openPatchDrawer from utility switches back to main */
+  dmStore.openPatchDrawer('library');
+  assertEq(dmStore.isPatchDrawerOpen(), true, 'drawer reopened before openUtility');
+  dmStore.openUtility('setup');
+  assertEq(dmStore.getScreen(), 'utility', 'openUtility enters utility screen');
+  assertEq(dmStore.isPatchDrawerOpen(), false, 'openUtility closes open patch drawer');
+  dmStore.openPatchDrawer();
+  assertEq(dmStore.isPatchDrawerOpen(), true, 'openPatchDrawer reopens from utility');
+  assertEq(dmStore.getScreen(), 'main', 'openPatchDrawer returns screen to main');
+  dmStore.closePatchDrawer();
+
+  /* Browse… button in PatchBar toggles drawer while keeping screen === 'main' */
+  var pbClosedHtml = SM.Components.renderPatchBarHtml(dmStore, {});
+  assert(pbClosedHtml.indexOf('data-sm-patch-browse="1"') !== -1, 'PatchBar renders Browse… button');
+  assert(pbClosedHtml.indexOf('aria-expanded="false"') !== -1, 'Browse… aria-expanded=false when closed');
+  var browseBtn = makeEl('button');
+  var pbRoot = makeEl('div');
+  pbRoot.querySelector = function (sel) {
+    if (sel === '[data-sm-patch-browse]') return browseBtn;
+    return null;
+  };
+  var pbNotifyCount = 0;
+  SM.Components.bindPatchBar(pbRoot, dmStore, {}, function () { pbNotifyCount += 1; });
+  assertEq(typeof browseBtn.listeners.click, 'function', 'bindPatchBar attaches click handler to Browse…');
+  browseBtn.listeners.click();
+  assertEq(dmStore.isPatchDrawerOpen(), true, 'clicking Browse… opens patch drawer');
+  assertEq(dmStore.getScreen(), 'main', 'clicking Browse… keeps screen === main');
+  assert(pbNotifyCount >= 1, 'clicking Browse… triggers rerender callback');
+  var pbOpenHtml = SM.Components.renderPatchBarHtml(dmStore, {});
+  assert(pbOpenHtml.indexOf('aria-expanded="true"') !== -1, 'Browse… aria-expanded=true when open');
+  browseBtn.listeners.click();
+  assertEq(dmStore.isPatchDrawerOpen(), false, 'clicking Browse… again closes patch drawer');
+
+  /* multi_mixer stage routing across multitimbral & mono-timbral synths */
+  var multiSynths = ['xl7', 'p2000', 'tx81z', 'ms2000'];
+  for (var mi = 0; mi < multiSynths.length; mi++) {
+    dmStore.selectSynth(multiSynths[mi]);
+    dmStore.setLayout('multi_mixer');
+    assertEq(dmStore.getLayout(), 'multi_mixer', multiSynths[mi] + ' accepts multi_mixer layout');
+  }
+  dmStore.selectSynth('xl7');
+  dmStore.setLayout('multi_mixer');
+  dmStore.selectSynth('p2000');
+  assertEq(dmStore.getLayout(), 'multi_mixer', 'multi_mixer preserved across xl7 -> p2000');
+  dmStore.selectSynth('m1000');
+  assertEq(dmStore.getLayout(), 'custom_grid', 'multi_mixer resets to custom_grid on mono-timbral m1000');
+  dmStore.setLayout('multi_mixer');
+  assertEq(dmStore.getLayout(), 'custom_grid', 'setLayout(multi_mixer) blocked on mono-timbral m1000');
+
+  /* multi_mixer fallback rendering on mono-timbral m1000 */
+  var m1kMixHost = makeEl('div');
+  var m1kMixStage = SM.Stages.get('multi_mixer')();
+  m1kMixStage.mount(m1kMixHost, dmStore);
+  assert(m1kMixHost.innerHTML.indexOf('single-part synth') !== -1, 'multi_mixer renders fallback on m1000');
+  assert(m1kMixHost.innerHTML.indexOf('data-sm-mixer-back="1"') !== -1, 'm1000 fallback renders Back to Standard button');
+  m1kMixStage.unmount();
+
+  /* multi_mixer mounts across all 3 skins */
+  dmStore.selectSynth('xl7');
+  dmStore.setLayout('multi_mixer');
+  var mixThemes = ['hardware', 'metal', 'vector'];
+  for (var mti = 0; mti < mixThemes.length; mti++) {
+    dmStore.setTheme(mixThemes[mti]);
+    var mmHost = makeEl('div');
+    var mmStage = SM.Stages.get('multi_mixer')();
+    mmStage.mount(mmHost, dmStore);
+    assert(mmHost.innerHTML.indexOf('data-sm-stage="multi_mixer"') !== -1, 'multi_mixer mounts on ' + mixThemes[mti]);
+    assert(mmHost.innerHTML.indexOf('data-sm-mixer-strip="16"') !== -1, 'multi_mixer renders 16 strips for xl7 on ' + mixThemes[mti]);
+    assert(mmHost.innerHTML.indexOf('data-sm-mixer-vol="1"') !== -1 && mmHost.innerHTML.indexOf('data-sm-mixer-pan="1"') !== -1, 'multi_mixer renders Volume and Pan sliders');
+    assert(mmHost.innerHTML.indexOf('data-sm-mixer-mute="1"') !== -1 && mmHost.innerHTML.indexOf('data-sm-mixer-patch="1"') !== -1, 'multi_mixer renders Mute and Patch controls');
+    assert(mmHost.innerHTML.indexOf('SynthMod') === -1 && mmHost.innerHTML.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in multi_mixer');
+    mmStage.unmount();
+  }
+
+  /* Per-part Volume, Pan, Mute, and Patch persistence */
+  dmStore.setChannelVolume(2, 83);
+  dmStore.setChannelPan(2, 24);
+  dmStore.setChannelMuted(2, true);
+  dmStore.setChannelPatch(2, 'xl7-warm-pad');
+  dmStore.setChannelPan(3, 999);
+  assertEq(dmStore.getChannelPan(3), 127, 'setChannelPan clamps high to 127');
+  dmStore.setChannelPan(3, -5);
+  assertEq(dmStore.getChannelPan(3), 0, 'setChannelPan clamps low to 0');
+  var reloadStore = SM.createStore();
+  reloadStore.selectSynth('xl7');
+  assertEq(reloadStore.getChannelVolume(2), 83, 'part 2 Volume persisted');
+  assertEq(reloadStore.getChannelPan(2), 24, 'part 2 Pan persisted');
+  assertEq(reloadStore.isChannelMuted(2), true, 'part 2 Mute persisted');
+  assertEq(reloadStore.getChannelPatchName(2), SM.SYNTHS.xl7.patches.filter(function (p) { return p.id === 'xl7-warm-pad'; })[0].name, 'part 2 Patch persisted');
+
+  /* Clicking Edit on a part calls setPart(ch) + setLayout('custom_grid') */
+  var editBtn = makeEl('button');
+  editBtn.setAttribute('data-sm-mixer-edit', '4');
+  var mmBindHost = makeEl('div');
+  mmBindHost.querySelectorAll = function (sel) {
+    if (sel === '[data-sm-mixer-edit]') return [editBtn];
+    return [];
+  };
+  var editStage = SM.Stages.get('multi_mixer')();
+  dmStore.setLayout('multi_mixer');
+  editStage.mount(mmBindHost, dmStore);
+  assertEq(typeof editBtn.listeners.click, 'function', 'multi_mixer binds Edit click handler');
+  editBtn.listeners.click();
+  assertEq(dmStore.activePart, 4, 'Edit button calls setPart(4)');
+  assertEq(dmStore.getLayout(), 'custom_grid', 'Edit button switches layout to custom_grid');
+  editStage.unmount();
+
+  /* Restore defaults so subsequent sections start clean */
+  dmStore.setChannelVolume(2, 110);
+  dmStore.setChannelPan(2, 64);
+  dmStore.setChannelMuted(2, false);
+  dmStore.setTheme('hardware');
+  dmStore.setPart(1);
 })();
 
 /* ---------- 17. Static Safari 12 Forbidden-Syntax Audit ---------- */

@@ -3592,3 +3592,281 @@
 }
 
 
+
+/* ==========================================================================
+   Lock-In UX Pass: Patch Drawer, Multi Mixer & Flat 2-Tab Setup Bar
+   (Strict Safari 12 / ES2017: zero Flexbox gap, zero :where(), zero URLs)
+   ========================================================================== */
+
+/* --- Flat 2-Tab Setup | Diagnostics Bar --- */
+.sm-utility-tabs {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--sm-line-strong, var(--sm-line));
+  margin-bottom: 12px;
+  padding-bottom: 0;
+}
+.sm-util-tab {
+  min-height: 40px;
+  padding: 0 16px;
+  margin-right: 12px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--sm-muted);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+.sm-util-tab:last-child {
+  margin-right: 0;
+}
+.sm-util-tab:hover {
+  color: var(--sm-ink);
+}
+.sm-util-tab.is-active {
+  color: var(--sm-ink);
+  border-bottom-color: var(--sm-accent);
+}
+.sm-controller-postmvp-note {
+  margin: 4px 2px 0 2px;
+  font-size: 12px;
+  font-style: italic;
+  color: var(--sm-muted);
+}
+
+/* --- Slide-Out Patch Drawer Inner Layout --- */
+.sm-patch-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--sm-line-strong, var(--sm-line));
+  background: var(--sm-panel, var(--sm-deck));
+  flex-shrink: 0;
+}
+.sm-patch-drawer-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--sm-ink);
+}
+.sm-patch-drawer-close {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  font-size: 20px;
+  line-height: 1;
+}
+.sm-patch-drawer-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px 14px 20px 14px;
+}
+
+/* --- Multitimbral Multi Mixer Stage (.sm-multi-mixer / .sm-mixer-*) --- */
+.sm-multi-mixer {
+  display: block;
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  color: var(--sm-ink);
+}
+.sm-multi-mixer > * + * {
+  margin-top: 12px;
+}
+.sm-mixer-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--sm-panel, var(--sm-deck));
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  border-radius: var(--sm-radius-lg);
+}
+.sm-mixer-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-gap: 10px;
+}
+.sm-mixer-strip {
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  background: var(--sm-panel, var(--sm-deck));
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  border-radius: var(--sm-radius-lg);
+  min-width: 0;
+  box-shadow: inset 0 1px 0 var(--sm-bevel-hi, rgba(255, 255, 255, 0.06));
+}
+.sm-mixer-strip.is-active {
+  border-color: var(--sm-accent);
+  box-shadow: inset 0 1px 0 var(--sm-bevel-hi, rgba(255, 255, 255, 0.12)),
+              0 0 0 1px var(--sm-accent-soft);
+}
+.sm-mixer-strip.is-muted {
+  opacity: 0.58;
+}
+.sm-mixer-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.sm-mixer-part-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--sm-silk, var(--sm-ink));
+  font-variant-numeric: tabular-nums;
+}
+.sm-mixer-edit-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  border-radius: var(--sm-radius);
+  background: var(--sm-well);
+  color: var(--sm-ink);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+.sm-mixer-edit-btn:hover {
+  border-color: var(--sm-accent);
+}
+.sm-mixer-patch-select {
+  width: 100%;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+.sm-mixer-ctrl-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sm-mixer-ctrl-row > label,
+.sm-mixer-ctrl-row > span:first-child {
+  min-width: 32px;
+  margin-right: 6px;
+  color: var(--sm-muted);
+  font-weight: 600;
+}
+.sm-mixer-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  cursor: pointer;
+  margin-right: 6px;
+}
+.sm-mixer-mute-btn {
+  width: 100%;
+  min-height: 34px;
+  margin-top: 4px;
+  padding: 0 10px;
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  border-radius: var(--sm-radius);
+  background: linear-gradient(180deg, var(--sm-key-top, var(--sm-well)) 0%, var(--sm-key-bot, var(--sm-deck)) 100%);
+  color: var(--sm-ink);
+  font-size: 12px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+.sm-mixer-mute-btn:hover {
+  border-color: var(--sm-accent);
+}
+.sm-mixer-mute-btn.is-muted,
+.sm-mixer-mute-btn[aria-pressed="true"] {
+  background: var(--sm-accent-soft);
+  border-color: var(--sm-accent);
+  color: var(--sm-ink);
+}
+
+/* --- Skin Overrides: Brushed Metal --- */
+[data-theme="metal"] .sm-patch-drawer-head,
+[data-theme="metal"] .sm-mixer-head,
+[data-theme="metal"] .sm-mixer-strip {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.06) 0px,
+      rgba(255, 255, 255, 0.06) 1px,
+      rgba(0, 0, 0, 0.03) 1px,
+      rgba(0, 0, 0, 0.03) 2px,
+      transparent 2px,
+      transparent 4px
+    ),
+    linear-gradient(135deg, #DFE3E8 0%, #BFC6CF 42%, #A9B1BC 60%, #D4D9E0 86%, #B8BFC8 100%);
+  border-color: #88919D;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+}
+[data-theme="metal"] .sm-patch-drawer-title,
+[data-theme="metal"] .sm-mixer-part-label {
+  color: #1E2228;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+[data-theme="metal"] .sm-mixer-edit-btn,
+[data-theme="metal"] .sm-mixer-mute-btn {
+  background: linear-gradient(180deg, #EAEEF3 0%, #C4CAD3 100%);
+  border-color: #828B97;
+  color: #1E2228;
+}
+[data-theme="metal"] .sm-mixer-mute-btn.is-muted,
+[data-theme="metal"] .sm-mixer-mute-btn[aria-pressed="true"] {
+  background: #D94E28;
+  border-color: #B43D1D;
+  color: #FFFFFF;
+}
+[data-theme="metal"] .sm-util-tab.is-active {
+  color: #1E2228;
+  border-bottom-color: #D94E28;
+}
+
+/* --- Skin Overrides: Retro Vector P31 --- */
+[data-theme="vector"] .sm-patch-drawer-head,
+[data-theme="vector"] .sm-mixer-head,
+[data-theme="vector"] .sm-mixer-strip,
+[data-theme="vector"] .sm-mixer-edit-btn,
+[data-theme="vector"] .sm-mixer-mute-btn {
+  background: #050806;
+  border-color: #1C6B3A;
+  border-radius: 1px;
+  box-shadow: none;
+  color: #39E575;
+}
+[data-theme="vector"] .sm-mixer-strip.is-active,
+[data-theme="vector"] .sm-mixer-mute-btn.is-muted,
+[data-theme="vector"] .sm-mixer-mute-btn[aria-pressed="true"] {
+  background: #0D2416;
+  border-color: #39E575;
+  color: #8AFFB0;
+}
+[data-theme="vector"] .sm-patch-drawer-title,
+[data-theme="vector"] .sm-mixer-part-label,
+[data-theme="vector"] .sm-util-tab.is-active {
+  color: #8AFFB0;
+}
+[data-theme="vector"] .sm-util-tab.is-active {
+  border-bottom-color: #39E575;
+}
+
+@media (max-width: 980px) {
+  .sm-mixer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .sm-mixer-grid {
+    grid-template-columns: 1fr;
+  }
+}

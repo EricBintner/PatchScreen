@@ -408,7 +408,7 @@
       var pushDisabled = (!s.writable || s.reserved || !hwWriteEnabled) ? ' disabled="disabled"' : '';
       var pushTitle = s.reserved
         ? 'Reserved for session recall (locked)'
-        : (!s.writable ? 'Read-only ROM slot' : (!hwWriteEnabled ? 'Enable Synth Memory Writes in Synths & MIDI' : 'Preview and confirm writing current patch to this slot'));
+        : (!s.writable ? 'Read-only ROM slot' : (!hwWriteEnabled ? 'Enable Synth Memory Writes in Setup' : 'Preview and confirm writing current patch to this slot'));
 
       rowsHtml += '' +
         '<tr>' +
@@ -446,7 +446,7 @@
       '<span class="sm-badge ' + (hwWriteEnabled ? 'sm-badge-accent' : '') + '">' + (hwWriteEnabled ? 'Synth Memory Writes: On (Beta)' : 'Synth Memory Writes: Off (Safe Mode)') + '</span>' +
       protectHtml +
       lastScanHtml +
-      (hwWriteEnabled ? '' : '<button type="button" class="sm-btn sm-btn-sm" data-sm-hw-open-settings="1">Enable in Synths &amp; MIDI</button>') +
+      (hwWriteEnabled ? '' : '<button type="button" class="sm-btn sm-btn-sm" data-sm-hw-open-settings="1">Enable in Setup</button>') +
       '</div>' +
       '<div class="sm-hw-toolbar">' +
       '<select class="sm-select sm-hw-bank-select" data-sm-hw-bank="1" aria-label="Synth bank">' + bankOpts + '</select>' +
@@ -746,10 +746,9 @@
       '</section>';
   }
 
-  function renderSynthsTabHtml(store, uiState) {
+  function renderSynthSelectorGridHtml(store) {
     var activeSynth = store.getSynth() || { id: 'xl7', controls: [] };
     var synths = getAllSynths();
-
     var cardsHtml = '';
     var i;
     var s;
@@ -802,6 +801,15 @@
         '</article>';
     }
 
+    return '' +
+      '<section class="sm-util-section" aria-label="All Supported Synths">' +
+      '<h3 class="sm-section-title">All Supported Synths (Switch or Preview)</h3>' +
+      '<p class="sm-section-sub sm-util-catalog-sub">Synths wired to this Hub appear under My Rig above. Select any synth below to switch views or try offline demo profiles.</p>' +
+      '<div class="sm-synth-grid">' + cardsHtml + '</div>' +
+      '</section>';
+  }
+
+  function renderSynthsTabHtml(store, uiState) {
     var controllerTableHtml = typeof Components.renderControllerTableHtml === 'function'
       ? Components.renderControllerTableHtml(store)
       : '';
@@ -813,11 +821,7 @@
       renderLiveHubInstrumentsHtml(store) +
       renderRecallBannerHtml(store) +
       renderSynthSettingsCardHtml(store, uiState) +
-      '<section class="sm-util-section" aria-label="All Supported Synths">' +
-      '<h3 class="sm-section-title">All Supported Synths (Switch or Preview)</h3>' +
-      '<p class="sm-section-sub sm-util-catalog-sub">Synths wired to this Hub appear under My Rig above. Select any synth below to switch views or try offline demo profiles.</p>' +
-      '<div class="sm-synth-grid">' + cardsHtml + '</div>' +
-      '</section>' +
+      renderSynthSelectorGridHtml(store) +
       controllerTableHtml +
       '</div>';
   }
@@ -1037,7 +1041,7 @@
     return '' +
       '<div class="sm-util-panel">' +
       '<div class="sm-diag-link-row">' +
-      '<span class="sm-section-sub">Manage pairing and Hub URL in <strong>Settings</strong>.</span>' +
+      '<span class="sm-section-sub">Manage pairing and Hub URL in <strong>Setup</strong>.</span>' +
       '<button type="button" class="sm-btn sm-btn-sm" data-sm-diag-open-settings="1">Desktop Hub Connection</button>' +
       '</div>' +
       '<div class="sm-diag-grid">' +
@@ -1134,51 +1138,86 @@
       '</section>';
   }
 
-  function renderSettingsTabHtml(store, uiState) {
+  function renderSetupTabHtml(store, uiState) {
+    var controllerTableHtml = typeof Components.renderControllerTableHtml === 'function'
+      ? Components.renderControllerTableHtml(store)
+      : '';
+    var controllerNoteHtml = controllerTableHtml
+      ? '<p class="sm-section-sub sm-controller-postmvp-note">Standalone Hub-routed Dedicated Controller Mode is planned post-MVP.</p>'
+      : '';
+
     return '' +
       '<div class="sm-util-panel">' +
       renderSkinPickerHtml(store) +
       renderHubConnectCardHtml(store, uiState) +
       renderBroadcastPrefCardHtml(store) +
+      renderHubSummaryStripHtml(store) +
+      renderNoMidiBannerHtml(store) +
+      renderRecallBannerHtml(store) +
+      renderLiveHubInstrumentsHtml(store) +
+      renderSynthSettingsCardHtml(store, uiState) +
+      renderSynthSelectorGridHtml(store) +
+      controllerTableHtml +
+      controllerNoteHtml +
       '</div>';
   }
 
   function renderUtilityHtml(store, uiState) {
     var state = uiState || {};
     var activeTab = (store && typeof store.getUtilityTab === 'function')
-      ? (store.getUtilityTab() || 'patches')
-      : 'patches';
+      ? (store.getUtilityTab() || 'setup')
+      : 'setup';
 
     var bodyHtml = '';
-    if (activeTab === 'settings') {
-      bodyHtml = renderSettingsTabHtml(store, state);
-    } else if (activeTab === 'synths') {
-      bodyHtml = renderSynthsTabHtml(store, state);
-    } else if (activeTab === 'diagnostics') {
+    var isDiag = activeTab === 'diagnostics';
+    var isSetup = activeTab === 'setup' || activeTab === 'settings' || activeTab === 'synths';
+
+    if (isDiag) {
       bodyHtml = renderDiagnosticsTabHtml(store, state);
-    } else {
-      activeTab = 'patches';
+    } else if (activeTab === 'patches') {
+      // Legacy direct unit-test call only — not a tab in the Gear bar.
       bodyHtml = renderPatchesTabHtml(store, state);
+    } else {
+      isSetup = true;
+      bodyHtml = renderSetupTabHtml(store, state);
     }
 
     return '' +
-      '<section class="sm-utility" aria-label="Utility view">' +
-      '<div class="sm-utility-tabs" role="tablist" aria-label="Utility sections">' +
-      '<button type="button" role="tab" class="sm-util-tab' + (activeTab === 'settings' ? ' is-active' : '') + '" ' +
-      'data-sm-util-tab="settings" aria-selected="' + (activeTab === 'settings' ? 'true' : 'false') + '">Settings</button>' +
-      '<button type="button" role="tab" class="sm-util-tab' + (activeTab === 'patches' ? ' is-active' : '') + '" ' +
-      'data-sm-util-tab="patches" aria-selected="' + (activeTab === 'patches' ? 'true' : 'false') + '">Patches</button>' +
-      '<button type="button" role="tab" class="sm-util-tab' + (activeTab === 'synths' ? ' is-active' : '') + '" ' +
-      'data-sm-util-tab="synths" aria-selected="' + (activeTab === 'synths' ? 'true' : 'false') + '">Synths &amp; MIDI</button>' +
-      '<button type="button" role="tab" class="sm-util-tab' + (activeTab === 'diagnostics' ? ' is-active' : '') + '" ' +
-      'data-sm-util-tab="diagnostics" aria-selected="' + (activeTab === 'diagnostics' ? 'true' : 'false') + '">Diagnostics</button>' +
+      '<section class="sm-utility" aria-label="Setup and Diagnostics">' +
+      '<div class="sm-utility-tabs" role="tablist" aria-label="Setup sections">' +
+      '<button type="button" role="tab" class="sm-util-tab' + (isSetup ? ' is-active' : '') + '" ' +
+      'data-sm-util-tab="setup" aria-selected="' + (isSetup ? 'true' : 'false') + '">Setup</button>' +
+      '<button type="button" role="tab" class="sm-util-tab' + (isDiag ? ' is-active' : '') + '" ' +
+      'data-sm-util-tab="diagnostics" aria-selected="' + (isDiag ? 'true' : 'false') + '">Diagnostics</button>' +
       '</div>' +
       bodyHtml +
       '</section>';
   }
 
-  function bindPatchLoadButtons(rootEl, store, uiState, notify) {
+  function renderPatchDrawerHtml(store, uiState) {
     var state = uiState || {};
+    var synth = (store && typeof store.getSynth === 'function') ? (store.getSynth() || {}) : {};
+    var shortName = synth.shortName || synth.name || 'Synth';
+    var subTab = state.patchSubTab;
+    if (!subTab && store && typeof store.getPatchDrawerSubTab === 'function') {
+      var storeSub = store.getPatchDrawerSubTab();
+      subTab = storeSub === 'hw' ? 'hw' : 'software';
+      state.patchSubTab = subTab;
+    }
+
+    return '' +
+      '<div class="sm-patch-drawer-head">' +
+      '<h2 class="sm-patch-drawer-title">Patches &middot; ' + escapeHtml(shortName) + '</h2>' +
+      '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost sm-patch-drawer-close" data-sm-drawer-close="1" aria-label="Close Patch Library">&times;</button>' +
+      '</div>' +
+      '<div class="sm-patch-drawer-body">' +
+      renderPatchesTabHtml(store, state) +
+      '</div>';
+  }
+
+  function bindPatchLoadButtons(rootEl, store, uiState, notify, opts) {
+    var state = uiState || {};
+    var isDrawer = Boolean(opts && opts.isDrawer);
     var auditionBtns = rootEl.querySelectorAll('[data-sm-util-audition]');
     var i;
     for (i = 0; i < auditionBtns.length; i++) {
@@ -1205,8 +1244,12 @@
               ok = false;
             }
           }
-          if (ok && typeof store.setScreen === 'function') {
-            store.setScreen('main');
+          if (ok) {
+            if (isDrawer && typeof store.closePatchDrawer === 'function') {
+              store.closePatchDrawer();
+            } else if (typeof store.setScreen === 'function') {
+              store.setScreen('main');
+            }
           }
           notify();
         });
@@ -1253,61 +1296,9 @@
     }
   }
 
-  function bindUtility(containerEl, store, uiState, rerender) {
-    if (!containerEl || !store) {
-      return;
-    }
-    var state = uiState || {};
-    var notify = typeof rerender === 'function' ? rerender : function () {};
-
-    var tabBtns = containerEl.querySelectorAll('[data-sm-util-tab]');
+  function bindPatchAndHwControls(containerEl, store, state, notify, opts) {
+    var isDrawer = Boolean(opts && opts.isDrawer);
     var i;
-    for (i = 0; i < tabBtns.length; i++) {
-      (function (btn) {
-        btn.addEventListener('click', function () {
-          var tab = btn.getAttribute('data-sm-util-tab');
-          state.confirmDeleteId = '';
-          state.pendingHwWrite = null;
-          if (typeof store.setUtilityTab === 'function') {
-            store.setUtilityTab(tab);
-          }
-          notify();
-        });
-      })(tabBtns[i]);
-    }
-
-    var skinBtns = containerEl.querySelectorAll('[data-sm-skin-id]');
-    for (i = 0; i < skinBtns.length; i++) {
-      (function (btn) {
-        btn.addEventListener('click', function () {
-          var themeId = btn.getAttribute('data-sm-skin-id');
-          if (themeId && typeof store.setTheme === 'function') {
-            store.setTheme(themeId);
-          }
-          notify();
-        });
-      })(skinBtns[i]);
-    }
-
-    var bcToggle = containerEl.querySelector('[data-sm-bc-toggle]');
-    if (bcToggle) {
-      bcToggle.addEventListener('click', function () {
-        if (typeof store.isBroadcastEnabled === 'function' && typeof store.setBroadcastEnabled === 'function') {
-          store.setBroadcastEnabled(!store.isBroadcastEnabled());
-        }
-        notify();
-      });
-    }
-
-    var cancelRecallBtn = containerEl.querySelector('[data-sm-recall-cancel]');
-    if (cancelRecallBtn) {
-      cancelRecallBtn.addEventListener('click', function () {
-        if (typeof store.cancelRecall === 'function') {
-          store.cancelRecall();
-        }
-        notify();
-      });
-    }
 
     containerEl._smClearFilters = function () {
       state.searchQuery = '';
@@ -1333,7 +1324,7 @@
           var hubHits = typeof store.getPresetResults === 'function' ? store.getPresetResults() : null;
           resultsWrap.innerHTML = renderPatchCardsHtml(ps, state.searchQuery, state.tagFilter || '', hubHits, isLive, state);
           resultsWrap._smClearFilters = containerEl._smClearFilters;
-          bindPatchLoadButtons(resultsWrap, store, state, notify);
+          bindPatchLoadButtons(resultsWrap, store, state, notify, { isDrawer: isDrawer });
         } else {
           notify();
         }
@@ -1353,7 +1344,7 @@
       })(tagBtns[i]);
     }
 
-    bindPatchLoadButtons(containerEl, store, state, notify);
+    bindPatchLoadButtons(containerEl, store, state, notify, { isDrawer: isDrawer });
 
     var subTabBtns = containerEl.querySelectorAll('[data-sm-patch-subtab]');
     for (i = 0; i < subTabBtns.length; i++) {
@@ -1550,18 +1541,102 @@
     var hwOpenSettingsBtn = containerEl.querySelector('[data-sm-hw-open-settings]');
     if (hwOpenSettingsBtn) {
       hwOpenSettingsBtn.addEventListener('click', function () {
-        if (typeof store.setUtilityTab === 'function') {
-          store.setUtilityTab('synths');
+        if (isDrawer && typeof store.closePatchDrawer === 'function') {
+          store.closePatchDrawer();
+        }
+        if (typeof store.openUtility === 'function') {
+          store.openUtility('setup');
+        } else if (typeof store.setUtilityTab === 'function') {
+          store.setUtilityTab('setup');
+        }
+        notify();
+      });
+    }
+  }
+
+  function bindPatchDrawer(containerEl, store, uiState, rerender) {
+    if (!containerEl || !store) {
+      return;
+    }
+    var state = uiState || {};
+    var notify = typeof rerender === 'function' ? rerender : function () {};
+
+    var closeBtn = containerEl.querySelector('[data-sm-drawer-close]');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', function () {
+        if (typeof store.closePatchDrawer === 'function') {
+          store.closePatchDrawer();
         }
         notify();
       });
     }
 
+    bindPatchAndHwControls(containerEl, store, state, notify, { isDrawer: true });
+  }
+
+  function bindUtility(containerEl, store, uiState, rerender) {
+    if (!containerEl || !store) {
+      return;
+    }
+    var state = uiState || {};
+    var notify = typeof rerender === 'function' ? rerender : function () {};
+
+    var tabBtns = containerEl.querySelectorAll('[data-sm-util-tab]');
+    var i;
+    for (i = 0; i < tabBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          var tab = btn.getAttribute('data-sm-util-tab');
+          state.confirmDeleteId = '';
+          state.pendingHwWrite = null;
+          if (typeof store.setUtilityTab === 'function') {
+            store.setUtilityTab(tab);
+          }
+          notify();
+        });
+      })(tabBtns[i]);
+    }
+
+    var skinBtns = containerEl.querySelectorAll('[data-sm-skin-id]');
+    for (i = 0; i < skinBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          var themeId = btn.getAttribute('data-sm-skin-id');
+          if (themeId && typeof store.setTheme === 'function') {
+            store.setTheme(themeId);
+          }
+          notify();
+        });
+      })(skinBtns[i]);
+    }
+
+    var bcToggle = containerEl.querySelector('[data-sm-bc-toggle]');
+    if (bcToggle) {
+      bcToggle.addEventListener('click', function () {
+        if (typeof store.isBroadcastEnabled === 'function' && typeof store.setBroadcastEnabled === 'function') {
+          store.setBroadcastEnabled(!store.isBroadcastEnabled());
+        }
+        notify();
+      });
+    }
+
+    var cancelRecallBtn = containerEl.querySelector('[data-sm-recall-cancel]');
+    if (cancelRecallBtn) {
+      cancelRecallBtn.addEventListener('click', function () {
+        if (typeof store.cancelRecall === 'function') {
+          store.cancelRecall();
+        }
+        notify();
+      });
+    }
+
+    bindPatchAndHwControls(containerEl, store, state, notify, { isDrawer: false });
+
     var diagOpenSettingsBtn = containerEl.querySelector('[data-sm-diag-open-settings]');
     if (diagOpenSettingsBtn) {
       diagOpenSettingsBtn.addEventListener('click', function () {
         if (typeof store.setUtilityTab === 'function') {
-          store.setUtilityTab('settings');
+          store.setUtilityTab('setup');
         }
         notify();
       });
@@ -1816,4 +1891,6 @@
 
   Components.renderUtilityHtml = renderUtilityHtml;
   Components.bindUtility = bindUtility;
+  Components.renderPatchDrawerHtml = renderPatchDrawerHtml;
+  Components.bindPatchDrawer = bindPatchDrawer;
 })(window);

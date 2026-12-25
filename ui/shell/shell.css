@@ -2372,3 +2372,162 @@ button.sm-status-pill:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+ * Flat Console View Tabs (Standard | Hardware | Mixer) & Standalone Gear
+ * ========================================================================== */
+
+.sm-console-tabs {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 8px;
+}
+
+.sm-console-tab {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--sm-muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  min-height: 36px;
+  padding: 0 8px;
+  margin-right: 10px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.sm-console-tab:last-child {
+  margin-right: 0;
+}
+
+.sm-console-tab:hover {
+  color: var(--sm-ink);
+}
+
+.sm-console-tab.is-active {
+  color: var(--sm-ink);
+  border-bottom-color: var(--sm-accent);
+}
+
+[data-theme="metal"] .sm-console-tab {
+  color: #464E59;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+[data-theme="metal"] .sm-console-tab.is-active {
+  color: #1E2228;
+  border-bottom-color: #D94E28;
+}
+
+[data-theme="vector"] .sm-console-tab {
+  color: #29A656;
+  text-shadow: none;
+}
+
+[data-theme="vector"] .sm-console-tab.is-active {
+  color: #8AFFB0;
+  border-bottom-color: #39E575;
+}
+
+.sm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--sm-radius);
+  background: transparent;
+  color: var(--sm-muted);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.sm-icon-btn:hover {
+  color: var(--sm-ink);
+  background: var(--sm-well);
+  border-color: var(--sm-line);
+}
+
+.sm-icon-btn.is-active {
+  color: var(--sm-ink);
+  background: var(--sm-accent-soft);
+  border-color: var(--sm-accent);
+}
+
+[data-theme="vector"] .sm-icon-btn.is-active {
+  background: #0D2416;
+  color: #8AFFB0;
+  border-color: #39E575;
+  border-radius: 1px;
+}
+
+/* ==========================================================================
+ * Slide-Out Patch Library Drawer (S-02)
+ * ========================================================================== */
+
+.sm-drawer-root {
+  position: relative;
+  z-index: 50;
+}
+
+.sm-drawer-backdrop {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(0, 0, 0, 0.52);
+  z-index: 50;
+}
+
+.sm-patch-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 460px;
+  max-width: 48vw;
+  background: var(--sm-chassis, var(--sm-bg));
+  border-left: 1px solid var(--sm-line-strong);
+  box-shadow: -8px 0 28px rgba(0, 0, 0, 0.38);
+  z-index: 51;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+[data-theme="metal"] .sm-patch-drawer {
+  background-color: #C8CFD8;
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.05) 0px,
+      rgba(255, 255, 255, 0.05) 1px,
+      rgba(0, 0, 0, 0.03) 1px,
+      rgba(0, 0, 0, 0.03) 2px,
+      transparent 2px,
+      transparent 4px
+    ),
+    linear-gradient(135deg, #DFE3E8 0%, #B8BFC8 48%, #CED4DC 100%);
+  border-left: 1px solid rgba(0, 0, 0, 0.32);
+}
+
+[data-theme="vector"] .sm-patch-drawer {
+  background: #050806;
+  background-image: none;
+  border-left: 1px solid #39E575;
+  box-shadow: none;
+}
+
+@media (max-width: 767px) {
+  .sm-patch-drawer {
+    width: 100%;
+    max-width: 100%;
+  }
+}

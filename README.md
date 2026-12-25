@@ -29,7 +29,7 @@ PatchScreen is an open-source, open-standard studio hub, AUv2/VST3/CLAP DAW tota
 ├── plugins/
 │   └── synthmod-bridge/  CLAP/AUv2/VST3 DAW bridge (rtrb + 1 std::thread sync tungstenite, no tokio)
 ├── scripts/          Plugin bundling & ad-hoc signing helper (bundle-bridge.sh)
-├── ui/               Zero-Node ES2017 Safari-12-safe shell (19 scripts), Design System controls, panel renderer/editor, showcase & jsc tests
+├── ui/               Zero-Node ES2017 Safari-12-safe shell (20 scripts), Design System controls, panel renderer/editor, showcase & jsc tests
 └── reference-repos/  Local-only read-only research clones (gitignored)
 ```
 
@@ -94,6 +94,7 @@ open "http://127.0.0.1:48100/screen/xl7#token=${TOKEN}"
 - [docs/ui-architecture-and-concepts-plan.md](docs/ui-architecture-and-concepts-plan.md) - Phase 2 UI architecture and view model
 - [docs/ui-component-plan.md](docs/ui-component-plan.md) - UI component plan, `window.SynthMod.*` contracts, themes, and Safari 12 scaffold checklist
 - [docs/HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md](docs/HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md) - Hardware Control Design System, `synthmod.panel/v1` blueprint engine, `AGENTS.md` AI-authoring pipeline, and Part 2 inline visual panel editor roadmap
+- [docs/DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](docs/DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md) - Post-MVP investigation: using any MIDI knob/fader box + PatchScreen as a portable, DAW-independent synth programmer
 - [docs/decisions/product-variants-and-decision.md](docs/decisions/product-variants-and-decision.md) - Product variant comparison and decision record
 - [docs/research/synth-modernizer-research-and-architecture.md](docs/research/synth-modernizer-research-and-architecture.md) - Technical research and 4-plane protocol analysis
 - [docs/research/competitor-research.md](docs/research/competitor-research.md) - Competitive landscape research

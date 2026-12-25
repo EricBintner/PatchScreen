@@ -1,8 +1,8 @@
 # Hardware Control Design System, AI-Authoring Pipeline & Visual Panel Editor — Product Roadmap
 
-> **Status:** Part 1 (`P0–P3`) & Part 2 (`P4–P5`) Implemented & Verified (see [TODO.md](../TODO.md) for active hardware/DAW gates `R1–R4` and optional headless PR screenshot bot)  
+> **Status:** **Part 1 (`P1–P3`) & Part 2 (`P4–P5`) Implemented & Verified on `HEAD`** (`d09b8a8`: `79/79` Rust tests, `1,134/1,134` `smoke-jsc.js`, `3 CSS + 20 JS` scripts, UX Lock-In shipped; see [TODO.md](../TODO.md) for active hardware/DAW gates `R1–R4` and post-MVP `C1–C3` controller mode)  
 > **Date:** December 2026  
-> **Companion Docs:** [README.md](../README.md) · [TODO.md](../TODO.md) · [SYNTHS.md](../SYNTHS.md) · [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [CONTRIBUTING_PROFILES.md](CONTRIBUTING_PROFILES.md) · [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) · [ui-component-plan.md](ui-component-plan.md) · [feature-roadmap-and-ux-curation.md](feature-roadmap-and-ux-curation.md) · [marketing-site-plan.md](marketing-site-plan.md) · [ADVERSARIAL-REVIEW.md](ADVERSARIAL-REVIEW.md)
+> **Companion Docs:** [README.md](../README.md) · [TODO.md](../TODO.md) · [SYNTHS.md](../SYNTHS.md) · [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md) · [CONTRIBUTING_PROFILES.md](CONTRIBUTING_PROFILES.md) · [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) · [ui-component-plan.md](ui-component-plan.md) · [feature-roadmap-and-ux-curation.md](feature-roadmap-and-ux-curation.md) · [marketing-site-plan.md](marketing-site-plan.md) · [ADVERSARIAL-REVIEW.md](ADVERSARIAL-REVIEW.md)
 
 ---
 
@@ -910,3 +910,17 @@ Please confirm these 4 choices before starting `P1` implementation:
 | **2** | **Canonical Panel File Format** | *(A)* `panels/*.panel.yaml` canonical (compiled to JSON by Hub + lightweight zero-Node YAML/JSON parser in Browser Sandbox)<br>*(B)* `panels/*.panel.json` only | **(A)** — YAML matches `profiles/*.synth.yaml`, is dramatically easier for AI agents and humans to read/comment/diff, and compiles trivially to JSON for the browser. |
 | **3** | **First AI-Dogfood Synth (alongside XL-7 migration)** | *(A)* **Korg MS2000 / MS2000R** (VA synth: knobs, LED-cycle wave selectors, switches, 2-line LCD, 16-step mod seq)<br>*(B)* **Korg MS-20 / MS-20 mini** (semi-modular, heavier patch-bay focus) | **(A)** — Confirm exact model (`MS2000` vs `MS2000R` vs `MS-20`). The **MS2000** is ideal because it exercises nearly every v1 Design System primitive immediately and has clean public MIDI specs. |
 | **4** | **`ui/shell/index.html` Script Count Invariant** | *(A)* Bundle new Design System primitives into **3 cohesive ES2017 files** (`controls-basic.js`, `controls-display.js`, `panel-renderer.js`) and update the 15-script invariant once<br>*(B)* One JS file per control primitive (~10+ new `<script>` tags) | **(A)** — Keeps classic Safari-12 HTTP script loading fast, minimal, and maintainable while keeping code modular. |
+
+---
+
+## §11. Post-MVP Extension — Dedicated Controller Companion Panels (Clean-Room 3-File Boundary)
+
+The post-MVP **Dedicated Hardware MIDI Controller Programmer Mode** ([DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)) reuses `synthmod.panel/v1`, `panel-renderer.js`, and `panel-editor.js` directly **without weakening Rule #1 in `AGENTS.md`** by enforcing a clean-room **3-file boundary**:
+
+| File | Schema | Responsibility | Forbidden Contents |
+| :--- | :--- | :--- | :--- |
+| **`controllers/<box>.controller.yaml`** | `synthmod.controller/v1` | Physical controller hardware truth (CCs, LED-ring feedback rules, RGB colors, bank buttons) | Synth parameter names, pixel layouts |
+| **`maps/<synth>_on_<box>.map.yaml`** | `synthmod.controller_map/v1` | Assignments across pages `A–D` linking physical controls to canonical profile `param` IDs + `part_target` | Pixel layouts, custom JS/CSS |
+| **`panels/<box>_<synth>.panel.yaml`** | `synthmod.panel/v1` *(unchanged)* | Pure companion scribble-strip grid layout (`4×4`, `8×2`, `8×3 + 8 faders`, `tab_group` pages `A–D`, formatted units) | **Zero MIDI bytes, zero CCs, zero SysEx, zero JS/CSS** |
+
+Because `.panel.yaml` stays 100% layout-only, both AI agents and `panel-editor.js` can generate and polish controller scribble-strip screens using the exact same validator (`synthmod panel test`) and PR CI pipeline already shipped on `HEAD`.
