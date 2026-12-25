@@ -1,13 +1,18 @@
 use std::path::PathBuf;
 
 use synthmod_core::{
-    BinaryEncoding, GoldenDirection, LayerScope, ParamDefault, Profile, ProfileError, RxContext,
-    ValueType, run_golden_tests,
+    BinaryEncoding, GoldenDirection, LayerScope, ParamDefault, Profile, ProfileError,
+    ProfileReadiness, RxContext, ValueType, run_golden_tests, run_storage_golden_tests,
 };
 
 fn xl7_yaml_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../profiles/emu_xl7.synth.yaml")
+}
+
+fn proteus2000_yaml_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../profiles/emu_proteus2000.synth.yaml")
 }
 
 #[test]
@@ -221,4 +226,60 @@ golden_tests:
     assert_eq!(name_param.value_type, ValueType::Str);
     assert_eq!(name_param.default, ParamDefault::Str("Init".into()));
     assert_eq!(name_param.binary_encoding(), BinaryEncoding::JsonOnly);
+}
+
+#[test]
+fn loads_proteus2000_full_736_param_parity_and_32_part_decode() {
+    let xl7 = Profile::load_from_path(&xl7_yaml_path()).expect("XL-7 profile must load");
+    let p2k = Profile::load_from_path(&proteus2000_yaml_path())
+        .expect("Proteus 2000 profile must load & pass");
+
+    assert_eq!(p2k.meta.id, "emu.proteus_2000");
+    assert_eq!(p2k.meta.model, "Proteus 2000");
+    assert_eq!(p2k.readiness(), ProfileReadiness::Full);
+    assert_eq!(p2k.parameters.len(), 736);
+    assert_eq!(p2k.parameters.len(), xl7.parameters.len());
+
+    // 32-part dual-DIN rack capabilities and channel selector range 0..31
+    assert_eq!(p2k.capabilities.multitimbral_parts, 32);
+    assert_eq!(p2k.capabilities.midi_inputs, 2);
+    let ch_sel = p2k.param_by_id("multitimbral.channel_select").unwrap();
+    assert_eq!(ch_sel.range, [0, 31]);
+
+    // Stock Proteus 2000 Composer ROM ID 4 default
+    let rom_param = p2k.param_by_id("multitimbral.preset_rom_id").unwrap();
+    assert_eq!(rom_param.default, ParamDefault::Int(4));
+
+    // Every parameter ID and index matches XL-7 1-for-1 across all 736 parameters
+    for (xp, pp) in xl7.parameters.iter().zip(p2k.parameters.iter()) {
+        assert_eq!(pp.id, xp.id);
+        assert_eq!(pp.index, xp.index);
+        assert_eq!(pp.layer_context, xp.layer_context);
+        assert_eq!(pp.param_id_wire, xp.param_id_wire);
+    }
+
+    // Golden and storage golden tests pass
+    let golden = run_golden_tests(&p2k).unwrap();
+    assert!(golden.is_ok(), "golden failures: {:?}", golden.failures);
+    assert!(golden.total >= 12);
+    let storage_golden = run_storage_golden_tests(&p2k).unwrap();
+    assert!(
+        storage_golden.is_ok(),
+        "storage golden failures: {:?}",
+        storage_golden.failures
+    );
+    assert_eq!(storage_golden.total, 1);
+
+    // Stateful decode of Port B Channel 1 (wire channel 16 -> 1-based part 17)
+    let mut ctx = RxContext::default();
+    let frame_port_b = [
+        0xF0, 0x18, 0x0F, 0x00, 0x55, 0x01, 0x04, 0x01, 0x01, 0x10, 0x00, 0x07, 0x01, 0x01, 0x00,
+        0xF7,
+    ];
+    let report = p2k.decode_sysex_frame(&frame_port_b, &mut ctx).unwrap();
+    assert_eq!(ctx.active_channel, Some(16));
+    assert_eq!(report.values.len(), 2);
+    assert_eq!(report.values[1].param_id, "multitimbral.channel_enable");
+    assert_eq!(report.values[1].part, 17);
+    assert_eq!(report.values[1].value, 1);
 }

@@ -12,7 +12,8 @@ use crate::csv_table::{CsvParamRow, ParamScope, load_param_table_csv, parse_para
 use crate::golden::{GoldenTest, run_golden_tests};
 use crate::hooks::{HookError, compute_checksum, decode_id, decode_value, encode_id, encode_value};
 use crate::storage::{
-    CompiledStorageSummary, StorageGoldenTest, StorageSpec, StorageTier, run_storage_golden_tests,
+    CompiledStorageSummary, StorageGoldenTest, StorageSpec, StorageTier, VerificationTier,
+    run_storage_golden_tests,
 };
 
 pub const PROFILE_SCHEMA: &str = "synthmod.profile/v0.1";
@@ -815,19 +816,24 @@ impl Profile {
     }
 
     /// Returns the explicit `meta.readiness` override, or derives readiness from parameter count
-    /// and declared storage tier (`full` when `>= 25` params, `storage_stub` when `< 25` with
-    /// storage tier != `none`, else `draft`).
+    /// and declared storage tier/verification:
+    /// - `Full`: `>= 25` parameters AND `storage` with `tier != None` and `verification != Draft`
+    /// - `StorageStub`: `storage` with `tier != None`, OR `>= 25` parameters without verified storage
+    /// - `Draft`: `< 25` parameters and no non-`None` storage tier
     pub fn readiness(&self) -> ProfileReadiness {
         if let Some(explicit) = self.meta.readiness {
             return explicit;
         }
-        if self.parameters.len() >= 25 {
-            ProfileReadiness::Full
-        } else if self
+        let has_storage = self
             .storage
             .as_ref()
-            .is_some_and(|s| s.tier != StorageTier::None)
-        {
+            .is_some_and(|s| s.tier != StorageTier::None);
+        let has_verified_storage = self.storage.as_ref().is_some_and(|s| {
+            s.tier != StorageTier::None && s.verification != VerificationTier::Draft
+        });
+        if self.parameters.len() >= 25 && has_verified_storage {
+            ProfileReadiness::Full
+        } else if has_storage || self.parameters.len() >= 25 {
             ProfileReadiness::StorageStub
         } else {
             ProfileReadiness::Draft
@@ -1238,7 +1244,11 @@ fn hex_lower(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    fn stub_profile(param_count: usize, storage_tier: Option<StorageTier>, override_r: Option<ProfileReadiness>) -> Profile {
+    fn stub_profile(
+        param_count: usize,
+        storage_cfg: Option<(StorageTier, VerificationTier)>,
+        override_r: Option<ProfileReadiness>,
+    ) -> Profile {
         let mut params = Vec::new();
         for i in 0..param_count {
             params.push(ParameterDef {
@@ -1265,9 +1275,9 @@ mod tests {
                 automatable_priority: 1,
             });
         }
-        let storage = storage_tier.map(|tier| StorageSpec {
+        let storage = storage_cfg.map(|(tier, verification)| StorageSpec {
             tier,
-            verification: crate::storage::VerificationTier::Draft,
+            verification,
             preserve_unknown_bytes: true,
             edit_buffer: None,
             banks: Vec::new(),
@@ -1362,19 +1372,141 @@ mod tests {
 
     #[test]
     fn readiness_derivation_and_override() {
-        assert_eq!(stub_profile(25, None, None).readiness(), ProfileReadiness::Full);
+        // >= 25 params + verified non-None storage -> Full
         assert_eq!(
-            stub_profile(10, Some(StorageTier::SlotReadWrite), None).readiness(),
+            stub_profile(
+                25,
+                Some((StorageTier::SlotReadWrite, VerificationTier::OfficialBeta)),
+                None
+            )
+            .readiness(),
+            ProfileReadiness::Full
+        );
+        assert_eq!(
+            stub_profile(
+                25,
+                Some((StorageTier::BankContainer, VerificationTier::CommunityBeta)),
+                None
+            )
+            .readiness(),
+            ProfileReadiness::Full
+        );
+        assert_eq!(
+            stub_profile(
+                25,
+                Some((
+                    StorageTier::SlotReadWriteWithNames,
+                    VerificationTier::HardwareVerified
+                )),
+                None
+            )
+            .readiness(),
+            ProfileReadiness::Full
+        );
+
+        // >= 25 params WITHOUT verified storage -> StorageStub (never false Full!)
+        assert_eq!(
+            stub_profile(25, None, None).readiness(),
             ProfileReadiness::StorageStub
         );
         assert_eq!(
-            stub_profile(10, Some(StorageTier::None), None).readiness(),
+            stub_profile(
+                81,
+                Some((StorageTier::None, VerificationTier::Draft)),
+                None
+            )
+            .readiness(),
+            ProfileReadiness::StorageStub
+        );
+        assert_eq!(
+            stub_profile(
+                81,
+                Some((StorageTier::None, VerificationTier::OfficialBeta)),
+                None
+            )
+            .readiness(),
+            ProfileReadiness::StorageStub
+        );
+        assert_eq!(
+            stub_profile(
+                40,
+                Some((StorageTier::SlotReadWrite, VerificationTier::Draft)),
+                None
+            )
+            .readiness(),
+            ProfileReadiness::StorageStub
+        );
+
+        // < 25 params + non-None storage -> StorageStub
+        assert_eq!(
+            stub_profile(
+                10,
+                Some((StorageTier::SlotReadWrite, VerificationTier::OfficialBeta)),
+                None
+            )
+            .readiness(),
+            ProfileReadiness::StorageStub
+        );
+        assert_eq!(
+            stub_profile(
+                10,
+                Some((StorageTier::SlotReadWrite, VerificationTier::Draft)),
+                None
+            )
+            .readiness(),
+            ProfileReadiness::StorageStub
+        );
+
+        // < 25 params + None storage -> Draft
+        assert_eq!(
+            stub_profile(
+                10,
+                Some((StorageTier::None, VerificationTier::OfficialBeta)),
+                None
+            )
+            .readiness(),
             ProfileReadiness::Draft
         );
-        assert_eq!(stub_profile(10, None, None).readiness(), ProfileReadiness::Draft);
+        assert_eq!(
+            stub_profile(10, None, None).readiness(),
+            ProfileReadiness::Draft
+        );
+
+        // Explicit meta.readiness override always takes precedence
         assert_eq!(
             stub_profile(2, None, Some(ProfileReadiness::Full)).readiness(),
             ProfileReadiness::Full
         );
+        assert_eq!(
+            stub_profile(
+                100,
+                Some((StorageTier::SlotReadWrite, VerificationTier::OfficialBeta)),
+                Some(ProfileReadiness::Draft)
+            )
+            .readiness(),
+            ProfileReadiness::Draft
+        );
+    }
+
+    #[test]
+    fn real_profiles_readiness_honesty() {
+        let profiles_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../profiles");
+
+        let xl7 = Profile::load_from_path(&profiles_dir.join("emu_xl7.synth.yaml"))
+            .expect("emu_xl7.synth.yaml must load");
+        assert_eq!(xl7.readiness(), ProfileReadiness::Full);
+
+        let p2k = Profile::load_from_path(&profiles_dir.join("emu_proteus2000.synth.yaml"))
+            .expect("emu_proteus2000.synth.yaml must load");
+        assert_eq!(p2k.readiness(), ProfileReadiness::Full);
+
+        let ms2000 = Profile::load_from_path(&profiles_dir.join("korg_ms2000.synth.yaml"))
+            .expect("korg_ms2000.synth.yaml must load");
+        assert!(ms2000.parameters.len() >= 25);
+        assert_eq!(ms2000.readiness(), ProfileReadiness::StorageStub);
+
+        let generic = Profile::load_from_path(&profiles_dir.join("generic_cc_synth.synth.yaml"))
+            .expect("generic_cc_synth.synth.yaml must load");
+        assert_eq!(generic.readiness(), ProfileReadiness::Draft);
     }
 }
