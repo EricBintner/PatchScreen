@@ -1,9 +1,9 @@
-//! `soft_thru` router (`Auto | On | Off`) and E-MU `F0 18 0F ... F7` SysEx strip filter
+//! `soft_thru` router (`Auto | On | Off`) and multi-vendor `F0 ... F7` SysEx strip filter
 //! for the DAW-facing Virtual MIDI Out port (`docs/SPEC.md` §3.3).
 
 use serde::{Deserialize, Serialize};
 
-use crate::sysex_asm::is_emu_sysex;
+use crate::sysex_asm::{SYSEX_START, is_sysex_frame};
 
 /// Configurable local Soft Thru policy for physical DIN In -> Q1 loopback.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,11 +26,19 @@ pub struct DinRouteResult {
     pub to_daw_virtual_out: Option<Vec<u8>>,
     /// Echo back into `Q1` for hardware playback when `Local Control = Off`.
     pub to_q1_soft_thru: Option<Vec<u8>>,
-    /// `true` if an E-MU `F0 18 0F ... F7` SysEx frame was stripped from Virtual MIDI Out.
+    /// `true` if a SysEx frame (`F0 ... F7`) was stripped from Virtual MIDI Out.
+    /// (Field name retained for backward compatibility across all synth vendors.)
     pub stripped_emu_sysex: bool,
 }
 
-/// Manages `soft_thru` state and strips E-MU SysEx from DAW Virtual MIDI Out.
+impl DinRouteResult {
+    /// Vendor-neutral alias returning `true` when a SysEx frame was stripped from Virtual MIDI Out.
+    pub fn stripped_sysex(&self) -> bool {
+        self.stripped_emu_sysex
+    }
+}
+
+/// Manages `soft_thru` state and strips all SysEx frames from DAW Virtual MIDI Out.
 #[derive(Debug, Clone)]
 pub struct SoftThruRouter {
     pub mode: SoftThruMode,
@@ -90,14 +98,19 @@ impl SoftThruRouter {
         }
     }
 
+    /// Vendor-neutral count of SysEx frames stripped from DAW Virtual MIDI Out.
+    pub fn sysex_stripped_count(&self) -> u64 {
+        self.emu_sysex_stripped_count
+    }
+
     /// Filters and routes a complete MIDI message arriving from physical DIN In.
     ///
-    /// - E-MU `F0 18 0F ... F7` SysEx is ALWAYS stripped from `to_daw_virtual_out`
-    ///   and NEVER echoed via `soft_thru`.
-    /// - Non-E-MU SysEx is forwarded to `to_daw_virtual_out` and NEVER echoed via `soft_thru`.
+    /// - ALL SysEx frames (`F0 ... F7`, regardless of manufacturer ID: Roland `F0 41`,
+    ///   Yamaha `F0 43`, Oberheim `F0 10`, Korg `F0 42`, Universal `F0 7E`/`7F`, E-MU `F0 18`, etc.)
+    ///   are ALWAYS stripped from `to_daw_virtual_out` and NEVER echoed via `soft_thru`.
     /// - Channel-voice messages (`0x80..=0xEF`) are always forwarded to `to_daw_virtual_out`,
     ///   and echoed to `to_q1_soft_thru` when `should_echo_local(now_ms)` is `true`.
-    /// - Realtime bytes (`0xF8..=0xFF`) are forwarded to `to_daw_virtual_out` only.
+    /// - System Common / Realtime bytes are forwarded to `to_daw_virtual_out` only.
     pub fn route_din_message(&mut self, msg: &[u8], now_ms: u64) -> DinRouteResult {
         if msg.is_empty() {
             return DinRouteResult {
@@ -108,19 +121,12 @@ impl SoftThruRouter {
         }
 
         let status = msg[0];
-        if status == 0xF0 {
-            if is_emu_sysex(msg) {
-                self.emu_sysex_stripped_count += 1;
-                return DinRouteResult {
-                    to_daw_virtual_out: None,
-                    to_q1_soft_thru: None,
-                    stripped_emu_sysex: true,
-                };
-            }
+        if is_sysex_frame(msg) || status == SYSEX_START {
+            self.emu_sysex_stripped_count += 1;
             return DinRouteResult {
-                to_daw_virtual_out: Some(msg.to_vec()),
+                to_daw_virtual_out: None,
                 to_q1_soft_thru: None,
-                stripped_emu_sysex: false,
+                stripped_emu_sysex: true,
             };
         }
 

@@ -241,6 +241,14 @@ impl RecallEngine {
                     let unlock_footer = build_unlock_footer(req.device_id, 0)?;
                     packets.push(unlock_footer);
 
+                    // Select the newly written scratch slot AFTER the Q3 bulk dump + unlock footer
+                    // complete on the wire (never enqueue into Q1 ahead of Q3!).
+                    let bank_cc0 = scratch.bank_cc0.unwrap_or(0);
+                    let bank_cc32 = scratch.bank_cc32.unwrap_or(3);
+                    packets.push(vec![0xB0 | wire_ch, 0, bank_cc0 & 0x7F]);
+                    packets.push(vec![0xB0 | wire_ch, 32, bank_cc32 & 0x7F]);
+                    packets.push(vec![0xC0 | wire_ch, (slot_num as u8) & 0x7F]);
+
                     let pkt_count = packets.len();
                     let job_bytes: usize = packets.iter().map(|p| p.len()).sum();
                     plan.bytes_planned += job_bytes;
@@ -260,18 +268,6 @@ impl RecallEngine {
                         append_unlock_footer: false, // already appended above
                     };
                     plan.q3_jobs.push(job);
-
-                    // Select the newly written scratch slot after upload.
-                    let bank_cc0 = scratch.bank_cc0.unwrap_or(0);
-                    let bank_cc32 = scratch.bank_cc32.unwrap_or(3);
-                    for msg in [
-                        vec![0xB0 | wire_ch, 0, bank_cc0 & 0x7F],
-                        vec![0xB0 | wire_ch, 32, bank_cc32 & 0x7F],
-                        vec![0xC0 | wire_ch, (slot_num as u8) & 0x7F],
-                    ] {
-                        plan.bytes_planned += msg.len();
-                        plan.q1_messages.push(msg);
-                    }
 
                     db.upsert_slot_lease(&SlotLeaseRecord {
                         inst_id: req.inst_id.clone(),

@@ -11,7 +11,10 @@
 use std::collections::BTreeMap;
 
 use synthmod_core::csv_table::ParamScope;
-use synthmod_core::profile::{AddressingStrategy, CodecKind, ParameterDef, Profile};
+use synthmod_core::hooks::{encode_u14_be, encode_value};
+use synthmod_core::profile::{
+    AddressingStrategy, CodecDef, CodecKind, FrameToken, ParameterDef, Profile,
+};
 
 use crate::error::EngineError;
 use crate::sysex_asm::validate_unicast_device_id;
@@ -171,8 +174,43 @@ impl Q2Serializer {
         Ok(pairs)
     }
 
-    /// Serializes a single `Q2EditItem` into one atomic MIDI frame (`K=1..4` for stateful SysEx,
-    /// or 3-byte MIDI CC for `cc_fast` parameters).
+    /// Returns `true` when `codec` / `param` represents an addressed SysEx write (e.g. Roland `dt1_write` `$addr_4b`).
+    fn is_addressed_sysex(codec: &CodecDef, param: &ParameterDef) -> bool {
+        codec.kind == CodecKind::Sysex
+            && (param.addr_4b.is_some()
+                || codec
+                    .frame
+                    .iter()
+                    .any(|t| matches!(t, FrameToken::Var(v) if v == "$addr_4b")))
+    }
+
+    /// Resolves the 14-bit NRPN parameter number (`0..=16383`) for a `CodecKind::MidiNrpn` parameter.
+    fn resolve_nrpn_addr(param: &ParameterDef) -> Result<u16, EngineError> {
+        let addr = if let Some(nrpn) = param.fast_path_nrpn {
+            nrpn
+        } else if let Some(wire) = param.param_id_wire.as_deref() {
+            match wire {
+                [b] => (*b & 0x7F) as u16,
+                [msb, lsb, ..] => (((*msb & 0x7F) as u16) << 7) | ((*lsb & 0x7F) as u16),
+                [] => param.index,
+            }
+        } else {
+            param.index
+        };
+        if addr > 0x3FFF {
+            return Err(EngineError::InvalidMessage(format!(
+                "NRPN address {addr} exceeds 14-bit range on parameter '{}'",
+                param.id
+            )));
+        }
+        Ok(addr)
+    }
+
+    /// Serializes a single `Q2EditItem` into one atomic MIDI frame:
+    /// - `CodecKind::MidiCc`: 3-byte MIDI CC (`cc_fast`)
+    /// - `CodecKind::MidiNrpn`: 9-byte 7-bit NRPN (`CC 99`, `CC 98`, `CC 6`) or 12-byte 14-bit NRPN (`+ CC 38`)
+    /// - Addressed `CodecKind::Sysex` (`$addr_4b` / `dt1_write`): `profile.encode_addressed_sysex(...)`
+    /// - Stateful `CodecKind::Sysex` (`$pairs` / `param_edit`): `K=1..4` atomic context-prefixed SysEx
     pub fn serialize_single(
         &mut self,
         profile: &Profile,
@@ -191,20 +229,130 @@ impl Q2Serializer {
                 param.codec_ref, param.id
             )))?;
 
-        if codec.kind == CodecKind::MidiCc {
-            let cc = param.fast_path_cc.ok_or_else(|| {
-                EngineError::InvalidMessage(format!(
-                    "MIDI CC parameter '{}' missing fast_path_cc",
-                    param.id
-                ))
-            })?;
-            let wire_ch = item.part.saturating_sub(profile.addressing.part_base_offset) & 0x0F;
-            let val = item.value.clamp(0, 127) as u8;
-            return Ok(SerializedFrame {
-                bytes: vec![0xB0 | wire_ch, cc & 0x7F, val],
-                pair_count: 0,
-                edits: vec![item.clone()],
-            });
+        match codec.kind {
+            CodecKind::MidiCc => {
+                let cc = param.fast_path_cc.ok_or_else(|| {
+                    EngineError::InvalidMessage(format!(
+                        "MIDI CC parameter '{}' missing fast_path_cc",
+                        param.id
+                    ))
+                })?;
+                let wire_ch = item.part.saturating_sub(profile.addressing.part_base_offset) & 0x0F;
+                let val = if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63 {
+                    (item.value.clamp(param.range[0], param.range[1]) + 64).clamp(0, 127) as u8
+                } else {
+                    item.value.clamp(0, 127) as u8
+                };
+                return Ok(SerializedFrame {
+                    bytes: vec![0xB0 | wire_ch, cc & 0x7F, val],
+                    pair_count: 0,
+                    edits: vec![item.clone()],
+                });
+            }
+            CodecKind::MidiNrpn => {
+                let wire_ch = item.part.saturating_sub(profile.addressing.part_base_offset) & 0x0F;
+                let status = 0xB0 | wire_ch;
+                let clamped = item.value.clamp(param.range[0], param.range[1]);
+
+                // If a profile marks a parameter `midi_nrpn` without an NRPN address or wire ID
+                // but provides `fast_path_cc` (e.g. Prophet Rev2 `osc.sub` CC 8), emit the CC fast path
+                // rather than colliding `param.index` with another parameter's NRPN address.
+                if param.fast_path_nrpn.is_none()
+                    && param.param_id_wire.is_none()
+                    && let Some(cc) = param.fast_path_cc
+                {
+                    let val = if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63
+                    {
+                        (clamped + 64).clamp(0, 127) as u8
+                    } else {
+                        clamped.clamp(0, 127) as u8
+                    };
+                    return Ok(SerializedFrame {
+                        bytes: vec![status, cc & 0x7F, val],
+                        pair_count: 0,
+                        edits: vec![item.clone()],
+                    });
+                }
+
+                let nrpn_addr = Self::resolve_nrpn_addr(param)?;
+                let nrpn_msb = ((nrpn_addr >> 7) & 0x7F) as u8;
+                let nrpn_lsb = (nrpn_addr & 0x7F) as u8;
+
+                let needs_14bit = param.range[1] > 127
+                    || param.range[0] < -64
+                    || (param.range[1] - param.range[0]) > 127;
+
+                let bytes = if needs_14bit {
+                    let raw_14 = if param.range[0] < 0 {
+                        (clamped + 8_192).clamp(0, 16_383) as u16
+                    } else {
+                        clamped.clamp(0, 16_383) as u16
+                    };
+                    let data_msb = ((raw_14 >> 7) & 0x7F) as u8;
+                    let data_lsb = (raw_14 & 0x7F) as u8;
+                    vec![
+                        status, 99, nrpn_msb,
+                        status, 98, nrpn_lsb,
+                        status, 6, data_msb,
+                        status, 38, data_lsb,
+                    ]
+                } else {
+                    let data_msb = if param.range[0] < 0 {
+                        (clamped + 64).clamp(0, 127) as u8
+                    } else {
+                        clamped.clamp(0, 127) as u8
+                    };
+                    vec![
+                        status, 99, nrpn_msb,
+                        status, 98, nrpn_lsb,
+                        status, 6, data_msb,
+                    ]
+                };
+
+                return Ok(SerializedFrame {
+                    bytes,
+                    pair_count: 0,
+                    edits: vec![item.clone()],
+                });
+            }
+            CodecKind::Sysex if Self::is_addressed_sysex(codec, param) => {
+                let addr_4b = param.addr_4b.as_deref().ok_or_else(|| {
+                    EngineError::InvalidMessage(format!(
+                        "addressed SysEx parameter '{}' missing addr_4b",
+                        param.id
+                    ))
+                })?;
+                let clamped = item.value.clamp(param.range[0], param.range[1]);
+                let data = if let Some(val_enc) = codec.val_encoding.as_deref() {
+                    encode_value(val_enc, clamped).map_err(|e| {
+                        EngineError::InvalidMessage(format!(
+                            "failed to encode '{}' with {val_enc}: {e}",
+                            param.id
+                        ))
+                    })?
+                } else if param.range[0] >= 0 && param.range[1] <= 127 {
+                    vec![(clamped & 0x7F) as u8]
+                } else if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63 {
+                    vec![((clamped + 64) & 0x7F) as u8]
+                } else {
+                    encode_u14_be(clamped.clamp(0, 16_383))
+                        .map(|b| b.to_vec())
+                        .map_err(|e| EngineError::InvalidMessage(e.to_string()))?
+                };
+
+                let bytes = profile.encode_addressed_sysex(
+                    &param.codec_ref,
+                    item.device_id,
+                    addr_4b,
+                    &data,
+                )?;
+                return Ok(SerializedFrame {
+                    bytes,
+                    pair_count: 1,
+                    edits: vec![item.clone()],
+                });
+            }
+            CodecKind::Sysex => {}
         }
 
         let mut next_ctx = self.context_for(item.device_id);
@@ -271,7 +419,10 @@ impl Q2Serializer {
                     param.codec_ref, param.id
                 )))?;
 
-            if codec.kind == CodecKind::MidiCc || !profile.capabilities.batch_edit.enabled {
+            if codec.kind != CodecKind::Sysex
+                || Self::is_addressed_sysex(codec, param)
+                || !profile.capabilities.batch_edit.enabled
+            {
                 flush(
                     &mut frames,
                     &mut cur_device,

@@ -104,10 +104,10 @@ impl RunningStatusEncoder {
         msg.to_vec()
     }
 
-    /// Clears running status after sending a non-Q1 SysEx or system common message.
+    /// Clears running status after sending a non-Q1 frame (SysEx, system common, or channel voice).
     pub fn notify_non_q1_frame(&mut self, bytes: &[u8]) {
         if let Some(&first) = bytes.first()
-            && (0xF0..=0xF7).contains(&first)
+            && (0x80..=0xF7).contains(&first)
         {
             self.last_status = None;
         }
@@ -257,9 +257,10 @@ pub struct PriorityMux {
     hw_transport_playing: bool,
     current_bpm: Option<f64>,
 
-    // Pacing state (GCRA next allowed TX timestamp in ms)
+    // Pacing state (GCRA next allowed TX timestamp in ms + optional UART inter-packet delay)
     last_q1_ts_ms: Option<u64>,
     next_q2_allowed_ms: f64,
+    q2_packet_delay_ms: u32,
 
     // Counters
     pub q0_sent: u64,
@@ -293,6 +294,7 @@ impl PriorityMux {
             current_bpm: None,
             last_q1_ts_ms: None,
             next_q2_allowed_ms: 0.0,
+            q2_packet_delay_ms: 0,
             q0_sent: 0,
             q1_sent: 0,
             q2_sent: 0,
@@ -316,6 +318,16 @@ impl PriorityMux {
     /// Pre-seeds `Q2` `tx_context` (for tests or after confirmed context query).
     pub fn set_tx_context(&mut self, device_id: u8, ctx: TxContext) {
         self.q2_serializer.set_context(device_id, ctx);
+    }
+
+    /// Sets the extra inter-packet UART guard delay (`ms`) enforced on `Q2` live-edit emissions.
+    pub fn set_q2_packet_delay_ms(&mut self, delay_ms: u32) {
+        self.q2_packet_delay_ms = delay_ms;
+    }
+
+    /// Returns the configured extra inter-packet UART guard delay (`ms`) on `Q2` live-edit emissions.
+    pub fn q2_packet_delay_ms(&self) -> u32 {
+        self.q2_packet_delay_ms
     }
 
     /// Sets authoritative DAW Bridge transport state (highest precedence over MIDI `0xFA`/`0xFB`/`0xFC`).
@@ -527,7 +539,10 @@ impl PriorityMux {
             if let Some((frame, queued_at_ms)) = frame_opt {
                 let len = frame.bytes.len();
                 self.running_status.notify_non_q1_frame(&frame.bytes);
-                let interval_ms = (len as f64 * 1000.0) / bps;
+                let gcra_ms = (len as f64 * 1000.0) / bps;
+                let wire_ms = (len as f64 * 1000.0) / (WIRE_BPS as f64);
+                let pkt_delay_ms = self.q2_packet_delay_ms as f64;
+                let interval_ms = gcra_ms.max(wire_ms + pkt_delay_ms);
                 self.next_q2_allowed_ms =
                     (now_ms as f64).max(self.next_q2_allowed_ms) + interval_ms;
                 self.q2_sent += 1;

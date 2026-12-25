@@ -75,6 +75,11 @@ pub struct ShadowState {
     pub values: BTreeMap<(u8, u16), i32>,
     pub string_values: BTreeMap<(u8, u16), String>,
     pub hw_ghost_values: BTreeMap<(u8, u16), i32>,
+    /// Last observed physical value per `(part, param_index)` while ghosted, for crossed-interval pickup.
+    hw_last_ghost_phys: BTreeMap<(u8, u16), i32>,
+    /// Authoritative value established by physical pot pickup, allowing continuous post-pickup
+    /// sweeps while DAW part ownership remains active until an external write or drag lock intervenes.
+    hw_picked_up_at: BTreeMap<(u8, u16), i32>,
     pub confirmed: bool,
     pub rev: u32,
     pub active_presets: BTreeMap<u8, ActivePresetInfo>,
@@ -102,6 +107,8 @@ impl ShadowState {
             values: BTreeMap::new(),
             string_values: BTreeMap::new(),
             hw_ghost_values: BTreeMap::new(),
+            hw_last_ghost_phys: BTreeMap::new(),
+            hw_picked_up_at: BTreeMap::new(),
             confirmed: two_way,
             rev: 0,
             active_presets: BTreeMap::new(),
@@ -133,6 +140,8 @@ impl ShadowState {
     pub fn reset_contexts_on_reconnect(&mut self, two_way: bool) {
         self.rx_contexts.clear();
         self.echo_window.clear();
+        self.hw_last_ghost_phys.clear();
+        self.hw_picked_up_at.clear();
         if !two_way {
             self.confirmed = false;
         }
@@ -183,6 +192,7 @@ impl ShadowState {
         {
             return Err(ErrorCode::GestureLocked);
         }
+        self.hw_picked_up_at.remove(&key);
         self.gesture_locks.insert(
             key,
             GestureLock {
@@ -210,6 +220,10 @@ impl ShadowState {
             return Err(ErrorCode::GestureLocked);
         }
         self.gesture_locks.remove(&key);
+        self.hw_picked_up_at.remove(&key);
+        if !self.hw_ghost_values.contains_key(&key) {
+            self.hw_last_ghost_phys.remove(&key);
+        }
 
         let prev = self.values.insert(key, final_value);
         let changed = prev != Some(final_value);
@@ -256,6 +270,10 @@ impl ShadowState {
             }
         }
 
+        self.hw_picked_up_at.remove(&key);
+        if !self.hw_ghost_values.contains_key(&key) {
+            self.hw_last_ghost_phys.remove(&key);
+        }
         let prev = self.values.insert(key, value);
         let changed = prev != Some(value);
         if changed {
@@ -296,22 +314,52 @@ impl ShadowState {
         let key = (part, param_index);
         let contended = self.gesture_locks.contains_key(&key) || self.is_part_daw_owned(part);
         if contended {
-            // If physical knob crosses/matches the authoritative target, clear ghost and promote.
-            if self.values.get(&key) == Some(&value) {
-                self.hw_ghost_values.remove(&key);
+            let target_opt = self.values.get(&key).copied();
+            let already_picked_up = !self.gesture_locks.contains_key(&key)
+                && !self.hw_ghost_values.contains_key(&key)
+                && target_opt.is_some()
+                && self.hw_picked_up_at.get(&key).copied() == target_opt;
+
+            if already_picked_up {
+                self.hw_picked_up_at.insert(key, value);
             } else {
-                self.hw_ghost_values.insert(key, value);
-                return HwUpdateOutcome::GhostUpdated {
-                    part,
-                    param_index,
-                    param_id: param_id.to_string(),
-                    value,
-                    rev: self.rev,
+                self.hw_picked_up_at.remove(&key);
+                let prev_opt = self
+                    .hw_last_ghost_phys
+                    .get(&key)
+                    .or_else(|| self.hw_ghost_values.get(&key))
+                    .copied();
+                // Crossed-interval pickup: promote when turning across target in either direction,
+                // or on exact match on first physical observation.
+                let crossed = match (target_opt, prev_opt) {
+                    (Some(target), Some(prev)) => {
+                        (prev <= target && value >= target) || (prev >= target && value <= target)
+                    }
+                    (Some(target), None) => value == target,
+                    (None, _) => false,
                 };
+                if crossed {
+                    self.hw_ghost_values.remove(&key);
+                    self.hw_last_ghost_phys.remove(&key);
+                    self.hw_picked_up_at.insert(key, value);
+                } else {
+                    self.hw_ghost_values.insert(key, value);
+                    self.hw_last_ghost_phys.insert(key, value);
+                    return HwUpdateOutcome::GhostUpdated {
+                        part,
+                        param_index,
+                        param_id: param_id.to_string(),
+                        value,
+                        rev: self.rev,
+                    };
+                }
             }
+        } else {
+            self.hw_picked_up_at.remove(&key);
         }
 
         self.hw_ghost_values.remove(&key);
+        self.hw_last_ghost_phys.remove(&key);
         self.values.insert(key, value);
         self.rev = self.rev.wrapping_add(1);
         self.confirmed = true;

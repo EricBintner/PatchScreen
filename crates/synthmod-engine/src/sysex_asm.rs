@@ -94,9 +94,14 @@ impl SysexAssembler {
     }
 }
 
+/// Returns `true` if `msg` is any complete SysEx frame (`F0 ... F7`, regardless of manufacturer ID).
+pub fn is_sysex_frame(msg: &[u8]) -> bool {
+    msg.len() >= 2 && msg[0] == SYSEX_START && msg[msg.len() - 1] == SYSEX_END
+}
+
 /// Returns `true` if `msg` is an E-MU Proteus 2000 / XL-7 SysEx frame (`F0 18 0F ... F7`).
 pub fn is_emu_sysex(msg: &[u8]) -> bool {
-    msg.len() >= 4 && msg[0] == SYSEX_START && msg[1] == 0x18 && msg[2] == 0x0F && msg[msg.len() - 1] == SYSEX_END
+    is_sysex_frame(msg) && msg.len() >= 4 && msg[1] == 0x18 && msg[2] == 0x0F
 }
 
 /// Returns `true` if `msg` is the exact Universal Device Inquiry broadcast (`F0 7E 7F 06 01 F7`).

@@ -51,6 +51,6 @@ pub use shadow_state::{
 pub use soft_thru::{DinRouteResult, SoftThruMode, SoftThruRouter};
 pub use storage_sim::{HwTransport, VirtualSynthSim};
 pub use sysex_asm::{
-    AssembledEvent, SYSEX_END, SYSEX_START, SysexAssembler, is_emu_sysex,
+    AssembledEvent, SYSEX_END, SYSEX_START, SysexAssembler, is_emu_sysex, is_sysex_frame,
     is_universal_identity_inquiry, validate_sysex_device_id, validate_unicast_device_id,
 };
