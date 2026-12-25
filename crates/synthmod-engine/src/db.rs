@@ -151,6 +151,30 @@ CREATE TABLE IF NOT EXISTS hw_slot_backups (
 );
 CREATE INDEX IF NOT EXISTS idx_hw_slot_backups_inst_slot
     ON hw_slot_backups (inst_id, bank_id, slot, created_at);
+
+CREATE TABLE IF NOT EXISTS vault_blobs (
+    sha256     TEXT PRIMARY KEY,
+    raw_syx    BLOB NOT NULL,
+    byte_size  INTEGER NOT NULL CHECK (byte_size >= 0),
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS vault_entries (
+    entry_id        TEXT PRIMARY KEY,
+    run_id          TEXT NOT NULL DEFAULT '',
+    inst_id         TEXT NOT NULL,
+    inst_profile_id TEXT NOT NULL DEFAULT '',
+    bank_id         TEXT NOT NULL,
+    slot            INTEGER NOT NULL,
+    patch_name      TEXT,
+    blob_sha256     TEXT NOT NULL REFERENCES vault_blobs(sha256),
+    byte_size       INTEGER NOT NULL CHECK (byte_size >= 0),
+    captured_at     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vault_entries_inst_bank_slot
+    ON vault_entries (inst_id, bank_id, slot, captured_at DESC);
+CREATE INDEX IF NOT EXISTS idx_vault_entries_run
+    ON vault_entries (run_id, bank_id, slot);
 "#;
 
 pub const BACKUP_SCHEMA_V1: &str = "synthmod.backup/v1";
@@ -233,6 +257,34 @@ fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
         "instrument_prefs",
         "custom_labels_json",
         "TEXT NOT NULL DEFAULT '{}'",
+    )?;
+
+    // Idempotent Q5 SHA-256 .syx Vault tables for any pre-existing database file
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS vault_blobs (
+            sha256     TEXT PRIMARY KEY,
+            raw_syx    BLOB NOT NULL,
+            byte_size  INTEGER NOT NULL CHECK (byte_size >= 0),
+            created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS vault_entries (
+            entry_id        TEXT PRIMARY KEY,
+            run_id          TEXT NOT NULL DEFAULT '',
+            inst_id         TEXT NOT NULL,
+            inst_profile_id TEXT NOT NULL DEFAULT '',
+            bank_id         TEXT NOT NULL,
+            slot            INTEGER NOT NULL,
+            patch_name      TEXT,
+            blob_sha256     TEXT NOT NULL REFERENCES vault_blobs(sha256),
+            byte_size       INTEGER NOT NULL CHECK (byte_size >= 0),
+            captured_at     INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_vault_entries_inst_bank_slot
+            ON vault_entries (inst_id, bank_id, slot, captured_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_vault_entries_run
+            ON vault_entries (run_id, bank_id, slot);
+        "#,
     )?;
 
     Ok(())

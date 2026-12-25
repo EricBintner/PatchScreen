@@ -16,6 +16,7 @@ use synthmod_core::wire::{
 };
 
 use crate::error::EngineError;
+use crate::q2_serializer::decode_live_edit_sysex;
 use crate::sysex_asm::validate_sysex_device_id;
 
 pub const DEFAULT_HW_ECHO_WINDOW_MS: u64 = 200;
@@ -177,13 +178,27 @@ impl ShadowState {
             .any(|e| e.part == part && e.param_index == param_index && e.value == value)
     }
 
-    /// Acquires or refreshes an exclusive `gesture_begin` drag lock (`2000 ms` TTL).
+    /// Acquires or refreshes an exclusive `gesture_begin` drag lock (`2000 ms` default TTL).
     pub fn begin_gesture(
         &mut self,
         client_id: &str,
         part: u8,
         param_index: u16,
         now_ms: u64,
+    ) -> Result<(), ErrorCode> {
+        let ttl = self.gesture_ttl_ms;
+        self.begin_gesture_with_ttl(client_id, part, param_index, now_ms, ttl)
+    }
+
+    /// Acquires or refreshes an exclusive `gesture_begin` lock with a caller-specified `ttl_ms`
+    /// (e.g. `250 ms` rolling lease for hardware `ctrl:<id>` turns vs `2000 ms` for touch drags).
+    pub fn begin_gesture_with_ttl(
+        &mut self,
+        client_id: &str,
+        part: u8,
+        param_index: u16,
+        now_ms: u64,
+        ttl_ms: u64,
     ) -> Result<(), ErrorCode> {
         self.expire_stale_gestures(now_ms);
         let key = (part, param_index);
@@ -197,7 +212,7 @@ impl ShadowState {
             key,
             GestureLock {
                 client_id: client_id.to_string(),
-                expires_at_ms: now_ms + self.gesture_ttl_ms,
+                expires_at_ms: now_ms + ttl_ms,
             },
         );
         Ok(())
@@ -250,14 +265,38 @@ impl ShadowState {
         value: i32,
         now_ms: u64,
     ) -> Result<WriteOutcome, ErrorCode> {
+        self.apply_client_write_with_ttl(
+            client_id,
+            client_kind,
+            part,
+            param_index,
+            value,
+            now_ms,
+            None,
+        )
+    }
+
+    /// Applies a client write, optionally refreshing an owned gesture lock with a custom `ttl_ms`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_client_write_with_ttl(
+        &mut self,
+        client_id: &str,
+        client_kind: ClientKind,
+        part: u8,
+        param_index: u16,
+        value: i32,
+        now_ms: u64,
+        ttl_override_ms: Option<u64>,
+    ) -> Result<WriteOutcome, ErrorCode> {
         self.expire_stale_gestures(now_ms);
         let key = (part, param_index);
+        let ttl = ttl_override_ms.unwrap_or(self.gesture_ttl_ms);
 
         if let Some(lock) = self.gesture_locks.get_mut(&key) {
             if lock.client_id == client_id {
-                lock.expires_at_ms = now_ms + self.gesture_ttl_ms;
+                lock.expires_at_ms = now_ms + ttl;
             } else if client_kind == ClientKind::DawBridge {
-                // Temporarily suppress playback automation during active touch drag.
+                // Temporarily suppress playback automation during active touch drag / controller turn.
                 let cur = self.values.get(&key).copied().unwrap_or(value);
                 return Ok(WriteOutcome {
                     changed: false,
@@ -373,8 +412,10 @@ impl ShadowState {
         }
     }
 
-    /// Decodes an incoming SysEx `param_edit` frame using the device's separate `rx_context`
-    /// and applies every decoded parameter through [`ShadowState::apply_hw_param`].
+    /// Decodes an incoming SysEx live-edit frame (E-MU stateful `param_edit`, Roland `DT1`,
+    /// Oberheim Matrix-1000 `0x06`, Yamaha TX81Z `VCED`/`ACED`, or generic single-param SysEx)
+    /// using the device's separate `rx_context` and applies every decoded parameter through
+    /// [`ShadowState::apply_hw_param`].
     pub fn apply_hw_sysex(
         &mut self,
         profile: &Profile,
@@ -384,7 +425,7 @@ impl ShadowState {
     ) -> Result<(Vec<HwUpdateOutcome>, Vec<String>), EngineError> {
         validate_sysex_device_id(frame)?;
         let mut ctx = self.rx_context(device_id);
-        let report = profile.decode_sysex_frame(frame, &mut ctx)?;
+        let report = decode_live_edit_sysex(profile, Some(device_id), frame, &mut ctx)?;
         ctx.last_ctx_ts_ms = now_ms;
         self.rx_contexts.insert(device_id, ctx);
 

@@ -15,8 +15,10 @@
 //! - [`error`][]: [`EngineError`]
 
 pub mod clock;
+pub mod controller_router;
 pub mod db;
 pub mod error;
+pub mod history;
 pub mod librarian;
 pub mod mux;
 pub mod q2_serializer;
@@ -25,14 +27,25 @@ pub mod shadow_state;
 pub mod soft_thru;
 pub mod storage_sim;
 pub mod sysex_asm;
+pub mod vault;
 
 pub use clock::{EngineClock, ManualClock, StdClock};
+pub use controller_router::{
+    AccelCurve, BankAction, ControllerActivityEvent, ControllerBankButton, ControllerBindingSpec,
+    ControllerControlSpec, ControllerDeviceConfig, ControllerEncoding, ControllerGestureEvent,
+    ControllerPageSpec, ControllerRouteOutcome, ControllerRouter, DEFAULT_14BIT_COALESCE_MS,
+    DEFAULT_CTRL_GESTURE_LEASE_MS, DEFAULT_ENUM_TICKS_PER_STEP, DEFAULT_FEEDBACK_SUPPRESS_MS,
+    FeedbackRule, LedFeedbackPacket, PartTarget, TakeoverMode,
+};
 pub use db::{
     BACKUP_SCHEMA_V1, BackupBundle, EngineDb, HwSlotBackupRecord, HwSlotRecord,
     ImportBundleResult, InstrumentPrefsRecord, PresetRecord, SavedConfigRecord, SlotLeaseRecord,
     UiViewRecord, UpsertPatchInput, sha256_hex,
 };
 pub use error::EngineError;
+pub use history::{
+    AbSlot, HistoryEngine, HistoryTransition, MAX_HISTORY_STEPS, ParamDiffEntry, PatchDiffSummary,
+};
 pub use librarian::{
     HwWriteRequest, LibrarianEngine, PullSlotResult, RestoreBackupResult, ScanBankResult,
 };
@@ -42,7 +55,9 @@ pub use mux::{
     PriorityMux, Q1_IDLE_FOR_K8_BATCH_MS, Q1_IDLE_FOR_Q2_BOOST_MS, RunningStatusEncoder,
     TxPriority, build_unlock_footer, chunk_sysex_for_usb_midi, round_usb_midi_chunk,
 };
-pub use q2_serializer::{Q2EditItem, Q2Serializer, SerializedFrame, TxContext};
+pub use q2_serializer::{
+    Q2EditItem, Q2Serializer, SerializedFrame, TxContext, decode_live_edit_sysex,
+};
 pub use recall::{RecallEngine, RecallPlan, RecallRequest};
 pub use shadow_state::{
     CurrentSetupDump, DEFAULT_GESTURE_TTL_MS, DEFAULT_HW_ECHO_WINDOW_MS, HwUpdateOutcome,
@@ -53,4 +68,8 @@ pub use storage_sim::{HwTransport, VirtualSynthSim};
 pub use sysex_asm::{
     AssembledEvent, SYSEX_END, SYSEX_START, SysexAssembler, is_emu_sysex, is_sysex_frame,
     is_universal_identity_inquiry, validate_sysex_device_id, validate_unicast_device_id,
+};
+pub use vault::{
+    VaultBankCaptureResult, VaultBlobRecord, VaultCaptureSlotResult, VaultEngine, VaultEntryRecord,
+    VaultStats,
 };
