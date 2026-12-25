@@ -1,0 +1,65 @@
+# Clean-room Oberheim Matrix-1000 v1.20 Firmware Upgrade overlay (synthmod.overlay/v1).
+# Models public Matrix-1000 v1.20 EPROM UART & real-time SysEx pacing improvements
+# (lowering safe Q2 inter-packet delay from stock 6809 v1.11 50 ms to 30 ms) plus additional
+# verified Remote Parameter Edit (F0 10 06 06) controls from Oberheim Matrix-6/1000 SysEx spec.
+# Dual-licensed MIT OR Apache-2.0 — no firmware binaries, ROM dumps, or copyrighted banks bundled.
+schema: synthmod.overlay/v1
+id: oberheim.matrix1000.v120
+name: "Oberheim Matrix-1000 Firmware v1.20"
+kind: firmware_upgrade
+target_profiles:
+  - oberheim.matrix_1000
+target_families:
+  - oberheim_matrix
+description: "Unlocks faster v1.20 6809 UART SysEx pacing (30 ms Q2 packet delay vs 50 ms on stock v1.11) and exposes additional real-time DCO/VCF Remote Parameter Edit controls."
+license: MIT OR Apache-2.0
+rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+discovery_match:
+  identity_version_prefix: "1.20"
+
+packet_delay_ms:
+  default: 30
+  safe_fallback: 50
+  dump_upload_min_ms: 180
+
+parameters:
+  - id: dco1.pulse_width
+    index: 12
+    block: dco
+    role: pw
+    label: "DCO 1 Pulse Width"
+    short_label: "D1 PW"
+    value_type: int
+    range: [0, 63]
+    default: 32
+    codec_ref: sedit
+    layer_context: -1
+    param_id_wire: [0x03]
+    automatable_priority: 1
+  - id: dco1.waveshape
+    index: 13
+    block: dco
+    role: shape
+    label: "DCO 1 Waveshape"
+    short_label: "D1 Shp"
+    value_type: int
+    range: [0, 31]
+    default: 16
+    codec_ref: sedit
+    layer_context: -1
+    param_id_wire: [0x05]
+    automatable_priority: 2
+  - id: dco.mix
+    index: 14
+    block: dco
+    role: mix
+    label: "DCO 1 / DCO 2 Mix"
+    short_label: "Mix"
+    value_type: int
+    range: [0, 63]
+    default: 31
+    codec_ref: sedit
+    layer_context: -1
+    param_id_wire: [0x14]
+    automatable_priority: 1

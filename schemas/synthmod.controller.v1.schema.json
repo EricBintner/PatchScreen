@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://patchscreen.org/schemas/synthmod.controller.v1.schema.json",
+  "title": "PatchScreen Declarative MIDI Controller Blueprint (synthmod.controller/v1)",
+  "description": "Closed clean-room hardware description of a class-compliant USB or 5-pin DIN MIDI knob/fader/encoder surface. Contains physical control IDs, channel/CC/NRPN encodings, LED-ring/motorized feedback rules, and bank paging buttons only — zero synthesizer parameters and zero custom JS/CSS.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "manufacturer",
+    "usb_port_match",
+    "controls"
+  ],
+  "properties": {
+    "schema": {
+      "const": "synthmod.controller/v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9._-]+$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "manufacturer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "usb_port_match": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["patterns"],
+          "properties": {
+            "patterns": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "strip_alsa_suffix": {
+              "type": "boolean"
+            },
+            "strip_win_prefix": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "controls": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/controlSpec"
+      }
+    },
+    "bank_buttons": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/bankButtonSpec"
+      }
+    }
+  },
+  "definitions": {
+    "controlKind": {
+      "type": "string",
+      "enum": ["encoder", "knob", "fader", "button", "pad"]
+    },
+    "controlEncoding": {
+      "type": "string",
+      "enum": [
+        "absolute_7bit",
+        "absolute_14bit",
+        "nrpn",
+        "rel_twos_complement",
+        "rel_binary_offset",
+        "rel_sign_magnitude"
+      ]
+    },
+    "feedbackSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["none", "cc", "led_ring", "motorized", "rgb_cc"]
+        },
+        "channel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "cc": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "rgb_channel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "suppress_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000
+        }
+      }
+    },
+    "controlSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "encoding"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "label": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/controlKind"
+        },
+        "channel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "cc": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "cc_lsb": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "nrpn": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16383
+        },
+        "note": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "encoding": {
+          "$ref": "#/definitions/controlEncoding"
+        },
+        "feedback": {
+          "$ref": "#/definitions/feedbackSpec"
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "col": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        }
+      }
+    },
+    "bankButtonSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "action"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "label": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "cc": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "note": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "action": {
+          "type": "string",
+          "enum": ["page_prev", "page_next", "page_select", "part_prev", "part_next"]
+        },
+        "target_page": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

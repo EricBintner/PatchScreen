@@ -46,6 +46,11 @@ addressing:
   part_base_offset: 1
 
 codecs:
+  sedit:
+    kind: sysex
+    frame: [0xF0, 0x10, 0x06, 0x06, "$param_id", "$val_7bit", 0xF7]
+    id_encoding: u7
+    val_encoding: u7
   cc_fast:
     kind: midi_cc
 
@@ -57,18 +62,20 @@ semantic_blocks:
   - { id: lib,  type: patch_browser, label: "User 0-1 (200) / ROM 2-9 (800)" }
 
 parameters:
-  - { id: dco1.freq,       index: 0,  block: dco,  role: pitch,     label: "DCO 1 Frequency",     short_label: "DCO1 Frq", value_type: int,  range: [0, 63],  default: 24, codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: dco1.pulse_en,   index: 1,  block: dco,  role: shape,     label: "DCO 1 Pulse Enable",  short_label: "D1 Pulse", value_type: bool, range: [0, 1],   default: 1,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: dco1.wave_en,    index: 2,  block: dco,  role: shape,     label: "DCO 1 Wave Enable",   short_label: "D1 Wave",  value_type: bool, range: [0, 1],   default: 1,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: dco2.freq,       index: 3,  block: dco,  role: pitch,     label: "DCO 2 Frequency",     short_label: "DCO2 Frq", value_type: int,  range: [0, 63],  default: 24, codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: vcf.cutoff,      index: 4,  block: vcf,  role: cutoff,    label: "VCF Frequency",       short_label: "Cutoff",   value_type: int,  range: [0, 127], default: 80, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: vcf.resonance,   index: 5,  block: vcf,  role: resonance, label: "VCF Resonance",       short_label: "Reso",     value_type: int,  range: [0, 63],  default: 20, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: vca.volume,      index: 6,  block: vcf,  role: volume,    label: "VCA 1 Volume",        short_label: "Vol",      value_type: int,  range: [0, 63],  default: 60, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: lfo1.speed,      index: 7,  block: lfo,  role: rate,      label: "LFO 1 Speed",         short_label: "Rate",     value_type: int,  range: [0, 63],  default: 40, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: env1.attack,     index: 8,  block: env1, role: attack,    label: "Env 1 Attack",        short_label: "Atk",      value_type: int,  range: [0, 63],  default: 10, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: env1.decay,      index: 9,  block: env1, role: decay,     label: "Env 1 Decay",         short_label: "Dec",      value_type: int,  range: [0, 63],  default: 32, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: env1.sustain,    index: 10, block: env1, role: sustain,   label: "Env 1 Sustain",       short_label: "Sus",      value_type: int,  range: [0, 63],  default: 48, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: env1.release,    index: 11, block: env1, role: release,   label: "Env 1 Release",       short_label: "Rel",      value_type: int,  range: [0, 63],  default: 28, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  # Public Oberheim Matrix-6 / Matrix-1000 Remote Parameter Edit (Opcode 0x06: F0 10 06 06 <param> <val> F7).
+  # Note: Remote parameter 0x06 controls DCO 1 Waveform Enable bitmask (bit 0 = Pulse, bit 1 = Wave/Saw).
+  - { id: dco1.freq,       index: 0,  block: dco,  role: pitch,     label: "DCO 1 Frequency",     short_label: "DCO1 Frq", value_type: int,  range: [0, 63],  default: 24, codec_ref: sedit, layer_context: -1, param_id_wire: [0x00], automatable_priority: 2 }
+  - { id: dco1.pulse_en,   index: 1,  block: dco,  role: shape,     label: "DCO 1 Pulse Enable",  short_label: "D1 Pulse", value_type: bool, range: [0, 1],   default: 1,  codec_ref: sedit, layer_context: -1, param_id_wire: [0x06], automatable_priority: 2 }
+  - { id: dco1.wave_en,    index: 2,  block: dco,  role: shape,     label: "DCO 1 Wave Enable",   short_label: "D1 Wave",  value_type: bool, range: [0, 1],   default: 1,  codec_ref: sedit, layer_context: -1, param_id_wire: [0x06], automatable_priority: 2 }
+  - { id: dco2.freq,       index: 3,  block: dco,  role: pitch,     label: "DCO 2 Frequency",     short_label: "DCO2 Frq", value_type: int,  range: [0, 63],  default: 24, codec_ref: sedit, layer_context: -1, param_id_wire: [0x0A], automatable_priority: 2 }
+  - { id: vcf.cutoff,      index: 4,  block: vcf,  role: cutoff,    label: "VCF Frequency",       short_label: "Cutoff",   value_type: int,  range: [0, 127], default: 80, codec_ref: sedit, layer_context: -1, param_id_wire: [0x15], automatable_priority: 1 }
+  - { id: vcf.resonance,   index: 5,  block: vcf,  role: resonance, label: "VCF Resonance",       short_label: "Reso",     value_type: int,  range: [0, 63],  default: 20, codec_ref: sedit, layer_context: -1, param_id_wire: [0x18], automatable_priority: 1 }
+  - { id: vca.volume,      index: 6,  block: vcf,  role: volume,    label: "VCA 1 Volume",        short_label: "Vol",      value_type: int,  range: [0, 63],  default: 60, codec_ref: sedit, layer_context: -1, param_id_wire: [0x1B], automatable_priority: 1 }
+  - { id: lfo1.speed,      index: 7,  block: lfo,  role: rate,      label: "LFO 1 Speed",         short_label: "Rate",     value_type: int,  range: [0, 63],  default: 40, codec_ref: sedit, layer_context: -1, param_id_wire: [0x23], automatable_priority: 1 }
+  - { id: env1.attack,     index: 8,  block: env1, role: attack,    label: "Env 1 Attack",        short_label: "Atk",      value_type: int,  range: [0, 63],  default: 10, codec_ref: sedit, layer_context: -1, param_id_wire: [0x33], automatable_priority: 1 }
+  - { id: env1.decay,      index: 9,  block: env1, role: decay,     label: "Env 1 Decay",         short_label: "Dec",      value_type: int,  range: [0, 63],  default: 32, codec_ref: sedit, layer_context: -1, param_id_wire: [0x34], automatable_priority: 1 }
+  - { id: env1.sustain,    index: 10, block: env1, role: sustain,   label: "Env 1 Sustain",       short_label: "Sus",      value_type: int,  range: [0, 63],  default: 48, codec_ref: sedit, layer_context: -1, param_id_wire: [0x35], automatable_priority: 1 }
+  - { id: env1.release,    index: 11, block: env1, role: release,   label: "Env 1 Release",       short_label: "Rel",      value_type: int,  range: [0, 63],  default: 28, codec_ref: sedit, layer_context: -1, param_id_wire: [0x36], automatable_priority: 1 }
 
 storage:
   tier: slot_read_write
@@ -128,6 +135,14 @@ storage:
     requires_memory_protect_off: true
 
 golden_tests:
+  - name: "Matrix-1000 Remote Parameter Edit (0x06): VCF Cutoff (0x15) = 80 (0x50)"
+    direction: encode
+    inputs:
+      codec: sedit
+      device_id: 0x00
+      pairs:
+        - { param_id_wire: [0x15], value: 80 }
+    expected_hex: "F0 10 06 06 15 50 F7"
   - name: "Matrix-1000 sum_mod128 checksum check"
     direction: encode
     inputs:

@@ -1,0 +1,59 @@
+# Clean-room Novation Launch Control XL (8x3 Pots + 8 Faders) controller blueprint (synthmod.controller/v1).
+# Adapted from public Novation Launch Control XL Programmer's Reference Guide (Factory User Template 1, Ch 9).
+# Dual-licensed MIT OR Apache-2.0 — zero synth parameters or copyrighted assets.
+schema: synthmod.controller/v1
+id: novation.launch_control_xl
+name: "Novation Launch Control XL (8x3 + 8 Faders)"
+manufacturer: "Novation"
+description: "24 center-detented 300-degree rotary potentiometers in 3 rows of 8 plus 8 60 mm channel faders and directional track/page buttons."
+license: MIT OR Apache-2.0
+
+usb_port_match:
+  patterns:
+    - "Launch Control XL"
+  strip_alsa_suffix: true
+  strip_win_prefix: true
+
+controls:
+  # Row 1: Send A Pots (1 - 8)
+  - { id: send_a_01, label: "Send A 1", kind: knob, channel: 9, cc: 13, encoding: absolute_7bit, row: 1, col: 1 }
+  - { id: send_a_02, label: "Send A 2", kind: knob, channel: 9, cc: 14, encoding: absolute_7bit, row: 1, col: 2 }
+  - { id: send_a_03, label: "Send A 3", kind: knob, channel: 9, cc: 15, encoding: absolute_7bit, row: 1, col: 3 }
+  - { id: send_a_04, label: "Send A 4", kind: knob, channel: 9, cc: 16, encoding: absolute_7bit, row: 1, col: 4 }
+  - { id: send_a_05, label: "Send A 5", kind: knob, channel: 9, cc: 17, encoding: absolute_7bit, row: 1, col: 5 }
+  - { id: send_a_06, label: "Send A 6", kind: knob, channel: 9, cc: 18, encoding: absolute_7bit, row: 1, col: 6 }
+  - { id: send_a_07, label: "Send A 7", kind: knob, channel: 9, cc: 19, encoding: absolute_7bit, row: 1, col: 7 }
+  - { id: send_a_08, label: "Send A 8", kind: knob, channel: 9, cc: 20, encoding: absolute_7bit, row: 1, col: 8 }
+  # Row 2: Send B Pots (1 - 8)
+  - { id: send_b_01, label: "Send B 1", kind: knob, channel: 9, cc: 29, encoding: absolute_7bit, row: 2, col: 1 }
+  - { id: send_b_02, label: "Send B 2", kind: knob, channel: 9, cc: 30, encoding: absolute_7bit, row: 2, col: 2 }
+  - { id: send_b_03, label: "Send B 3", kind: knob, channel: 9, cc: 31, encoding: absolute_7bit, row: 2, col: 3 }
+  - { id: send_b_04, label: "Send B 4", kind: knob, channel: 9, cc: 32, encoding: absolute_7bit, row: 2, col: 4 }
+  - { id: send_b_05, label: "Send B 5", kind: knob, channel: 9, cc: 33, encoding: absolute_7bit, row: 2, col: 5 }
+  - { id: send_b_06, label: "Send B 6", kind: knob, channel: 9, cc: 34, encoding: absolute_7bit, row: 2, col: 6 }
+  - { id: send_b_07, label: "Send B 7", kind: knob, channel: 9, cc: 35, encoding: absolute_7bit, row: 2, col: 7 }
+  - { id: send_b_08, label: "Send B 8", kind: knob, channel: 9, cc: 36, encoding: absolute_7bit, row: 2, col: 8 }
+  # Row 3: Pan / Device Pots (1 - 8)
+  - { id: pan_01, label: "Pan/Dev 1", kind: knob, channel: 9, cc: 49, encoding: absolute_7bit, row: 3, col: 1 }
+  - { id: pan_02, label: "Pan/Dev 2", kind: knob, channel: 9, cc: 50, encoding: absolute_7bit, row: 3, col: 2 }
+  - { id: pan_03, label: "Pan/Dev 3", kind: knob, channel: 9, cc: 51, encoding: absolute_7bit, row: 3, col: 3 }
+  - { id: pan_04, label: "Pan/Dev 4", kind: knob, channel: 9, cc: 52, encoding: absolute_7bit, row: 3, col: 4 }
+  - { id: pan_05, label: "Pan/Dev 5", kind: knob, channel: 9, cc: 53, encoding: absolute_7bit, row: 3, col: 5 }
+  - { id: pan_06, label: "Pan/Dev 6", kind: knob, channel: 9, cc: 54, encoding: absolute_7bit, row: 3, col: 6 }
+  - { id: pan_07, label: "Pan/Dev 7", kind: knob, channel: 9, cc: 55, encoding: absolute_7bit, row: 3, col: 7 }
+  - { id: pan_08, label: "Pan/Dev 8", kind: knob, channel: 9, cc: 56, encoding: absolute_7bit, row: 3, col: 8 }
+  # Row 4: 60 mm Channel Faders (1 - 8)
+  - { id: fader_01, label: "Fader 1", kind: fader, channel: 9, cc: 77, encoding: absolute_7bit, row: 4, col: 1 }
+  - { id: fader_02, label: "Fader 2", kind: fader, channel: 9, cc: 78, encoding: absolute_7bit, row: 4, col: 2 }
+  - { id: fader_03, label: "Fader 3", kind: fader, channel: 9, cc: 79, encoding: absolute_7bit, row: 4, col: 3 }
+  - { id: fader_04, label: "Fader 4", kind: fader, channel: 9, cc: 80, encoding: absolute_7bit, row: 4, col: 4 }
+  - { id: fader_05, label: "Fader 5", kind: fader, channel: 9, cc: 81, encoding: absolute_7bit, row: 4, col: 5 }
+  - { id: fader_06, label: "Fader 6", kind: fader, channel: 9, cc: 82, encoding: absolute_7bit, row: 4, col: 6 }
+  - { id: fader_07, label: "Fader 7", kind: fader, channel: 9, cc: 83, encoding: absolute_7bit, row: 4, col: 7 }
+  - { id: fader_08, label: "Fader 8", kind: fader, channel: 9, cc: 84, encoding: absolute_7bit, row: 4, col: 8 }
+
+bank_buttons:
+  - { id: btn_send_up,    label: "Send Select Up (Prev Page)",   channel: 9, cc: 104, action: page_prev }
+  - { id: btn_send_down,  label: "Send Select Down (Next Page)", channel: 9, cc: 105, action: page_next }
+  - { id: btn_track_left, label: "Track Select Left (Prev Part)",  channel: 9, cc: 106, action: part_prev }
+  - { id: btn_track_right,label: "Track Select Right (Next Part)", channel: 9, cc: 107, action: part_next }

@@ -1,0 +1,44 @@
+# Clean-room Arturia BeatStep (8x2 Encoders) controller blueprint (synthmod.controller/v1).
+# Adapted from public Arturia BeatStep Control Mode default CC chart (Relative Mode #1: 0x40 center).
+# Dual-licensed MIT OR Apache-2.0 — zero synth parameters or copyrighted assets.
+schema: synthmod.controller/v1
+id: arturia.beatstep
+name: "Arturia BeatStep (8x2 Encoders)"
+manufacturer: "Arturia"
+description: "16 endless relative rotary encoders in an 8x2 array plus 1 large master encoder and 16 velocity pads."
+license: MIT OR Apache-2.0
+
+usb_port_match:
+  patterns:
+    - "Arturia BeatStep"
+    - "BeatStep"
+  strip_alsa_suffix: true
+  strip_win_prefix: true
+
+controls:
+  # Large Volume / Master Encoder
+  - { id: enc_master, label: "Large Encoder", kind: encoder, channel: 1, cc: 7, encoding: rel_binary_offset, row: 1, col: 1 }
+  # Upper Row (Encoders 1 - 8)
+  - { id: enc_01, label: "Encoder 1",  kind: encoder, channel: 1, cc: 10, encoding: rel_binary_offset, row: 1, col: 2 }
+  - { id: enc_02, label: "Encoder 2",  kind: encoder, channel: 1, cc: 74, encoding: rel_binary_offset, row: 1, col: 3 }
+  - { id: enc_03, label: "Encoder 3",  kind: encoder, channel: 1, cc: 71, encoding: rel_binary_offset, row: 1, col: 4 }
+  - { id: enc_04, label: "Encoder 4",  kind: encoder, channel: 1, cc: 76, encoding: rel_binary_offset, row: 1, col: 5 }
+  - { id: enc_05, label: "Encoder 5",  kind: encoder, channel: 1, cc: 77, encoding: rel_binary_offset, row: 1, col: 6 }
+  - { id: enc_06, label: "Encoder 6",  kind: encoder, channel: 1, cc: 93, encoding: rel_binary_offset, row: 1, col: 7 }
+  - { id: enc_07, label: "Encoder 7",  kind: encoder, channel: 1, cc: 73, encoding: rel_binary_offset, row: 1, col: 8 }
+  - { id: enc_08, label: "Encoder 8",  kind: encoder, channel: 1, cc: 75, encoding: rel_binary_offset, row: 1, col: 9 }
+  # Lower Row (Encoders 9 - 16)
+  - { id: enc_09, label: "Encoder 9",  kind: encoder, channel: 1, cc: 114, encoding: rel_binary_offset, row: 2, col: 2 }
+  - { id: enc_10, label: "Encoder 10", kind: encoder, channel: 1, cc: 18,  encoding: rel_binary_offset, row: 2, col: 3 }
+  - { id: enc_11, label: "Encoder 11", kind: encoder, channel: 1, cc: 19,  encoding: rel_binary_offset, row: 2, col: 4 }
+  - { id: enc_12, label: "Encoder 12", kind: encoder, channel: 1, cc: 16,  encoding: rel_binary_offset, row: 2, col: 5 }
+  - { id: enc_13, label: "Encoder 13", kind: encoder, channel: 1, cc: 17,  encoding: rel_binary_offset, row: 2, col: 6 }
+  - { id: enc_14, label: "Encoder 14", kind: encoder, channel: 1, cc: 91,  encoding: rel_binary_offset, row: 2, col: 7 }
+  - { id: enc_15, label: "Encoder 15", kind: encoder, channel: 1, cc: 79,  encoding: rel_binary_offset, row: 2, col: 8 }
+  - { id: enc_16, label: "Encoder 16", kind: encoder, channel: 1, cc: 72,  encoding: rel_binary_offset, row: 2, col: 9 }
+
+bank_buttons:
+  - { id: pad_page_a, label: "Pad 1 (Page A)", channel: 10, note: 44, action: page_select, target_page: "A" }
+  - { id: pad_page_b, label: "Pad 2 (Page B)", channel: 10, note: 45, action: page_select, target_page: "B" }
+  - { id: pad_page_c, label: "Pad 3 (Page C)", channel: 10, note: 46, action: page_select, target_page: "C" }
+  - { id: pad_page_d, label: "Pad 4 (Page D)", channel: 10, note: 47, action: page_select, target_page: "D" }

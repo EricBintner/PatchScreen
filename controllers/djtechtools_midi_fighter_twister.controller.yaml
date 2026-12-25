@@ -1,0 +1,44 @@
+# Clean-room DJ TechTools Midi Fighter Twister (4x4) controller blueprint (synthmod.controller/v1).
+# Adapted from public Midi Fighter Twister MIDI Implementation (Ch 1 Encoders CC 0-15,
+# Ch 1 LED Ring feedback CC 0-15, Ch 2 RGB Color feedback CC 0-15, Ch 4 Side Bank Buttons).
+# Dual-licensed MIT OR Apache-2.0 — zero synth parameters or copyrighted assets.
+schema: synthmod.controller/v1
+id: djtechtools.midi_fighter_twister
+name: "Midi Fighter Twister (4x4)"
+manufacturer: "DJ TechTools"
+description: "16 detent-free endless rotary encoders in a 4x4 grid with 11-segment LED rings, RGB collar rings, push switches, and 6 side bank buttons."
+license: MIT OR Apache-2.0
+
+usb_port_match:
+  patterns:
+    - "Midi Fighter Twister"
+  strip_alsa_suffix: true
+  strip_win_prefix: true
+
+controls:
+  # Row 1 (Encoders 1 - 4)
+  - { id: enc_01, label: "Encoder 1",  kind: encoder, channel: 1, cc: 0,  encoding: rel_binary_offset, row: 1, col: 1, feedback: { kind: led_ring, channel: 1, cc: 0,  rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_02, label: "Encoder 2",  kind: encoder, channel: 1, cc: 1,  encoding: rel_binary_offset, row: 1, col: 2, feedback: { kind: led_ring, channel: 1, cc: 1,  rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_03, label: "Encoder 3",  kind: encoder, channel: 1, cc: 2,  encoding: rel_binary_offset, row: 1, col: 3, feedback: { kind: led_ring, channel: 1, cc: 2,  rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_04, label: "Encoder 4",  kind: encoder, channel: 1, cc: 3,  encoding: rel_binary_offset, row: 1, col: 4, feedback: { kind: led_ring, channel: 1, cc: 3,  rgb_channel: 2, suppress_ms: 150 } }
+  # Row 2 (Encoders 5 - 8)
+  - { id: enc_05, label: "Encoder 5",  kind: encoder, channel: 1, cc: 4,  encoding: rel_binary_offset, row: 2, col: 1, feedback: { kind: led_ring, channel: 1, cc: 4,  rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_06, label: "Encoder 6",  kind: encoder, channel: 1, cc: 5,  encoding: rel_binary_offset, row: 2, col: 2, feedback: { kind: led_ring, channel: 1, cc: 5,  rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_07, label: "Encoder 7",  kind: encoder, channel: 1, cc: 6,  encoding: rel_binary_offset, row: 2, col: 3, feedback: { kind: led_ring, channel: 1, cc: 6,  rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_08, label: "Encoder 8",  kind: encoder, channel: 1, cc: 7,  encoding: rel_binary_offset, row: 2, col: 4, feedback: { kind: led_ring, channel: 1, cc: 7,  rgb_channel: 2, suppress_ms: 150 } }
+  # Row 3 (Encoders 9 - 12)
+  - { id: enc_09, label: "Encoder 9",  kind: encoder, channel: 1, cc: 8,  encoding: rel_binary_offset, row: 3, col: 1, feedback: { kind: led_ring, channel: 1, cc: 8,  rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_10, label: "Encoder 10", kind: encoder, channel: 1, cc: 9,  encoding: rel_binary_offset, row: 3, col: 2, feedback: { kind: led_ring, channel: 1, cc: 9,  rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_11, label: "Encoder 11", kind: encoder, channel: 1, cc: 10, encoding: rel_binary_offset, row: 3, col: 3, feedback: { kind: led_ring, channel: 1, cc: 10, rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_12, label: "Encoder 12", kind: encoder, channel: 1, cc: 11, encoding: rel_binary_offset, row: 3, col: 4, feedback: { kind: led_ring, channel: 1, cc: 11, rgb_channel: 2, suppress_ms: 150 } }
+  # Row 4 (Encoders 13 - 16)
+  - { id: enc_13, label: "Encoder 13", kind: encoder, channel: 1, cc: 12, encoding: rel_binary_offset, row: 4, col: 1, feedback: { kind: led_ring, channel: 1, cc: 12, rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_14, label: "Encoder 14", kind: encoder, channel: 1, cc: 13, encoding: rel_binary_offset, row: 4, col: 2, feedback: { kind: led_ring, channel: 1, cc: 13, rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_15, label: "Encoder 15", kind: encoder, channel: 1, cc: 14, encoding: rel_binary_offset, row: 4, col: 3, feedback: { kind: led_ring, channel: 1, cc: 14, rgb_channel: 2, suppress_ms: 150 } }
+  - { id: enc_16, label: "Encoder 16", kind: encoder, channel: 1, cc: 15, encoding: rel_binary_offset, row: 4, col: 4, feedback: { kind: led_ring, channel: 1, cc: 15, rgb_channel: 2, suppress_ms: 150 } }
+
+bank_buttons:
+  - { id: side_bank_prev, label: "Side Left Middle (Prev Page)",  channel: 4, cc: 0, action: page_prev }
+  - { id: side_bank_next, label: "Side Right Middle (Next Page)", channel: 4, cc: 1, action: page_next }
+  - { id: side_part_prev, label: "Side Left Bottom (Prev Part)",  channel: 4, cc: 2, action: part_prev }
+  - { id: side_part_next, label: "Side Right Bottom (Next Part)", channel: 4, cc: 3, action: part_next }

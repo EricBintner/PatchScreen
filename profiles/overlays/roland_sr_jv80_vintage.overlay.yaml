@@ -1,0 +1,70 @@
+# Clean-room Roland SR-JV80-04 Vintage Synth expansion board overlay (synthmod.overlay/v1).
+# Adapted from public Roland JV-1080 MIDI Implementation (Bank Select CC0=84, Tone Wave Group DT1 03 00 10 01..02)
+# and eclab/edisyn RolandJV880 (d17e899, Apache-2.0).
+# Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted banks bundled.
+schema: synthmod.overlay/v1
+id: roland.sr_jv80.vintage
+name: "Roland SR-JV80-04 Vintage Synth Expansion Board"
+kind: synth_board
+target_profiles:
+  - roland.jv_1080
+target_families:
+  - jv_xp_super
+description: "Adds the 255-patch SR-JV80-04 Vintage Synth expansion banks (EXP-A Low/High, CC0=84 CC32=0..1), Tone 1 Wave Group selector parameters, and expansion filter label metadata."
+license: MIT OR Apache-2.0
+rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+banks:
+  - id: exp_a_vintage_lo
+    label: "SR-JV80-04 Vintage A (001-128)"
+    wire_id: 0x20
+    slot_start: 0
+    slot_end: 127
+    writable: false
+    medium: rom
+    reserved_slots: []
+    select_cc0: 84
+    select_cc32: 0
+  - id: exp_a_vintage_hi
+    label: "SR-JV80-04 Vintage B (129-255)"
+    wire_id: 0x21
+    slot_start: 0
+    slot_end: 126
+    writable: false
+    medium: rom
+    reserved_slots: []
+    select_cc0: 84
+    select_cc32: 1
+
+enum_extensions:
+  tone1.filter.type:
+    - "LPF (SR-JV80 Vintage)"
+
+parameters:
+  - id: tone1.wave_group_type
+    index: 6
+    block: tone1
+    role: wave_group
+    label: "Tone 1 Wave Group Type"
+    short_label: "WvGrp"
+    value_type: enum
+    range: [0, 2]
+    default: 2
+    enum_values: ["INT", "PCM", "EXP"]
+    codec_ref: dt1_write
+    layer_context: 0
+    addr_4b: [0x03, 0x00, 0x10, 0x01]
+    automatable_priority: 2
+  - id: tone1.wave_group_id
+    index: 7
+    block: tone1
+    role: wave_board
+    label: "Tone 1 Expansion Slot ID"
+    short_label: "ExpID"
+    value_type: int
+    range: [0, 4]
+    default: 1
+    codec_ref: dt1_write
+    layer_context: 0
+    addr_4b: [0x03, 0x00, 0x10, 0x02]
+    automatable_priority: 2

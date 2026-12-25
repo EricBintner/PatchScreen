@@ -1,0 +1,94 @@
+# Clean-room Midi Fighter Twister <-> E-MU XL-7 Command Station 4-page programmer map.
+# Dual-licensed MIT OR Apache-2.0 — zero USB port strings, zero SysEx bytes, zero layout pixels.
+# Paired companion scribble-strip layout: panels/emu_xl7_twister_companion.panel.yaml.
+schema: synthmod.controller_map/v1
+id: official.twister.emu_xl7
+name: "Midi Fighter Twister · E-MU XL-7 Programmer (Pages A-D)"
+description: "64-control 4-page hands-on programmer mapping Quick Edit Knobs A-P, 4-Layer Z-Plane Filters, Envelopes & LFOs, and PatchCords + FX/Arp."
+license: MIT OR Apache-2.0
+controller_id: djtechtools.midi_fighter_twister
+profile_id: emu.xl7_command_station
+companion_panel_id: official.emu_xl7.twister_companion
+default_takeover: pickup
+default_part_target: active
+
+pages:
+  - id: A
+    label: "Page A · Quick Edit (A-P)"
+    bindings:
+      - { control: enc_01, param: quick_edit.knob_a, role: tone }
+      - { control: enc_02, param: quick_edit.knob_b, role: tone }
+      - { control: enc_03, param: quick_edit.knob_c, role: mod }
+      - { control: enc_04, param: quick_edit.knob_d, role: mod }
+      - { control: enc_05, param: quick_edit.knob_e, role: mod }
+      - { control: enc_06, param: quick_edit.knob_f, role: mod }
+      - { control: enc_07, param: quick_edit.knob_g, role: mod }
+      - { control: enc_08, param: quick_edit.knob_h, role: mod }
+      - { control: enc_09, param: quick_edit.knob_i, role: space }
+      - { control: enc_10, param: quick_edit.knob_j, role: space }
+      - { control: enc_11, param: quick_edit.knob_k, role: space }
+      - { control: enc_12, param: quick_edit.knob_l, role: space }
+      - { control: enc_13, param: quick_edit.knob_m, role: neutral }
+      - { control: enc_14, param: quick_edit.knob_n, role: neutral }
+      - { control: enc_15, param: quick_edit.knob_o, role: neutral }
+      - { control: enc_16, param: quick_edit.knob_p, role: neutral }
+
+  - id: B
+    label: "Page B · Z-Plane Filters (L1-L4)"
+    bindings:
+      - { control: enc_01, param: layer1.filter.cutoff,    role: tone, accel_curve: expo }
+      - { control: enc_02, param: layer1.filter.resonance, role: tone }
+      - { control: enc_03, param: layer1.filter.type,      role: tone, ticks_per_step: 6 }
+      - { control: enc_04, param: edit.layer_select,       role: neutral, ticks_per_step: 6 }
+      - { control: enc_05, param: layer2.filter.cutoff,    role: tone, accel_curve: expo }
+      - { control: enc_06, param: layer2.filter.resonance, role: tone }
+      - { control: enc_07, param: layer2.filter.type,      role: tone, ticks_per_step: 6 }
+      - { control: enc_08, param: layer1.amp.volume,       role: neutral }
+      - { control: enc_09, param: layer3.filter.cutoff,    role: tone, accel_curve: expo }
+      - { control: enc_10, param: layer3.filter.resonance, role: tone }
+      - { control: enc_11, param: layer3.filter.type,      role: tone, ticks_per_step: 6 }
+      - { control: enc_12, param: layer1.amp.pan,          role: space, center_snap: true }
+      - { control: enc_13, param: layer4.filter.cutoff,    role: tone, accel_curve: expo }
+      - { control: enc_14, param: layer4.filter.resonance, role: tone }
+      - { control: enc_15, param: layer4.filter.type,      role: tone, ticks_per_step: 6 }
+      - { control: enc_16, param: layer1.osc.instrument,   role: tone, accel_curve: expo }
+
+  - id: C
+    label: "Page C · Envelopes & LFOs"
+    bindings:
+      - { control: enc_01, param: layer1.vol_env.atk1_rate,    role: mod }
+      - { control: enc_02, param: layer1.vol_env.dcy1_rate,    role: mod }
+      - { control: enc_03, param: layer1.vol_env.dcy1_level,   role: mod }
+      - { control: enc_04, param: layer1.vol_env.rls1_rate,    role: mod }
+      - { control: enc_05, param: layer1.filter_env.atk1_rate, role: mod }
+      - { control: enc_06, param: layer1.filter_env.dcy1_rate, role: mod }
+      - { control: enc_07, param: layer1.filter_env.dcy1_level,role: mod, center_snap: true }
+      - { control: enc_08, param: layer1.filter_env.rls1_rate, role: mod }
+      - { control: enc_09, param: layer1.lfo1.shape,           role: mod, ticks_per_step: 6 }
+      - { control: enc_10, param: layer1.lfo1.rate,            role: mod }
+      - { control: enc_11, param: layer1.lfo1.delay,           role: mod }
+      - { control: enc_12, param: layer1.lfo1.sync,            role: mod, ticks_per_step: 6 }
+      - { control: enc_13, param: layer1.lfo2.shape,           role: mod, ticks_per_step: 6 }
+      - { control: enc_14, param: layer1.lfo2.rate,            role: mod }
+      - { control: enc_15, param: layer1.lfo2.delay,           role: mod }
+      - { control: enc_16, param: layer1.lfo2.sync,            role: mod, ticks_per_step: 6 }
+
+  - id: D
+    label: "Page D · PatchCords, Arp & FX"
+    bindings:
+      - { control: enc_01, param: preset.cord1.source, role: mod, ticks_per_step: 6 }
+      - { control: enc_02, param: preset.cord1.dest,   role: mod, ticks_per_step: 6 }
+      - { control: enc_03, param: preset.cord1.amount, role: mod, center_snap: true }
+      - { control: enc_04, param: arp.status,          role: neutral, ticks_per_step: 6 }
+      - { control: enc_05, param: preset.cord2.source, role: mod, ticks_per_step: 6 }
+      - { control: enc_06, param: preset.cord2.dest,   role: mod, ticks_per_step: 6 }
+      - { control: enc_07, param: preset.cord2.amount, role: mod, center_snap: true }
+      - { control: enc_08, param: arp.mode,            role: neutral, ticks_per_step: 6 }
+      - { control: enc_09, param: fx.a.algorithm,      part_target: 0, role: space, ticks_per_step: 6 }
+      - { control: enc_10, param: fx.a.decay,          part_target: 0, role: space }
+      - { control: enc_11, param: fx.a.hf_damp,        part_target: 0, role: space }
+      - { control: enc_12, param: fx.a.send_main,      part_target: 0, role: space }
+      - { control: enc_13, param: fx.b.algorithm,      part_target: 0, role: space, ticks_per_step: 6 }
+      - { control: enc_14, param: fx.b.feedback,       part_target: 0, role: space }
+      - { control: enc_15, param: fx.b.delay,          part_target: 0, role: space }
+      - { control: enc_16, param: fx.b.send_main,      part_target: 0, role: space }

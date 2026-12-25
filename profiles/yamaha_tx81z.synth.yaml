@@ -45,6 +45,11 @@ addressing:
   part_base_offset: 1
 
 codecs:
+  vced_edit:
+    kind: sysex
+    frame: [0xF0, 0x43, "$yamaha_dev", 0x12, "$param_num", "$val_7bit", 0xF7]
+    id_encoding: u7
+    val_encoding: u7
   cc_fast:
     kind: midi_cc
 
@@ -54,17 +59,19 @@ semantic_blocks:
   - { id: lib, type: patch_browser, label: "Internal 32-Voice VMEM Bank" }
 
 parameters:
-  - { id: op4.attack_rate, index: 0, block: fm,  role: attack,    label: "OP4 Attack Rate",   short_label: "OP4 AR", value_type: int, range: [0, 31],  default: 28, codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: op4.level,       index: 1, block: fm,  role: level,     label: "OP4 Output Level",  short_label: "OP4 Lvl",value_type: int, range: [0, 99],  default: 95, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: op4.freq,        index: 2, block: fm,  role: pitch,     label: "OP4 Coarse Freq",   short_label: "OP4 Frq",value_type: int, range: [0, 63],  default: 2,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: op1.attack_rate, index: 3, block: fm,  role: attack,    label: "OP1 Attack Rate",   short_label: "OP1 AR", value_type: int, range: [0, 31],  default: 31, codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: op1.level,       index: 4, block: fm,  role: level,     label: "OP1 Output Level",  short_label: "OP1 Lvl",value_type: int, range: [0, 99],  default: 99, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: op1.freq,        index: 5, block: fm,  role: pitch,     label: "OP1 Coarse Freq",   short_label: "OP1 Frq",value_type: int, range: [0, 63],  default: 1,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: algorithm,       index: 6, block: fm,  role: algorithm, label: "Algorithm",         short_label: "Alg",    value_type: int, range: [0, 7],   default: 4,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: feedback,        index: 7, block: fm,  role: feedback,  label: "OP4 Feedback",      short_label: "FB",     value_type: int, range: [0, 7],   default: 5,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: lfo.speed,       index: 8, block: lfo, role: rate,      label: "LFO Speed",         short_label: "Rate",   value_type: int, range: [0, 127], default: 35, codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
-  - { id: lfo.delay,       index: 9, block: lfo, role: delay,     label: "LFO Delay",         short_label: "Delay",  value_type: int, range: [0, 127], default: 10, codec_ref: cc_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: lfo.pmd,         index: 10,block: lfo, role: depth,     label: "LFO Pitch Mod",     short_label: "PMD",    value_type: int, range: [0, 127], default: 0,  codec_ref: cc_fast, layer_context: -1, automatable_priority: 1 }
+  # Public Yamaha TX81Z VCED Parameter Change (Subgroup 0x12: F0 43 1n 12 <param> <val> F7).
+  # OP4 spans 0..12 (+0 AR, +10 OUT, +11 CRS); OP1 spans 39..51 (0x27, 0x31, 0x32); Common spans 52..56 (0x34..0x38).
+  - { id: op4.attack_rate, index: 0, block: fm,  role: attack,    label: "OP4 Attack Rate",   short_label: "OP4 AR", value_type: int, range: [0, 31],  default: 28, codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x00], automatable_priority: 2 }
+  - { id: op4.level,       index: 1, block: fm,  role: level,     label: "OP4 Output Level",  short_label: "OP4 Lvl",value_type: int, range: [0, 99],  default: 95, codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x0A], automatable_priority: 1 }
+  - { id: op4.freq,        index: 2, block: fm,  role: pitch,     label: "OP4 Coarse Freq",   short_label: "OP4 Frq",value_type: int, range: [0, 63],  default: 2,  codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x0B], automatable_priority: 2 }
+  - { id: op1.attack_rate, index: 3, block: fm,  role: attack,    label: "OP1 Attack Rate",   short_label: "OP1 AR", value_type: int, range: [0, 31],  default: 31, codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x27], automatable_priority: 2 }
+  - { id: op1.level,       index: 4, block: fm,  role: level,     label: "OP1 Output Level",  short_label: "OP1 Lvl",value_type: int, range: [0, 99],  default: 99, codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x31], automatable_priority: 1 }
+  - { id: op1.freq,        index: 5, block: fm,  role: pitch,     label: "OP1 Coarse Freq",   short_label: "OP1 Frq",value_type: int, range: [0, 63],  default: 1,  codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x32], automatable_priority: 2 }
+  - { id: algorithm,       index: 6, block: fm,  role: algorithm, label: "Algorithm",         short_label: "Alg",    value_type: int, range: [0, 7],   default: 4,  codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x34], automatable_priority: 2 }
+  - { id: feedback,        index: 7, block: fm,  role: feedback,  label: "OP4 Feedback",      short_label: "FB",     value_type: int, range: [0, 7],   default: 5,  codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x35], automatable_priority: 1 }
+  - { id: lfo.speed,       index: 8, block: lfo, role: rate,      label: "LFO Speed",         short_label: "Rate",   value_type: int, range: [0, 127], default: 35, codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x36], automatable_priority: 1 }
+  - { id: lfo.delay,       index: 9, block: lfo, role: delay,     label: "LFO Delay",         short_label: "Delay",  value_type: int, range: [0, 127], default: 10, codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x37], automatable_priority: 2 }
+  - { id: lfo.pmd,         index: 10,block: lfo, role: depth,     label: "LFO Pitch Mod",     short_label: "PMD",    value_type: int, range: [0, 127], default: 0,  codec_ref: vced_edit, layer_context: -1, param_id_wire: [0x38], automatable_priority: 1 }
 
 storage:
   tier: bank_container
@@ -121,6 +128,14 @@ storage:
     requires_memory_protect_off: true
 
 golden_tests:
+  - name: "TX81Z VCED Parameter Change (0x12): Algorithm (0x34) = 4"
+    direction: encode
+    inputs:
+      codec: vced_edit
+      device_id: 0x00
+      pairs:
+        - { param_id_wire: [0x34], value: 4 }
+    expected_hex: "F0 43 10 12 34 04 F7"
   - name: "TX81Z yamaha_twos_comp_7bit checksum check"
     direction: encode
     inputs:

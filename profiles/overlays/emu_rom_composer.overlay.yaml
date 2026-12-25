@@ -1,0 +1,43 @@
+# Clean-room E-MU Composer SIMM ROM (ROM ID 4) hardware expansion overlay (synthmod.overlay/v1).
+# Adapted from E-MU Proteus 2000 SysEx Specification v2.2 (0x0A -> 0x09 Hardware Config)
+# and eclab/edisyn EmuProteus2000 (d17e899, Apache-2.0).
+# Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted banks bundled.
+schema: synthmod.overlay/v1
+id: emu.rom.composer
+name: "E-MU Composer SIMM ROM (ID 4 · 32 MB)"
+kind: rom_expansion
+target_profiles:
+  - emu.xl7_command_station
+  - emu.proteus_2000
+target_families:
+  - proteus_2000
+description: "Adds the 32 MB Composer SIMM ROM preset banks (ROM ID 4, Bank Select CC0=4 / CC32=0..7) when installed in a Command Station or Proteus 2000 family SIMM slot."
+license: MIT OR Apache-2.0
+rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+discovery_match:
+  emu_rom_id: 4
+
+banks:
+  - id: rom_composer
+    label: "Composer ROM B0 (ID 4)"
+    wire_id: 4
+    rom_id: 4
+    slot_start: 0
+    slot_end: 127
+    writable: false
+    medium: rom
+    reserved_slots: []
+    select_cc0: 4
+    select_cc32: 0
+  - id: rom_composer_b1
+    label: "Composer ROM B1 (ID 4)"
+    wire_id: 5
+    rom_id: 4
+    slot_start: 0
+    slot_end: 127
+    writable: false
+    medium: rom
+    reserved_slots: []
+    select_cc0: 4
+    select_cc32: 1

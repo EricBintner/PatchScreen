@@ -2,14 +2,23 @@
 //!
 //! Zero async runtime, HTTP server, SQLite, or MIDI I/O dependencies.
 
+pub mod controller;
 pub mod csv_table;
 pub mod golden;
 pub mod hooks;
+pub mod overlay;
 pub mod panel;
 pub mod profile;
 pub mod storage;
 pub mod wire;
 
+pub use controller::{
+    AccelCurve, BankButtonAction, BankButtonSpec, CONTROLLER_MAP_SCHEMA, CONTROLLER_SCHEMA,
+    ControlBindingSpec, ControlEncoding, ControlFeedback, ControllerControlKind,
+    ControllerControlSpec, ControllerError, ControllerMapSpec, ControllerPageSpec, ControllerSpec,
+    ControllerValidationIssue, ControllerValidationReport, FeedbackKind, PartTarget, TakeoverMode,
+    UsbPortMatch, normalize_os_port_name, validate_controller, validate_controller_and_map,
+};
 pub use csv_table::{CsvParamRow, ParamScope, load_param_table_csv, validate_relative_csv_path};
 pub use golden::{
     GoldenChecksumCase, GoldenContext, GoldenDirection, GoldenExpectedValue, GoldenFailure,
@@ -22,6 +31,10 @@ pub use hooks::{
     unpack_7to8_msb, unpack_nibbles_be, unpack_nibbles_le, verify_checksum,
     verify_emu_ones_comp_7f_skip, verify_roland_mod128_checksum, verify_sum_mod128,
     verify_yamaha_twos_comp_7bit, write_bitfield, yamaha_twos_comp_7bit,
+};
+pub use overlay::{
+    HardwareOverlay, OVERLAY_SCHEMA, OverlayDiscoveryMatch, OverlayError, OverlayKind,
+    PacketDelayOverride,
 };
 pub use panel::{
     ALLOWED_ICON_IDS, ControlSpec, GridSpec, PANEL_SCHEMA, PanelChassis, PanelError, PanelSpec,

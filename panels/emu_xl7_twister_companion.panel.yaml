@@ -1,0 +1,153 @@
+# Clean-room companion scribble-strip panel for Midi Fighter Twister + E-MU XL-7.
+# Dual-licensed MIT OR Apache-2.0.
+# Pure synthmod.panel/v1 layout truth — zero MIDI bytes, zero CC/SysEx numbers, zero custom JS/CSS.
+# Mirrors Pages A-D of controllers/twister_emu_xl7.map.yaml 1-for-1 for wireless iPad scribble display.
+schema: synthmod.panel/v1
+id: official.emu_xl7.twister_companion
+profile_id: emu.xl7_command_station
+name: "E-MU XL-7 · Twister 4x4 Scribble-Strip Companion"
+description: "High-legibility 4x4 wireless scribble-strip display mirroring Pages A-D of the Midi Fighter Twister programmer map."
+author: "PatchScreen Team"
+verification:
+  panel_fidelity: visual_verified
+  notes: "Pure 4x4 companion scribble-strip layout aligned cell-for-cell with controllers/twister_emu_xl7.map.yaml."
+
+chassis:
+  columns: 12
+  default_skin: vector
+  show_part_strip: true
+  part_strip_mode: compact
+
+sections:
+  # ── Top Status Bar: Active Patch & Live Parameter Readout ───────────────────
+  - id: scribble_header
+    title: "PROGRAMMER STATUS & READOUT"
+    type: section
+    col: 1
+    row: 1
+    colSpan: 12
+    rowSpan: 1
+    accent: neutral
+    grid: { cols: 6, rows: 1 }
+    controls:
+      - type: display
+        style: lcd_2line
+        col: 1
+        row: 1
+        colSpan: 4
+        title: "ACTIVE PATCH / PARAMETER"
+        params:
+          patch: "meta.patch_name"
+          readout: "meta.active_param_readout"
+      - { type: led_indicator, style: jewel, col: 5, row: 1, label: "MIDI LINK", ledColor: green, bindStatus: two_way }
+      - { type: led_indicator, style: jewel, col: 6, row: 1, label: "ACTIVITY",  ledColor: amber, bindStatus: midi_activity }
+
+  # ── 4x4 Paged Encoder Matrix (Pages A - D) ──────────────────────────────────
+  - id: twister_pages
+    title: "4x4 ENCODER SCRIBBLE PAGES (A - D)"
+    type: tab_group
+    col: 1
+    row: 2
+    colSpan: 12
+    rowSpan: 1
+    accent: tone
+    tabs:
+      - id: page_a
+        label: "Page A · Quick Edit"
+        sections:
+          - id: twister_page_a_grid
+            title: "PAGE A · QUICK EDIT KNOBS (A - P)"
+            colSpan: 12
+            grid: { cols: 4, rows: 4 }
+            controls:
+              - { type: knob, style: encoder, size: lg, col: 1, row: 1, param: "quick_edit.knob_a", label: "E1 · QE A",  subLabel: "CUTOFF",  role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 1, param: "quick_edit.knob_b", label: "E2 · QE B",  subLabel: "RESO",    role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 3, row: 1, param: "quick_edit.knob_c", label: "E3 · QE C",  subLabel: "CTRL C",  role: mod,  showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 1, param: "quick_edit.knob_d", label: "E4 · QE D",  subLabel: "CTRL D",  role: mod,  showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 1, row: 2, param: "quick_edit.knob_e", label: "E5 · QE E",  subLabel: "ATTACK",  role: mod,  showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 2, param: "quick_edit.knob_f", label: "E6 · QE F",  subLabel: "DECAY",   role: mod,  showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 3, row: 2, param: "quick_edit.knob_g", label: "E7 · QE G",  subLabel: "CTRL G",  role: mod,  showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 2, param: "quick_edit.knob_h", label: "E8 · QE H",  subLabel: "RELEASE", role: mod,  showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 1, row: 3, param: "quick_edit.knob_i", label: "E9 · QE I",  subLabel: "CTRL I",  role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 3, param: "quick_edit.knob_j", label: "E10 · QE J", subLabel: "CTRL J",  role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 3, row: 3, param: "quick_edit.knob_k", label: "E11 · QE K", subLabel: "CTRL K",  role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 3, param: "quick_edit.knob_l", label: "E12 · QE L", subLabel: "CTRL L",  role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 1, row: 4, param: "quick_edit.knob_m", label: "E13 · QE M", subLabel: "MOD",     role: neutral, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 4, param: "quick_edit.knob_n", label: "E14 · QE N", subLabel: "CTRL N",  role: neutral, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 3, row: 4, param: "quick_edit.knob_o", label: "E15 · QE O", subLabel: "CTRL O",  role: neutral, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 4, param: "quick_edit.knob_p", label: "E16 · QE P", subLabel: "CTRL P",  role: neutral, showValue: true }
+
+      - id: page_b
+        label: "Page B · Z-Plane"
+        sections:
+          - id: twister_page_b_grid
+            title: "PAGE B · Z-PLANE FILTERS (LAYERS 1 - 4)"
+            colSpan: 12
+            grid: { cols: 4, rows: 4 }
+            controls:
+              - { type: knob, style: encoder, size: lg, col: 1, row: 1, param: "layer1.filter.cutoff",    label: "E1 · L1 CUT",  role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 1, param: "layer1.filter.resonance", label: "E2 · L1 RESO", role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 3, row: 1, param: "layer1.filter.type", label: "E3 · L1 TYPE", role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 4, row: 1, param: "edit.layer_select",  label: "E4 · LAYER",   role: neutral, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 1, row: 2, param: "layer2.filter.cutoff",    label: "E5 · L2 CUT",  role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 2, param: "layer2.filter.resonance", label: "E6 · L2 RESO", role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 3, row: 2, param: "layer2.filter.type", label: "E7 · L2 TYPE", role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 4, row: 2, param: "layer1.amp.volume",  label: "E8 · L1 VOL",  unit: "dB", role: neutral, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 1, row: 3, param: "layer3.filter.cutoff",    label: "E9 · L3 CUT",  role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 3, param: "layer3.filter.resonance", label: "E10 · L3 RESO",role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 3, row: 3, param: "layer3.filter.type", label: "E11 · L3 TYPE",role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 4, row: 3, param: "layer1.amp.pan",     label: "E12 · L1 PAN", role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 1, row: 4, param: "layer4.filter.cutoff",    label: "E13 · L4 CUT", role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 4, param: "layer4.filter.resonance", label: "E14 · L4 RESO",role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 3, row: 4, param: "layer4.filter.type", label: "E15 · L4 TYPE",role: tone, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 4, param: "layer1.osc.instrument",   label: "E16 · L1 WAVE",role: tone, showValue: true }
+
+      - id: page_c
+        label: "Page C · Env & LFO"
+        sections:
+          - id: twister_page_c_grid
+            title: "PAGE C · LAYER 1 ENVELOPES & LFOS"
+            colSpan: 12
+            grid: { cols: 4, rows: 4 }
+            controls:
+              - { type: knob, style: encoder, size: lg, col: 1, row: 1, param: "layer1.vol_env.atk1_rate",    label: "E1 · V ATK",  role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 1, param: "layer1.vol_env.dcy1_rate",    label: "E2 · V DCY",  role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 3, row: 1, param: "layer1.vol_env.dcy1_level",   label: "E3 · V SUS",  unit: "%", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 1, param: "layer1.vol_env.rls1_rate",    label: "E4 · V RLS",  role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 1, row: 2, param: "layer1.filter_env.atk1_rate", label: "E5 · F ATK",  role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 2, param: "layer1.filter_env.dcy1_rate", label: "E6 · F DCY",  role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 3, row: 2, param: "layer1.filter_env.dcy1_level", label: "E7 · F LVL", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 2, param: "layer1.filter_env.rls1_rate", label: "E8 · F RLS",  role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 1, row: 3, param: "layer1.lfo1.shape", label: "E9 · LFO1 SHP",  role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 2, row: 3, param: "layer1.lfo1.rate",  label: "E10 · LFO1 RAT", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 3, row: 3, param: "layer1.lfo1.delay", label: "E11 · LFO1 DLY", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 4, row: 3, param: "layer1.lfo1.sync",  label: "E12 · LFO1 SYN", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 1, row: 4, param: "layer1.lfo2.shape", label: "E13 · LFO2 SHP", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 2, row: 4, param: "layer1.lfo2.rate",  label: "E14 · LFO2 RAT", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 3, row: 4, param: "layer1.lfo2.delay", label: "E15 · LFO2 DLY", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 4, row: 4, param: "layer1.lfo2.sync",  label: "E16 · LFO2 SYN", role: mod, showValue: true }
+
+      - id: page_d
+        label: "Page D · Cords & FX"
+        sections:
+          - id: twister_page_d_grid
+            title: "PAGE D · PATCHCORDS, ARPEGGIATOR & MASTER FX"
+            colSpan: 12
+            grid: { cols: 4, rows: 4 }
+            controls:
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 1, row: 1, param: "preset.cord1.source", label: "E1 · C1 SRC", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 2, row: 1, param: "preset.cord1.dest",   label: "E2 · C1 DST", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 3, row: 1, param: "preset.cord1.amount", label: "E3 · C1 AMT", unit: "%", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 4, row: 1, param: "arp.status",          label: "E4 · ARP ON", role: neutral, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 1, row: 2, param: "preset.cord2.source", label: "E5 · C2 SRC", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 2, row: 2, param: "preset.cord2.dest",   label: "E6 · C2 DST", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 3, row: 2, param: "preset.cord2.amount", label: "E7 · C2 AMT", unit: "%", role: mod, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 4, row: 2, param: "arp.mode",            label: "E8 · ARP MOD",role: neutral, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 1, row: 3, param: "fx.a.algorithm",      label: "E9 · FX A",   role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 3, param: "fx.a.decay",          label: "E10 · A DCY", role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 3, row: 3, param: "fx.a.hf_damp",        label: "E11 · A DAMP",role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 3, param: "fx.a.send_main",      label: "E12 · A SEND",unit: "%", role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: stepped, col: 1, row: 4, param: "fx.b.algorithm",      label: "E13 · FX B",  role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 2, row: 4, param: "fx.b.feedback",       label: "E14 · B FDBK",role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, mode: bipolar, col: 3, row: 4, param: "fx.b.delay",          label: "E15 · B DLY", role: space, showValue: true }
+              - { type: knob, style: encoder, size: lg, col: 4, row: 4, param: "fx.b.send_main",      label: "E16 · B SEND",unit: "%", role: space, showValue: true }

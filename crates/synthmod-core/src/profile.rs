@@ -859,7 +859,9 @@ impl Profile {
         Ok(())
     }
 
-    /// Encodes a `param_edit` SysEx frame (`K` pairs of `(param_id_wire, value)`).
+    /// Encodes a `param_edit` SysEx frame (`K` pairs of `(param_id_wire, value)`),
+    /// or a single-parameter SysEx frame (`$param_id`/`$param_num` + `$value`/`$val_7bit`,
+    /// e.g. Oberheim Matrix-1000 `F0 10 06 06 <p> <v> F7` and Yamaha TX81Z `F0 43 1n 12 <p> <v> F7`).
     pub fn encode_param_edit(
         &self,
         codec_name: &str,
@@ -871,7 +873,21 @@ impl Profile {
             .codecs
             .get(codec_name)
             .ok_or_else(|| ProfileError::UnknownCodec(codec_name.to_string()))?;
-        let val_enc = codec.val_encoding.as_deref().unwrap_or("i14_twos_comp_le");
+        let is_single_param = codec.frame.iter().any(|t| {
+            matches!(
+                t,
+                FrameToken::Var(v)
+                    if matches!(v.as_str(), "$param_id" | "$param_num" | "$value" | "$val_7bit")
+            )
+        });
+        let val_enc = codec
+            .val_encoding
+            .as_deref()
+            .unwrap_or(if is_single_param {
+                "u7"
+            } else {
+                "i14_twos_comp_le"
+            });
 
         let mut out = Vec::with_capacity(8 + pairs.len() * 4);
         for tok in &codec.frame {
@@ -879,6 +895,7 @@ impl Profile {
                 FrameToken::Byte(b) => out.push(*b),
                 FrameToken::Var(name) => match name.as_str() {
                     "$device_id" => out.push(device_id & 0x7F),
+                    "$yamaha_dev" => out.push(0x10 | (device_id & 0x0F)),
                     "$pair_count_2xK" => {
                         let count = pairs.len() * 2;
                         if count > 0x7F {
@@ -895,6 +912,28 @@ impl Profile {
                             out.extend_from_slice(&encode_value(val_enc, *val)?);
                         }
                     }
+                    "$param_id" | "$param_num" => {
+                        if pairs.len() != 1 {
+                            return Err(ProfileError::InvalidFrame(format!(
+                                "single-param SysEx codec '{codec_name}' requires 1 pair, got {}",
+                                pairs.len()
+                            )));
+                        }
+                        out.extend_from_slice(&pairs[0].0);
+                    }
+                    "$value" | "$val_7bit" => {
+                        if pairs.len() != 1 {
+                            return Err(ProfileError::InvalidFrame(format!(
+                                "single-param SysEx codec '{codec_name}' requires 1 pair, got {}",
+                                pairs.len()
+                            )));
+                        }
+                        if name == "$val_7bit" && codec.val_encoding.is_none() {
+                            out.push((pairs[0].1 & 0x7F) as u8);
+                        } else {
+                            out.extend_from_slice(&encode_value(val_enc, pairs[0].1)?);
+                        }
+                    }
                     other => {
                         return Err(ProfileError::InvalidFrame(format!(
                             "unexpected frame template var '{other}' in encode_param_edit"
@@ -904,6 +943,17 @@ impl Profile {
             }
         }
         Ok(out)
+    }
+
+    /// Convenience helper encoding a single `(param_id_wire, value)` SysEx edit frame.
+    pub fn encode_single_param_sysex(
+        &self,
+        codec_name: &str,
+        device_id: u8,
+        param_id_wire: &[u8],
+        value: i32,
+    ) -> Result<Vec<u8>, ProfileError> {
+        self.encode_param_edit(codec_name, device_id, &[(param_id_wire.to_vec(), value)])
     }
 
     /// Encodes a `param_request` SysEx frame (`K` parameter wire IDs).
