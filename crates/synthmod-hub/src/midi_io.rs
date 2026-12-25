@@ -7,10 +7,12 @@
 //! - Gracefully runs in mock-DIN mode if no physical MIDI interface is attached or `--no-midi`
 //!   is passed.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, mpsc as std_mpsc};
 use std::time::{Duration, Instant};
 
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use serde::{Deserialize, Serialize};
 use synthmod_core::profile::{FrameToken, Profile};
 use synthmod_core::storage::{PostWriteAction, StorageBank, TransferKind};
 use synthmod_engine::{
@@ -1111,6 +1113,579 @@ impl HwTransport for LiveDinTransport {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Q5: Multi-Cable `MidiPortPool` (Port A 1..16 / Port B 17..32 + Controllers)
+// ---------------------------------------------------------------------------
+
+/// Physical 16-channel MIDI cable target for 16-part (`Port A`) and 32-part (`Port B`) synths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum MidiCablePort {
+    /// Primary MIDI Out cable (`Parts 1..=16`, MIDI channels `1..=16`).
+    A,
+    /// Secondary MIDI Out cable (`Parts 17..=32`, MIDI channels `1..=16` on Port B).
+    B,
+}
+
+impl MidiCablePort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::B => "B",
+        }
+    }
+
+    /// Maps a 1-based multitimbral `part` (`1..=32`) to `(MidiCablePort, wire_channel_0_to_15)`.
+    pub fn for_part(part: u8) -> (Self, u8) {
+        let zero_based = part.saturating_sub(1);
+        let wire_ch = zero_based % 16;
+        if part > 16 {
+            (Self::B, wire_ch)
+        } else {
+            (Self::A, wire_ch)
+        }
+    }
+}
+
+fn is_alsa_client_port_token(tok: &str) -> bool {
+    let Some((left, right)) = tok.split_once(':') else {
+        return false;
+    };
+    !left.is_empty()
+        && !right.is_empty()
+        && left.bytes().all(|b| b.is_ascii_digit())
+        && right.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parse_winmm_port_wrapper(trimmed: &str) -> Option<String> {
+    let upper = trimmed.to_ascii_uppercase();
+    let prefix_len = if upper.starts_with("MIDIIN") {
+        6
+    } else if upper.starts_with("MIDIOUT") {
+        7
+    } else {
+        return None;
+    };
+    let rest = trimmed[prefix_len..].trim();
+    let open_idx = rest.find('(')?;
+    if !rest.ends_with(')') || open_idx > rest.len() - 2 {
+        return None;
+    }
+    let digits = rest[..open_idx].trim();
+    if !digits.is_empty() && !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let port_num: u32 = if digits.is_empty() {
+        1
+    } else {
+        digits.parse().ok()?
+    };
+    let device = rest[open_idx + 1..rest.len() - 1].trim();
+    if device.is_empty() {
+        return None;
+    }
+    Some(format!("{device} Port {port_num}"))
+}
+
+/// Normalizes OS-specific MIDI port names across CoreMIDI, Linux ALSA (`<client>:<port>` suffix
+/// and `<Client>:<Client> ...` duplication), and Windows WinMM (`MIDIIN2 (Device)` / `MIDIOUT2 (Device)`).
+pub fn normalize_midi_port_name(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return String::new();
+    }
+
+    // 1. Windows WinMM `MIDIIN2 (Device)` / `MIDIOUT2 (Device)` -> `Device Port 2`.
+    if let Some(win_norm) = parse_winmm_port_wrapper(&collapsed) {
+        return win_norm;
+    }
+
+    // 2. Linux ALSA trailing `<client_id>:<port_id>` numeric suffix (e.g. `20:0`, `128:1`).
+    let mut base = collapsed.as_str();
+    if let Some((before, last_tok)) = base.rsplit_once(' ')
+        && is_alsa_client_port_token(last_tok)
+    {
+        base = before.trim();
+    }
+
+    // 3. Linux ALSA duplicated `<client_name>:<client_name> <port_label>` prefix.
+    if let Some((prefix, rest)) = base.split_once(':') {
+        let p = prefix.trim();
+        let r = rest.trim();
+        if !p.is_empty() && r.to_ascii_lowercase().starts_with(&p.to_ascii_lowercase()) {
+            return r.to_string();
+        }
+    }
+
+    base.to_string()
+}
+
+/// Read-only snapshot of an instrument's multi-cable DIN bindings inside [`MidiPortPool`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstrumentPortSnapshot {
+    pub inst_id: String,
+    pub midi_in_port: Option<String>,
+    pub midi_out_port_a: Option<String>,
+    pub midi_out_port_b: Option<String>,
+    pub normalized_in_port: Option<String>,
+    pub normalized_out_port_a: Option<String>,
+    pub normalized_out_port_b: Option<String>,
+    pub port_b_live: bool,
+}
+
+/// Read-only snapshot of a dedicated hardware MIDI controller port binding inside [`MidiPortPool`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControllerPortSnapshot {
+    pub controller_id: String,
+    pub midi_in_port: Option<String>,
+    pub midi_out_port: Option<String>,
+    pub normalized_in_port: Option<String>,
+    pub normalized_out_port: Option<String>,
+    pub online: bool,
+}
+
+struct InstrumentPortEntry {
+    midi_in_port: Option<String>,
+    midi_out_port_a: Option<String>,
+    midi_out_port_b: Option<String>,
+    out_b_conn: Option<MidiOutputConnection>,
+    mock_out_a_log: Vec<Vec<u8>>,
+    mock_out_b_log: Vec<Vec<u8>>,
+}
+
+struct ControllerPortEntry {
+    midi_in_port: Option<String>,
+    midi_out_port: Option<String>,
+    #[allow(dead_code)]
+    in_conn: Option<MidiInputConnection<()>>,
+    out_conn: Option<MidiOutputConnection>,
+    mock_tx_log: Vec<Vec<u8>>,
+}
+
+struct MidiPortPoolInner {
+    instruments: BTreeMap<String, InstrumentPortEntry>,
+    controllers: BTreeMap<String, ControllerPortEntry>,
+    controller_rx_taps: Vec<std_mpsc::Sender<(String, Vec<u8>, u64)>>,
+}
+
+/// Multi-port hardware DIN & dedicated controller pool built atop [`MidiBridge`].
+///
+/// - Preserves 100% existing [`MidiBridge`] single-port & mock-DIN behavior for `Port A`.
+/// - Adds optional secondary `Port B` (`midi_out_port_b`) routing for 32-part instruments
+///   (`Parts 1..=16 -> Port A`, `Parts 17..=32 -> Port B`).
+/// - Manages dedicated bidirectional `ControllerPort` connections (with ALSA & WinMM port-name
+///   normalization) for hardware knob/encoder surfaces and LED-ring feedback.
+#[derive(Clone)]
+pub struct MidiPortPool {
+    primary: MidiBridge,
+    inner: Arc<Mutex<MidiPortPoolInner>>,
+}
+
+fn select_normalized_port_index(
+    raw_names: &[String],
+    exclude_virtual: &str,
+    preferred: &str,
+) -> Option<usize> {
+    let want_norm = normalize_midi_port_name(preferred).to_ascii_lowercase();
+    let want_raw = preferred.trim().to_ascii_lowercase();
+    for (idx, raw_name) in raw_names.iter().enumerate() {
+        if !exclude_virtual.is_empty() && raw_name.contains(exclude_virtual) {
+            continue;
+        }
+        let norm_lower = normalize_midi_port_name(raw_name).to_ascii_lowercase();
+        let raw_lower = raw_name.to_ascii_lowercase();
+        if (!want_norm.is_empty() && norm_lower.contains(&want_norm))
+            || (!want_raw.is_empty() && raw_lower.contains(&want_raw))
+        {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+fn open_named_midi_output(
+    exclude_virtual: &str,
+    preferred: &str,
+) -> (Option<String>, Option<MidiOutputConnection>) {
+    let Ok(midi_out) = MidiOutput::new("SynthMod Pool Out") else {
+        return (None, None);
+    };
+    let ports = midi_out.ports();
+    let names: Vec<String> = ports
+        .iter()
+        .map(|p| midi_out.port_name(p).unwrap_or_default())
+        .collect();
+    if let Some(idx) = select_normalized_port_index(&names, exclude_virtual, preferred) {
+        let chosen_name = names[idx].clone();
+        if let Ok(conn) = midi_out.connect(&ports[idx], "synthmod-pool-out") {
+            return (Some(chosen_name), Some(conn));
+        }
+    }
+    (None, None)
+}
+
+fn open_named_midi_input(
+    exclude_virtual: &str,
+    preferred: &str,
+    controller_id: String,
+    pool_inner: Arc<Mutex<MidiPortPoolInner>>,
+) -> (Option<String>, Option<MidiInputConnection<()>>) {
+    let Ok(mut midi_in) = MidiInput::new("SynthMod Controller In") else {
+        return (None, None);
+    };
+    midi_in.ignore(Ignore::None);
+    let ports = midi_in.ports();
+    let names: Vec<String> = ports
+        .iter()
+        .map(|p| midi_in.port_name(p).unwrap_or_default())
+        .collect();
+    if let Some(idx) = select_normalized_port_index(&names, exclude_virtual, preferred) {
+        let chosen_name = names[idx].clone();
+        if let Ok(conn) = midi_in.connect(
+            &ports[idx],
+            "synthmod-ctrl-in",
+            move |_, bytes, _| {
+                let ts = now_epoch_ms();
+                if let Ok(mut guard) = pool_inner.lock() {
+                    let payload = bytes.to_vec();
+                    guard
+                        .controller_rx_taps
+                        .retain(|tx| tx.send((controller_id.clone(), payload.clone(), ts)).is_ok());
+                }
+            },
+            (),
+        ) {
+            return (Some(chosen_name), Some(conn));
+        }
+    }
+    (None, None)
+}
+
+impl MidiPortPool {
+    pub fn new(primary: MidiBridge) -> Self {
+        Self {
+            primary,
+            inner: Arc::new(Mutex::new(MidiPortPoolInner {
+                instruments: BTreeMap::new(),
+                controllers: BTreeMap::new(),
+                controller_rx_taps: Vec::new(),
+            })),
+        }
+    }
+
+    pub fn mock(virtual_port_name: impl Into<String>) -> Self {
+        Self::new(MidiBridge::mock(virtual_port_name))
+    }
+
+    pub fn primary_bridge(&self) -> &MidiBridge {
+        &self.primary
+    }
+
+    /// Configures per-instrument DIN ports including optional secondary `Port B` (`midi_out_port_b`)
+    /// for 32-channel instruments (`Parts 17..=32`).
+    pub fn configure_instrument_ports(
+        &self,
+        inst_id: &str,
+        midi_in: Option<&str>,
+        midi_out_a: Option<&str>,
+        midi_out_b: Option<&str>,
+    ) -> InstrumentPortSnapshot {
+        let clean_in = midi_in.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let clean_out_a = midi_out_a
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let clean_out_b = midi_out_b
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let allow_hw = self.primary.is_hw_access_enabled();
+        let (resolved_b_name, out_b_conn) = match (&clean_out_b, allow_hw) {
+            (Some(pref_b), true) => {
+                let (actual_name, conn) =
+                    open_named_midi_output(&self.primary.virtual_port_name, pref_b);
+                (actual_name.or_else(|| Some(pref_b.clone())), conn)
+            }
+            (Some(pref_b), false) => (Some(pref_b.clone()), None),
+            (None, _) => (None, None),
+        };
+
+        let port_b_live = out_b_conn.is_some();
+        if let Ok(mut guard) = self.inner.lock() {
+            let entry = guard
+                .instruments
+                .entry(inst_id.to_string())
+                .or_insert_with(|| InstrumentPortEntry {
+                    midi_in_port: None,
+                    midi_out_port_a: None,
+                    midi_out_port_b: None,
+                    out_b_conn: None,
+                    mock_out_a_log: Vec::new(),
+                    mock_out_b_log: Vec::new(),
+                });
+            entry.midi_in_port = clean_in.clone();
+            entry.midi_out_port_a = clean_out_a.clone();
+            entry.midi_out_port_b = resolved_b_name.clone();
+            entry.out_b_conn = out_b_conn;
+        }
+
+        InstrumentPortSnapshot {
+            inst_id: inst_id.to_string(),
+            normalized_in_port: clean_in.as_deref().map(normalize_midi_port_name),
+            normalized_out_port_a: clean_out_a.as_deref().map(normalize_midi_port_name),
+            normalized_out_port_b: resolved_b_name.as_deref().map(normalize_midi_port_name),
+            midi_in_port: clean_in,
+            midi_out_port_a: clean_out_a,
+            midi_out_port_b: resolved_b_name,
+            port_b_live,
+        }
+    }
+
+    pub fn instrument_ports(&self, inst_id: &str) -> InstrumentPortSnapshot {
+        if let Ok(guard) = self.inner.lock()
+            && let Some(entry) = guard.instruments.get(inst_id)
+        {
+            let in_p = entry
+                .midi_in_port
+                .clone()
+                .or_else(|| self.primary.hardware_in_port());
+            let out_a = entry
+                .midi_out_port_a
+                .clone()
+                .or_else(|| self.primary.hardware_out_port());
+            let out_b = entry.midi_out_port_b.clone();
+            return InstrumentPortSnapshot {
+                inst_id: inst_id.to_string(),
+                normalized_in_port: in_p.as_deref().map(normalize_midi_port_name),
+                normalized_out_port_a: out_a.as_deref().map(normalize_midi_port_name),
+                normalized_out_port_b: out_b.as_deref().map(normalize_midi_port_name),
+                midi_in_port: in_p,
+                midi_out_port_a: out_a,
+                midi_out_port_b: out_b,
+                port_b_live: entry.out_b_conn.is_some(),
+            };
+        }
+        let in_p = self.primary.hardware_in_port();
+        let out_a = self.primary.hardware_out_port();
+        InstrumentPortSnapshot {
+            inst_id: inst_id.to_string(),
+            normalized_in_port: in_p.as_deref().map(normalize_midi_port_name),
+            normalized_out_port_a: out_a.as_deref().map(normalize_midi_port_name),
+            normalized_out_port_b: None,
+            midi_in_port: in_p,
+            midi_out_port_a: out_a,
+            midi_out_port_b: None,
+            port_b_live: false,
+        }
+    }
+
+    /// Sends raw MIDI bytes to `Port A` or `Port B` for `inst_id`.
+    ///
+    /// - `Port A` always transmits via the primary [`MidiBridge`] (and logs to `mock_out_a_log`).
+    /// - `Port B` transmits via `out_b_conn` when a live secondary cable is bound, or falls back to
+    ///   recording on `mock_out_b_log` (and primary mock log in `--no-midi` mode so existing single-log
+    ///   inspectors remain 100% deterministic).
+    pub fn send_instrument_port(&self, inst_id: &str, port: MidiCablePort, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut sent_live_b = false;
+        if let Ok(mut guard) = self.inner.lock() {
+            let entry = guard
+                .instruments
+                .entry(inst_id.to_string())
+                .or_insert_with(|| InstrumentPortEntry {
+                    midi_in_port: None,
+                    midi_out_port_a: None,
+                    midi_out_port_b: None,
+                    out_b_conn: None,
+                    mock_out_a_log: Vec::new(),
+                    mock_out_b_log: Vec::new(),
+                });
+            match port {
+                MidiCablePort::A => {
+                    if entry.mock_out_a_log.len() >= 1024 {
+                        entry.mock_out_a_log.remove(0);
+                    }
+                    entry.mock_out_a_log.push(bytes.to_vec());
+                }
+                MidiCablePort::B => {
+                    if entry.mock_out_b_log.len() >= 1024 {
+                        entry.mock_out_b_log.remove(0);
+                    }
+                    entry.mock_out_b_log.push(bytes.to_vec());
+                    if let Some(conn_b) = entry.out_b_conn.as_mut() {
+                        let _ = conn_b.send(bytes);
+                        sent_live_b = true;
+                    }
+                }
+            }
+        }
+        if !sent_live_b {
+            self.primary.send_din_out(bytes);
+        }
+    }
+
+    /// Routes a message for 1-based `part` (`1..=16 -> Port A`, `17..=32 -> Port B`) and returns the cable used.
+    pub fn send_instrument_part(&self, inst_id: &str, part: u8, bytes: &[u8]) -> MidiCablePort {
+        let (port, _) = MidiCablePort::for_part(part);
+        self.send_instrument_port(inst_id, port, bytes);
+        port
+    }
+
+    pub fn mock_instrument_out_log(&self, inst_id: &str, port: MidiCablePort) -> Vec<Vec<u8>> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.instruments.get(inst_id).map(|e| match port {
+                    MidiCablePort::A => e.mock_out_a_log.clone(),
+                    MidiCablePort::B => e.mock_out_b_log.clone(),
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// Registers or rebinds a dedicated hardware MIDI controller port pair (`In` + optional LED-ring `Out`).
+    pub fn register_controller_port(
+        &self,
+        controller_id: &str,
+        preferred_in: Option<&str>,
+        preferred_out: Option<&str>,
+    ) -> ControllerPortSnapshot {
+        let clean_in = preferred_in
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let clean_out = preferred_out
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let allow_hw = self.primary.is_hw_access_enabled();
+        let (resolved_in, in_conn) = match (&clean_in, allow_hw) {
+            (Some(pref), true) => {
+                let (actual, conn) = open_named_midi_input(
+                    &self.primary.virtual_port_name,
+                    pref,
+                    controller_id.to_string(),
+                    Arc::clone(&self.inner),
+                );
+                (actual.or_else(|| Some(pref.clone())), conn)
+            }
+            (Some(pref), false) => (Some(pref.clone()), None),
+            (None, _) => (None, None),
+        };
+        let (resolved_out, out_conn) = match (&clean_out, allow_hw) {
+            (Some(pref), true) => {
+                let (actual, conn) = open_named_midi_output(&self.primary.virtual_port_name, pref);
+                (actual.or_else(|| Some(pref.clone())), conn)
+            }
+            (Some(pref), false) => (Some(pref.clone()), None),
+            (None, _) => (None, None),
+        };
+
+        let online = if allow_hw {
+            in_conn.is_some() || out_conn.is_some()
+        } else {
+            resolved_in.is_some() || resolved_out.is_some()
+        };
+
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.controllers.insert(
+                controller_id.to_string(),
+                ControllerPortEntry {
+                    midi_in_port: resolved_in.clone(),
+                    midi_out_port: resolved_out.clone(),
+                    in_conn,
+                    out_conn,
+                    mock_tx_log: Vec::new(),
+                },
+            );
+        }
+
+        ControllerPortSnapshot {
+            controller_id: controller_id.to_string(),
+            normalized_in_port: resolved_in.as_deref().map(normalize_midi_port_name),
+            normalized_out_port: resolved_out.as_deref().map(normalize_midi_port_name),
+            midi_in_port: resolved_in,
+            midi_out_port: resolved_out,
+            online,
+        }
+    }
+
+    pub fn remove_controller_port(&self, controller_id: &str) -> bool {
+        self.inner
+            .lock()
+            .map(|mut g| g.controllers.remove(controller_id).is_some())
+            .unwrap_or(false)
+    }
+
+    pub fn list_controller_ports(&self) -> Vec<ControllerPortSnapshot> {
+        let allow_hw = self.primary.is_hw_access_enabled();
+        let Ok(guard) = self.inner.lock() else {
+            return Vec::new();
+        };
+        guard
+            .controllers
+            .iter()
+            .map(|(cid, entry)| {
+                let online = if allow_hw {
+                    entry.in_conn.is_some() || entry.out_conn.is_some()
+                } else {
+                    entry.midi_in_port.is_some() || entry.midi_out_port.is_some()
+                };
+                ControllerPortSnapshot {
+                    controller_id: cid.clone(),
+                    normalized_in_port: entry.midi_in_port.as_deref().map(normalize_midi_port_name),
+                    normalized_out_port: entry.midi_out_port.as_deref().map(normalize_midi_port_name),
+                    midi_in_port: entry.midi_in_port.clone(),
+                    midi_out_port: entry.midi_out_port.clone(),
+                    online,
+                }
+            })
+            .collect()
+    }
+
+    /// Subscribes to raw `(controller_id, bytes, ts_ms)` packets arriving on dedicated controller inputs.
+    pub fn subscribe_controller_rx(&self) -> std_mpsc::Receiver<(String, Vec<u8>, u64)> {
+        let (tx, rx) = std_mpsc::channel();
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.controller_rx_taps.push(tx);
+        }
+        rx
+    }
+
+    /// Sends LED-ring / motorized feedback bytes to a registered controller's MIDI Out port.
+    pub fn send_controller_feedback(&self, controller_id: &str, bytes: &[u8]) -> bool {
+        if bytes.is_empty() {
+            return false;
+        }
+        let Ok(mut guard) = self.inner.lock() else {
+            return false;
+        };
+        let Some(entry) = guard.controllers.get_mut(controller_id) else {
+            return false;
+        };
+        if let Some(conn) = entry.out_conn.as_mut() {
+            let _ = conn.send(bytes);
+        }
+        if entry.mock_tx_log.len() >= 1024 {
+            entry.mock_tx_log.remove(0);
+        }
+        entry.mock_tx_log.push(bytes.to_vec());
+        true
+    }
+
+    pub fn mock_controller_out_log(&self, controller_id: &str) -> Vec<Vec<u8>> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.controllers.get(controller_id).map(|e| e.mock_tx_log.clone()))
+            .unwrap_or_default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1218,5 +1793,103 @@ mod tests {
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[0], vec![0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7]);
         assert_eq!(sent[1], vec![0xF0, 0x7E, 0x00, 0x06, 0x01, 0xF7]);
+    }
+
+    #[test]
+    fn midi_port_pool_normalizes_alsa_and_winmm_names_and_routes_32_parts_and_controllers() {
+        // ALSA client:port suffix & duplicated client prefix normalization
+        assert_eq!(
+            normalize_midi_port_name("E-MU XMidi2X2:E-MU XMidi2X2 MIDI 1 20:0"),
+            "E-MU XMidi2X2 MIDI 1"
+        );
+        assert_eq!(
+            normalize_midi_port_name("E-MU XMidi2X2:E-MU XMidi2X2 MIDI 2 20:1"),
+            "E-MU XMidi2X2 MIDI 2"
+        );
+        assert_eq!(
+            normalize_midi_port_name("Midi Fighter Twister:Midi Fighter Twister MIDI 1 128:0"),
+            "Midi Fighter Twister MIDI 1"
+        );
+        // Windows WinMM MIDIIN2 / MIDIOUT2 normalization
+        assert_eq!(
+            normalize_midi_port_name("MIDIOUT2 (E-MU XMidi2X2)"),
+            "E-MU XMidi2X2 Port 2"
+        );
+        assert_eq!(
+            normalize_midi_port_name("MIDIIN2 (Midi Fighter Twister)"),
+            "Midi Fighter Twister Port 2"
+        );
+        assert_eq!(
+            normalize_midi_port_name("MIDIOUT (UM-ONE)"),
+            "UM-ONE Port 1"
+        );
+
+        // Part -> Cable & channel mapping (Parts 1..16 -> Port A, Parts 17..32 -> Port B)
+        assert_eq!(MidiCablePort::for_part(1), (MidiCablePort::A, 0));
+        assert_eq!(MidiCablePort::for_part(16), (MidiCablePort::A, 15));
+        assert_eq!(MidiCablePort::for_part(17), (MidiCablePort::B, 0));
+        assert_eq!(MidiCablePort::for_part(32), (MidiCablePort::B, 15));
+
+        let pool = MidiPortPool::mock(DEFAULT_VIRTUAL_PORT_NAME);
+        let snap = pool.configure_instrument_ports(
+            "p2000",
+            Some("E-MU XMidi2X2:E-MU XMidi2X2 MIDI 1 20:0"),
+            Some("E-MU XMidi2X2:E-MU XMidi2X2 MIDI 1 20:0"),
+            Some("MIDIOUT2 (E-MU XMidi2X2)"),
+        );
+        assert_eq!(
+            snap.normalized_out_port_a.as_deref(),
+            Some("E-MU XMidi2X2 MIDI 1")
+        );
+        assert_eq!(
+            snap.normalized_out_port_b.as_deref(),
+            Some("E-MU XMidi2X2 Port 2")
+        );
+
+        assert_eq!(
+            pool.send_instrument_part("p2000", 1, &[0xB0, 7, 100]),
+            MidiCablePort::A
+        );
+        assert_eq!(
+            pool.send_instrument_part("p2000", 17, &[0xB0, 7, 90]),
+            MidiCablePort::B
+        );
+        assert_eq!(
+            pool.send_instrument_part("p2000", 32, &[0xBF, 10, 64]),
+            MidiCablePort::B
+        );
+
+        assert_eq!(
+            pool.mock_instrument_out_log("p2000", MidiCablePort::A),
+            vec![vec![0xB0, 7, 100]]
+        );
+        assert_eq!(
+            pool.mock_instrument_out_log("p2000", MidiCablePort::B),
+            vec![vec![0xB0, 7, 90], vec![0xBF, 10, 64]]
+        );
+
+        // Dedicated ControllerPort registration & bidirectional LED-ring feedback
+        let ctrl = pool.register_controller_port(
+            "mft-main",
+            Some("Midi Fighter Twister:Midi Fighter Twister MIDI 1 28:0"),
+            Some("MIDIOUT2 (Midi Fighter Twister)"),
+        );
+        assert!(ctrl.online);
+        assert_eq!(
+            ctrl.normalized_in_port.as_deref(),
+            Some("Midi Fighter Twister MIDI 1")
+        );
+        assert_eq!(
+            ctrl.normalized_out_port.as_deref(),
+            Some("Midi Fighter Twister Port 2")
+        );
+        assert_eq!(pool.list_controller_ports().len(), 1);
+        assert!(pool.send_controller_feedback("mft-main", &[0xB0, 0, 64]));
+        assert_eq!(
+            pool.mock_controller_out_log("mft-main"),
+            vec![vec![0xB0, 0, 64]]
+        );
+        assert!(pool.remove_controller_port("mft-main"));
+        assert!(pool.list_controller_ports().is_empty());
     }
 }

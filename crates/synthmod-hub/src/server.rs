@@ -17,6 +17,13 @@ use axum::routing::{delete, get, post, put};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use synthmod_core::controller::{
+    AccelCurve as CoreAccelCurve, BankButtonAction as CoreBankButtonAction,
+    ControlEncoding as CoreControlEncoding, ControllerMapSpec, ControllerSpec,
+    FeedbackKind as CoreFeedbackKind, PartTarget as CorePartTarget,
+    TakeoverMode as CoreTakeoverMode,
+};
+use synthmod_core::overlay::HardwareOverlay;
 use synthmod_core::panel::{PanelSpec, validate_panel};
 use synthmod_core::profile::{BinaryEncoding, CompiledSchema, Profile, ProfileReadiness};
 use synthmod_core::storage::{StorageMedium, StorageTier, VerificationTier};
@@ -26,6 +33,14 @@ use synthmod_core::wire::{
     RecallStatus, RecallTier, SettingsDto, TransportSource, WIRE_VERSION, WireEnvelope,
     WireMessage,
 };
+use synthmod_engine::controller_router::{
+    AccelCurve as RouterAccelCurve, BankAction as RouterBankAction, ControllerBankButton,
+    ControllerBindingSpec, ControllerControlSpec as RouterControlSpec, ControllerDeviceConfig,
+    ControllerEncoding as RouterEncoding, ControllerPageSpec as RouterPageSpec, ControllerRouter,
+    FeedbackRule as RouterFeedbackRule, LedFeedbackPacket, PartTarget as RouterPartTarget,
+    TakeoverMode as RouterTakeoverMode,
+};
+use synthmod_engine::vault::{VaultBankCaptureResult, VaultEngine, VaultEntryRecord, VaultStats};
 use synthmod_engine::{
     BackupBundle, DinRouteResult, EngineDb, EngineError, HwUpdateOutcome, HwWriteRequest,
     LibrarianEngine, PresetRecord, PriorityMux, Q2EditItem, RecallEngine, RecallRequest,
@@ -38,7 +53,10 @@ use crate::auth::{
     HostAllowlist, WS_AUTH_DEADLINE_SECS, WS_CLOSE_UNAUTHORIZED, constant_time_eq_token,
     extract_bearer_token, has_forbidden_token_query,
 };
-use crate::midi_io::{DEFAULT_LIVE_DIN_TIMEOUT_MS, LiveDinTransport, MidiBridge, now_epoch_ms};
+use crate::midi_io::{
+    DEFAULT_LIVE_DIN_TIMEOUT_MS, LiveDinTransport, MidiBridge, MidiCablePort, MidiPortPool,
+    MidiStreamParser, now_epoch_ms,
+};
 
 pub const DEFAULT_PORT: u16 = 48100;
 pub const HUB_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -123,13 +141,18 @@ pub struct ManagedInstrument {
     pub device_id: u8,
     pub online: bool,
     pub last_hw_activity_ms: Option<u64>,
+    pub base_profile: Profile,
     pub profile: Profile,
     pub compiled_schema: CompiledSchema,
     pub shadow: ShadowState,
     pub mux: PriorityMux,
     pub sim: VirtualSynthSim,
+    pub controller_router: ControllerRouter,
+    pub registered_controller_ids: Vec<String>,
     pub active_recall_seq: Option<u64>,
     pub active_recall_jobs: BTreeMap<u64, ActiveRecallMeta>,
+    pub mixer_volumes: BTreeMap<u8, u8>,
+    pub last_mux_status: Option<u8>,
 }
 
 struct ConnectedClient {
@@ -160,6 +183,7 @@ pub struct HubState {
     pub allowlist: Arc<HostAllowlist>,
     pub ui_dir: PathBuf,
     pub midi: MidiBridge,
+    pub port_pool: MidiPortPool,
     pub live_din_timeout_ms: u64,
     deferred_din_rx: Arc<Mutex<VecDeque<DeferredDinBatch>>>,
 }
@@ -175,24 +199,56 @@ impl HubState {
         profiles: Vec<(String, String, u8, Profile)>,
     ) -> Self {
         let ui_bundle_hash = compute_ui_bundle_hash(&ui_dir);
+        let port_pool = MidiPortPool::new(midi.clone());
+        let (loaded_controllers, loaded_maps) = load_controllers_and_maps(&ui_dir);
+        for ctrl in &loaded_controllers {
+            let first_pat = ctrl.usb_port_match.patterns.first().map(String::as_str);
+            port_pool.register_controller_port(&ctrl.id, first_pat, first_pat);
+        }
+
         let mut instruments = BTreeMap::new();
         let mut slot_to_inst = BTreeMap::new();
 
-        for (slot_idx, (inst_id, display_name, device_id, profile)) in
+        for (slot_idx, (inst_id, display_name, device_id, base_profile)) in
             profiles.into_iter().enumerate()
         {
             let inst_slot = slot_idx as u8;
-            let compiled_schema = profile.to_compiled_schema();
-            let shadow = ShadowState::new(profile.capabilities.two_way);
-            let mut mux = PriorityMux::new(profile.capabilities.supports_running_status);
-            let init_delay = db
-                .get_instrument_prefs(&inst_id)
-                .ok()
-                .flatten()
-                .map(|p| p.packet_delay_ms)
-                .unwrap_or(profile.capabilities.packet_delay_ms.default);
+            let persisted_overlays = load_enabled_overlays_from_db(&db, &inst_id);
+            let mut effective_profile = base_profile.clone();
+            let mut overlay_overrode_delay = false;
+            if !persisted_overlays.is_empty() {
+                let all_ov = load_matching_hardware_overlays(&ui_dir, &base_profile);
+                let mut selected = Vec::new();
+                for oid in &persisted_overlays {
+                    if let Some(ov) = all_ov.iter().find(|o| &o.id == oid) {
+                        if ov.packet_delay_ms.is_some() {
+                            overlay_overrode_delay = true;
+                        }
+                        selected.push(ov.clone());
+                    }
+                }
+                if !selected.is_empty() {
+                    let _ = effective_profile.apply_overlays(&selected);
+                }
+            }
+
+            let compiled_schema = effective_profile.to_compiled_schema();
+            let shadow = ShadowState::new(effective_profile.capabilities.two_way);
+            let mut mux = PriorityMux::new(effective_profile.capabilities.supports_running_status);
+            let init_delay = if overlay_overrode_delay {
+                effective_profile.capabilities.packet_delay_ms.default
+            } else {
+                db.get_instrument_prefs(&inst_id)
+                    .ok()
+                    .flatten()
+                    .map(|p| p.packet_delay_ms)
+                    .unwrap_or(effective_profile.capabilities.packet_delay_ms.default)
+            };
             mux.set_q2_packet_delay_ms(init_delay);
-            let sim = VirtualSynthSim::from_profile(&profile);
+            let sim = VirtualSynthSim::from_profile(&effective_profile);
+            let (controller_router, registered_controller_ids) =
+                build_controller_router_for_profile(&effective_profile, &loaded_controllers, &loaded_maps);
+
             slot_to_inst.insert(inst_slot, inst_id.clone());
             instruments.insert(
                 inst_id.clone(),
@@ -203,13 +259,18 @@ impl HubState {
                     device_id,
                     online: true,
                     last_hw_activity_ms: None,
-                    profile,
+                    base_profile,
+                    profile: effective_profile,
                     compiled_schema,
                     shadow,
                     mux,
                     sim,
+                    controller_router,
+                    registered_controller_ids,
                     active_recall_seq: None,
                     active_recall_jobs: BTreeMap::new(),
+                    mixer_volumes: BTreeMap::new(),
+                    last_mux_status: None,
                 },
             );
         }
@@ -240,6 +301,7 @@ impl HubState {
             allowlist: Arc::new(allowlist),
             ui_dir,
             midi,
+            port_pool,
             live_din_timeout_ms: DEFAULT_LIVE_DIN_TIMEOUT_MS,
             deferred_din_rx: Arc::new(Mutex::new(VecDeque::new())),
         }
@@ -253,6 +315,7 @@ impl HubState {
             allowlist: Arc::new(allowlist),
             ui_dir: self.ui_dir.clone(),
             midi: self.midi.clone(),
+            port_pool: self.port_pool.clone(),
             live_din_timeout_ms: self.live_din_timeout_ms,
             deferred_din_rx: self.deferred_din_rx.clone(),
         }
@@ -266,6 +329,7 @@ impl HubState {
             allowlist: self.allowlist.clone(),
             ui_dir: self.ui_dir.clone(),
             midi: self.midi.clone(),
+            port_pool: self.port_pool.clone(),
             live_din_timeout_ms: timeout_ms.max(10),
             deferred_din_rx: self.deferred_din_rx.clone(),
         }
@@ -412,6 +476,205 @@ impl HubState {
         for pkt in packets {
             self.midi.send_din_out(&pkt);
         }
+    }
+
+    /// Routes raw MIDI controller bytes through `ControllerRouter` -> `ShadowState` + `Q2` MUX +
+    /// `poll_led_feedback`, broadcasting `0x02`/`0x03` binary frames and `controller_activity` JSON
+    /// over WebSocket for 1-second physical MIDI Learn.
+    pub fn handle_controller_midi(
+        &self,
+        controller_id: &str,
+        inst_id_opt: Option<&str>,
+        raw_bytes: &[u8],
+        now_ms: u64,
+    ) -> Result<ControllerEventResponse, (StatusCode, ErrorCode, String)> {
+        let mut parser = MidiStreamParser::new();
+        let messages = parser.feed(raw_bytes);
+
+        let mut synth_tx_packets = Vec::new();
+        let led_packets: Vec<LedFeedbackPacket>;
+        let mut q2_edit_count = 0usize;
+        let mut ghost_count = 0usize;
+        let mut last_activity_json: Option<serde_json::Value> = None;
+
+        let target_inst_id = {
+            let Ok(mut guard) = self.inner.lock() else {
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::InternalError,
+                    "state lock poisoned".to_string(),
+                ));
+            };
+            let resolved_inst_id = match inst_id_opt {
+                Some(explicit) => explicit.to_string(),
+                None => guard
+                    .slot_to_inst
+                    .get(&0)
+                    .cloned()
+                    .or_else(|| guard.instruments.keys().next().cloned())
+                    .ok_or_else(|| {
+                        (
+                            StatusCode::NOT_FOUND,
+                            ErrorCode::UnknownInstrument,
+                            "no instruments loaded in Hub".to_string(),
+                        )
+                    })?,
+            };
+            let mut outgoing_bin: Vec<Vec<u8>> = Vec::new();
+            let mut outgoing_activity: Vec<String> = Vec::new();
+            let active_page_after = {
+                let Some(inst) = guard.instruments.get_mut(&resolved_inst_id) else {
+                    return Err((
+                        StatusCode::NOT_FOUND,
+                        ErrorCode::UnknownInstrument,
+                        format!("unknown instrument '{resolved_inst_id}'"),
+                    ));
+                };
+
+                // Ensure ad-hoc / unknown controllers still emit `controller_activity` for physical Learn.
+                if !inst
+                    .registered_controller_ids
+                    .iter()
+                    .any(|c| c == controller_id)
+                {
+                    inst.controller_router
+                        .register_controller(ControllerDeviceConfig {
+                            controller_id: controller_id.to_string(),
+                            name: controller_id.to_string(),
+                            default_takeover: RouterTakeoverMode::Pickup,
+                            gesture_lease_ms: 250,
+                            feedback_suppress_ms: 150,
+                            controls: Vec::new(),
+                            bank_buttons: Vec::new(),
+                            pages: Vec::new(),
+                        });
+                    inst.registered_controller_ids
+                        .push(controller_id.to_string());
+                }
+
+                let inst_slot = inst.inst_slot;
+                for msg in &messages {
+                    let outcome = inst.controller_router.route_midi_message(
+                        controller_id,
+                        msg,
+                        &inst.profile,
+                        &mut inst.shadow,
+                        inst.device_id,
+                        now_ms,
+                    );
+                    for (g_part, g_param_idx, g_val) in outcome.ghost_updates {
+                        ghost_count += 1;
+                        if let Some(pdef) = inst.profile.param_by_index(g_param_idx)
+                            && let Ok(frame) = (BinaryFrame {
+                                frame_type: BinaryFrameType::HwKnobGhost,
+                                inst_slot,
+                                part: g_part,
+                                param_index: g_param_idx,
+                                raw_value: g_val,
+                                rev: inst.shadow.rev,
+                            })
+                            .encode(pdef.binary_encoding())
+                        {
+                            outgoing_bin.push(frame.to_vec());
+                        }
+                    }
+                    for edit in outcome.q2_edits {
+                        q2_edit_count += 1;
+                        let part = edit.part;
+                        let param_index = edit.param_index;
+                        let raw_val = edit.value;
+                        let _ = inst.mux.enqueue_q2(edit, now_ms);
+                        if let Some(pdef) = inst.profile.param_by_index(param_index)
+                            && let Ok(frame) = (BinaryFrame {
+                                frame_type: BinaryFrameType::ParamDelta,
+                                inst_slot,
+                                part,
+                                param_index,
+                                raw_value: raw_val,
+                                rev: inst.shadow.rev,
+                            })
+                            .encode(pdef.binary_encoding())
+                        {
+                            outgoing_bin.push(frame.to_vec());
+                        }
+                    }
+                    if let Some(act) = outcome.activity {
+                        let active_page = inst
+                            .controller_router
+                            .active_page_id(controller_id)
+                            .map(str::to_string);
+                        let payload = serde_json::json!({
+                            "v": WIRE_VERSION,
+                            "type": "controller_activity",
+                            "inst_id": resolved_inst_id,
+                            "controller_id": act.controller_id,
+                            "control_id": act.control_id,
+                            "channel": act.channel,
+                            "cc": act.cc,
+                            "nrpn": act.nrpn,
+                            "raw_value": act.raw_value,
+                            "encoding": act.encoding_hint,
+                            "page_id": active_page,
+                            "ts_ms": act.ts_ms,
+                        });
+                        if let Ok(txt) = serde_json::to_string(&payload) {
+                            outgoing_activity.push(txt);
+                        }
+                        last_activity_json = Some(payload);
+                    }
+                }
+
+                drain_mux_locked(inst, now_ms, &mut synth_tx_packets);
+                led_packets = inst.controller_router.poll_led_feedback(
+                    controller_id,
+                    &inst.profile,
+                    &inst.shadow,
+                    now_ms,
+                );
+                inst.controller_router
+                    .active_page_id(controller_id)
+                    .map(str::to_string)
+            };
+
+            for bin in outgoing_bin {
+                broadcast_binary_locked(&guard, &resolved_inst_id, bin, None);
+            }
+            for txt in outgoing_activity {
+                broadcast_controller_activity_locked(&guard, &resolved_inst_id, txt);
+            }
+            (resolved_inst_id, active_page_after)
+        };
+
+        for pkt in synth_tx_packets {
+            self.midi.send_din_out(&pkt);
+        }
+
+        if !led_packets.is_empty() {
+            let known = self
+                .port_pool
+                .list_controller_ports()
+                .iter()
+                .any(|c| c.controller_id == controller_id);
+            if !known {
+                self.port_pool
+                    .register_controller_port(controller_id, Some(controller_id), Some(controller_id));
+            }
+            for led in &led_packets {
+                self.port_pool
+                    .send_controller_feedback(&led.controller_id, &led.bytes);
+            }
+        }
+
+        Ok(ControllerEventResponse {
+            ok: true,
+            inst_id: target_inst_id.0,
+            controller_id: controller_id.to_string(),
+            active_page: target_inst_id.1,
+            q2_edits: q2_edit_count,
+            ghost_updates: ghost_count,
+            led_feedback_packets: led_packets.len(),
+            activity: last_activity_json,
+        })
     }
 }
 
@@ -608,13 +871,52 @@ fn process_routed_din_locked(
     }
 }
 
+fn update_last_mux_status(last_status: &mut Option<u8>, bytes: &[u8]) {
+    if let Some(&first) = bytes.first() {
+        match first {
+            0x80..=0xEF => *last_status = Some(first),
+            0xF0..=0xF7 => *last_status = None,
+            _ => {}
+        }
+    }
+}
+
 fn drain_mux_locked(inst: &mut ManagedInstrument, now_ms: u64, tx_packets: &mut Vec<Vec<u8>>) {
     while let Some(out) = inst.mux.poll_tx(&inst.profile, now_ms) {
         for e in &out.q2_edits {
             inst.shadow
                 .record_hub_tx(e.part, e.param_index, e.value, now_ms);
         }
+        update_last_mux_status(&mut inst.last_mux_status, &out.bytes);
         tx_packets.push(out.bytes);
+    }
+    if inst.mux.q3_packets_remaining() == 0 {
+        inst.active_recall_seq = None;
+        inst.active_recall_jobs.clear();
+    }
+}
+
+fn drain_mux_full_status_locked(
+    inst: &mut ManagedInstrument,
+    now_ms: u64,
+    tx_packets: &mut Vec<Vec<u8>>,
+) {
+    while let Some(out) = inst.mux.poll_tx(&inst.profile, now_ms) {
+        for e in &out.q2_edits {
+            inst.shadow
+                .record_hub_tx(e.part, e.param_index, e.value, now_ms);
+        }
+        update_last_mux_status(&mut inst.last_mux_status, &out.bytes);
+        if out.bytes.first().is_some_and(|&b| b < 0x80)
+            && let Some(st) = inst.last_mux_status
+        {
+            let mut full = Vec::with_capacity(1 + out.bytes.len());
+            full.push(st);
+            full.extend_from_slice(&out.bytes);
+            tx_packets.push(full);
+        } else {
+            tx_packets.push(out.bytes);
+        }
     }
     if inst.mux.q3_packets_remaining() == 0 {
         inst.active_recall_seq = None;
@@ -816,6 +1118,28 @@ pub fn build_router(state: HubState) -> Router {
             "/v1/instruments/{inst_id}/audition",
             post(audition_instrument_handler),
         )
+        .route(
+            "/v1/instruments/{inst_id}/mixer",
+            post(mixer_instrument_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/bridge-config",
+            get(get_bridge_config_handler).put(put_bridge_config_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/overlays",
+            get(get_overlays_handler).put(put_overlays_handler),
+        )
+        .route("/v1/instruments/{inst_id}/vault", get(get_vault_handler))
+        .route(
+            "/v1/instruments/{inst_id}/vault/capture",
+            post(capture_vault_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/vault/export/{bank_id}",
+            get(export_vault_bank_handler),
+        )
+        .route("/v1/controllers/event", post(post_controller_event_handler))
         .route("/v1/instruments/{inst_id}/hw/slots", get(hw_slots_handler))
         .route("/v1/instruments/{inst_id}/hw/scan", post(hw_scan_handler))
         .route("/v1/instruments/{inst_id}/hw/pull", post(hw_pull_handler))
@@ -1353,6 +1677,9 @@ async fn get_instrument_panels(
     // 2. Merge SQLite ui_views targeting profile_id, inst_id, or "*".
     //    Non-builtin user views override official .panel.yaml entries sharing the same id.
     for view in ui_views {
+        if view.view_id.starts_with("__meta.") {
+            continue;
+        }
         let targets: Vec<String> = serde_json::from_str(&view.targets_json).unwrap_or_default();
         let matches = targets
             .iter()
@@ -3012,6 +3339,1241 @@ async fn audition_instrument_handler(
 }
 
 // ---------------------------------------------------------------------------
+// Q5 / Q2 / Q3: 32-Part Live Mixer, DAW Bridge Config & Hardware Overlays
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+struct MixerUpdateBody {
+    part: u8,
+    #[serde(default)]
+    volume: Option<u8>,
+    #[serde(default)]
+    pan: Option<u8>,
+    #[serde(default)]
+    mute: Option<bool>,
+    #[serde(default)]
+    bank_msb: Option<u8>,
+    #[serde(default)]
+    bank_lsb: Option<u8>,
+    #[serde(default)]
+    program: Option<u8>,
+}
+
+/// Response payload for `POST /v1/instruments/{inst_id}/mixer`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstrumentMixerResponse {
+    pub ok: bool,
+    pub inst_id: String,
+    pub part: u8,
+    pub port: String,
+    pub queued_messages: usize,
+}
+
+async fn mixer_instrument_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<MixerUpdateBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    if !(1..=32).contains(&body.part) {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!("mixer part {} is out of range (expected 1..=32)", body.part),
+        );
+    }
+
+    let (cable_port, wire_ch) = MidiCablePort::for_part(body.part);
+    let now_ms = now_epoch_ms();
+
+    let mut pre_tx_packets = Vec::new();
+    let mut mixer_tx_packets = Vec::new();
+    let queued_messages = {
+        let Ok(mut guard) = state.inner.lock() else {
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
+                "state lock poisoned",
+            );
+        };
+        let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+
+        drain_mux_locked(inst, now_ms, &mut pre_tx_packets);
+
+        let mut count = 0usize;
+        if let Some(vol) = body.volume {
+            inst.mixer_volumes.insert(body.part, vol.min(127));
+        }
+
+        if body.mute == Some(true) {
+            inst.mux.enqueue_q1(vec![0xB0 | wire_ch, 7, 0], now_ms);
+            count += 1;
+        } else if let Some(vol) = body.volume {
+            inst.mux
+                .enqueue_q1(vec![0xB0 | wire_ch, 7, vol.min(127)], now_ms);
+            count += 1;
+        } else if body.mute == Some(false) {
+            let restored = inst
+                .mixer_volumes
+                .get(&body.part)
+                .copied()
+                .unwrap_or(100)
+                .min(127);
+            inst.mux
+                .enqueue_q1(vec![0xB0 | wire_ch, 7, restored], now_ms);
+            count += 1;
+        }
+
+        if let Some(pan) = body.pan {
+            inst.mux
+                .enqueue_q1(vec![0xB0 | wire_ch, 10, pan.min(127)], now_ms);
+            count += 1;
+        }
+        if let Some(msb) = body.bank_msb {
+            inst.mux
+                .enqueue_q1(vec![0xB0 | wire_ch, 0, msb.min(127)], now_ms);
+            count += 1;
+        }
+        if let Some(lsb) = body.bank_lsb {
+            inst.mux
+                .enqueue_q1(vec![0xB0 | wire_ch, 32, lsb.min(127)], now_ms);
+            count += 1;
+        }
+        if let Some(pc) = body.program {
+            inst.mux
+                .enqueue_q1(vec![0xC0 | wire_ch, pc.min(127)], now_ms);
+            count += 1;
+        }
+
+        drain_mux_full_status_locked(inst, now_ms, &mut mixer_tx_packets);
+        count
+    };
+
+    for pkt in pre_tx_packets {
+        state
+            .port_pool
+            .send_instrument_port(&inst_id, MidiCablePort::A, &pkt);
+    }
+    for pkt in mixer_tx_packets {
+        state
+            .port_pool
+            .send_instrument_port(&inst_id, cable_port, &pkt);
+    }
+
+    Json(InstrumentMixerResponse {
+        ok: true,
+        inst_id,
+        part: body.part,
+        port: cable_port.as_str().to_string(),
+        queued_messages,
+    })
+    .into_response()
+}
+
+/// Persistent DAW Bridge configuration payload for `GET/PUT /v1/instruments/{inst_id}/bridge-config`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InstrumentBridgeConfigDto {
+    pub inst_id: String,
+    pub recall_tier: String,
+    pub allow_flash_writes: bool,
+    pub hub_url: String,
+    pub macro_params: Vec<String>,
+}
+
+fn default_macro_params_for_profile(profile: &Profile) -> Vec<String> {
+    let mut ranked: Vec<(u8, usize, &str)> = profile
+        .parameters
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.automatable_priority > 0)
+        .map(|(idx, p)| (p.automatable_priority, idx, p.id.as_str()))
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut out: Vec<String> = ranked
+        .into_iter()
+        .take(32)
+        .map(|(_, _, id)| id.to_string())
+        .collect();
+    if out.is_empty() {
+        out = profile
+            .parameters
+            .iter()
+            .take(32)
+            .map(|p| p.id.clone())
+            .collect();
+    }
+    out
+}
+
+fn bridge_config_meta_view_id(inst_id: &str) -> String {
+    format!("__meta.bridge_config.{inst_id}")
+}
+
+fn load_bridge_config_locked(
+    guard: &HubInner,
+    inst_id: &str,
+    inst: &ManagedInstrument,
+) -> InstrumentBridgeConfigDto {
+    let tier2b_pref = guard
+        .db
+        .get_settings(
+            inst_id,
+            &inst.profile.meta.id,
+            &inst.display_name,
+            inst.device_id,
+            inst.profile.capabilities.packet_delay_ms.default,
+        )
+        .map(|s| s.tier2b_enabled)
+        .unwrap_or(false);
+
+    let default_tier = if tier2b_pref { "tier2b" } else { "tier2a" };
+    let default_cfg = InstrumentBridgeConfigDto {
+        inst_id: inst_id.to_string(),
+        recall_tier: default_tier.to_string(),
+        allow_flash_writes: tier2b_pref,
+        hub_url: format!("ws://127.0.0.1:{DEFAULT_PORT}/v1/ws"),
+        macro_params: default_macro_params_for_profile(&inst.profile),
+    };
+
+    let meta_id = bridge_config_meta_view_id(inst_id);
+    if let Ok(Some(rec)) = guard.db.get_ui_view(&meta_id)
+        && let Ok(mut saved) = serde_json::from_str::<InstrumentBridgeConfigDto>(&rec.view_json)
+    {
+        saved.inst_id = inst_id.to_string();
+        return saved;
+    }
+    default_cfg
+}
+
+async fn get_bridge_config_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let Some(inst) = guard.instruments.get(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    Json(load_bridge_config_locked(&guard, &inst_id, inst)).into_response()
+}
+
+async fn put_bridge_config_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Some(src_obj) = body.as_object() else {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "bridge-config payload must be a JSON object",
+        );
+    };
+
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let Some(inst) = guard.instruments.get(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+
+    let current = load_bridge_config_locked(&guard, &inst_id, inst);
+    let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(dst) = merged.as_object_mut() {
+        for (k, v) in src_obj {
+            dst.insert(k.clone(), v.clone());
+        }
+        dst.insert("inst_id".into(), serde_json::json!(inst_id));
+    }
+
+    let mut next: InstrumentBridgeConfigDto = match serde_json::from_value(merged) {
+        Ok(c) => c,
+        Err(e) => {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!("invalid bridge-config payload: {e}"),
+            );
+        }
+    };
+    next.inst_id = inst_id.clone();
+    next.recall_tier = next.recall_tier.trim().to_ascii_lowercase();
+    if !matches!(next.recall_tier.as_str(), "tier1" | "tier2a" | "tier2b") {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!(
+                "invalid recall_tier '{}'; expected 'tier1', 'tier2a', or 'tier2b'",
+                next.recall_tier
+            ),
+        );
+    }
+    next.hub_url = next.hub_url.trim().to_string();
+    if !(next.hub_url.starts_with("ws://") || next.hub_url.starts_with("wss://")) {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            "hub_url must start with ws:// or wss://",
+        );
+    }
+    next.macro_params = next
+        .macro_params
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(128)
+        .collect();
+
+    let view_json = match serde_json::to_string(&next) {
+        Ok(s) => s,
+        Err(e) => {
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
+                e.to_string(),
+            );
+        }
+    };
+    let rec = synthmod_engine::UiViewRecord {
+        view_id: bridge_config_meta_view_id(&inst_id),
+        name: format!("DAW Bridge Config ({inst_id})"),
+        targets_json: "[\"__meta:bridge_config\"]".to_string(),
+        view_json,
+        is_builtin: false,
+        updated_at: now_epoch_ms() as i64,
+    };
+    if let Err(e) = guard.db.upsert_ui_view(&rec) {
+        return engine_err_response(e);
+    }
+
+    // Keep `instrument_prefs.tier2b_enabled` synchronized with `allow_flash_writes`.
+    let prof_id = inst.profile.meta.id.clone();
+    if let Ok(mut settings) = guard.db.get_settings(
+        &inst_id,
+        &prof_id,
+        &inst.display_name,
+        inst.device_id,
+        inst.profile.capabilities.packet_delay_ms.default,
+    ) && settings.tier2b_enabled != next.allow_flash_writes
+    {
+        settings.tier2b_enabled = next.allow_flash_writes;
+        let _ = guard.db.put_settings(&prof_id, &settings);
+    }
+
+    Json(next).into_response()
+}
+
+/// Summary of an available expansion ROM / board / firmware overlay.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AvailableOverlayDto {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// Payload for `GET/PUT /v1/instruments/{inst_id}/overlays`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct InstrumentOverlaysDto {
+    pub inst_id: String,
+    pub enabled_overlays: Vec<String>,
+    pub available_overlays: Vec<AvailableOverlayDto>,
+}
+
+fn resolve_overlays_dir(ui_dir: &Path) -> Option<PathBuf> {
+    if let Some(parent) = ui_dir.parent() {
+        let candidate = parent.join("profiles").join("overlays");
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    let fallback = PathBuf::from("profiles").join("overlays");
+    if fallback.is_dir() {
+        return Some(fallback);
+    }
+    None
+}
+
+fn resolve_controllers_dir(ui_dir: &Path) -> Option<PathBuf> {
+    if let Some(parent) = ui_dir.parent() {
+        let candidate = parent.join("controllers");
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    let fallback = PathBuf::from("controllers");
+    if fallback.is_dir() {
+        return Some(fallback);
+    }
+    None
+}
+
+fn load_controllers_and_maps(ui_dir: &Path) -> (Vec<ControllerSpec>, Vec<ControllerMapSpec>) {
+    let Some(dir) = resolve_controllers_dir(ui_dir) else {
+        return (Vec::new(), Vec::new());
+    };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    paths.sort();
+
+    let mut controllers = Vec::new();
+    let mut maps = Vec::new();
+    for p in paths {
+        if !p.is_file() {
+            continue;
+        }
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".controller.yaml") {
+            if let Ok(spec) = ControllerSpec::load_from_path(&p) {
+                controllers.push(spec);
+            }
+        } else if name.ends_with(".map.yaml")
+            && let Ok(map) = ControllerMapSpec::load_from_path(&p)
+        {
+            maps.push(map);
+        }
+    }
+    (controllers, maps)
+}
+
+fn map_core_encoding(enc: CoreControlEncoding) -> RouterEncoding {
+    match enc {
+        CoreControlEncoding::Absolute7Bit => RouterEncoding::Absolute7Bit,
+        CoreControlEncoding::Absolute14Bit => RouterEncoding::Absolute14Bit,
+        CoreControlEncoding::Nrpn => RouterEncoding::Nrpn,
+        CoreControlEncoding::RelTwosComplement => RouterEncoding::RelTwosComplement,
+        CoreControlEncoding::RelBinaryOffset => RouterEncoding::RelBinaryOffset,
+        CoreControlEncoding::RelSignMagnitude => RouterEncoding::RelSignMagnitude,
+    }
+}
+
+fn map_core_takeover(mode: CoreTakeoverMode) -> RouterTakeoverMode {
+    match mode {
+        CoreTakeoverMode::Pickup => RouterTakeoverMode::Pickup,
+        CoreTakeoverMode::Scaled => RouterTakeoverMode::Scaled,
+        CoreTakeoverMode::Jump => RouterTakeoverMode::Jump,
+    }
+}
+
+fn map_core_accel(curve: CoreAccelCurve) -> RouterAccelCurve {
+    match curve {
+        CoreAccelCurve::Off => RouterAccelCurve::Off,
+        CoreAccelCurve::Linear => RouterAccelCurve::Linear,
+        CoreAccelCurve::Expo => RouterAccelCurve::Expo,
+    }
+}
+
+fn map_core_part_target(pt: CorePartTarget) -> RouterPartTarget {
+    match pt {
+        CorePartTarget::Active => RouterPartTarget::Active,
+        CorePartTarget::Global => RouterPartTarget::Global,
+        CorePartTarget::Fixed(p) => RouterPartTarget::Fixed(p),
+    }
+}
+
+fn build_controller_device_config(
+    ctrl: &ControllerSpec,
+    map_opt: Option<&ControllerMapSpec>,
+) -> ControllerDeviceConfig {
+    let mut suppress_ms = 150u64;
+    let controls: Vec<RouterControlSpec> = ctrl
+        .controls
+        .iter()
+        .map(|c| {
+            let feedback = c.feedback.as_ref().and_then(|fb| {
+                suppress_ms = fb.suppress_ms as u64;
+                match fb.kind {
+                    CoreFeedbackKind::None => None,
+                    CoreFeedbackKind::Cc
+                    | CoreFeedbackKind::LedRing
+                    | CoreFeedbackKind::Motorized
+                    | CoreFeedbackKind::RgbCc => {
+                        if c.encoding == CoreControlEncoding::Nrpn
+                            && let Some(nrpn) = c.nrpn
+                        {
+                            Some(RouterFeedbackRule::Nrpn {
+                                channel: fb.channel.unwrap_or(c.channel),
+                                nrpn,
+                                is_14bit: true,
+                            })
+                        } else {
+                            fb.cc.or(c.cc).map(|cc_num| RouterFeedbackRule::Cc {
+                                channel: fb.channel.unwrap_or(c.channel),
+                                cc: cc_num,
+                                rgb_color_cc: fb.rgb_channel.map(|rch| (rch, cc_num, 65)),
+                            })
+                        }
+                    }
+                }
+            });
+            RouterControlSpec {
+                id: c.id.clone(),
+                channel: c.channel,
+                cc: c.cc,
+                cc_lsb: c.cc_lsb,
+                nrpn: c.nrpn,
+                encoding: map_core_encoding(c.encoding),
+                feedback,
+            }
+        })
+        .collect();
+
+    let bank_buttons: Vec<ControllerBankButton> = ctrl
+        .bank_buttons
+        .iter()
+        .filter_map(|b| {
+            let action = match b.action {
+                CoreBankButtonAction::PagePrev => RouterBankAction::PagePrev,
+                CoreBankButtonAction::PageNext => RouterBankAction::PageNext,
+                CoreBankButtonAction::PageSelect => {
+                    RouterBankAction::SelectPage(b.target_page.clone()?)
+                }
+                CoreBankButtonAction::PartPrev => RouterBankAction::PartPrev,
+                CoreBankButtonAction::PartNext => RouterBankAction::PartNext,
+            };
+            Some(ControllerBankButton {
+                id: b.id.clone(),
+                channel: b.channel,
+                cc: b.cc,
+                note: b.note,
+                action,
+            })
+        })
+        .collect();
+
+    let (default_takeover, pages) = match map_opt {
+        Some(m) => {
+            let default_pt = map_core_part_target(m.default_part_target);
+            let mapped_pages = m
+                .pages
+                .iter()
+                .map(|page| {
+                    let mut bindings = BTreeMap::new();
+                    for b in &page.bindings {
+                        bindings.insert(
+                            b.control.clone(),
+                            ControllerBindingSpec {
+                                control_id: b.control.clone(),
+                                param_id: b.param.clone(),
+                                part_target: b
+                                    .part_target
+                                    .map(map_core_part_target)
+                                    .unwrap_or(default_pt),
+                                takeover: b.takeover.map(map_core_takeover),
+                                accel_curve: b
+                                    .accel_curve
+                                    .map(map_core_accel)
+                                    .unwrap_or(RouterAccelCurve::Expo),
+                                center_snap: b.center_snap.unwrap_or(false),
+                                ticks_per_step: b.ticks_per_step.unwrap_or(6),
+                            },
+                        );
+                    }
+                    RouterPageSpec {
+                        id: page.id.clone(),
+                        label: page.label.clone(),
+                        bindings,
+                    }
+                })
+                .collect();
+            (map_core_takeover(m.default_takeover), mapped_pages)
+        }
+        None => (RouterTakeoverMode::Pickup, Vec::new()),
+    };
+
+    ControllerDeviceConfig {
+        controller_id: ctrl.id.clone(),
+        name: ctrl.name.clone(),
+        default_takeover,
+        gesture_lease_ms: 250,
+        feedback_suppress_ms: suppress_ms,
+        controls,
+        bank_buttons,
+        pages,
+    }
+}
+
+fn build_controller_router_for_profile(
+    profile: &Profile,
+    controllers: &[ControllerSpec],
+    maps: &[ControllerMapSpec],
+) -> (ControllerRouter, Vec<String>) {
+    let mut router = ControllerRouter::new();
+    let mut ids = Vec::with_capacity(controllers.len());
+    for ctrl in controllers {
+        let matching_map = maps
+            .iter()
+            .find(|m| m.controller_id == ctrl.id && m.profile_id == profile.meta.id);
+        router.register_controller(build_controller_device_config(ctrl, matching_map));
+        ids.push(ctrl.id.clone());
+    }
+    (router, ids)
+}
+
+fn load_matching_hardware_overlays(ui_dir: &Path, base_profile: &Profile) -> Vec<HardwareOverlay> {
+    let Some(dir) = resolve_overlays_dir(ui_dir) else {
+        return Vec::new();
+    };
+    let Ok(all_overlays) = HardwareOverlay::load_dir(&dir) else {
+        return Vec::new();
+    };
+    all_overlays
+        .into_iter()
+        .filter(|ov| ov.targets_profile(base_profile))
+        .collect()
+}
+
+fn discover_available_overlays(ui_dir: &Path, base_profile: &Profile) -> Vec<AvailableOverlayDto> {
+    let matching = load_matching_hardware_overlays(ui_dir, base_profile);
+    if !matching.is_empty() {
+        return matching
+            .into_iter()
+            .map(|ov| AvailableOverlayDto {
+                id: ov.id,
+                name: ov.name,
+                kind: ov.kind.as_str().to_string(),
+            })
+            .collect();
+    }
+
+    // Clean-room built-in fallback catalog when `profiles/overlays/` is absent (e.g. isolated test dirs).
+    let profile_id = base_profile.meta.id.as_str();
+    if profile_id.starts_with("emu.") {
+        vec![AvailableOverlayDto {
+            id: "emu.rom.composer".to_string(),
+            name: "E-MU Composer SIMM ROM (ID 4 · 32 MB)".to_string(),
+            kind: "rom_expansion".to_string(),
+        }]
+    } else if profile_id.starts_with("roland.jv") {
+        vec![AvailableOverlayDto {
+            id: "roland.sr_jv80.vintage".to_string(),
+            name: "Roland SR-JV80-04 Vintage Synth Board".to_string(),
+            kind: "synth_board".to_string(),
+        }]
+    } else if profile_id.starts_with("oberheim.matrix") {
+        vec![AvailableOverlayDto {
+            id: "oberheim.matrix1000.v120".to_string(),
+            name: "Oberheim Matrix-1000 Firmware v1.20".to_string(),
+            kind: "firmware_upgrade".to_string(),
+        }]
+    } else {
+        Vec::new()
+    }
+}
+
+fn overlays_meta_view_id(inst_id: &str) -> String {
+    format!("__meta.overlays.{inst_id}")
+}
+
+fn load_enabled_overlays_from_db(db: &EngineDb, inst_id: &str) -> Vec<String> {
+    let meta_id = overlays_meta_view_id(inst_id);
+    if let Ok(Some(rec)) = db.get_ui_view(&meta_id)
+        && let Ok(ids) = serde_json::from_str::<Vec<String>>(&rec.view_json)
+    {
+        return ids;
+    }
+    Vec::new()
+}
+
+fn load_enabled_overlays_locked(guard: &HubInner, inst_id: &str) -> Vec<String> {
+    load_enabled_overlays_from_db(&guard.db, inst_id)
+}
+
+fn reapply_instrument_overlays_locked(
+    ui_dir: &Path,
+    db: &EngineDb,
+    inst: &mut ManagedInstrument,
+    enabled_ids: &[String],
+) -> Result<(), String> {
+    let matching = load_matching_hardware_overlays(ui_dir, &inst.base_profile);
+    let mut selected = Vec::new();
+    let mut overlay_overrode_delay = false;
+
+    if !matching.is_empty() {
+        for oid in enabled_ids {
+            let Some(found) = matching.iter().find(|ov| &ov.id == oid) else {
+                return Err(format!(
+                    "overlay '{oid}' is not available for profile '{}'",
+                    inst.base_profile.meta.id
+                ));
+            };
+            if found.packet_delay_ms.is_some() {
+                overlay_overrode_delay = true;
+            }
+            selected.push(found.clone());
+        }
+    }
+
+    let mut next_profile = inst.base_profile.clone();
+    if !selected.is_empty() {
+        next_profile
+            .apply_overlays(&selected)
+            .map_err(|e| e.to_string())?;
+    }
+
+    let next_schema = next_profile.to_compiled_schema();
+    let next_delay = if overlay_overrode_delay {
+        next_profile.capabilities.packet_delay_ms.default
+    } else {
+        db.get_instrument_prefs(&inst.inst_id)
+            .ok()
+            .flatten()
+            .map(|p| p.packet_delay_ms)
+            .unwrap_or(next_profile.capabilities.packet_delay_ms.default)
+    };
+    inst.mux.set_q2_packet_delay_ms(next_delay);
+    inst.compiled_schema = next_schema;
+    inst.profile = next_profile;
+    Ok(())
+}
+
+async fn get_overlays_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let (base_profile, enabled_overlays) = {
+        let Ok(guard) = state.inner.lock() else {
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
+                "state lock poisoned",
+            );
+        };
+        let Some(inst) = guard.instruments.get(&inst_id) else {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+        (
+            inst.base_profile.clone(),
+            load_enabled_overlays_locked(&guard, &inst_id),
+        )
+    };
+
+    let available_overlays = discover_available_overlays(&state.ui_dir, &base_profile);
+    Json(InstrumentOverlaysDto {
+        inst_id,
+        enabled_overlays,
+        available_overlays,
+    })
+    .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PutOverlaysBody {
+    #[serde(default)]
+    enabled_overlays: Vec<String>,
+}
+
+async fn put_overlays_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<PutOverlaysBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+
+    let mut clean_ids = Vec::new();
+    for raw in body.enabled_overlays {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                "overlay IDs must be non-empty plain strings",
+            );
+        }
+        if !clean_ids.iter().any(|existing: &String| existing == trimmed) {
+            clean_ids.push(trimmed.to_string());
+        }
+    }
+
+    let base_profile = {
+        let Ok(mut guard) = state.inner.lock() else {
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
+                "state lock poisoned",
+            );
+        };
+        let inner = &mut *guard;
+        let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+        if let Err(err_msg) =
+            reapply_instrument_overlays_locked(&state.ui_dir, &inner.db, inst, &clean_ids)
+        {
+            return json_error_response(StatusCode::BAD_REQUEST, ErrorCode::InvalidSchema, err_msg);
+        }
+
+        let view_json = match serde_json::to_string(&clean_ids) {
+            Ok(s) => s,
+            Err(e) => {
+                return json_error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::InternalError,
+                    e.to_string(),
+                );
+            }
+        };
+        let rec = synthmod_engine::UiViewRecord {
+            view_id: overlays_meta_view_id(&inst_id),
+            name: format!("Enabled Overlays ({inst_id})"),
+            targets_json: "[\"__meta:overlays\"]".to_string(),
+            view_json,
+            is_builtin: false,
+            updated_at: now_epoch_ms() as i64,
+        };
+        if let Err(e) = inner.db.upsert_ui_view(&rec) {
+            return engine_err_response(e);
+        }
+        inst.base_profile.clone()
+    };
+
+    let available_overlays = discover_available_overlays(&state.ui_dir, &base_profile);
+    Json(InstrumentOverlaysDto {
+        inst_id,
+        enabled_overlays: clean_ids,
+        available_overlays,
+    })
+    .into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Q5: Content-Addressed SHA-256 `.syx` Vault REST Endpoints
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+struct VaultListQuery {
+    #[serde(default)]
+    bank_id: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+/// Response payload for `GET /v1/instruments/{inst_id}/vault`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstrumentVaultResponse {
+    pub inst_id: String,
+    pub stats: VaultStats,
+    pub entries: Vec<VaultEntryRecord>,
+}
+
+async fn get_vault_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Query(query): Query<VaultListQuery>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let Ok(guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    if !guard.instruments.contains_key(&inst_id) {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    }
+    let stats = match VaultEngine::stats(&guard.db, Some(&inst_id)) {
+        Ok(s) => s,
+        Err(e) => return engine_err_response(e),
+    };
+    let entries = match VaultEngine::list_entries(
+        &guard.db,
+        &inst_id,
+        query.bank_id.as_deref(),
+        query.limit.unwrap_or(200),
+    ) {
+        Ok(e) => e,
+        Err(e) => return engine_err_response(e),
+    };
+    Json(InstrumentVaultResponse {
+        inst_id,
+        stats,
+        entries,
+    })
+    .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct VaultCaptureBody {
+    #[serde(default)]
+    bank_id: Option<String>,
+    #[serde(default)]
+    max_slots: Option<u16>,
+}
+
+/// Response payload for `POST /v1/instruments/{inst_id}/vault/capture`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultCaptureResponse {
+    #[serde(flatten)]
+    pub capture: VaultBankCaptureResult,
+    pub stats: VaultStats,
+}
+
+fn resolve_default_vault_bank_id(profile: &Profile, requested: Option<&str>) -> Result<String, EngineError> {
+    if let Some(bid) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(bid.to_string());
+    }
+    let storage = profile
+        .storage
+        .as_ref()
+        .filter(|s| s.tier != StorageTier::None)
+        .ok_or_else(|| EngineError::StorageUnsupported(profile.meta.id.clone()))?;
+    storage
+        .banks
+        .first()
+        .map(|b| b.id.clone())
+        .ok_or_else(|| EngineError::StorageUnsupported(profile.meta.id.clone()))
+}
+
+async fn capture_vault_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Json(body): Json<VaultCaptureBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let use_live_din = match require_live_din_or_mock_mode(&state, &inst_id) {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    let now_ms = now_epoch_ms() as i64;
+
+    if use_live_din {
+        let timeout = Duration::from_millis(state.live_din_timeout_ms);
+        let st = state.clone();
+        let join = tokio::task::spawn_blocking(move || {
+            let mut transport = LiveDinTransport::with_timeout(st.midi.clone(), timeout, 1);
+            let res = {
+                let Ok(mut guard) = st.inner.lock() else {
+                    return Err(EngineError::InvalidMessage("state lock poisoned".into()));
+                };
+                let inner = &mut *guard;
+                let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+                    return Err(EngineError::NotFound(format!("instrument '{inst_id}'")));
+                };
+                let bank_id = resolve_default_vault_bank_id(&inst.profile, body.bank_id.as_deref())?;
+                let capture = VaultEngine::capture_bank(
+                    &inst.profile,
+                    &inner.db,
+                    &mut transport,
+                    &inst_id,
+                    inst.device_id,
+                    &bank_id,
+                    body.max_slots,
+                    now_ms,
+                )?;
+                let stats = VaultEngine::stats(&inner.db, Some(&inst_id))?;
+                Ok(VaultCaptureResponse { capture, stats })
+            };
+            st.flush_deferred_din_rx();
+            res
+        })
+        .await;
+        return match join {
+            Ok(Ok(resp)) => Json(resp).into_response(),
+            Ok(Err(e)) => engine_err_response(e),
+            Err(e) => json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
+                format!("live DIN vault capture task failed: {e}"),
+            ),
+        };
+    }
+
+    let Ok(mut guard) = state.inner.lock() else {
+        return json_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::InternalError,
+            "state lock poisoned",
+        );
+    };
+    let inner = &mut *guard;
+    let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    let bank_id = match resolve_default_vault_bank_id(&inst.profile, body.bank_id.as_deref()) {
+        Ok(b) => b,
+        Err(e) => return engine_err_response(e),
+    };
+    let capture = match VaultEngine::capture_bank(
+        &inst.profile,
+        &inner.db,
+        &mut inst.sim,
+        &inst_id,
+        inst.device_id,
+        &bank_id,
+        body.max_slots,
+        now_ms,
+    ) {
+        Ok(c) => c,
+        Err(e) => return engine_err_response(e),
+    };
+    let stats = match VaultEngine::stats(&inner.db, Some(&inst_id)) {
+        Ok(s) => s,
+        Err(e) => return engine_err_response(e),
+    };
+    Json(VaultCaptureResponse { capture, stats }).into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct VaultExportQuery {
+    #[serde(default)]
+    run_id: Option<String>,
+}
+
+async fn export_vault_bank_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath((inst_id, bank_id)): AxumPath<(String, String)>,
+    Query(query): Query<VaultExportQuery>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let syx_bytes = {
+        let Ok(guard) = state.inner.lock() else {
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
+                "state lock poisoned",
+            );
+        };
+        if !guard.instruments.contains_key(&inst_id) {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        }
+        match VaultEngine::export_bank_syx(&guard.db, &inst_id, &bank_id, query.run_id.as_deref()) {
+            Ok(b) => b,
+            Err(e) => return engine_err_response(e),
+        }
+    };
+    if syx_bytes.is_empty() {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidSchema,
+            format!("no captured .syx vault entries for instrument '{inst_id}' bank '{bank_id}'"),
+        );
+    }
+
+    let safe_inst: String = inst_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .collect();
+    let safe_bank: String = bank_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .collect();
+    let disposition = format!("attachment; filename=\"{safe_inst}_{safe_bank}.syx\"");
+
+    let mut resp = (StatusCode::OK, syx_bytes).into_response();
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    if let Ok(hv) = HeaderValue::from_str(&disposition) {
+        resp.headers_mut().insert(header::CONTENT_DISPOSITION, hv);
+    }
+    resp
+}
+
+// ---------------------------------------------------------------------------
+// Q7: Live `ControllerRouter` Event Endpoint & `controller_activity` Broadcast
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default, Deserialize)]
+struct ControllerEventBody {
+    controller_id: String,
+    #[serde(default)]
+    inst_id: Option<String>,
+    #[serde(default)]
+    midi: Option<Vec<u8>>,
+    #[serde(default)]
+    channel: Option<u8>,
+    #[serde(default)]
+    cc: Option<u8>,
+    #[serde(default)]
+    note: Option<u8>,
+    #[serde(default)]
+    nrpn: Option<u16>,
+    #[serde(default)]
+    value: Option<u16>,
+    #[serde(default)]
+    select_page: Option<String>,
+    #[serde(default)]
+    ts_ms: Option<u64>,
+}
+
+/// Response payload for `POST /v1/controllers/event`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ControllerEventResponse {
+    pub ok: bool,
+    pub inst_id: String,
+    pub controller_id: String,
+    pub active_page: Option<String>,
+    pub q2_edits: usize,
+    pub ghost_updates: usize,
+    pub led_feedback_packets: usize,
+    pub activity: Option<serde_json::Value>,
+}
+
+async fn post_controller_event_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    Json(body): Json<ControllerEventBody>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let controller_id = body.controller_id.trim();
+    if controller_id.is_empty() {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "controller_id must not be empty",
+        );
+    }
+
+    let now_ms = body.ts_ms.unwrap_or_else(now_epoch_ms);
+
+    if let Some(page_id) = body
+        .select_page
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && let Ok(mut guard) = state.inner.lock()
+    {
+        let target_id = body
+            .inst_id
+            .clone()
+            .or_else(|| guard.slot_to_inst.get(&0).cloned());
+        if let Some(iid) = target_id
+            && let Some(inst) = guard.instruments.get_mut(&iid)
+        {
+            inst.controller_router.select_page(controller_id, page_id);
+        }
+    }
+
+    let raw_bytes: Vec<u8> = if let Some(explicit) = body.midi {
+        explicit
+    } else {
+        let ch = body.channel.unwrap_or(1);
+        if !(1..=16).contains(&ch) {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::ValueOutOfRange,
+                "MIDI channel must be in 1..=16",
+            );
+        }
+        let wire_ch = (ch - 1) & 0x0F;
+        if let Some(cc) = body.cc {
+            let val = body.value.unwrap_or(0).min(127) as u8;
+            vec![0xB0 | wire_ch, cc & 0x7F, val]
+        } else if let Some(note) = body.note {
+            let vel = body.value.unwrap_or(100).min(127) as u8;
+            vec![0x90 | wire_ch, note & 0x7F, vel]
+        } else if let Some(nrpn) = body.nrpn {
+            let val = body.value.unwrap_or(0).min(16_383);
+            let status = 0xB0 | wire_ch;
+            vec![
+                status,
+                99,
+                ((nrpn >> 7) & 0x7F) as u8,
+                status,
+                98,
+                (nrpn & 0x7F) as u8,
+                status,
+                6,
+                ((val >> 7) & 0x7F) as u8,
+                status,
+                38,
+                (val & 0x7F) as u8,
+            ]
+        } else if body.select_page.is_some() {
+            Vec::new()
+        } else {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                "provide 'midi' byte array, 'cc', 'nrpn', 'note', or 'select_page'",
+            );
+        }
+    };
+
+    match state.handle_controller_midi(controller_id, body.inst_id.as_deref(), &raw_bytes, now_ms) {
+        Ok(resp) => Json(resp).into_response(),
+        Err((status, code, msg)) => json_error_response(status, code, msg),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // WebSocket Upgrade & Multi-Client Broker (/v1/ws)
 // ---------------------------------------------------------------------------
 
@@ -3233,6 +4795,17 @@ fn broadcast_json_locked(
 fn broadcast_hw_activity_locked(guard: &HubInner, json: String) {
     for client in guard.clients.values() {
         if client.follow_hw_touch || !client.subscribed_insts.is_empty() {
+            let _ = client.tx.send(Message::Text(json.clone().into()));
+        }
+    }
+}
+
+fn broadcast_controller_activity_locked(guard: &HubInner, inst_id: &str, json: String) {
+    for client in guard.clients.values() {
+        if client.kind == ClientKind::Screen
+            || client.follow_hw_touch
+            || client.subscribed_insts.contains(inst_id)
+        {
             let _ = client.tx.send(Message::Text(json.clone().into()));
         }
     }

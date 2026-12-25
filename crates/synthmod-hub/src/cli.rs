@@ -5,7 +5,11 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
+use synthmod_core::controller::{
+    ControllerMapSpec, ControllerSpec, validate_controller, validate_controller_and_map,
+};
 use synthmod_core::golden::run_golden_tests;
+use synthmod_core::overlay::HardwareOverlay;
 use synthmod_core::panel::{PanelSpec, validate_panel};
 use synthmod_core::profile::Profile;
 use synthmod_core::storage::{StorageTier, run_storage_golden_tests};
@@ -45,6 +49,16 @@ pub enum Commands {
     Panel {
         #[command(subcommand)]
         action: PanelCommands,
+    },
+    /// Declarative hardware MIDI controller (.controller.yaml & .map.yaml) validation commands.
+    Controller {
+        #[command(subcommand)]
+        action: ControllerCommands,
+    },
+    /// Declarative hardware expansion & firmware overlay (.overlay.yaml) validation commands.
+    Overlay {
+        #[command(subcommand)]
+        action: OverlayCommands,
     },
     /// Initialize or print the local Hub pairing token (~/.synthmod/hub.token, 0600).
     Token(TokenArgs),
@@ -138,6 +152,36 @@ pub enum PanelCommands {
         /// Output a GitHub-Flavored Markdown table + ASCII section layout map (for GITHUB_STEP_SUMMARY).
         #[arg(long = "markdown-summary")]
         markdown_summary: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ControllerCommands {
+    /// Validate .controller.yaml physical blueprints and .map.yaml synth bindings.
+    Test {
+        /// Path to a .controller.yaml / .map.yaml file or directory of controller specs.
+        path: Option<PathBuf>,
+        /// Optional explicit .controller.yaml path when validating a single .map.yaml.
+        #[arg(long)]
+        controller: Option<PathBuf>,
+        /// Optional explicit .synth.yaml profile path when validating a single .map.yaml.
+        #[arg(long)]
+        profile: Option<PathBuf>,
+        /// Validate every controllers/*.controller.yaml and controllers/*.map.yaml.
+        #[arg(long)]
+        all: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum OverlayCommands {
+    /// Validate .overlay.yaml expansion/firmware specs and verify Profile::apply_overlay merges.
+    Test {
+        /// Path to an .overlay.yaml file or directory of overlays.
+        path: Option<PathBuf>,
+        /// Validate every profiles/overlays/*.overlay.yaml against matching base profiles.
+        #[arg(long)]
+        all: bool,
     },
 }
 
@@ -340,6 +384,125 @@ pub fn run_profile_test_cmd(path: Option<&Path>, all: bool) -> Result<(), String
     }
     if !failed.is_empty() {
         return Err(format!("{} profile(s) failed validation", failed.len()));
+    }
+    if all && Path::new("profiles/overlays").is_dir() {
+        run_overlay_test_cmd(None, true)?;
+    }
+    Ok(())
+}
+
+fn collect_overlay_yaml_in_dir(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_file()
+            && let Some(name) = p.file_name().and_then(|n| n.to_str())
+            && name.ends_with(".overlay.yaml")
+        {
+            found.push(p);
+        }
+    }
+    found.sort();
+    out.extend(found);
+}
+
+pub fn resolve_overlay_paths(path: Option<&Path>, all: bool) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    if all {
+        collect_overlay_yaml_in_dir(Path::new("profiles/overlays"), &mut out);
+        if out.is_empty() {
+            return Err("no *.overlay.yaml files found in profiles/overlays/".into());
+        }
+        return Ok(out);
+    }
+    match path {
+        Some(p) if p.is_dir() => {
+            collect_overlay_yaml_in_dir(p, &mut out);
+            if out.is_empty() {
+                return Err(format!("no *.overlay.yaml files found in {}", p.display()));
+            }
+            Ok(out)
+        }
+        Some(p) => Ok(vec![p.to_path_buf()]),
+        None => Err("provide an overlay path or pass --all".into()),
+    }
+}
+
+pub fn run_overlay_test_cmd(path: Option<&Path>, all: bool) -> Result<(), String> {
+    let paths = resolve_overlay_paths(path, all)?;
+    let mut base_paths = Vec::new();
+    collect_synth_yaml_in_dir(Path::new("profiles"), &mut base_paths);
+    let base_profiles: Vec<Profile> = base_paths
+        .iter()
+        .filter_map(|p| Profile::load_from_path(p).ok())
+        .collect();
+    let mut passed = 0usize;
+    let mut failed = Vec::new();
+
+    for p in &paths {
+        let overlay = match HardwareOverlay::load_from_path(p) {
+            Ok(ov) => ov,
+            Err(e) => {
+                eprintln!("FAIL {}: {e}", p.display());
+                failed.push(format!("{}: {e}", p.display()));
+                continue;
+            }
+        };
+
+        let matching: Vec<&Profile> = base_profiles
+            .iter()
+            .filter(|prof| overlay.targets_profile(prof))
+            .collect();
+        if matching.is_empty() {
+            let msg = format!(
+                "overlay '{}' matched 0 loaded base profiles (targets={:?}, families={:?})",
+                overlay.id, overlay.target_profiles, overlay.target_families
+            );
+            eprintln!("FAIL {}: {msg}", p.display());
+            failed.push(format!("{}: {msg}", p.display()));
+            continue;
+        }
+
+        let mut target_err = None;
+        let mut applied_ids = Vec::with_capacity(matching.len());
+        for base in matching {
+            let mut merged = base.clone();
+            if let Err(e) = merged.apply_overlay(&overlay) {
+                target_err = Some(format!("apply_overlay on '{}': {e}", base.meta.id));
+                break;
+            }
+            let _ = merged.to_compiled_schema();
+            applied_ids.push(base.meta.id.clone());
+        }
+
+        if let Some(err) = target_err {
+            eprintln!("FAIL {} ({}): {err}", p.display(), overlay.id);
+            failed.push(format!("{}: {err}", p.display()));
+        } else {
+            println!(
+                "PASS {} ({}, {}) — verified against {} profile(s): {}",
+                p.display(),
+                overlay.id,
+                overlay.kind.as_str(),
+                applied_ids.len(),
+                applied_ids.join(", ")
+            );
+            passed += 1;
+        }
+    }
+
+    if paths.len() > 1 {
+        println!(
+            "Overlay test summary: {passed}/{} passed ({} failed)",
+            paths.len(),
+            failed.len()
+        );
+    }
+    if !failed.is_empty() {
+        return Err(format!("{} overlay(s) failed validation", failed.len()));
     }
     Ok(())
 }
@@ -776,6 +939,231 @@ pub fn run_panel_test_cmd(
     Ok(())
 }
 
+fn collect_controller_files_in_dir(
+    dir: &Path,
+    controllers_out: &mut Vec<PathBuf>,
+    maps_out: &mut Vec<PathBuf>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut ctrl_found = Vec::new();
+    let mut map_found = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".controller.yaml") {
+            ctrl_found.push(p);
+        } else if name.ends_with(".map.yaml") {
+            map_found.push(p);
+        }
+    }
+    ctrl_found.sort();
+    map_found.sort();
+    controllers_out.extend(ctrl_found);
+    maps_out.extend(map_found);
+}
+
+fn build_controller_index() -> BTreeMap<String, ControllerSpec> {
+    let mut ctrl_paths = Vec::new();
+    let mut ignored_maps = Vec::new();
+    collect_controller_files_in_dir(
+        Path::new("controllers"),
+        &mut ctrl_paths,
+        &mut ignored_maps,
+    );
+    let mut by_id = BTreeMap::new();
+    for p in ctrl_paths {
+        if let Ok(spec) = ControllerSpec::load_from_path(&p) {
+            by_id.insert(spec.id.clone(), spec);
+        }
+    }
+    by_id
+}
+
+pub fn run_controller_test_cmd(
+    path: Option<&Path>,
+    explicit_controller: Option<&Path>,
+    explicit_profile: Option<&Path>,
+    all: bool,
+) -> Result<(), String> {
+    let mut ctrl_paths = Vec::new();
+    let mut map_paths = Vec::new();
+
+    if all {
+        collect_controller_files_in_dir(Path::new("controllers"), &mut ctrl_paths, &mut map_paths);
+        if ctrl_paths.is_empty() && map_paths.is_empty() {
+            return Err(
+                "no *.controller.yaml or *.map.yaml files found in controllers/".into(),
+            );
+        }
+    } else {
+        match path {
+            Some(p) if p.is_dir() => {
+                collect_controller_files_in_dir(p, &mut ctrl_paths, &mut map_paths);
+                if ctrl_paths.is_empty() && map_paths.is_empty() {
+                    return Err(format!(
+                        "no *.controller.yaml or *.map.yaml files found in {}",
+                        p.display()
+                    ));
+                }
+            }
+            Some(p) => {
+                let name = p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                if name.ends_with(".map.yaml") {
+                    map_paths.push(p.to_path_buf());
+                } else {
+                    ctrl_paths.push(p.to_path_buf());
+                }
+            }
+            None => return Err("provide a controller/map path or pass --all".into()),
+        }
+    }
+
+    let explicit_ctrl_spec = match explicit_controller {
+        Some(cp) => Some(
+            ControllerSpec::load_from_path(cp)
+                .map_err(|e| format!("failed to load --controller {}: {e}", cp.display()))?,
+        ),
+        None => None,
+    };
+    let explicit_prof_spec = match explicit_profile {
+        Some(pp) => Some(
+            Profile::load_from_path(pp)
+                .map_err(|e| format!("failed to load --profile {}: {e}", pp.display()))?,
+        ),
+        None => None,
+    };
+
+    let mut ctrl_index = build_controller_index();
+    let profile_index = if explicit_prof_spec.is_none() {
+        build_profile_index()
+    } else {
+        BTreeMap::new()
+    };
+
+    let mut passed = 0usize;
+    let mut failed = Vec::new();
+    let total = ctrl_paths.len() + map_paths.len();
+
+    for cp in &ctrl_paths {
+        let spec = match ControllerSpec::load_from_path(cp) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("FAIL {}: {e}", cp.display());
+                failed.push(format!("{}: {e}", cp.display()));
+                continue;
+            }
+        };
+        let rep = validate_controller(&spec);
+        if rep.is_ok() {
+            println!(
+                "PASS {} ({}) — {} controls | {} bank button(s)",
+                cp.display(),
+                spec.id,
+                spec.controls.len(),
+                spec.bank_buttons.len()
+            );
+            ctrl_index.insert(spec.id.clone(), spec);
+            passed += 1;
+        } else {
+            eprintln!(
+                "FAIL {} ({}) — {} error(s):",
+                cp.display(),
+                spec.id,
+                rep.errors.len()
+            );
+            for err in &rep.errors {
+                eprintln!("  [{}] {}: {}", err.code, err.path, err.message);
+            }
+            failed.push(format!("{}: {} error(s)", cp.display(), rep.errors.len()));
+        }
+    }
+
+    for mp in &map_paths {
+        let map = match ControllerMapSpec::load_from_path(mp) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("FAIL {}: {e}", mp.display());
+                failed.push(format!("{}: {e}", mp.display()));
+                continue;
+            }
+        };
+        let Some(ctrl_ref) = explicit_ctrl_spec
+            .as_ref()
+            .or_else(|| ctrl_index.get(&map.controller_id))
+        else {
+            let msg = format!(
+                "no matching controller found for controller_id '{}' (pass --controller <YAML>)",
+                map.controller_id
+            );
+            eprintln!("FAIL {}: {msg}", mp.display());
+            failed.push(format!("{}: {msg}", mp.display()));
+            continue;
+        };
+        let Some(prof_ref) = explicit_prof_spec
+            .as_ref()
+            .or_else(|| profile_index.get(&map.profile_id))
+        else {
+            let msg = format!(
+                "no matching profile found for profile_id '{}' (pass --profile <YAML>)",
+                map.profile_id
+            );
+            eprintln!("FAIL {}: {msg}", mp.display());
+            failed.push(format!("{}: {msg}", mp.display()));
+            continue;
+        };
+
+        let rep = validate_controller_and_map(ctrl_ref, &map, prof_ref);
+        if rep.is_ok() {
+            println!(
+                "PASS {} ({}) — {} -> {} | {} page(s) | {} bindings ({} unique params)",
+                mp.display(),
+                map.id,
+                map.controller_id,
+                map.profile_id,
+                map.pages.len(),
+                rep.bound_controls,
+                rep.mapped_params
+            );
+            passed += 1;
+        } else {
+            eprintln!(
+                "FAIL {} ({}) — {} error(s):",
+                mp.display(),
+                map.id,
+                rep.errors.len()
+            );
+            for err in &rep.errors {
+                eprintln!("  [{}] {}: {}", err.code, err.path, err.message);
+            }
+            failed.push(format!("{}: {} error(s)", mp.display(), rep.errors.len()));
+        }
+    }
+
+    if total > 1 {
+        println!(
+            "Controller test summary: {passed}/{total} passed ({} failed)",
+            failed.len()
+        );
+    }
+    if !failed.is_empty() {
+        return Err(format!(
+            "{} controller/map spec(s) failed validation",
+            failed.len()
+        ));
+    }
+    Ok(())
+}
+
 pub fn run_token_cmd(args: TokenArgs) -> Result<(), String> {
     let path = args.token_file.unwrap_or_else(default_token_path);
     let token = load_or_create_token(&path).map_err(|e| e.to_string())?;
@@ -979,6 +1367,15 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         loop {
             tick.tick().await;
             tx_state.flush_mux_tx(now_epoch_ms());
+        }
+    });
+
+    // Dedicated physical USB-MIDI ControllerPort RX -> ControllerRouter + WS Learn bridge.
+    let ctrl_rx = state.port_pool.subscribe_controller_rx();
+    let ctrl_state = state.clone();
+    std::thread::spawn(move || {
+        while let Ok((controller_id, bytes, ts_ms)) = ctrl_rx.recv() {
+            let _ = ctrl_state.handle_controller_midi(&controller_id, None, &bytes, ts_ms);
         }
     });
 

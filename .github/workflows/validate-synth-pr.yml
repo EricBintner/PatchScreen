@@ -5,6 +5,7 @@ on:
     paths:
       - "profiles/**"
       - "panels/**"
+      - "controllers/**"
       - "schemas/**"
       - "crates/**"
       - "ui/**"
@@ -14,6 +15,7 @@ on:
     paths:
       - "profiles/**"
       - "panels/**"
+      - "controllers/**"
       - "schemas/**"
       - "crates/**"
       - "ui/**"
@@ -33,12 +35,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Reject forbidden binaries, PDFs, ROMs, and raster scans in profiles/ and panels/
+      - name: Reject forbidden binaries, PDFs, ROMs, and raster scans in profiles/, panels/, and controllers/
         shell: bash
         run: |
           set -euo pipefail
           violations=()
-          for dir in profiles panels; do
+          for dir in profiles panels controllers; do
             if [ ! -d "$dir" ]; then
               continue
             fi
@@ -53,7 +55,7 @@ jobs:
           done
 
           if [ "${#violations[@]}" -gt 0 ]; then
-            echo "::error::Clean-room hygiene guard rejected forbidden file(s) in profiles/ or panels/:"
+            echo "::error::Clean-room hygiene guard rejected forbidden file(s) in profiles/, panels/, or controllers/:"
             printf '  - %s\n' "${violations[@]}"
             exit 1
           fi
@@ -75,8 +77,11 @@ jobs:
       - name: Run cargo test --workspace
         run: cargo test --workspace
 
-      - name: Validate all synth profiles (profile test --all)
+      - name: Validate all synth profiles & overlays (profile test --all)
         run: cargo run -p synthmod-hub -- profile test --all
+
+      - name: Validate all hardware controllers & maps (controller test --all)
+        run: cargo run -p synthmod-hub -- controller test --all
 
       - name: Validate all hardware panels (panel test --all --markdown-summary)
         shell: bash

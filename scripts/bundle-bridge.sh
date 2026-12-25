@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TARGET_DIR="${SYNTHMOD_BRIDGE_TARGET_DIR:-/tmp/synthmod-target-bridge}"
+TARGET_DIR="${SYNTHMOD_BRIDGE_TARGET_DIR:-${REPO_ROOT}/target/bridge-build}"
 PROFILE="${SYNTHMOD_BRIDGE_PROFILE:-release}"
 OUT_DIR="${REPO_ROOT}/target/bundled"
 PLIST_SRC="${REPO_ROOT}/plugins/synthmod-bridge/Info.auv2.plist"

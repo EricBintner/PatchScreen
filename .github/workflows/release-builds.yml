@@ -1,0 +1,244 @@
+name: Release Builds (macOS Universal 2, Linux, Raspberry Pi & Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-builds-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  MACOSX_DEPLOYMENT_TARGET: "10.15"
+
+jobs:
+  macos-universal2:
+    name: macOS Universal 2 (PatchScreen.app + CLAP/VST3/AUv2)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain (aarch64 + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check Universal 2 & App packaging toolchains
+        run: |
+          ./scripts/build-universal-macos.sh --check
+          ./scripts/build-macos-app.sh --check
+
+      - name: Build Universal 2 Hub + DAW Bridge bundles (CLAP, VST3, AUv2)
+        run: ./scripts/build-universal-macos.sh --universal
+
+      - name: Assemble Universal 2 PatchScreen.app
+        run: ./scripts/build-macos-app.sh --universal
+
+      - name: Stage and zip macOS Universal 2 release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="target/release-dist/PatchScreen-macos-universal2"
+          rm -rf "${STAGE}" target/release-dist/PatchScreen-macos-universal2.zip
+          mkdir -p "${STAGE}/DAW-Plugins"
+          cp -R target/macos-app/PatchScreen.app "${STAGE}/PatchScreen.app"
+          cp target/universal/synthmod "${STAGE}/synthmod"
+          cp -R target/universal/SynthModBridge.clap "${STAGE}/DAW-Plugins/SynthModBridge.clap"
+          cp -R target/universal/SynthModBridge.vst3 "${STAGE}/DAW-Plugins/SynthModBridge.vst3"
+          cp -R target/universal/SynthModBridge.component "${STAGE}/DAW-Plugins/SynthModBridge.component"
+          cp README.md SYNTHS.md "${STAGE}/"
+          ditto -c -k --sequesterRsrc --keepParent "${STAGE}" target/release-dist/PatchScreen-macos-universal2.zip
+          ls -lh target/release-dist/PatchScreen-macos-universal2.zip
+
+      - name: Upload macOS Universal 2 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PatchScreen-macos-universal2
+          path: target/release-dist/PatchScreen-macos-universal2.zip
+          if-no-files-found: error
+
+  linux-release:
+    name: Linux (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            label: x86_64-gnu
+            archive_name: PatchScreen-linux-x86_64
+            cross: false
+          - target: aarch64-unknown-linux-gnu
+            label: raspberry-pi-aarch64
+            archive_name: PatchScreen-linux-aarch64-rpi
+            cross: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ALSA & cross-compilation dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            sudo dpkg --add-architecture arm64
+            sudo sed -i 's/^deb http/deb [arch=amd64,i386] http/' /etc/apt/sources.list || true
+            if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+              sudo sed -i '/^Types: deb/a Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
+              cat <<'PORTS' | sudo tee /etc/apt/sources.list.d/ubuntu-arm64-ports.list
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble-updates main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports noble-security main restricted universe multiverse
+          PORTS
+            fi
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends \
+              pkg-config gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross libasound2-dev:arm64
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+          fi
+
+      - name: Install Rust stable toolchain (${{ matrix.target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build synthmod-hub & synthmod-bridge (${{ matrix.target }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.cross }}" = "true" ]; then
+            export PKG_CONFIG_ALLOW_CROSS=1
+            export PKG_CONFIG_PATH="/usr/lib/aarch64-linux-gnu/pkgconfig"
+            export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+            export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+            export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
+          fi
+          cargo build --release -p synthmod-hub -p synthmod-bridge --target "${{ matrix.target }}"
+
+      - name: Package Linux release tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          NAME="${{ matrix.archive_name }}"
+          STAGE="target/release-dist/${NAME}"
+          rm -rf "${STAGE}" "target/release-dist/${NAME}.tar.gz"
+          mkdir -p "${STAGE}/DAW-Plugins/SynthModBridge.vst3/Contents/${{ matrix.target }}"
+          cp "target/${{ matrix.target }}/release/synthmod" "${STAGE}/synthmod"
+          chmod +x "${STAGE}/synthmod"
+          cp "target/${{ matrix.target }}/release/libsynthmod_bridge.so" "${STAGE}/DAW-Plugins/SynthModBridge.clap"
+          cp "target/${{ matrix.target }}/release/libsynthmod_bridge.so" \
+            "${STAGE}/DAW-Plugins/SynthModBridge.vst3/Contents/${{ matrix.target }}/SynthModBridge.so"
+          cp -R ui "${STAGE}/ui"
+          rm -rf "${STAGE}/ui/tests"
+          cp -R profiles "${STAGE}/profiles"
+          cp -R panels "${STAGE}/panels"
+          if [ -d controllers ]; then
+            cp -R controllers "${STAGE}/controllers"
+          fi
+          cp README.md SYNTHS.md "${STAGE}/"
+          tar -C target/release-dist -czf "target/release-dist/${NAME}.tar.gz" "${NAME}"
+          ls -lh "target/release-dist/${NAME}.tar.gz"
+
+      - name: Upload Linux artifact (${{ matrix.archive_name }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive_name }}
+          path: target/release-dist/${{ matrix.archive_name }}.tar.gz
+          if-no-files-found: error
+
+  windows-x86_64:
+    name: Windows (x86_64-pc-windows-msvc)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build synthmod-hub & synthmod-bridge (Windows x86_64)
+        run: cargo build --release -p synthmod-hub -p synthmod-bridge --target x86_64-pc-windows-msvc
+
+      - name: Package Windows release zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Name = "PatchScreen-windows-x86_64"
+          $Stage = "target/release-dist/$Name"
+          if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
+          New-Item -ItemType Directory -Force -Path "$Stage/DAW-Plugins/SynthModBridge.vst3/Contents/x86_64-win" | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/synthmod.exe" "$Stage/synthmod.exe"
+          Copy-Item "target/x86_64-pc-windows-msvc/release/synthmod_bridge.dll" "$Stage/DAW-Plugins/SynthModBridge.clap"
+          Copy-Item "target/x86_64-pc-windows-msvc/release/synthmod_bridge.dll" "$Stage/DAW-Plugins/SynthModBridge.vst3/Contents/x86_64-win/SynthModBridge.vst3"
+          Copy-Item -Recurse "ui" "$Stage/ui"
+          if (Test-Path "$Stage/ui/tests") { Remove-Item -Recurse -Force "$Stage/ui/tests" }
+          Copy-Item -Recurse "profiles" "$Stage/profiles"
+          Copy-Item -Recurse "panels" "$Stage/panels"
+          if (Test-Path "controllers") { Copy-Item -Recurse "controllers" "$Stage/controllers" }
+          Copy-Item "README.md" "$Stage/"
+          Copy-Item "SYNTHS.md" "$Stage/"
+          $ZipPath = "target/release-dist/$Name.zip"
+          if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+          Compress-Archive -Path "$Stage/*" -DestinationPath $ZipPath
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PatchScreen-windows-x86_64
+          path: target/release-dist/PatchScreen-windows-x86_64.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release Assets
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - macos-universal2
+      - linux-release
+      - windows-x86_64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum PatchScreen-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create / Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/PatchScreen-*
+            release-assets/SHA256SUMS.txt
+          generate_release_notes: true

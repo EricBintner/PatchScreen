@@ -13,7 +13,7 @@ use synthmod_core::wire::{
 };
 use synthmod_engine::{EngineDb, PresetRecord, sha256_hex};
 use synthmod_hub::auth::{HostAllowlist, load_or_create_token};
-use synthmod_hub::midi_io::{DEFAULT_VIRTUAL_PORT_NAME, MidiBridge};
+use synthmod_hub::midi_io::{DEFAULT_VIRTUAL_PORT_NAME, MidiBridge, MidiCablePort};
 use synthmod_hub::server::{HubState, bind_and_prepare, build_router, compute_ui_bundle_hash};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -2613,4 +2613,570 @@ fn ui_bundle_hash_tracks_shell_components_stages_and_showcase_deterministically(
     );
 
     let _ = std::fs::remove_dir_all(&tmp_ui);
+}
+
+#[tokio::test]
+async fn rest_mixer_32_parts_bridge_config_and_overlays_persistence_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let auth = format!("Bearer {}", srv.token);
+    let auth_hdr = [("Authorization", auth.as_str())];
+
+    // 1. Live 32-Part Mixer: Part 1 -> Port A (ch 0), Part 17 -> Port B (ch 0), Part 32 -> Port B (ch 15).
+    let (st, _, m1) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth_hdr,
+            Some(r#"{"part":1,"volume":104,"pan":64,"bank_msb":0,"bank_lsb":3,"program":12}"#),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let m1_json: serde_json::Value = serde_json::from_str(&m1).unwrap();
+    assert_eq!(m1_json["ok"], true);
+    assert_eq!(m1_json["inst_id"], "xl7");
+    assert_eq!(m1_json["part"], 1);
+    assert_eq!(m1_json["port"], "A");
+    assert_eq!(m1_json["queued_messages"], 5);
+
+    // Mute Part 1 -> CC 07 = 0 on Port A; Unmute Part 1 -> restores CC 07 = 104 on Port A.
+    let (st, _, m_mute) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth_hdr,
+            Some(r#"{"part":1,"mute":true}"#),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let mute_json: serde_json::Value = serde_json::from_str(&m_mute).unwrap();
+    assert_eq!(mute_json["queued_messages"], 1);
+
+    let (st, _, m_unmute) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth_hdr,
+            Some(r#"{"part":1,"mute":false}"#),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let unmute_json: serde_json::Value = serde_json::from_str(&m_unmute).unwrap();
+    assert_eq!(unmute_json["queued_messages"], 1);
+
+    // Part 17 -> Port B ch 0; Part 32 -> Port B ch 15.
+    let (st, _, m17) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth_hdr,
+            Some(r#"{"part":17,"volume":92,"pan":32}"#),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let m17_json: serde_json::Value = serde_json::from_str(&m17).unwrap();
+    assert_eq!(m17_json["port"], "B");
+    assert_eq!(m17_json["queued_messages"], 2);
+
+    let (st, _, m32) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth_hdr,
+            Some(r#"{"part":32,"volume":88,"program":5}"#),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let m32_json: serde_json::Value = serde_json::from_str(&m32).unwrap();
+    assert_eq!(m32_json["port"], "B");
+    assert_eq!(m32_json["queued_messages"], 2);
+
+    // Out-of-range parts (0 and 33) must return 400.
+    let (st_zero, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth_hdr,
+            Some(r#"{"part":0,"volume":100}"#),
+        )
+        .await;
+    assert_eq!(st_zero, 400);
+    let (st_over, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth_hdr,
+            Some(r#"{"part":33,"volume":100}"#),
+        )
+        .await;
+    assert_eq!(st_over, 400);
+
+    let port_a_log = srv
+        .state
+        .port_pool
+        .mock_instrument_out_log("xl7", MidiCablePort::A);
+    let port_b_log = srv
+        .state
+        .port_pool
+        .mock_instrument_out_log("xl7", MidiCablePort::B);
+    assert!(
+        port_a_log.contains(&vec![0xB0, 7, 104]),
+        "expected CC 07 = 104 on Port A ch 1, got {port_a_log:?}"
+    );
+    assert!(
+        port_a_log.contains(&vec![0xB0, 7, 0]),
+        "expected mute CC 07 = 0 on Port A ch 1, got {port_a_log:?}"
+    );
+    assert!(
+        port_a_log.contains(&vec![0xC0, 12]),
+        "expected PC 12 on Port A ch 1, got {port_a_log:?}"
+    );
+    assert_eq!(
+        port_b_log,
+        vec![
+            vec![0xB0, 7, 92],
+            vec![0xB0, 10, 32],
+            vec![0xBF, 7, 88],
+            vec![0xCF, 5],
+        ],
+        "expected Parts 17 & 32 routed to Port B ch 1 & ch 16"
+    );
+
+    // 2. GET & PUT /v1/instruments/xl7/bridge-config
+    let (st, _, bc_get) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/bridge-config", &auth_hdr, None)
+        .await;
+    assert_eq!(st, 200);
+    let bc_default: serde_json::Value = serde_json::from_str(&bc_get).unwrap();
+    assert_eq!(bc_default["inst_id"], "xl7");
+    assert_eq!(bc_default["recall_tier"], "tier2a");
+    assert_eq!(bc_default["allow_flash_writes"], false);
+    assert_eq!(bc_default["hub_url"], "ws://127.0.0.1:48100/v1/ws");
+    assert!(
+        !bc_default["macro_params"].as_array().unwrap().is_empty(),
+        "expected profile-hydrated default macro_params"
+    );
+
+    let (st, _, bc_put) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/bridge-config",
+            &auth_hdr,
+            Some(
+                r#"{"recall_tier":"tier2b","allow_flash_writes":true,"hub_url":"ws://192.168.1.50:48100/v1/ws","macro_params":["quick_edit.knob_a","quick_edit.knob_b"]}"#,
+            ),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let bc_saved: serde_json::Value = serde_json::from_str(&bc_put).unwrap();
+    assert_eq!(bc_saved["recall_tier"], "tier2b");
+    assert_eq!(bc_saved["allow_flash_writes"], true);
+    assert_eq!(bc_saved["hub_url"], "ws://192.168.1.50:48100/v1/ws");
+
+    // Verify GET round-trip & invalid tier rejection.
+    let (st, _, bc_get2) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/bridge-config", &auth_hdr, None)
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&bc_get2).unwrap(),
+        bc_saved
+    );
+
+    let (st_bad_bc, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/bridge-config",
+            &auth_hdr,
+            Some(r#"{"recall_tier":"tier99"}"#),
+        )
+        .await;
+    assert_eq!(st_bad_bc, 400);
+
+    // 3. GET & PUT /v1/instruments/xl7/overlays
+    let (st, _, ov_get) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/overlays", &auth_hdr, None)
+        .await;
+    assert_eq!(st, 200);
+    let ov_default: serde_json::Value = serde_json::from_str(&ov_get).unwrap();
+    assert_eq!(ov_default["inst_id"], "xl7");
+    assert_eq!(ov_default["enabled_overlays"], serde_json::json!([]));
+    assert!(
+        !ov_default["available_overlays"]
+            .as_array()
+            .unwrap()
+            .is_empty(),
+        "expected available E-MU overlay metadata"
+    );
+
+    let first_ov_id = ov_default["available_overlays"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let put_ov_body = serde_json::json!({
+        "enabled_overlays": [first_ov_id.clone(), first_ov_id.clone()]
+    })
+    .to_string();
+    let (st, _, ov_put) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/overlays",
+            &auth_hdr,
+            Some(&put_ov_body),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let ov_saved: serde_json::Value = serde_json::from_str(&ov_put).unwrap();
+    assert_eq!(
+        ov_saved["enabled_overlays"],
+        serde_json::json!([first_ov_id])
+    );
+
+    let (st, _, ov_get2) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/overlays", &auth_hdr, None)
+        .await;
+    assert_eq!(st, 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&ov_get2).unwrap()["enabled_overlays"],
+        ov_saved["enabled_overlays"]
+    );
+
+    // Ensure internal __meta.* ui_views rows never leak into GET /v1/instruments/xl7/panels.
+    let (st_panels, _, panels_body) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/panels", &auth_hdr, None)
+        .await;
+    assert_eq!(st_panels, 200);
+    let panels_json: serde_json::Value = serde_json::from_str(&panels_body).unwrap();
+    for p in panels_json["panels"].as_array().unwrap() {
+        let pid = p["id"].as_str().unwrap_or("");
+        assert!(
+            !pid.starts_with("__meta."),
+            "internal metadata row leaked into panels list: {pid}"
+        );
+    }
+    srv.handle.abort();
+}
+
+#[tokio::test]
+async fn wave4_live_overlay_applies_to_schema_and_packet_delay_e2e() {
+    let jv_prof = Profile::load_from_path(&repo_root().join("profiles/roland_jv1080.synth.yaml"))
+        .expect("roland_jv1080.synth.yaml");
+    let m1000_prof =
+        Profile::load_from_path(&repo_root().join("profiles/oberheim_matrix1000.synth.yaml"))
+            .expect("oberheim_matrix1000.synth.yaml");
+
+    let srv = TestServer::start(
+        vec![
+            ("jv1080".into(), "Roland JV-1080".into(), 16, jv_prof),
+            ("m1000".into(), "Oberheim Matrix-1000".into(), 0, m1000_prof),
+        ],
+        false,
+    )
+    .await;
+    let auth = format!("Bearer {}", srv.token);
+    let auth_hdr = [("Authorization", auth.as_str())];
+
+    // 1. Baseline JV-1080 schema (6 params before SR-JV80-04 Vintage Synth overlay).
+    let (st, _, jv_base_raw) = srv
+        .raw_http_req("GET", "/v1/instruments/jv1080/schema", &auth_hdr, None)
+        .await;
+    assert_eq!(st, 200);
+    let jv_base: serde_json::Value = serde_json::from_str(&jv_base_raw).unwrap();
+    let base_hash = jv_base["schema_hash"].as_str().unwrap().to_string();
+    let base_param_len = jv_base["parameters"].as_array().unwrap().len();
+    assert_eq!(base_param_len, 6);
+
+    // Enable `roland.sr_jv80.vintage` overlay via PUT /v1/instruments/jv1080/overlays.
+    let (st, _, ov_put_raw) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/jv1080/overlays",
+            &auth_hdr,
+            Some(r#"{"enabled_overlays":["roland.sr_jv80.vintage"]}"#),
+        )
+        .await;
+    assert_eq!(st, 200, "overlay PUT failed: {ov_put_raw}");
+
+    // Immediately verify GET /v1/instruments/jv1080/schema reflects additive params, enum extension, and new schema_hash.
+    let (st, _, jv_exp_raw) = srv
+        .raw_http_req("GET", "/v1/instruments/jv1080/schema", &auth_hdr, None)
+        .await;
+    assert_eq!(st, 200);
+    let jv_exp: serde_json::Value = serde_json::from_str(&jv_exp_raw).unwrap();
+    let exp_hash = jv_exp["schema_hash"].as_str().unwrap().to_string();
+    assert_ne!(exp_hash, base_hash, "schema_hash must update when overlay is enabled");
+    let exp_params = jv_exp["parameters"].as_array().unwrap();
+    assert_eq!(exp_params.len(), 8);
+    assert!(
+        exp_params.iter().any(|p| p["id"] == "tone1.wave_group_id"),
+        "expected additive parameter tone1.wave_group_id in expanded schema"
+    );
+
+    // Mismatched overlay (`emu.rom.composer` on Roland JV-1080) must be rejected with 400.
+    let (st_mismatch, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/jv1080/overlays",
+            &auth_hdr,
+            Some(r#"{"enabled_overlays":["emu.rom.composer"]}"#),
+        )
+        .await;
+    assert_eq!(st_mismatch, 400);
+
+    // Disabling overlays (`[]`) restores exact baseline schema & hash.
+    let (st, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/jv1080/overlays",
+            &auth_hdr,
+            Some(r#"{"enabled_overlays":[]}"#),
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (_, _, jv_restored_raw) = srv
+        .raw_http_req("GET", "/v1/instruments/jv1080/schema", &auth_hdr, None)
+        .await;
+    let jv_restored: serde_json::Value = serde_json::from_str(&jv_restored_raw).unwrap();
+    assert_eq!(jv_restored["schema_hash"], base_hash);
+    assert_eq!(jv_restored["parameters"].as_array().unwrap().len(), 6);
+
+    // 2. Matrix-1000 `oberheim.matrix1000.v120` firmware overlay updates live Q2 `packet_delay_ms` & params.
+    let base_delay = {
+        let guard = srv.state.inner.lock().unwrap();
+        guard.instruments["m1000"].mux.q2_packet_delay_ms()
+    };
+    let (st, _, m_put_raw) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/m1000/overlays",
+            &auth_hdr,
+            Some(r#"{"enabled_overlays":["oberheim.matrix1000.v120"]}"#),
+        )
+        .await;
+    assert_eq!(st, 200, "m1000 overlay PUT failed: {m_put_raw}");
+    let updated_delay = {
+        let guard = srv.state.inner.lock().unwrap();
+        guard.instruments["m1000"].mux.q2_packet_delay_ms()
+    };
+    assert_eq!(updated_delay, 30);
+    assert!(
+        updated_delay < base_delay,
+        "v1.20 firmware overlay must lower Matrix-1000 Q2 packet_delay_ms ({updated_delay} < {base_delay})"
+    );
+
+    srv.handle.abort();
+}
+
+#[tokio::test]
+async fn wave4_syx_vault_capture_deduplication_and_binary_export_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let auth = format!("Bearer {}", srv.token);
+    let auth_hdr = [("Authorization", auth.as_str())];
+
+    // 1. Capture 3 slots from `user0` into the content-addressed SHA-256 Vault.
+    let (st, _, cap1_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/vault/capture",
+            &auth_hdr,
+            Some(r#"{"bank_id":"user0","max_slots":3}"#),
+        )
+        .await;
+    assert_eq!(st, 200, "vault capture 1 failed: {cap1_raw}");
+    let cap1: serde_json::Value = serde_json::from_str(&cap1_raw).unwrap();
+    assert_eq!(cap1["slots_captured"], 3);
+    assert!(cap1["new_blobs"].as_u64().unwrap() >= 1);
+    assert!(cap1["stored_new_bytes"].as_u64().unwrap() > 0);
+
+    // 2. Capture the same 3 untouched slots again -> 100% SHA-256 deduplicated (0 new blobs, 0 new bytes!).
+    let (st, _, cap2_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/vault/capture",
+            &auth_hdr,
+            Some(r#"{"bank_id":"user0","max_slots":3}"#),
+        )
+        .await;
+    assert_eq!(st, 200, "vault capture 2 failed: {cap2_raw}");
+    let cap2: serde_json::Value = serde_json::from_str(&cap2_raw).unwrap();
+    assert_eq!(cap2["slots_captured"], 3);
+    assert_eq!(cap2["new_blobs"], 0);
+    assert_eq!(cap2["deduplicated_blobs"], 3);
+    assert_eq!(cap2["stored_new_bytes"], 0);
+
+    // 3. GET /v1/instruments/xl7/vault verifies 6 total entries backed by <= 3 unique blobs.
+    let (st, _, list_raw) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/vault?bank_id=user0", &auth_hdr, None)
+        .await;
+    assert_eq!(st, 200);
+    let list_json: serde_json::Value = serde_json::from_str(&list_raw).unwrap();
+    assert_eq!(list_json["stats"]["total_entries"], 6);
+    assert!(list_json["stats"]["unique_blobs"].as_u64().unwrap() <= 3);
+    assert!(
+        list_json["stats"]["physical_blob_bytes"].as_u64().unwrap()
+            < list_json["stats"]["logical_bytes"].as_u64().unwrap()
+    );
+    assert_eq!(list_json["entries"].as_array().unwrap().len(), 6);
+
+    // 4. GET /v1/instruments/xl7/vault/export/user0 streams valid raw .syx SysEx binary bytes.
+    let mut stream = TcpStream::connect(srv.addr).await.unwrap();
+    let req = format!(
+        "GET /v1/instruments/xl7/vault/export/user0 HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+        srv.addr, srv.token
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut raw_resp = Vec::new();
+    stream.read_to_end(&mut raw_resp).await.unwrap();
+    let sep = raw_resp
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("HTTP header separator");
+    let header_txt = String::from_utf8_lossy(&raw_resp[..sep]);
+    assert!(header_txt.starts_with("HTTP/1.1 200"));
+    assert!(
+        header_txt
+            .to_ascii_lowercase()
+            .contains("content-type: application/octet-stream")
+    );
+    let syx_body = &raw_resp[sep + 4..];
+    assert!(!syx_body.is_empty());
+    assert_eq!(syx_body.first(), Some(&0xF0));
+    assert_eq!(syx_body.last(), Some(&0xF7));
+
+    srv.handle.abort();
+}
+
+#[tokio::test]
+async fn wave4_controller_router_live_translation_led_feedback_and_ws_learn_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let auth = format!("Bearer {}", srv.token);
+    let auth_hdr = [("Authorization", auth.as_str())];
+
+    // Connect a Screen WS client and subscribe to `xl7`.
+    let mut req = srv.ws_url().into_client_request().unwrap();
+    req.headers_mut().insert(
+        "Origin",
+        HeaderValue::from_str(&format!("http://{}", srv.addr)).unwrap(),
+    );
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    let hello = WireEnvelope::new(
+        Some(1),
+        WireMessage::Hello {
+            client_kind: ClientKind::Screen,
+            client_name: "Learn-UI".into(),
+            token: srv.token.clone(),
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&hello).unwrap().into()))
+        .await
+        .unwrap();
+    let _welcome = ws.next().await.unwrap().unwrap();
+
+    ws.send(WsMessage::Text(
+        r#"{"v":"0.1","seq":2,"type":"subscribe","inst_id":"xl7","parts":[1]}"#.into(),
+    ))
+    .await
+    .unwrap();
+    let _snapshot = ws.next().await.unwrap().unwrap();
+
+    let before_din_len = srv.state.midi.mock_din_out_log().len();
+
+    // Turn Midi Fighter Twister `enc_01` (Ch 1, CC 0, `rel_binary_offset` value 68 = +4 ticks -> `quick_edit.knob_a` on Page A).
+    let (st, _, ev_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/controllers/event",
+            &auth_hdr,
+            Some(
+                r#"{"controller_id":"djtechtools.midi_fighter_twister","inst_id":"xl7","channel":1,"cc":0,"value":68,"ts_ms":10000}"#,
+            ),
+        )
+        .await;
+    assert_eq!(st, 200, "controller event failed: {ev_raw}");
+    let ev_json: serde_json::Value = serde_json::from_str(&ev_raw).unwrap();
+    assert_eq!(ev_json["ok"], true);
+    assert_eq!(ev_json["active_page"], "A");
+    assert_eq!(ev_json["q2_edits"], 1);
+    assert_eq!(ev_json["activity"]["control_id"], "enc_01");
+    assert_eq!(ev_json["activity"]["cc"], 0);
+    assert_eq!(ev_json["activity"]["raw_value"], 68);
+
+    // Verify WS client receives both binary `0x02` (`ParamDelta`) AND JSON `controller_activity`!
+    let mut saw_param_delta = false;
+    let mut saw_controller_activity = false;
+    for _ in 0..2 {
+        let msg = tokio::time::timeout(Duration::from_secs(2), ws.next())
+            .await
+            .expect("ws frame timeout")
+            .unwrap()
+            .unwrap();
+        match msg {
+            WsMessage::Binary(b) => {
+                let (frame_type, _islot, part, _pidx, _rev) =
+                    BinaryFrame::peek_header(&b).unwrap();
+                assert_eq!(frame_type, BinaryFrameType::ParamDelta);
+                assert_eq!(part, 1);
+                saw_param_delta = true;
+            }
+            WsMessage::Text(txt) => {
+                let v: serde_json::Value = serde_json::from_str(&txt).unwrap();
+                if v["type"] == "controller_activity" {
+                    assert_eq!(v["controller_id"], "djtechtools.midi_fighter_twister");
+                    assert_eq!(v["control_id"], "enc_01");
+                    assert_eq!(v["channel"], 1);
+                    assert_eq!(v["cc"], 0);
+                    assert_eq!(v["raw_value"], 68);
+                    saw_controller_activity = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_param_delta, "expected 0x02 ParamDelta binary WS broadcast");
+    assert!(
+        saw_controller_activity,
+        "expected controller_activity JSON WS broadcast"
+    );
+
+    // Verify Q2 MIDI CC packet was emitted to hardware DIN Out!
+    assert!(
+        srv.state.midi.mock_din_out_log().len() > before_din_len,
+        "expected Q2 CC output on physical DIN"
+    );
+
+    // Flip to Page B using Side Right Middle bank button (Ch 4, CC 1, value 127) at ts_ms = 10300 (> 150 ms suppress window)
+    // and verify active_page switches to "B" and LED ring feedback packets transmit to the controller!
+    let (st2, _, ev2_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/controllers/event",
+            &auth_hdr,
+            Some(
+                r#"{"controller_id":"djtechtools.midi_fighter_twister","inst_id":"xl7","channel":4,"cc":1,"value":127,"ts_ms":10300}"#,
+            ),
+        )
+        .await;
+    assert_eq!(st2, 200);
+    let ev2_json: serde_json::Value = serde_json::from_str(&ev2_raw).unwrap();
+    assert_eq!(ev2_json["active_page"], "B");
+    assert!(
+        !srv.state
+            .port_pool
+            .mock_controller_out_log("djtechtools.midi_fighter_twister")
+            .is_empty(),
+        "expected bidirectional LED-ring feedback packets transmitted to Midi Fighter Twister"
+    );
+
+    srv.handle.abort();
 }

@@ -1,4 +1,4 @@
-//! PatchScreen / SynthMod DAW Bridge plugin (CLAP -> AUv2 `aufx` + VST3).
+//! PatchScreen / SynthMod DAW Bridge plugin (CLAP -> AUv2 `aumf` + VST3).
 //!
 //! Architecture invariants:
 //! - Stereo (2-ch) 0-latency pass-through; NO `Vst3Plugin` impl (`nih_plug` `default-features = false`).
