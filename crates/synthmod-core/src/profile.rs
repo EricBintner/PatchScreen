@@ -1036,7 +1036,7 @@ impl Profile {
                 FrameToken::Var(v) if v == "$pair_count_2xK" => {
                     let word_pairs = frame[i] as usize;
                     let expected_len = pairs_pos + word_pairs * 2 + 1;
-                    if word_pairs % 2 != 0 || frame.len() != expected_len {
+                    if !word_pairs.is_multiple_of(2) || frame.len() != expected_len {
                         return Err(ProfileError::InvalidFrame(format!(
                             "pair_count {word_pairs} disagrees with frame length {} (expected {expected_len})",
                             frame.len()
@@ -1050,7 +1050,7 @@ impl Profile {
         let id_enc = codec.id_encoding.as_deref().unwrap_or("u14_le");
         let val_enc = codec.val_encoding.as_deref().unwrap_or("i14_twos_comp_le");
         let body = &frame[pairs_pos..frame.len() - 1];
-        if body.len() % 4 != 0 {
+        if !body.len().is_multiple_of(4) {
             return Err(ProfileError::InvalidFrame(format!(
                 "param_edit body length {} is not a multiple of 4",
                 body.len()
@@ -1062,7 +1062,7 @@ impl Profile {
         let preset_sel_wire = self.addressing.preset_select_param_id_wire.as_deref();
         let layer_sel_wire = self.addressing.layer_select_param_id_wire.as_deref();
 
-        for chunk in body.chunks_exact(4) {
+        for chunk in body.as_chunks::<4>().0 {
             let id_bytes = &chunk[0..2];
             let val_bytes = &chunk[2..4];
             let _id_dec = decode_id(id_enc, id_bytes)?;

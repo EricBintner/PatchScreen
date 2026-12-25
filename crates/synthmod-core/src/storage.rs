@@ -1087,7 +1087,7 @@ impl StorageSpec {
                 buf
             }
             PackingCodec::Word14bitLe | PackingCodec::Word14bitBe => {
-                if buf.len() % 2 != 0 {
+                if !buf.len().is_multiple_of(2) {
                     return Err(StorageError::InvalidLength {
                         context: "word_14bit".into(),
                         expected: buf.len() + 1,
@@ -1184,9 +1184,7 @@ impl StorageSpec {
                     let last_idx = self.transfer.blocks.len() - 1;
                     for (i, block) in self.transfer.blocks.iter().enumerate() {
                         let sz = block.size_bytes_7bit();
-                        let end = if sz > 0 && cursor + sz <= packed.len() && i < last_idx {
-                            cursor + sz
-                        } else if sz > 0 && cursor + sz <= packed.len() {
+                        let end = if sz > 0 && cursor + sz <= packed.len() {
                             cursor + sz
                         } else if i == last_idx {
                             packed.len()

@@ -766,28 +766,28 @@ fn check_sibling_section_collisions(
                 format!("section '{}' rowSpan must be >= 1", sec.id),
             );
         }
-        if let Some(c) = sec.col {
-            if c < 1 || (c as u16 - 1 + sec.col_span as u16) > cols {
-                report.error(
-                    "GRID_OUT_OF_BOUNDS",
-                    format!("{spath}.col"),
-                    format!(
-                        "section '{}' (col={c}, colSpan={}) exceeds chassis columns {cols}",
-                        sec.id, sec.col_span
-                    ),
-                );
-                continue;
-            }
+        if let Some(c) = sec.col
+            && (c < 1 || (c as u16 - 1 + sec.col_span as u16) > cols)
+        {
+            report.error(
+                "GRID_OUT_OF_BOUNDS",
+                format!("{spath}.col"),
+                format!(
+                    "section '{}' (col={c}, colSpan={}) exceeds chassis columns {cols}",
+                    sec.id, sec.col_span
+                ),
+            );
+            continue;
         }
-        if let Some(r) = sec.row {
-            if r < 1 {
-                report.error(
-                    "GRID_OUT_OF_BOUNDS",
-                    format!("{spath}.row"),
-                    format!("section '{}' row must be >= 1", sec.id),
-                );
-                continue;
-            }
+        if let Some(r) = sec.row
+            && r < 1
+        {
+            report.error(
+                "GRID_OUT_OF_BOUNDS",
+                format!("{spath}.row"),
+                format!("section '{}' row must be >= 1", sec.id),
+            );
+            continue;
         }
         if let (Some(c), Some(r)) = (sec.col, sec.row) {
             let x0 = (c - 1) as u16;
@@ -902,13 +902,8 @@ fn validate_section(
         }
         let mut collided_with: Option<String> = None;
         for row_cells in &occupied[y0..y0 + h] {
-            for cell in &row_cells[x0..x0 + w] {
-                if let Some(existing) = cell {
-                    collided_with = Some(existing.clone());
-                    break;
-                }
-            }
-            if collided_with.is_some() {
+            if let Some(existing) = row_cells[x0..x0 + w].iter().flatten().next() {
+                collided_with = Some(existing.clone());
                 break;
             }
         }

@@ -131,6 +131,7 @@ impl LibrarianEngine {
 
     /// Scans a hardware bank (using fast `name_query` when available and `mode == "names"`,
     /// otherwise requesting full dumps) and caches results in `hw_slots`.
+    #[allow(clippy::too_many_arguments)]
     pub fn scan_bank<T: HwTransport>(
         profile: &Profile,
         db: &EngineDb,
@@ -241,6 +242,7 @@ impl LibrarianEngine {
 
     /// Pulls a single hardware slot, saves an untouched backup in `hw_slot_backups`,
     /// updates `hw_slots`, and optionally saves/links it in the SQLite software library.
+    #[allow(clippy::too_many_arguments)]
     pub fn pull_slot<T: HwTransport>(
         profile: &Profile,
         db: &EngineDb,
@@ -592,6 +594,7 @@ impl LibrarianEngine {
     }
 
     /// Restores a previously saved pre-overwrite backup blob back to hardware.
+    #[allow(clippy::too_many_arguments)]
     pub fn restore_backup<T: HwTransport>(
         profile: &Profile,
         db: &EngineDb,

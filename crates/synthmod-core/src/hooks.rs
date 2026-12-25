@@ -441,7 +441,7 @@ pub fn pack_nibbles_le(data: &[u8]) -> Vec<u8> {
 
 /// Unpacks pairs of 4-bit nibbles, low nibble first (`[lo, hi]`).
 pub fn unpack_nibbles_le(packed: &[u8]) -> Result<Vec<u8>, HookError> {
-    if packed.len() % 2 != 0 {
+    if !packed.len().is_multiple_of(2) {
         return Err(HookError::InvalidLength {
             hook: "nibblize_le".into(),
             expected: packed.len() + 1,
@@ -449,7 +449,7 @@ pub fn unpack_nibbles_le(packed: &[u8]) -> Result<Vec<u8>, HookError> {
         });
     }
     let mut out = Vec::with_capacity(packed.len() / 2);
-    for pair in packed.chunks_exact(2) {
+    for pair in packed.as_chunks::<2>().0 {
         out.push(decode_nibblize_le(pair)?);
     }
     Ok(out)
@@ -466,7 +466,7 @@ pub fn pack_nibbles_be(data: &[u8]) -> Vec<u8> {
 
 /// Unpacks pairs of 4-bit nibbles, high nibble first (`[hi, lo]`).
 pub fn unpack_nibbles_be(packed: &[u8]) -> Result<Vec<u8>, HookError> {
-    if packed.len() % 2 != 0 {
+    if !packed.len().is_multiple_of(2) {
         return Err(HookError::InvalidLength {
             hook: "nibblize_be".into(),
             expected: packed.len() + 1,
@@ -474,7 +474,7 @@ pub fn unpack_nibbles_be(packed: &[u8]) -> Result<Vec<u8>, HookError> {
         });
     }
     let mut out = Vec::with_capacity(packed.len() / 2);
-    for pair in packed.chunks_exact(2) {
+    for pair in packed.as_chunks::<2>().0 {
         out.push(decode_nibblize_be(pair)?);
     }
     Ok(out)
@@ -612,7 +612,7 @@ pub fn verify_roland_mod128_checksum(bytes: &[u8], rx: u8) -> bool {
         return false;
     }
     let sum: u32 = bytes.iter().map(|&b| b as u32).sum();
-    (sum + rx as u32) % 128 == 0
+    (sum + rx as u32).is_multiple_of(128)
 }
 
 /// Yamaha 7-bit 2's complement checksum: `(-sum) & 0x7F`.

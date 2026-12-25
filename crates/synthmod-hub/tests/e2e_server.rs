@@ -1473,7 +1473,7 @@ async fn rest_patches_settings_configs_export_import_e2e() {
     assert_eq!(code, 200);
     let bundle: serde_json::Value = serde_json::from_str(&export_body).unwrap();
     assert_eq!(bundle["schema"], "synthmod.backup/v1");
-    assert!(bundle["patches"].as_array().unwrap().len() >= 1);
+    assert!(!bundle["patches"].as_array().unwrap().is_empty());
 
     let (code, _, import_body) = srv
         .raw_http_req("POST", "/v1/import", &auth, Some(&export_body))

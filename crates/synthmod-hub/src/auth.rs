@@ -222,10 +222,10 @@ impl HostAllowlist {
             return false;
         }
         if let Some((name, port_str)) = split_host_and_port(&h) {
-            if let Some(p) = port_str {
-                if p != self.port.to_string() {
-                    return false;
-                }
+            if let Some(p) = port_str
+                && p != self.port.to_string()
+            {
+                return false;
             }
             self.bare_hosts.contains(name)
         } else {

@@ -433,11 +433,12 @@ impl PriorityMux {
     pub fn cancel_q3_dump(&mut self, job_id: Option<u64>) -> bool {
         let mut canceled_any = false;
         for job in &mut self.q3 {
-            if job_id.is_none() || job_id == Some(job.job_id) {
-                if !job.canceled && !job.is_finished() {
-                    job.canceled = true;
-                    canceled_any = true;
-                }
+            if (job_id.is_none() || job_id == Some(job.job_id))
+                && !job.canceled
+                && !job.is_finished()
+            {
+                job.canceled = true;
+                canceled_any = true;
             }
         }
         self.q3.retain(|j| !j.is_finished());

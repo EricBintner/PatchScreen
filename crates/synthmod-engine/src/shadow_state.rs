@@ -88,10 +88,13 @@ pub struct ShadowState {
     pub hw_echo_window_ms: u64,
     pub gesture_ttl_ms: u64,
     /// Optional bank/program state tracked per part for diff-on-recall.
-    pub part_bank_program: BTreeMap<u8, (Option<u8>, Option<u8>, Option<u8>)>,
+    pub part_bank_program: BTreeMap<u8, PartBankProgram>,
     /// Custom user labels broadcast via `control_rename`.
     pub custom_labels: BTreeMap<(u8, u16), String>,
 }
+
+/// `(bank_msb, bank_lsb, program)` state tracked per MIDI part.
+pub type PartBankProgram = (Option<u8>, Option<u8>, Option<u8>);
 
 impl ShadowState {
     pub fn new(two_way: bool) -> Self {

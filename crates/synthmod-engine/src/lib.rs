@@ -12,7 +12,7 @@
 //! - [`db`]: [`EngineDb`], canonical SQLite+FTS5 store, migrations, backups & SHA-256 helpers
 //! - [`librarian`]: [`LibrarianEngine`], declarative hardware patch librarian
 //! - [`storage_sim`]: [`VirtualSynthSim`], [`HwTransport`], deterministic in-memory wire simulator
-//! - [`error`]: [`EngineError`]
+//! - [`error`][]: [`EngineError`]
 
 pub mod clock;
 pub mod db;

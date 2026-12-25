@@ -182,7 +182,7 @@ fn q2_atomic_context_prefix_k1_to_k4_and_k8_batch() {
             device_id: 0,
             part: 1,
             param_index: if i % 2 == 0 { 10 } else { 11 }, // L1 Cutoff / Q
-            value: 10 + i as i32,
+            value: 10 + i,
             preset_context: None,
         })
         .collect();

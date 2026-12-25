@@ -263,10 +263,9 @@ impl HubState {
             }
             if let Some(echo) = route.to_q1_soft_thru
                 && let Ok(mut guard) = self.inner.lock()
+                && let Some(inst) = guard.instruments.values_mut().find(|i| i.online)
             {
-                if let Some(inst) = guard.instruments.values_mut().find(|i| i.online) {
-                    inst.mux.enqueue_q1(echo, now_ms);
-                }
+                inst.mux.enqueue_q1(echo, now_ms);
             }
             let status = msg[0];
             if status == 0xF0 {
@@ -3542,9 +3541,7 @@ fn handle_recall_snapshot(
 fn json_to_i32(v: &serde_json::Value) -> Option<i32> {
     if let Some(i) = v.as_i64() {
         i32::try_from(i).ok()
-    } else if let Some(b) = v.as_bool() {
-        Some(if b { 1 } else { 0 })
     } else {
-        None
+        v.as_bool().map(|b| if b { 1 } else { 0 })
     }
 }
