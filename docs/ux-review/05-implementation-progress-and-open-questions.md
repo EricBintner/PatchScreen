@@ -1,6 +1,6 @@
 # PatchScreen — UX Implementation Progress Log & Open Design Questions
 
-> **Status:** Active Progress Log (Dec 23–24 Waves + UX Lock-In Pass Implemented · Post-MVP Items Tracked in [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md))  
+> **Status:** Active Progress Log (Dec 23–25 Waves + UX Lock-In + 5-Essentials & 32-Part Mixer Pass Implemented · Post-MVP Items Tracked in [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md))  
 > **Scope:** `ui/` live zero-Node `ES2017` codebase (`shell/`, `components/`, `stages/`, `showcase/`)  
 > **Date:** December 2026  
 > **Companion Docs:** [README.md](README.md) · [01-linguistics-and-terminology-audit.md](01-linguistics-and-terminology-audit.md) · [02-ui-declutter-and-consolidation.md](02-ui-declutter-and-consolidation.md) · [03-missing-workflows-and-bugs.md](03-missing-workflows-and-bugs.md) · [04-ui-layout-types-evaluation.md](04-ui-layout-types-evaluation.md) · [ADVERSARIAL-REVIEW.md](../ADVERSARIAL-REVIEW.md) · [feature-roadmap-and-ux-curation.md](../feature-roadmap-and-ux-curation.md) · [DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)
@@ -16,7 +16,7 @@ All unblocked `P0`/`P1` client-side UX, safety, declutter, copy, and affordance 
 | ID | Severity | Status | Files Touched | What Changed |
 | :-: | :---: | :---: | :--- | :--- |
 | **`B-01`** | Critical | **Implemented** | `ui/components/utility-tabs.js`, `ui/components/components.css` | Mandatory 2-step confirmation for **Write to Slot** (`data-sm-hw-push` opens preview + `Confirm Write` `data-sm-hw-confirm-write` / `Cancel`; only confirm calls `writeHwSlot` with `{ dry_run: false, allow_hw_write: true }`) and 2-step inline **Delete** → `Confirm Delete` (`data-sm-util-delete-confirm`) / `Cancel` for user patches. |
-| **`B-02`** | High | **Implemented (Client Persistence)** | `ui/shell/store.js`, `ui/stages/xl7-hardware-map.js` | Deleted local `mixerVolumes`/`DEFAULT_MIXER` state from `xl7-hardware-map.js`; added persisted per-synth `mixerVolumes` in `localStorage` via `store.getChannelVolume(ch)` / `store.setChannelVolume(ch, v)` (default ch 1 = `110`, wired on both `input` and `change`). *Note: live Hub CC 07 wire emission remains part of `S-03` / Gate `R1–R3`.* |
+| **`B-02`** | High | **Implemented (Client Persistence, `1..=partCount`)** | `ui/shell/store.js`, `ui/stages/multi-mixer.js`, `ui/stages/xl7-hardware-map.js` | Deleted local `mixerVolumes`/`DEFAULT_MIXER` state from `xl7-hardware-map.js`; added persisted per-synth `mixerVolumes`/`mixerPans`/`mixerMutes` in `localStorage` scaling dynamically across `1..=partCount` (`1..32` on Proteus 2000). *Note: live Hub CC `07`/`10` wire emission is queued in `Q5`.* |
 | **`B-03`** | High | **Implemented** | `ui/shell/store.js` | Async Hub `savePatch()` sets `'Saved locally (syncing…)'` first, then transitions to `'Saved & Synced'` on success or `'Saved locally — Hub sync failed'` + warning toast on HTTP/network failure. Offline Demo mode remains synchronous. |
 | **`B-04`** | High | **Implemented** | `ui/shell/store.js` | `selectPatch(patchId)` now uses strict `findPatchById` instead of silently falling back to `st.patches[0]`: hydrates matching Hub `hubPresetResults` hits, or returns `false` with `'Patch not found'` without wiping `A`/`B`. |
 | **`B-05`** | High | **Implemented** | `ui/shell/app.js`, `ui/components/utility-tabs.js` | Added `data-sm-keep-focus="1"` to all `<input>` and `<textarea>` elements in `utility-tabs.js`; `app.js` `syncAll()` preserves focus on any text/search/number/password/url/email or `data-sm-keep-focus` element inside `stageRoot` while on the same screen, tab, and theme. |
@@ -76,19 +76,20 @@ All unblocked `P0`/`P1` client-side UX, safety, declutter, copy, and affordance 
 | **`W-08`** | **Implemented (Live OS Dropdowns)** | `ui/components/utility-tabs.js`, `crates/synthmod-hub/src/` | Upgraded from manual text inputs to live OS MIDI port dropdowns via `GET /v1/midi/ports` with runtime hot-rebind on `PUT /v1/instruments/{id}/settings` (Dec 23 wave). |
 | **`W-10`** | **Implemented** | `ui/shell/store.js`, `ui/components/patch-bar.js`, `ui/components/broadcast-bar.js`, `ui/components/utility-tabs.js` | Added live `HW Name: X/max` counter (`data-sm-save-name-counter`) with truncation preview inside Save popover using `name_max_len`. Added persisted `isBroadcastEnabled()` / `setBroadcastEnabled(bool)` `Label Sync` toggle in `Settings` (skips outward `sendControlRename` and broadcast log when `false`). |
 
-### 1.6 Post-Dec 22 Waves & UX Lock-In Pass (Dec 23–24)
+### 1.6 Post-Dec 22 Waves, UX Lock-In & 5-Essentials Pass (Dec 23–25)
 
 | Wave | Status | Key Files / Capabilities Shipped |
 | :--- | :---: | :--- |
 | **Live MIDI Port Discovery & LAN Pairing (Dec 23)** | **Implemented** | `GET /v1/midi/ports`, runtime hot-rebind (`PUT /v1/instruments/{id}/settings`), `GET /v1/hub/pairing`, `This Computer (Hub)` / `Screen Client (Remote)` role badge, `Pair iPad / Second Screen` card, `My Rig (On This Hub)` vs. `All Supported Synths`, and guided `No MIDI Interface Detected` empty state (`W-08` upgraded to live OS dropdowns). |
 | **Hardware Control Design System & `synthmod.panel/v1` (`P1–P5`, Dec 24)** | **Implemented** | `schemas/synthmod.panel.v1.schema.json`, `crates/synthmod-core/src/panel.rs`, `ui/components/controls-basic.js`, `ui/components/controls-display.js`, `ui/stages/panel-renderer.js`, `ui/stages/panel-editor.js` (`SM.PanelEditor` + deterministic YAML export), `panels/emu_xl7.panel.yaml`, 81-control **Korg MS2000** (`profiles/korg_ms2000.synth.yaml` + `panels/korg_ms2000.panel.yaml` incl. Virtual Patch 1–4 & 16-step Mod Seq), uncapped dynamic schema lookup in `ui/shell/store.js`, Two-Axis `Protocol × Panel Fidelity` status-pill tooltips in `ui/shell/app.js`, `/showcase/` Panel Sandbox, and `20`-script `ui/shell/index.html`. |
 | **UX Lock-In Wave (Dec 24)** | **Implemented** | **`S-01`:** Gear collapsed to **2 tabs (`Setup` \| `Diagnostics`)**; `Patches` removed from Gear tablist.<br>**`S-02`:** Minimal **slide-out Patch Drawer** over full-screen editors (`460 px` on `≥768 px`, full-width on `<768 px`).<br>**`S-03`/`S-03b`/`S-03c`:** Minimal **flat console view tabs** (text + `2 px` active underline, zero pill boxes) beside Gear, auto-hiding unavailable views (`XL-7` / `MS2000`: `Standard · Hardware · Mixer`; `Proteus 2000`: `Standard · Mixer`; `Matrix-1000`: hidden completely since `Standard` is the only view), plus full-screen `ui/stages/multi-mixer.js` (`Part`, `Patch`, `Vol`, `Pan`, `Mute`, `Edit`).<br>**`S-07`:** **`PatchScreen`** user-facing brand (zero `"SYNTHMOD"` / `"SynthMod"`, incl. `index.html` header `aria-label="PatchScreen Navigation"`), calm single `Label Sync` toggle, auto-hidden unavailable view tabs. |
+| **Hardening, 5-Essentials & 32-Part Parity Wave (Dec 25)** | **Implemented** | **Inline Pairing QR:** Pure-JS `ES2017` ISO/IEC 18004 V1–V8 ECC-L SVG encoder (`ui/components/qr-code.js`, verified via macOS CoreImage `CIDetectorTypeQRCode`) in `Setup → Pair iPad / Second Screen`.<br>**`Test MIDI Link`:** `POST /v1/instruments/{id}/ping` (`data-sm-ping-midi`) in `Synth Settings`.<br>**5 Essentials (`2B`, `3A`, `5`/`S-04`, `2A`):** Read-Only Visual Patch Diff (`Current vs Saved` \| `A vs B` via `Compare Changes…`), Scoped Smart Mutate (`subtle`/`bold` + volume/pan/tuning/routing/attack/release safety blocklist + 1-step Undo), collapsible 1-row MIDI-only `Q1` Audition & Panic strip (`Note · Maj · Min · m7 · Hold · Panic` via `POST /v1/instruments/{id}/audition`, zero WebAudio), and 1-click `Download Vault Backup` (`synthmod.backup/v1`).<br>**32-Part & Schema Alignment:** Lifted `1..16` Multi Mixer channel clamp to `1..=partCount` (`1..32` on 736-param Proteus 2000) and aligned `ui/shell/synths.js` bank IDs (`user0..user3`, `rom14`, `rom_composer`, `internal_ram`) & `ms2000` `wireIndex` (`0..96`) + `storage_stub` readiness (`3 CSS + 21 JS` scripts, `1,439+` `smoke-jsc.js` assertions). |
 
 ---
 
 ## §2. Decision & Deferral Status (`S-01`..`S-08`)
 
-4 decisions are now **locked & implemented** (`S-01`, `S-02`, `S-03`, `S-07`); the remaining 4 are cleanly **deferred** to explicit post-MVP / hardware gates (`S-04`, `S-05`, `S-06`, `S-08`).
+5 decisions are now **locked & implemented** (`S-01`, `S-02`, `S-03`, `S-04`, `S-07`); the remaining 3 are cleanly **deferred** to explicit post-MVP gates (`S-05`, `S-06`, `S-08`).
 
 ### `S-01` — Utility Tab Consolidation *(LOCKED & IMPLEMENTED — Dec 24)*
 - **Decision:** Collapsed Gear to **2 tabs: `Setup` \| `Diagnostics`** (`Patches` removed from Gear tablist and promoted to the slide-out Patch Drawer via `Browse…`).
@@ -105,13 +106,13 @@ All unblocked `P0`/`P1` client-side UX, safety, declutter, copy, and affordance 
   - `XL-7` / `MS2000`: `Standard · Hardware · Mixer`
   - `Proteus 2000`: `Standard · Mixer`
   - `Matrix-1000`: view tabs **hidden completely** (`Standard` is the only view)
-- **Implementation:** New `ui/stages/multi-mixer.js` (`Part`, `Patch`, `Vol`, `Pan`, `Mute`, `Edit`) backed by persisted per-synth channel state (`getChannelVolume`/`setChannelVolume`, `getChannelPan`/`setChannelPan`, `isChannelMuted`/`setChannelMuted`, `getChannelPatchName`/`setChannelPatch`). Live Hub CC `07`/`10`/`91`/`93` wire emit stays synced with Gate `R1–R3`.
-- [x] **Locked (`S-03`):** `Flat Console Tabs + Full-Screen Multi Mixer Stage` — implemented.
+- **Implementation:** `ui/stages/multi-mixer.js` (`Part`, `Patch`, `Vol`, `Pan`, `Mute`, `Edit`) backed by persisted per-synth channel state (`getChannelVolume`/`setChannelVolume`, `getChannelPan`/`setChannelPan`, `isChannelMuted`/`setChannelMuted`, `getChannelPatchName`/`setChannelPatch`) scaling dynamically across `1..=partCount` (`1..32` on Proteus 2000). Live Hub CC `07`/`10`/`91`/`93` wire emit is queued in `Q5`.
+- [x] **Locked (`S-03`):** `Flat Console Tabs + Uncapped 1..=partCount Multi Mixer Stage` — implemented.
 
-### `S-04` — Hands-Free `Q1` Note / Chord Audition & 3-Layer MIDI Panic *(DEFERRED → Gate `R3`)*
-- **Decision:** **MIDI-only** `Q1` Audition (`Note · Maj · Min · m7 · Riff` + Hold + 3-Layer Panic) — honest real hardware audio, **zero fake WebAudio tone** in Demo mode.
-- **Dependency / Gate:** Gate **`R3`** (`M2.1` `audition.rs` + `Q1` bypass of DAW Virtual Out / `soft_thru`).
-- [ ] **Deferred (`S-04`):** `MIDI-only Q1 Audition` queued for Gate `R3`.
+### `S-04` — Hands-Free `Q1` Note / Chord Audition & 3-Layer MIDI Panic *(LOCKED & IMPLEMENTED — Dec 25)*
+- **Decision:** **MIDI-only** `Q1` Audition (`Note · Maj · Min · m7` + `Hold` + 3-Layer `Panic`) — honest real hardware audio, **zero fake WebAudio tone** in Demo mode.
+- **Implementation:** Hub `POST /v1/instruments/{id}/audition` (`note_on`, `chord`, `note_off`, and 3-layer `panic` `CC 64=0, 120=0, 123=0` enqueued into `PriorityMux` `Q1`, never echoed to DAW Virtual Out) + compact `Audition` toggle (`data-sm-audition-toggle`) in `ui/components/patch-bar.js` & `store.triggerAudition(...)`.
+- [x] **Locked (`S-04`):** `MIDI-only Q1 Audition & 3-Layer Panic Strip` — implemented.
 
 ### `S-05` — `Standard` Parameter Remapping (`W-06`) & Per-Layer `L1..L4` Scoping *(DEFERRED OUT OF MVP)*
 - **Status:** Deferred out of MVP into post-MVP **`DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md`** (and deep `layer1..4.*` schema-driven editing in Gate `R3`), keeping the v0.1 MVP lean while preserving the honest `L1..L4` tooltip today.
@@ -138,7 +139,7 @@ All unblocked `P0`/`P1` client-side UX, safety, declutter, copy, and affordance 
 
 Every change in §1 strictly respected all repository and runtime invariants:
 
-- **Asset Count (`ui/shell/index.html`):** Strictly **3 CSS** (`tokens.css`, `shell.css`, `components.css`) + **20 classic JS** scripts (incl. `controls-basic.js`, `controls-display.js`, `panel-editor.js`, `panel-renderer.js`, and new `multi-mixer.js`; within `e2e_server.rs` `15..=22` invariant).
+- **Asset Count (`ui/shell/index.html`):** Strictly **3 CSS** (`tokens.css`, `shell.css`, `components.css`) + **21 classic JS** scripts (incl. `controls-basic.js`, `controls-display.js`, `qr-code.js`, `panel-editor.js`, `panel-renderer.js`, and `multi-mixer.js`; within `e2e_server.rs` `15..=22` invariant).
 - **Safari 12 / `ES2017` Zero-Node Compatibility:** Pure `var`/`function` IIFEs; zero `import`/`export`, `?.`, `??`, `ResizeObserver`, `#private` fields, external URLs, `:where()`, or `gap:` inside any `display: flex` block.
 - **Wire & Persistence Compatibility:** `window.SynthMod`, `synthmod.*` storage keys, and internal `"synthmod.backup/v1"` JSON backup schema value remain unchanged.
 - **Top-Bar Labels & Brand Hygiene:** Flat console view tabs (`Standard` / `Hardware` / `Mixer`, auto-hidden when unavailable, zero `"Panel"` reintroduced) + standalone Gear (`Setup` \| `Diagnostics`); zero user-facing `"SYNTHMOD"` / `"SynthMod"` strings emitted.

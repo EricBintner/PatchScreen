@@ -1,13 +1,13 @@
 # PatchScreen
 
-Status: **v0.1 Alpha Implemented** — featuring the **Hardware Control Design System** (`v1` + `v1.5` `wheel`/`patch_bay`), declarative **`synthmod.panel/v1`** blueprints, the inline **`Edit Layout` Visual Panel Editor**, and an **AI-first synth-authoring pipeline** (`AGENTS.md` + Browser Panel Sandbox). See **[TODO.md](TODO.md)** for the master engineering checklist (`R0 → R4`, `P0 → P5`, Universal Binary packaging), **[SYNTHS.md](SYNTHS.md)** for supported synths & Two-Axis verification badges, and **[docs/CUSTOMER-ENTRY-AND-SETUP.md](docs/CUSTOMER-ENTRY-AND-SETUP.md)** for connecting vintage MIDI hardware.
+Status: **v0.1 Alpha — Core Software Hardening (`R0–R4`) & 5-Essentials Pass Complete** — featuring 736-parameter **E-MU XL-7 & Proteus 2000** parity, the **Hardware Control Design System** (`v1` + `v1.5` `wheel`/`patch_bay`), declarative **`synthmod.panel/v1`** blueprints, the inline **`Edit Layout` Visual Panel Editor**, **AUv2/VST3/CLAP DAW Total-Recall Bridge**, and an **AI-first synth-authoring pipeline** (`AGENTS.md` + Browser Panel Sandbox). See **[TODO.md](TODO.md)** for the master engineering checklist and **`Q1 → Q8` Execution Queue**, **[SYNTHS.md](SYNTHS.md)** for supported synths & Two-Axis verification badges, and **[docs/CUSTOMER-ENTRY-AND-SETUP.md](docs/CUSTOMER-ENTRY-AND-SETUP.md)** for connecting vintage MIDI hardware.
 
 > **Don't see your synth yet? Let your AI build its faceplate with PatchScreen's real hardware controls.**
 > 1. **Grab the prompt** — Browser-only (zero Terminal/Git): **[docs/BUILD-MY-SYNTH-PROMPT.md](docs/BUILD-MY-SYNTH-PROMPT.md)**. Coding agents (Claude Code, Codex, Cursor, Gemini CLI, Antigravity): **[AGENTS.md](AGENTS.md)** ([`CLAUDE.md`](CLAUDE.md)).
 > 2. **Drop your synth's public MIDI chart** — The AI outputs declarative `.synth.yaml` + `.panel.yaml` using our official knobs, faders, switches, LED selectors, displays, wheels/XY pads, and patch bays (zero custom JS/CSS).
 > 3. **Preview, tweak, validate & share** — Preview live in the Browser Panel Sandbox ([`ui/showcase/index.html`](ui/showcase/index.html)) or polish layouts visually via inline **`Edit Layout`** (`ui/stages/panel-editor.js`, copy-on-edit persistence, deterministic `.panel.yaml` export, local volatile Trace Photo overlay), run `synthmod panel test`, and submit via PR or our **[Panel Submission Issue Form](.github/ISSUE_TEMPLATE/panel_submission.yml)**.
 
-PatchScreen is an open-source, open-standard studio hub, AUv2/VST3/CLAP DAW total-recall bridge, and lightweight web UI for vintage 5-pin DIN MIDI synthesizers, starting with the E-MU XL-7 Command Station and Korg MS2000. Early planning and specification documents in `docs/` still use the working codename "Synth Modernizer" (`synthmod`).
+PatchScreen is an open-source, open-standard studio hub, AUv2/VST3/CLAP DAW total-recall bridge, and lightweight web UI for vintage 5-pin DIN MIDI synthesizers, starting with the E-MU XL-7 Command Station, E-MU Proteus 2000, and Korg MS2000. Early planning and specification documents in `docs/` still use the working codename "Synth Modernizer" (`synthmod`).
 
 ## Repository Structure
 
@@ -28,8 +28,9 @@ PatchScreen is an open-source, open-standard studio hub, AUv2/VST3/CLAP DAW tota
 │   └── synthmod-hub/     axum/WS :48100 Hub daemon, midir virtual port, mDNS, auth, unified CLI
 ├── plugins/
 │   └── synthmod-bridge/  CLAP/AUv2/VST3 DAW bridge (rtrb + 1 std::thread sync tungstenite, no tokio)
-├── scripts/          Plugin bundling & ad-hoc signing helper (bundle-bridge.sh)
-├── ui/               Zero-Node ES2017 Safari-12-safe shell (20 scripts), Design System controls, panel renderer/editor, showcase & jsc tests
+├── scripts/          Plugin bundling, Universal 2 macOS builder & ad-hoc signing (bundle-bridge.sh, build-universal-macos.sh)
+├── ui/               Zero-Node ES2017 Safari-12-safe shell (3 CSS + 21 JS scripts), Design System controls, panel renderer/editor, QR pairing, showcase & jsc tests
+├── site/             Marketing site & interactive 3-scenario WebGL /setup/ wiring guide (Vite MPA)
 └── reference-repos/  Local-only read-only research clones (gitignored)
 ```
 
@@ -70,10 +71,12 @@ open "http://127.0.0.1:48100/screen/xl7#token=${TOKEN}"
 - `synthmod dump [--list-ports | --inspect <file.syx>]`
 - `synthmod midi list`
 
-### Building DAW Bridge Bundles (`.clap`, `.vst3`, `.component`)
+### Building DAW Bridge & Universal 2 macOS Bundles (`.clap`, `.vst3`, `.component`)
 
 ```zsh
-./scripts/bundle-bridge.sh
+./scripts/bundle-bridge.sh                     # Native host DAW plugin bundles
+./scripts/build-universal-macos.sh --check     # Verify rustup targets & MACOSX_DEPLOYMENT_TARGET=10.15
+./scripts/build-universal-macos.sh             # Full x86_64 + arm64 Universal 2 Hub + Bridge build & lipo/otool check
 ```
 
 ## Documentation
@@ -84,6 +87,7 @@ open "http://127.0.0.1:48100/screen/xl7#token=${TOKEN}"
 - [TODO.md](TODO.md) - Master internal engineering TODO (`R0 → R4`, `P0 → P5`, zero-cap modular hardware overlays, Universal Binary packaging)
 - [SYNTHS.md](SYNTHS.md) - Public synthesizer compatibility matrix, Two-Axis verification badges & community request queue
 - [docs/CUSTOMER-ENTRY-AND-SETUP.md](docs/CUSTOMER-ENTRY-AND-SETUP.md) - Customer entry point, USB-to-MIDI connection topologies, and old-computer/tablet setup spec
+- [docs/SETUP-AND-HOWTO-WEBGL-PLAN.md](docs/SETUP-AND-HOWTO-WEBGL-PLAN.md) - Interactive 3-scenario WebGL `/setup/` guide & upcoming `/how-to/` wiring tutorial plan (`Q8`)
 - [docs/PLAN.md](docs/PLAN.md) - Master vision, locked-in decisions, and phased roadmap
 - [docs/ADVERSARIAL-REVIEW.md](docs/ADVERSARIAL-REVIEW.md) - Code-verified adversarial review (`dff88c2`) and active `R0 → R4` hardening gates
 - [docs/ux-review/README.md](docs/ux-review/README.md) - Categorized adversarial UX, linguistics, declutter, workflow, bug, and UI-type review of ui/
