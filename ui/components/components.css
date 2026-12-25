@@ -4035,3 +4035,114 @@
   border-radius: 1px;
   border-color: #39E575;
 }
+
+/* --- Q3 Hardware Overlays, Q5 Dual-Port Mixer Badge & Q7 Controller Map Builder --- */
+.sm-mixer-port-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 3px;
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  background: var(--sm-well);
+  color: var(--sm-muted);
+  vertical-align: middle;
+}
+.sm-mixer-port-pill[data-sm-mixer-port="B"] {
+  border-color: var(--sm-accent);
+  color: var(--sm-accent);
+}
+.sm-overlays-box {
+  margin-top: 12px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  background: var(--sm-well);
+  border: 1px solid var(--sm-line);
+  border-radius: var(--sm-radius);
+}
+.sm-overlays-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.sm-overlays-list {
+  margin-top: 8px;
+}
+.sm-overlay-check-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 38px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  background: var(--sm-panel, var(--sm-deck));
+  border: 1px solid var(--sm-line);
+  border-radius: var(--sm-radius);
+  cursor: pointer;
+}
+.sm-overlay-check-row:last-child {
+  margin-bottom: 0;
+}
+.sm-overlay-check-row.is-enabled {
+  border-color: var(--sm-sync);
+}
+.sm-overlay-check-row > * {
+  margin-right: 8px;
+}
+.sm-overlay-check-row > *:last-child {
+  margin-right: 0;
+}
+.sm-overlay-name {
+  flex: 1 1 auto;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sm-ink, var(--sm-text));
+}
+.sm-cmap-toolbar {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  background: var(--sm-well);
+  border: 1px solid var(--sm-line);
+  border-radius: var(--sm-radius);
+}
+.sm-cmap-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+.sm-cmap-row > * {
+  margin-right: 12px;
+  margin-bottom: 6px;
+}
+.sm-cmap-row > *:last-child {
+  margin-right: 0;
+}
+.sm-cmap-field {
+  display: flex;
+  flex-direction: column;
+}
+.sm-cmap-field > .sm-settings-label {
+  margin-bottom: 4px;
+}
+.sm-cmap-export-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-left: auto;
+}
+.sm-cmap-export-btns > * {
+  margin-right: 8px;
+}
+.sm-cmap-export-btns > *:last-child {
+  margin-right: 0;
+}
+.sm-cmap-yaml-preview {
+  margin-top: 8px;
+  font-family: var(--sm-font-mono);
+  font-size: 12px;
+}

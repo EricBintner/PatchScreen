@@ -1197,6 +1197,15 @@
         html += '</div>';
 
         html += '<div class="sm-pe-actions">';
+        if (ctrl.param && storeRef && typeof storeRef.armControllerLearnForParam === 'function') {
+          var isArmedParam = typeof storeRef.isLearnMode === 'function' &&
+            storeRef.isLearnMode() &&
+            typeof storeRef.getLearnTargetParamId === 'function' &&
+            storeRef.getLearnTargetParamId() === ctrl.param;
+          html += '<button type="button" class="sm-btn sm-btn-sm' + (isArmedParam ? ' sm-btn-primary' : '') + '" data-sm-pe-learn-param="' + esc(ctrl.param) + '">' +
+            (isArmedParam ? 'Listening…' : 'Learn Knob') +
+            '</button>';
+        }
         html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-dup-ctrl="1">Duplicate</button>';
         html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-del-ctrl="1">Delete</button>';
         html += '</div>';
@@ -1322,6 +1331,9 @@
               '</span>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="copy_yaml">Copy YAML</button>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="export_yaml">Export .panel.yaml</button>' +
+              (storeRef && typeof storeRef.exportControllerMapYaml === 'function'
+                ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="export_controller_map">Export .map.yaml</button>'
+                : '') +
               '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="share_github">Share to GitHub</button>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="reset">Reset to Official</button>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="cancel">Cancel</button>' +
@@ -1372,7 +1384,13 @@
           else if (act === 'trace_toggle') { tracePanelOpen = !tracePanelOpen; render(); }
           else if (act === 'copy_yaml') copyYamlToClipboard();
           else if (act === 'export_yaml') triggerDownloadYaml();
-          else if (act === 'share_github') {
+          else if (act === 'export_controller_map') {
+            if (storeRef && typeof storeRef.exportControllerMapYaml === 'function') {
+              var mapRes = storeRef.exportControllerMapYaml();
+              setStatus('Exported controller map (' + (mapRes && mapRes.filename ? mapRes.filename : '.map.yaml') + ').', 'info');
+              render();
+            }
+          } else if (act === 'share_github') {
             setStatus('Export .panel.yaml or Copy YAML, then paste it into the Panel Submission Issue Form in GitHub.', 'info');
             render();
           } else if (act === 'reset') resetToOfficial();
@@ -1516,6 +1534,17 @@
         });
       }
 
+      var learnParamBtn = containerEl.querySelector('[data-sm-pe-learn-param]');
+      if (learnParamBtn) {
+        learnParamBtn.addEventListener('click', function () {
+          var targetParam = this.getAttribute('data-sm-pe-learn-param');
+          if (targetParam && storeRef && typeof storeRef.armControllerLearnForParam === 'function') {
+            storeRef.armControllerLearnForParam(targetParam);
+            setStatus('Armed physical MIDI Learn for "' + targetParam + '" — move a hardware knob.', 'info');
+            render();
+          }
+        });
+      }
       var dupCtrl = containerEl.querySelector('[data-sm-pe-dup-ctrl]');
       if (dupCtrl) dupCtrl.addEventListener('click', duplicateControl);
       var delCtrl = containerEl.querySelector('[data-sm-pe-del-ctrl]');

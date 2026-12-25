@@ -495,6 +495,8 @@
         if (typeof cb.onTransportState === 'function') cb.onTransportState(msg);
       } else if (t === 'control_rename' || t === 'automation_map_update') {
         if (typeof cb.onBroadcastRemote === 'function') cb.onBroadcastRemote(msg);
+      } else if (t === 'controller_activity') {
+        if (typeof cb.onControllerActivity === 'function') cb.onControllerActivity(msg);
       } else if (t === 'error') {
         lastError = (msg.code ? msg.code + ': ' : '') + (msg.message || 'Hub error');
         if (typeof cb.onError === 'function') cb.onError(msg, lastError);
@@ -1038,6 +1040,26 @@
       return requestJson('POST', '/v1/instruments/' + encodeId(instId) + '/audition', payload || {});
     }
 
+    function sendMixerUpdate(instId, payload) {
+      return requestJson('POST', '/v1/instruments/' + encodeId(instId) + '/mixer', payload || {});
+    }
+
+    function getBridgeConfig(instId) {
+      return requestJson('GET', '/v1/instruments/' + encodeId(instId) + '/bridge-config');
+    }
+
+    function putBridgeConfig(instId, payload) {
+      return requestJson('PUT', '/v1/instruments/' + encodeId(instId) + '/bridge-config', payload || {});
+    }
+
+    function getOverlays(instId) {
+      return requestJson('GET', '/v1/instruments/' + encodeId(instId) + '/overlays');
+    }
+
+    function putOverlays(instId, payload) {
+      return requestJson('PUT', '/v1/instruments/' + encodeId(instId) + '/overlays', payload || {});
+    }
+
     function setToken(nextToken) {
       token = String(nextToken == null ? '' : nextToken).trim();
       safeWriteToken(token);
@@ -1100,6 +1122,11 @@
       restoreHwBackup: restoreHwBackup,
       pingInstrument: pingInstrument,
       sendAudition: sendAudition,
+      sendMixerUpdate: sendMixerUpdate,
+      getBridgeConfig: getBridgeConfig,
+      putBridgeConfig: putBridgeConfig,
+      getOverlays: getOverlays,
+      putOverlays: putOverlays,
       isEchoSuppressed: isEchoSuppressed,
       markLocalWrite: markLocalWrite,
       hasActiveDrag: hasActiveDrag,

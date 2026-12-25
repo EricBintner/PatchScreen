@@ -2273,6 +2273,328 @@ fetch = undefined;
   assertEq(msPreStore.getParamValue(fltCutSlot), 115, 'cutoff value updated to 115 at wire 22');
 })();
 
+/* ---------- 16e. Wave 3: Q2 Bridge Config, Q3 Overlays, Q5 Live Mixer Emit & Q7 Controller Map Builder ---------- */
+(function () {
+  localStorage = makeStorage(false);
+  sessionStorage = makeStorage(false);
+  window.localStorage = localStorage;
+  window.sessionStorage = sessionStorage;
+  window.location.protocol = 'file:';
+  window.location.host = '';
+  window.location.pathname = '/index.html';
+  window.location.search = '';
+  window.location.hash = '';
+
+  var origFetch = fetch;
+  var origWinFetch = window.fetch;
+  var capturedHttp = [];
+
+  function syncProm(val) {
+    return {
+      then: function (onOk) {
+        var next = typeof onOk === 'function' ? onOk(val) : val;
+        return (next && typeof next.then === 'function') ? next : syncProm(next);
+      },
+      'catch': function () { return this; }
+    };
+  }
+
+  var w3Store = SM.createStore();
+  w3Store.selectSynth('xl7');
+
+  /* 1. Q2 DAW Bridge Config Card (Offline Demo persistence + validation) */
+  var defBridge = w3Store.getBridgeConfig();
+  assertEq(defBridge.recall_tier, 'tier1', 'default bridge recall_tier is tier1');
+  assertEq(defBridge.allow_flash_writes, false, 'default bridge allow_flash_writes is false');
+  assertEq(defBridge.hub_url, 'ws://127.0.0.1:48100/v1/ws', 'default bridge hub_url is localhost WS');
+  assert(Array.isArray(defBridge.macro_params) && defBridge.macro_params.length === 16, 'default bridge hydrates 16 macro_params');
+
+  var badTierRes = w3Store.updateBridgeConfig({ recall_tier: 'tier99' });
+  assertEq(badTierRes.ok, false, 'updateBridgeConfig rejects invalid recall_tier');
+  var badUrlRes = w3Store.updateBridgeConfig({ hub_url: 'http://127.0.0.1:48100' });
+  assertEq(badUrlRes.ok, false, 'updateBridgeConfig rejects non-ws:// hub_url');
+
+  var okBridgeRes = w3Store.updateBridgeConfig({
+    recall_tier: 'tier2b',
+    allow_flash_writes: true,
+    hub_url: 'ws://192.168.1.77:48100/v1/ws'
+  });
+  assertEq(okBridgeRes.ok, true, 'updateBridgeConfig accepts valid tier2b config');
+  assertEq(okBridgeRes.hub_sync, false, 'offline Demo updateBridgeConfig sets hub_sync:false');
+  assertEq(w3Store.getBridgeConfig().recall_tier, 'tier2b', 'bridge recall_tier updated to tier2b');
+  assertEq(w3Store.getBridgeConfig().allow_flash_writes, true, 'bridge allow_flash_writes updated to true');
+  assertEq(w3Store.getBridgeConfig().hub_url, 'ws://192.168.1.77:48100/v1/ws', 'bridge hub_url updated');
+
+  /* 2. Q3 Hardware Expansions & Firmware Overlays (Offline Demo catalog + toggle + persistence) */
+  var xl7Ov = w3Store.getHardwareOverlays();
+  assertEq(xl7Ov.enabled_overlays.length, 0, 'XL-7 starts with 0 enabled overlays');
+  assert(xl7Ov.available_overlays.length >= 1 && xl7Ov.available_overlays[0].id === 'emu.rom.composer', 'XL-7 exposes emu.rom.composer overlay');
+
+  w3Store.toggleHardwareOverlay('emu.rom.composer');
+  assertEq(w3Store.getHardwareOverlays().enabled_overlays[0], 'emu.rom.composer', 'toggleHardwareOverlay enables emu.rom.composer');
+
+  w3Store.selectSynth('jv1080');
+  assertEq(w3Store.getHardwareOverlays().available_overlays[0].id, 'roland.sr_jv80.vintage', 'JV-1080 exposes roland.sr_jv80.vintage overlay');
+  w3Store.toggleHardwareOverlay('roland.sr_jv80.vintage', true);
+
+  w3Store.selectSynth('m1000');
+  assertEq(w3Store.getHardwareOverlays().available_overlays[0].id, 'oberheim.matrix1000.v120', 'Matrix-1000 exposes oberheim.matrix1000.v120 firmware overlay');
+  w3Store.toggleHardwareOverlay('oberheim.matrix1000.v120', true);
+
+  /* Reload store to verify localStorage persistence for Bridge Config + Overlays */
+  var w3Reload = SM.createStore();
+  w3Reload.selectSynth('xl7');
+  assertEq(w3Reload.getBridgeConfig().recall_tier, 'tier2b', 'Bridge recall_tier persisted across reload');
+  assertEq(w3Reload.getBridgeConfig().allow_flash_writes, true, 'Bridge allow_flash_writes persisted across reload');
+  assertEq(w3Reload.getBridgeConfig().hub_url, 'ws://192.168.1.77:48100/v1/ws', 'Bridge hub_url persisted across reload');
+  assertEq(w3Reload.getHardwareOverlays().enabled_overlays[0], 'emu.rom.composer', 'XL-7 enabled overlay persisted across reload');
+  w3Reload.selectSynth('m1000');
+  assertEq(w3Reload.getHardwareOverlays().enabled_overlays[0], 'oberheim.matrix1000.v120', 'Matrix-1000 v1.20 overlay persisted across reload');
+
+  /* Render Setup tab and verify Bridge Config Card, Overlays Card, and Controller Map Builder DOM */
+  w3Store.selectSynth('xl7');
+  w3Store.openUtility('setup');
+  var setupHtml = SM.Components.renderUtilityHtml(w3Store, {});
+  assert(setupHtml.indexOf('data-sm-bridge-config-card="1"') !== -1, 'Setup renders DAW Total-Recall Bridge card');
+  assert(setupHtml.indexOf('data-sm-bridge-tier="1"') !== -1, 'Setup renders Bridge Recall Mode selector');
+  assert(setupHtml.indexOf('data-sm-bridge-hub-url="1"') !== -1, 'Setup renders Bridge Hub WebSocket URL input');
+  assert(setupHtml.indexOf('data-sm-bridge-allow-flash="1"') !== -1, 'Setup renders Bridge Allow Scratch Slot Writes toggle');
+  assert(setupHtml.indexOf('data-sm-bridge-save="1"') !== -1, 'Setup renders Save Bridge Config button');
+  assert(setupHtml.indexOf('data-sm-overlays-card="1"') !== -1, 'Synth Settings renders Hardware Expansions & Firmware Overlays card');
+  assert(setupHtml.indexOf('data-sm-overlay-toggle="emu.rom.composer"') !== -1, 'Synth Settings renders emu.rom.composer overlay checkbox');
+  assert(setupHtml.indexOf('data-sm-cmap-builder="1"') !== -1, 'Setup renders Controller Map Builder bar');
+  assert(setupHtml.indexOf('data-sm-cmap-template="1"') !== -1, 'Controller Map Builder renders template selector');
+  assert(setupHtml.indexOf('data-sm-cmap-page="B"') !== -1 && setupHtml.indexOf('data-sm-cmap-page="D"') !== -1, 'Controller Map Builder renders Pages A..D');
+  assert(setupHtml.indexOf('data-sm-cmap-takeover="1"') !== -1, 'Controller Map Builder renders takeover selector');
+  assert(setupHtml.indexOf('data-sm-cmap-export="1"') !== -1, 'Controller Map Builder renders Export Controller Map (.map.yaml) button');
+  assert(setupHtml.indexOf('SynthMod') === -1 && setupHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in Wave 3 Setup cards');
+
+  /* 3. Live Hub HTTP Sync: Bridge Config GET/PUT, Overlays GET/PUT, and Q5 32-Part Multi-Mixer POST /mixer */
+  fetch = function (url, init) {
+    var u = String(url);
+    var m = (init && init.method) ? String(init.method).toUpperCase() : 'GET';
+    var bodyObj = (init && init.body) ? JSON.parse(init.body) : null;
+    capturedHttp.push({ url: u, method: m, body: bodyObj, headers: (init && init.headers) || {} });
+
+    var payload = { ok: true };
+    if (u.indexOf('/bridge-config') !== -1 && m === 'GET') {
+      payload = {
+        inst_id: 'p2000',
+        recall_tier: 'tier2a',
+        allow_flash_writes: false,
+        hub_url: 'ws://10.0.1.9:48100/v1/ws',
+        macro_params: ['quick_edit.knob_a', 'quick_edit.knob_b']
+      };
+    } else if (u.indexOf('/bridge-config') !== -1 && m === 'PUT') {
+      payload = bodyObj || { ok: true };
+    } else if (u.indexOf('/overlays') !== -1 && m === 'GET') {
+      payload = {
+        inst_id: 'p2000',
+        enabled_overlays: ['emu.rom.composer'],
+        available_overlays: [
+          { id: 'emu.rom.composer', name: 'E-MU Composer SIMM ROM (ID 4 · 32 MB)', kind: 'rom_expansion' },
+          { id: 'emu.rom.mo_phatt', name: 'E-MU Mo Phatt SIMM ROM', kind: 'rom_expansion' }
+        ]
+      };
+    } else if (u.indexOf('/overlays') !== -1 && m === 'PUT') {
+      payload = bodyObj || { ok: true };
+    } else if (u.indexOf('/mixer') !== -1 && m === 'POST') {
+      var pNum = bodyObj && bodyObj.part ? bodyObj.part : 1;
+      payload = {
+        ok: true,
+        inst_id: 'p2000',
+        part: pNum,
+        port: pNum > 16 ? 'B' : 'A',
+        queued_messages: 1
+      };
+    }
+    return syncProm({
+      ok: true,
+      status: 200,
+      json: function () { return syncProm(payload); },
+      text: function () { return syncProm(JSON.stringify(payload)); }
+    });
+  };
+  window.fetch = fetch;
+
+  w3Store.selectSynth('p2000');
+  wsInstances.length = 0;
+  w3Store.connectHub('ws://127.0.0.1:48100/v1/ws', 'tok-w3');
+  var w3Sock = wsInstances[wsInstances.length - 1];
+  w3Sock._open();
+  w3Sock._recvJson({
+    v: '0.1',
+    type: 'welcome',
+    hub_id: 'hub-w3',
+    client_id: 'c-w3',
+    ui_bundle_hash: 'h-w3',
+    instruments: [
+      { inst_id: 'p2000', inst_slot: 1, profile_id: 'emu.proteus_2000', name: 'E-MU Proteus 2000', online: true, two_way: true, confirmed: true },
+      { inst_id: 'xl7', inst_slot: 0, profile_id: 'emu.xl7_command_station', name: 'E-MU XL-7', online: true, two_way: true, confirmed: true }
+    ]
+  });
+
+  /* Verify Welcome hydrated GET /bridge-config and GET /overlays */
+  assertEq(w3Store.getBridgeConfig().recall_tier, 'tier2a', 'Live Hub GET /bridge-config hydrated tier2a');
+  assertEq(w3Store.getBridgeConfig().hub_url, 'ws://10.0.1.9:48100/v1/ws', 'Live Hub GET /bridge-config hydrated hub_url');
+  assertEq(w3Store.getHardwareOverlays().available_overlays.length, 2, 'Live Hub GET /overlays hydrated 2 SIMM overlays');
+  assertEq(w3Store.getHardwareOverlays().enabled_overlays[0], 'emu.rom.composer', 'Live Hub GET /overlays hydrated enabled emu.rom.composer');
+
+  /* Verify PUT /bridge-config */
+  capturedHttp = [];
+  var liveBrPut = w3Store.updateBridgeConfig({
+    recall_tier: 'tier2b',
+    allow_flash_writes: true,
+    hub_url: 'ws://10.0.1.9:48100/v1/ws'
+  });
+  assertEq(liveBrPut.ok, true, 'Live Hub updateBridgeConfig ok:true');
+  assertEq(liveBrPut.hub_sync, true, 'Live Hub updateBridgeConfig hub_sync:true');
+  assertEq(capturedHttp.length, 1, 'updateBridgeConfig sent 1 PUT request');
+  assertEq(capturedHttp[0].method, 'PUT', 'updateBridgeConfig used PUT');
+  assertEq(capturedHttp[0].url, 'http://127.0.0.1:48100/v1/instruments/p2000/bridge-config', 'updateBridgeConfig exact endpoint');
+  assertEq(capturedHttp[0].body.recall_tier, 'tier2b', 'PUT /bridge-config body.recall_tier=tier2b');
+  assertEq(capturedHttp[0].body.allow_flash_writes, true, 'PUT /bridge-config body.allow_flash_writes=true');
+
+  /* Verify PUT /overlays */
+  capturedHttp = [];
+  var liveOvPut = w3Store.toggleHardwareOverlay('emu.rom.mo_phatt', true);
+  assertEq(liveOvPut.ok, true, 'Live Hub toggleHardwareOverlay ok:true');
+  assertEq(liveOvPut.hub_sync, true, 'Live Hub toggleHardwareOverlay hub_sync:true');
+  assertEq(capturedHttp[0].method, 'PUT', 'toggleHardwareOverlay used PUT');
+  assertEq(capturedHttp[0].url, 'http://127.0.0.1:48100/v1/instruments/p2000/overlays', 'toggleHardwareOverlay exact endpoint');
+  assertEq(capturedHttp[0].body.enabled_overlays.join(','), 'emu.rom.composer,emu.rom.mo_phatt', 'PUT /overlays sends both enabled SIMM IDs');
+
+  /* Verify Q5 Live 32-Part Multi-Mixer POST /v1/instruments/{id}/mixer across Port A (1..16) and Port B (17..32) */
+  capturedHttp = [];
+  w3Store.setChannelVolume(32, 118, { immediate: true });
+  assertEq(capturedHttp.length, 1, 'setChannelVolume(32) emitted POST /mixer');
+  assertEq(capturedHttp[0].method, 'POST', 'mixer emit uses POST');
+  assertEq(capturedHttp[0].url, 'http://127.0.0.1:48100/v1/instruments/p2000/mixer', 'mixer emit exact endpoint');
+  assertEq(capturedHttp[0].body.part, 32, 'mixer emit part=32');
+  assertEq(capturedHttp[0].body.volume, 118, 'mixer emit volume=118');
+  assertEq(w3Store.getLastMixerEmit().port, 'B', 'Part 32 tagged as Port B');
+
+  capturedHttp = [];
+  w3Store.setChannelPan(17, 20, { immediate: true });
+  assertEq(capturedHttp.length, 1, 'setChannelPan(17) emitted POST /mixer');
+  assertEq(capturedHttp[0].body.part, 17, 'mixer pan emit part=17');
+  assertEq(capturedHttp[0].body.pan, 20, 'mixer pan emit pan=20');
+  assertEq(w3Store.getLastMixerEmit().port, 'B', 'Part 17 tagged as Port B');
+
+  capturedHttp = [];
+  w3Store.setChannelMuted(5, true);
+  assertEq(capturedHttp.length, 1, 'setChannelMuted(5, true) emitted POST /mixer');
+  assertEq(capturedHttp[0].body.part, 5, 'mixer mute emit part=5');
+  assertEq(capturedHttp[0].body.mute, true, 'mixer mute emit mute=true');
+  assertEq(w3Store.getLastMixerEmit().port, 'A', 'Part 5 tagged as Port A');
+
+  capturedHttp = [];
+  w3Store.setChannelPatch(32, 'p2k-deep-bass'); /* bank: 'CMPSR · 019' -> program 19 */
+  assertEq(capturedHttp.length, 1, 'setChannelPatch(32) emitted POST /mixer');
+  assertEq(capturedHttp[0].body.part, 32, 'mixer patch emit part=32');
+  assertEq(capturedHttp[0].body.program, 19, 'mixer patch emit resolved program=19 from CMPSR · 019');
+
+  /* Verify 32-part Multi Mixer renders Port A / Port B badges */
+  var mix32Host = makeEl('div');
+  var mix32Stage = SM.Stages.get('multi_mixer')();
+  mix32Stage.mount(mix32Host, w3Store);
+  assert(mix32Host.innerHTML.indexOf('data-sm-mixer-port="A"') !== -1, '32-part Multi Mixer renders Port A badge on Parts 1..16');
+  assert(mix32Host.innerHTML.indexOf('data-sm-mixer-port="B"') !== -1, '32-part Multi Mixer renders Port B badge on Parts 17..32');
+  mix32Stage.unmount();
+
+  /* 4. Q7 (C3.1) Controller Map Builder, inbound controller_activity WS Learn & .map.yaml Export */
+  w3Store.selectSynth('xl7');
+  var templates = w3Store.getControllerTemplates();
+  assertEq(templates.length, 3, '3 built-in controller templates registered');
+  assertEq(templates[0].controller_id, 'djtechtools.midi_fighter_twister', 'Twister canonical controller_id');
+  assertEq(templates[1].controller_id, 'arturia.beatstep', 'BeatStep canonical controller_id');
+  assertEq(templates[2].controller_id, 'novation.launch_control_xl', 'Launch Control XL canonical controller_id');
+  assertEq(templates[2].controls[0].id, 'send_a_01', 'Launch Control XL pot control IDs match .controller.yaml (send_a_01)');
+  assertEq(templates[2].controls[24].id, 'fader_01', 'Launch Control XL fader control IDs match .controller.yaml (fader_01)');
+
+  w3Store.clearAllControllerPageBindings();
+  w3Store.setControllerTemplate('twister');
+  w3Store.setControllerTakeover('scaled');
+  w3Store.setControllerPage('A');
+
+  /* Arm MIDI Learn on slot 0 (quick_edit.knob_a) and simulate inbound controller_activity WS frame */
+  w3Store.setLearnMode(true);
+  w3Store.setLearnTargetIndex(0);
+  w3Sock._recvJson({
+    v: '0.1',
+    type: 'controller_activity',
+    controller_id: 'djtechtools.midi_fighter_twister',
+    control_id: 'enc_01',
+    channel: 1,
+    cc: 0,
+    raw_value: 65,
+    encoding: 'rel_binary_offset'
+  });
+  var lastAct = w3Store.getLastControllerActivity();
+  assert(Boolean(lastAct), 'lastControllerActivity captured from WS');
+  assertEq(lastAct.control_id, 'enc_01', 'lastControllerActivity control_id=enc_01');
+  assertEq(w3Store.getControllerBindings()[0], 0, 'controller_activity updated CC binding on slot 0');
+  assertEq(w3Store.getControllerMapConfig().pages.A[0].control, 'enc_01', 'controller_activity bound enc_01 on Page A');
+  assertEq(w3Store.getControllerMapConfig().pages.A[0].param, 'quick_edit.knob_a', 'controller_activity bound quick_edit.knob_a on Page A');
+
+  var mlBannerHtml = SM.Components.renderMidiLearnBannerHtml(w3Store);
+  assert(mlBannerHtml.indexOf('data-sm-ml-last-activity="1"') !== -1 && mlBannerHtml.indexOf('enc_01') !== -1, 'MIDI Learn banner displays last controller_activity');
+
+  /* Switch to Page B, arm deep param via Panel Editor Inspector (armControllerLearnForParam), and learn enc_05 */
+  w3Store.setControllerPage('B');
+  var peHost = makeEl('div');
+  var peInst = SM.PanelEditor.createEditor();
+  peInst.mount(peHost, w3Store, SM.PANELS.xl7);
+  assert(peHost.innerHTML.indexOf('data-sm-pe-action="export_controller_map"') !== -1, 'Panel Editor toolbar renders Export .map.yaml');
+  peInst.selectControl([0], 0); /* quick_edit.knob_a */
+  assert(peHost.innerHTML.indexOf('data-sm-pe-learn-param="quick_edit.knob_a"') !== -1, 'Panel Editor Control Inspector renders Learn Knob button');
+  w3Store.armControllerLearnForParam('quick_edit.knob_b');
+  w3Sock._recvJson({
+    v: '0.1',
+    type: 'controller_activity',
+    controller_id: 'djtechtools.midi_fighter_twister',
+    control_id: 'enc_05',
+    channel: 1,
+    cc: 4,
+    raw_value: 63
+  });
+  assertEq(w3Store.getControllerMapConfig().pages.B[0].control, 'enc_05', 'Page B learned enc_05 via armControllerLearnForParam');
+  assertEq(w3Store.getControllerMapConfig().pages.B[0].param, 'quick_edit.knob_b', 'Page B bound quick_edit.knob_b');
+  /* Confirm workingPanel itself stayed 100% pure synthmod.panel/v1 with zero MIDI bytes added */
+  var peYaml = peInst.exportYaml();
+  assert(peYaml.indexOf('schema: synthmod.panel/v1') !== -1 && peYaml.indexOf('enc_05') === -1, 'Panel Editor workingPanel stays pure synthmod.panel/v1');
+  peInst.unmount();
+
+  /* Export deterministic synthmod.controller_map/v1 YAML & verify schema fields + XSS/URL hygiene */
+  var expRes = w3Store.exportControllerMapYaml();
+  assertEq(expRes.ok, true, 'exportControllerMapYaml succeeds');
+  assertEq(expRes.fallback, true, 'exportControllerMapYaml uses headless fallback in jsc');
+  assertEq(expRes.filename, 'twister_xl7.map.yaml', 'exportControllerMapYaml deterministic filename');
+  assert(expRes.yaml.indexOf('schema: "synthmod.controller_map/v1"') !== -1 || expRes.yaml.indexOf('schema: synthmod.controller_map/v1') !== -1, 'exported YAML declares synthmod.controller_map/v1');
+  assert(expRes.yaml.indexOf('controller_id: djtechtools.midi_fighter_twister') !== -1, 'exported YAML declares canonical controller_id');
+  assert(expRes.yaml.indexOf('profile_id: emu.xl7_command_station') !== -1, 'exported YAML declares canonical profile_id');
+  assert(expRes.yaml.indexOf('default_takeover: scaled') !== -1, 'exported YAML declares selected takeover mode');
+  assert(expRes.yaml.indexOf('- id: A') !== -1 && expRes.yaml.indexOf('- id: B') !== -1, 'exported YAML includes Pages A and B');
+  assert(expRes.yaml.indexOf('- control: enc_01') !== -1 && expRes.yaml.indexOf('param: quick_edit.knob_a') !== -1, 'exported YAML includes Page A enc_01 -> quick_edit.knob_a');
+  assert(expRes.yaml.indexOf('- control: enc_05') !== -1 && expRes.yaml.indexOf('param: quick_edit.knob_b') !== -1, 'exported YAML includes Page B enc_05 -> quick_edit.knob_b');
+  assertEq(expRes.yaml, w3Store.serializeControllerMapToYaml(), 'serializeControllerMapToYaml is 100% deterministic');
+
+  /* Verify Launch Control XL template + XSS/URL sanitization on export */
+  w3Store.setControllerTemplate('launch_control_xl');
+  w3Store.setControllerTakeover('jump');
+  w3Store.clearAllControllerPageBindings();
+  w3Store.setControllerPageBinding('C', 'fader_01', 'quick_edit.knob_h', { part_target: 0 });
+  var lcxlYaml = w3Store.serializeControllerMapToYaml({ id: 'bad<script>https://evil.test/map' });
+  assert(lcxlYaml.indexOf('controller_id: novation.launch_control_xl') !== -1, 'LCXL export uses novation.launch_control_xl');
+  assert(lcxlYaml.indexOf('default_takeover: jump') !== -1, 'LCXL export uses default_takeover: jump');
+  assert(lcxlYaml.indexOf('part_target: global') !== -1, 'part_target: 0 normalizes to schema-valid global');
+  assert(lcxlYaml.indexOf('<script') === -1 && lcxlYaml.indexOf('https://') === -1, 'exported .map.yaml strips XSS and external URLs');
+
+  w3Store.disconnectHub();
+  fetch = origFetch;
+  window.fetch = origWinFetch;
+})();
+
 /* ---------- 17. Static Safari 12 Forbidden-Syntax Audit ---------- */
 function stripComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');

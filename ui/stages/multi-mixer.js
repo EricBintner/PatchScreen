@@ -60,10 +60,10 @@
     return 100;
   }
 
-  function setVol(store, ch, val) {
+  function setVol(store, ch, val, opts) {
     var v = clampInt(val, 0, 127);
     if (store && typeof store.setChannelVolume === 'function') {
-      store.setChannelVolume(ch, v);
+      store.setChannelVolume(ch, v, opts);
     }
     return v;
   }
@@ -75,10 +75,10 @@
     return 64;
   }
 
-  function setPan(store, ch, val) {
+  function setPan(store, ch, val, opts) {
     var v = clampInt(val, 0, 127);
     if (store && typeof store.setChannelPan === 'function') {
-      store.setChannelPan(ch, v);
+      store.setChannelPan(ch, v, opts);
     }
     return v;
   }
@@ -280,8 +280,8 @@
       for (i = 0; i < volInputs.length; i++) {
         (function (inp) {
           var ch = clampInt(inp.getAttribute('data-sm-mixer-vol'), 1, maxPart);
-          function handleVol() {
-            var v = setVol(store, ch, inp.value);
+          function handleVol(opts) {
+            var v = setVol(store, ch, inp.value, opts);
             var out = containerEl ? containerEl.querySelector('[data-sm-mixer-vol-val="' + ch + '"]') : null;
             if (out) { out.textContent = String(v); }
           }
@@ -293,7 +293,7 @@
             handleVol();
           });
           inp.addEventListener('change', function () {
-            handleVol();
+            handleVol({ immediate: true });
             clearDrag();
           });
           inp.addEventListener('blur', function () { clearDrag(); });
@@ -304,8 +304,8 @@
       for (i = 0; i < panInputs.length; i++) {
         (function (inp) {
           var ch = clampInt(inp.getAttribute('data-sm-mixer-pan'), 1, maxPart);
-          function handlePan(val) {
-            var v = setPan(store, ch, val);
+          function handlePan(val, opts) {
+            var v = setPan(store, ch, val, opts);
             var out = containerEl ? containerEl.querySelector('[data-sm-mixer-pan-val="' + ch + '"]') : null;
             if (out) { out.textContent = formatPan(v); }
             return v;
@@ -318,12 +318,12 @@
             handlePan(inp.value);
           });
           inp.addEventListener('change', function () {
-            handlePan(inp.value);
+            handlePan(inp.value, { immediate: true });
             clearDrag();
           });
           inp.addEventListener('dblclick', function () {
             inp.value = '64';
-            handlePan(64);
+            handlePan(64, { immediate: true });
             clearDrag();
           });
           inp.addEventListener('blur', function () { clearDrag(); });
@@ -409,9 +409,12 @@
         var chPatchName = getPatchName(store, ch);
         var stripClasses = 'sm-mixer-strip' + (isAct ? ' is-active' : '') + (muted ? ' is-muted' : '');
 
+        var portBadgeHtml = parts.length > 16
+          ? (' <span class="sm-mixer-port-pill" data-sm-mixer-port="' + (ch > 16 ? 'B' : 'A') + '">Port ' + (ch > 16 ? 'B' : 'A') + '</span>')
+          : '';
         html += '<div class="' + stripClasses + '" data-sm-mixer-strip="' + ch + '">';
         html += '<div class="sm-mixer-part-head">';
-        html += '<span class="sm-mixer-part-label">' + label + '</span>';
+        html += '<span class="sm-mixer-part-label">' + label + portBadgeHtml + '</span>';
         html += '<button type="button" class="sm-mixer-edit-btn" data-sm-mixer-edit="' + ch + '" aria-label="Edit ' + label + '">Edit</button>';
         html += '</div>';
 

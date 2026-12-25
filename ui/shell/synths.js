@@ -158,22 +158,22 @@
       },
       note: '32-part dual-MIDI 1U rack sharing all 736 Z-Plane parameters with XL-7. Use MIDI Learn to pair any desk controller.',
       controls: [
-        { index: 0,  key: 'cutoff',     defaultLabel: 'Cutoff',       addr: 'CC 21', cc: 21, role: 'tone',  modAmt: 28 },
-        { index: 1,  key: 'resonance',  defaultLabel: 'Resonance',    addr: 'CC 22', cc: 22, role: 'tone',  modAmt: 16 },
-        { index: 2,  key: 'attack',     defaultLabel: 'Attack',       addr: 'CC 23', cc: 23, role: 'tone',  modAmt: 0  },
-        { index: 3,  key: 'decay',      defaultLabel: 'Decay',        addr: 'CC 24', cc: 24, role: 'tone',  modAmt: 0  },
-        { index: 4,  key: 'sustain',    defaultLabel: 'Sustain',      addr: 'CC 25', cc: 25, role: 'tone',  modAmt: 10 },
-        { index: 5,  key: 'release',    defaultLabel: 'Release',      addr: 'CC 26', cc: 26, role: 'tone',  modAmt: 0  },
-        { index: 6,  key: 'filter_env', defaultLabel: 'Contour',      addr: 'CC 27', cc: 27, role: 'mod',   modAmt: 22 },
-        { index: 7,  key: 'level',      defaultLabel: 'Level',        addr: 'CC 07', cc: 7,  role: 'space', modAmt: 0  },
-        { index: 8,  key: 'lfo_rate',   defaultLabel: 'LFO Rate',     addr: 'CC 28', cc: 28, role: 'mod',   modAmt: 18 },
-        { index: 9,  key: 'lfo_depth',  defaultLabel: 'Vibrato',      addr: 'CC 29', cc: 29, role: 'mod',   modAmt: 14 },
-        { index: 10, key: 'detune',     defaultLabel: 'Layer Detune', addr: 'CC 30', cc: 30, role: 'tone',  modAmt: 0  },
-        { index: 11, key: 'sub_mix',    defaultLabel: 'Sub Layer',    addr: 'CC 31', cc: 31, role: 'tone',  modAmt: 0  },
-        { index: 12, key: 'morph',      defaultLabel: 'Filter Morph', addr: 'CC 03', cc: 3,  role: 'mod',   modAmt: 35 },
-        { index: 13, key: 'pan',        defaultLabel: 'Stereo Pan',   addr: 'CC 10', cc: 10, role: 'space', modAmt: 0  },
-        { index: 14, key: 'reverb',     defaultLabel: 'Hall Send',    addr: 'CC 91', cc: 91, role: 'space', modAmt: 0  },
-        { index: 15, key: 'chorus',     defaultLabel: 'Chorus Send',  addr: 'CC 93', cc: 93, role: 'space', modAmt: 0  }
+        { index: 0,  wireIndex: 18, wireParamId: 'quick_edit.knob_a', key: 'cutoff',     defaultLabel: 'Cutoff',       addr: 'CC 21', cc: 21, role: 'tone',  modAmt: 28 },
+        { index: 1,  wireIndex: 19, wireParamId: 'quick_edit.knob_b', key: 'resonance',  defaultLabel: 'Resonance',    addr: 'CC 22', cc: 22, role: 'tone',  modAmt: 16 },
+        { index: 2,  wireIndex: 20, wireParamId: 'quick_edit.knob_c', key: 'attack',     defaultLabel: 'Attack',       addr: 'CC 23', cc: 23, role: 'tone',  modAmt: 0  },
+        { index: 3,  wireIndex: 21, wireParamId: 'quick_edit.knob_d', key: 'decay',      defaultLabel: 'Decay',        addr: 'CC 24', cc: 24, role: 'tone',  modAmt: 0  },
+        { index: 4,  wireIndex: 22, wireParamId: 'quick_edit.knob_e', key: 'sustain',    defaultLabel: 'Sustain',      addr: 'CC 25', cc: 25, role: 'tone',  modAmt: 10 },
+        { index: 5,  wireIndex: 23, wireParamId: 'quick_edit.knob_f', key: 'release',    defaultLabel: 'Release',      addr: 'CC 26', cc: 26, role: 'tone',  modAmt: 0  },
+        { index: 6,  wireIndex: 24, wireParamId: 'quick_edit.knob_g', key: 'filter_env', defaultLabel: 'Contour',      addr: 'CC 27', cc: 27, role: 'mod',   modAmt: 22 },
+        { index: 7,  wireIndex: 25, wireParamId: 'quick_edit.knob_h', key: 'level',      defaultLabel: 'Level',        addr: 'CC 07', cc: 7,  role: 'space', modAmt: 0  },
+        { index: 8,  wireIndex: 26, wireParamId: 'quick_edit.knob_i', key: 'lfo_rate',   defaultLabel: 'LFO Rate',     addr: 'CC 28', cc: 28, role: 'mod',   modAmt: 18 },
+        { index: 9,  wireIndex: 27, wireParamId: 'quick_edit.knob_j', key: 'lfo_depth',  defaultLabel: 'Vibrato',      addr: 'CC 29', cc: 29, role: 'mod',   modAmt: 14 },
+        { index: 10, wireIndex: 28, wireParamId: 'quick_edit.knob_k', key: 'detune',     defaultLabel: 'Layer Detune', addr: 'CC 30', cc: 30, role: 'tone',  modAmt: 0  },
+        { index: 11, wireIndex: 29, wireParamId: 'quick_edit.knob_l', key: 'sub_mix',    defaultLabel: 'Sub Layer',    addr: 'CC 31', cc: 31, role: 'tone',  modAmt: 0  },
+        { index: 12, wireIndex: 30, wireParamId: 'quick_edit.knob_m', key: 'morph',      defaultLabel: 'Filter Morph', addr: 'CC 03', cc: 3,  role: 'mod',   modAmt: 35 },
+        { index: 13, wireIndex: 31, wireParamId: 'quick_edit.knob_n', key: 'pan',        defaultLabel: 'Stereo Pan',   addr: 'CC 10', cc: 10, role: 'space', modAmt: 0  },
+        { index: 14, wireIndex: 32, wireParamId: 'quick_edit.knob_o', key: 'reverb',     defaultLabel: 'Hall Send',    addr: 'CC 91', cc: 91, role: 'space', modAmt: 0  },
+        { index: 15, wireIndex: 33, wireParamId: 'quick_edit.knob_p', key: 'chorus',     defaultLabel: 'Chorus Send',  addr: 'CC 93', cc: 93, role: 'space', modAmt: 0  }
       ],
       patches: [
         {
@@ -210,6 +210,7 @@
 
     m1000: {
       id: 'm1000',
+      profileId: 'oberheim.matrix_1000',
       name: 'Oberheim Matrix-1000',
       shortName: 'Matrix-1000',
       badge: '1-Part · Send-Only',
@@ -291,6 +292,7 @@
 
     jv1080: {
       id: 'jv1080',
+      profileId: 'roland.jv_1080',
       name: 'Roland JV-1080',
       shortName: 'JV-1080',
       badge: '16-Part · Fast Bank Scan',
@@ -362,6 +364,7 @@
 
     blofeld: {
       id: 'blofeld',
+      profileId: 'waldorf.blofeld',
       name: 'Waldorf Blofeld',
       shortName: 'Blofeld',
       badge: '16-Part · Wavetable',
@@ -433,6 +436,7 @@
 
     rev2: {
       id: 'rev2',
+      profileId: 'sequential.prophet_rev2',
       name: 'Sequential Prophet Rev2',
       shortName: 'Prophet Rev2',
       badge: '2-Part · Analog Polysynth',
@@ -505,6 +509,7 @@
 
     tx81z: {
       id: 'tx81z',
+      profileId: 'yamaha.tx81z',
       name: 'Yamaha TX81Z',
       shortName: 'TX81Z',
       badge: '8-Part · 32-Patch Bank',

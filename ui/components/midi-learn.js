@@ -40,19 +40,30 @@
     var controls = synth.controls || [];
     var bindings = typeof store.getControllerBindings === 'function' ? (store.getControllerBindings() || {}) : {};
     var targetIdx = typeof store.getLearnTargetIndex === 'function' ? store.getLearnTargetIndex() : -1;
-    var hasTarget = targetIdx >= 0 && targetIdx < controls.length;
-    var targetName = hasTarget
+    var targetParamId = typeof store.getLearnTargetParamId === 'function' ? store.getLearnTargetParamId() : '';
+    var hasTarget = (targetIdx >= 0 && targetIdx < controls.length) || Boolean(targetParamId);
+    var targetName = (targetIdx >= 0 && targetIdx < controls.length)
       ? (typeof store.getControlName === 'function' ? store.getControlName(targetIdx) : (controls[targetIdx].defaultLabel || ('Param ' + (targetIdx + 1))))
-      : '';
-    var existingCC = hasTarget ? getBoundCC(bindings, targetIdx) : null;
+      : (targetParamId || '');
+    var existingCC = (targetIdx >= 0 && targetIdx < controls.length) ? getBoundCC(bindings, targetIdx) : null;
+    var mapCfg = typeof store.getControllerMapConfig === 'function' ? store.getControllerMapConfig() : null;
+    var lastAct = typeof store.getLastControllerActivity === 'function' ? store.getLastControllerActivity() : null;
+    var actBadgeHtml = '';
+    if (lastAct) {
+      var actDesc = lastAct.control_id
+        ? (lastAct.control_id + (lastAct.cc !== null ? (' · CC ' + lastAct.cc) : ''))
+        : (lastAct.cc !== null ? ('CC ' + lastAct.cc) : 'Activity');
+      actBadgeHtml = ' <span class="sm-mini-tag sm-mini-tag-sync" data-sm-ml-last-activity="1">Last: ' + esc(actDesc) + '</span>';
+    }
+    var pageSuffix = mapCfg ? (' [' + esc(mapCfg.controllerName) + ' · Page ' + esc(mapCfg.activePage) + ']') : '';
 
     var html = '<div class="sm-ml-banner" data-sm-ml-banner="1" role="region" aria-label="MIDI Learn">';
     html += '<div class="sm-ml-copy">';
     if (hasTarget) {
-      html += 'Mapping: <strong>' + esc(targetName) + '</strong> &mdash; turn a hardware knob to map it' +
-        (existingCC !== null ? (' (currently CC ' + existingCC + ').') : '.');
+      html += 'Mapping: <strong>' + esc(targetName) + '</strong>' + pageSuffix + ' &mdash; turn a hardware knob to map it' +
+        (existingCC !== null ? (' (currently CC ' + existingCC + ').') : '.') + actBadgeHtml;
     } else {
-      html += '<strong>Click a knob, then turn a hardware knob to map it.</strong>';
+      html += '<strong>Click a knob, then turn a hardware knob to map it.</strong>' + pageSuffix + actBadgeHtml;
     }
     html += '</div>';
     html += '<div class="sm-ml-controls">';
@@ -105,10 +116,106 @@
     return html;
   }
 
-  function renderControllerTableHtml(store) {
+  function findPageControlForParam(pageBindings, paramId) {
+    if (!Array.isArray(pageBindings) || !paramId) return '';
+    for (var i = 0; i < pageBindings.length; i++) {
+      if (pageBindings[i] && pageBindings[i].param === paramId) {
+        return String(pageBindings[i].control || '');
+      }
+    }
+    return '';
+  }
+
+  function renderTemplateControlOptionsHtml(controlsList, selectedId) {
+    var html = '<option value=""' + (!selectedId ? ' selected="selected"' : '') + '>Unassigned</option>';
+    var list = Array.isArray(controlsList) ? controlsList : [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || !item.id) continue;
+      var sel = item.id === selectedId ? ' selected="selected"' : '';
+      var ccHint = typeof item.cc === 'number' ? (' (CC ' + item.cc + ')') : '';
+      html += '<option value="' + esc(item.id) + '"' + sel + '>' + esc((item.label || item.id) + ccHint) + '</option>';
+    }
+    if (selectedId) {
+      var found = false;
+      for (var j = 0; j < list.length; j++) {
+        if (list[j] && list[j].id === selectedId) { found = true; break; }
+      }
+      if (!found) {
+        html += '<option value="' + esc(selectedId) + '" selected="selected">' + esc(selectedId) + '</option>';
+      }
+    }
+    return html;
+  }
+
+  function renderControllerMapBuilderBarHtml(store, uiState) {
+    if (!store || typeof store.getControllerMapConfig !== 'function') {
+      return '';
+    }
+    var state = uiState || {};
+    var cfg = store.getControllerMapConfig();
+    var templates = typeof store.getControllerTemplates === 'function' ? store.getControllerTemplates() : [];
+    var tmplOpts = '';
+    var i;
+    for (i = 0; i < templates.length; i++) {
+      var t = templates[i];
+      var sel = t.key === cfg.templateKey ? ' selected="selected"' : '';
+      tmplOpts += '<option value="' + esc(t.key) + '"' + sel + '>' + esc(t.name) + '</option>';
+    }
+    var pages = ['A', 'B', 'C', 'D'];
+    var pageBtns = '';
+    for (i = 0; i < pages.length; i++) {
+      var p = pages[i];
+      var pCount = (cfg.pages && Array.isArray(cfg.pages[p])) ? cfg.pages[p].length : 0;
+      var isAct = cfg.activePage === p;
+      pageBtns += '<button type="button" class="sm-seg-btn' + (isAct ? ' is-active' : '') + '" ' +
+        'data-sm-cmap-page="' + p + '" aria-pressed="' + (isAct ? 'true' : 'false') + '">' +
+        'Page ' + p + (pCount > 0 ? (' (' + pCount + ')') : '') +
+        '</button>';
+    }
+    var tk = cfg.defaultTakeover || 'pickup';
+    var yamlPreviewHtml = state.controllerMapFallbackYaml
+      ? ('<textarea readonly="readonly" class="sm-text-input sm-import-textarea sm-cmap-yaml-preview" data-sm-cmap-yaml="1" data-sm-keep-focus="1" rows="6" aria-label="Exported Controller Map YAML">' +
+          esc(state.controllerMapFallbackYaml) +
+          '</textarea>')
+      : '';
+
+    return '' +
+      '<div class="sm-cmap-toolbar" data-sm-cmap-builder="1" role="region" aria-label="Controller Map Builder">' +
+      '<div class="sm-cmap-row">' +
+      '<label class="sm-cmap-field">' +
+      '<span class="sm-settings-label">Controller Template</span>' +
+      '<select class="sm-select" data-sm-cmap-template="1" aria-label="Controller Template">' + tmplOpts + '</select>' +
+      '</label>' +
+      '<div class="sm-cmap-field">' +
+      '<span class="sm-settings-label">Bank Page (A&ndash;D)</span>' +
+      '<div class="sm-seg" role="group" aria-label="Controller Bank Page">' + pageBtns + '</div>' +
+      '</div>' +
+      '<label class="sm-cmap-field">' +
+      '<span class="sm-settings-label">Takeover Mode</span>' +
+      '<select class="sm-select" data-sm-cmap-takeover="1" aria-label="Default Takeover Mode">' +
+      '<option value="pickup"' + (tk === 'pickup' ? ' selected="selected"' : '') + '>Pickup (No Jump)</option>' +
+      '<option value="scaled"' + (tk === 'scaled' ? ' selected="selected"' : '') + '>Scaled</option>' +
+      '<option value="jump"' + (tk === 'jump' ? ' selected="selected"' : '') + '>Jump (Immediate)</option>' +
+      '</select>' +
+      '</label>' +
+      '<div class="sm-cmap-export-btns">' +
+      '<button type="button" class="sm-btn sm-btn-primary" data-sm-cmap-export="1">Export Controller Map (.map.yaml)</button>' +
+      '</div>' +
+      '</div>' +
+      yamlPreviewHtml +
+      '</div>';
+  }
+
+  function renderControllerTableHtml(store, uiState) {
     var activeSynth = (store && typeof store.getSynth === 'function') ? (store.getSynth() || { controls: [] }) : { controls: [] };
     var bindings = (store && typeof store.getControllerBindings === 'function') ? (store.getControllerBindings() || {}) : {};
     var learnOn = (store && typeof store.isLearnMode === 'function') ? Boolean(store.isLearnMode()) : false;
+    var learnIdx = (store && typeof store.getLearnTargetIndex === 'function') ? store.getLearnTargetIndex() : -1;
+    var mapCfg = (store && typeof store.getControllerMapConfig === 'function') ? store.getControllerMapConfig() : null;
+    var activePageBindings = (mapCfg && mapCfg.pages && mapCfg.pages[mapCfg.activePage]) ? mapCfg.pages[mapCfg.activePage] : [];
+    var tmplControls = mapCfg ? mapCfg.controls : [];
+    var hasMapBuilder = Boolean(mapCfg);
     var controls = activeSynth.controls || [];
 
     var rowsHtml = '';
@@ -124,19 +231,36 @@
       renamedMark = (curLabel !== c.defaultLabel)
         ? ' <span class="sm-table-default">(' + esc(c.defaultLabel) + ')</span>'
         : '';
+      var paramId = c.wireParamId || c.key || String(c.index);
+      var boundCtrlId = hasMapBuilder ? findPageControlForParam(activePageBindings, paramId) : '';
+      var isArmedRow = learnOn && learnIdx === c.index;
+      var pageCellHtml = hasMapBuilder
+        ? ('<td class="sm-td-bind">' +
+            '<select class="sm-cc-select" data-sm-cmap-control="' + c.index + '" data-sm-cmap-param="' + esc(paramId) + '" aria-label="Page ' + esc(mapCfg.activePage) + ' control for ' + esc(curLabel) + '">' +
+            renderTemplateControlOptionsHtml(tmplControls, boundCtrlId) +
+            '</select>' +
+            '</td>')
+        : '';
+      var armBtnHtml = hasMapBuilder
+        ? ('<button type="button" class="sm-btn sm-btn-sm' + (isArmedRow ? ' sm-btn-primary' : '') + '" data-sm-cc-arm="' + c.index + '">' +
+            (isArmedRow ? 'Listening…' : 'Learn') +
+            '</button> ')
+        : '';
 
       rowsHtml += '<tr>' +
         '<td class="sm-td-num">' + (c.index + 1) + '</td>' +
         '<td class="sm-td-name">' + esc(curLabel) + renamedMark + '</td>' +
         '<td class="sm-td-mono">' + esc(c.addr || ('CC ' + c.cc)) + '</td>' +
+        pageCellHtml +
         '<td class="sm-td-bind">' +
         '<select class="sm-cc-select" data-sm-cc-select="' + c.index + '" aria-label="Controller CC for ' + esc(curLabel) + '">' +
         renderCCOptionsHtml(boundCC) +
         '</select>' +
         '</td>' +
         '<td class="sm-td-actions">' +
+        armBtnHtml +
         '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-cc-clear="' + c.index + '"' +
-        (boundCC === null ? ' disabled="disabled"' : '') + '>Clear</button>' +
+        (boundCC === null && !boundCtrlId ? ' disabled="disabled"' : '') + '>Clear</button>' +
         '</td>' +
         '</tr>';
     }
@@ -146,7 +270,7 @@
       '<div class="sm-ml-panel-head sm-midi-bind-head">' +
       '<div>' +
       '<h3 class="sm-section-title">External Controller Mapping (' + esc(activeSynth.shortName || activeSynth.name || 'Synth') + ')</h3>' +
-      '<p class="sm-section-sub">Pair any external knob controller for hands-on control of rack synths.</p>' +
+      '<p class="sm-section-sub">Pair any external knob controller for hands-on control of rack synths and export portable <code>.map.yaml</code> maps.</p>' +
       '</div>' +
       '<div class="sm-ml-panel-actions sm-midi-bind-actions">' +
       '<button type="button" class="sm-btn' + (learnOn ? ' sm-btn-primary' : '') + '" data-sm-cc-learn-toggle="1">' +
@@ -156,10 +280,13 @@
       '<button type="button" class="sm-btn sm-btn-ghost" data-sm-cc-clear-all="1">Clear All</button>' +
       '</div>' +
       '</div>' +
+      renderControllerMapBuilderBarHtml(store, uiState) +
       '<div class="sm-table-scroll">' +
       '<table class="sm-data-table">' +
       '<thead><tr>' +
-      '<th>#</th><th>Control Name</th><th>Synth CC / Param</th><th>Controller CC</th><th>Actions</th>' +
+      '<th>#</th><th>Control Name</th><th>Synth CC / Param</th>' +
+      (hasMapBuilder ? ('<th>' + esc(mapCfg.controllerName) + ' (Page ' + esc(mapCfg.activePage) + ')</th>') : '') +
+      '<th>Controller CC</th><th>Actions</th>' +
       '</tr></thead>' +
       '<tbody>' + rowsHtml + '</tbody>' +
       '</table>' +
@@ -167,12 +294,97 @@
       '</section>';
   }
 
-  function bindControllerTable(containerEl, store, onAfterChange) {
+  function bindControllerTable(containerEl, store, onAfterChange, uiState) {
     if (!containerEl || !store) {
       return;
     }
+    var state = uiState || {};
     var notify = typeof onAfterChange === 'function' ? onAfterChange : function () {};
     var i;
+
+    var tmplSel = containerEl.querySelector('[data-sm-cmap-template]');
+    if (tmplSel) {
+      tmplSel.addEventListener('change', function () {
+        if (typeof store.setControllerTemplate === 'function') {
+          store.setControllerTemplate(tmplSel.value);
+        }
+        notify();
+      });
+    }
+
+    var pageBtns = containerEl.querySelectorAll('[data-sm-cmap-page]');
+    for (i = 0; i < pageBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          var pg = btn.getAttribute('data-sm-cmap-page');
+          if (pg && typeof store.setControllerPage === 'function') {
+            store.setControllerPage(pg);
+          }
+          notify();
+        });
+      })(pageBtns[i]);
+    }
+
+    var takeoverSel = containerEl.querySelector('[data-sm-cmap-takeover]');
+    if (takeoverSel) {
+      takeoverSel.addEventListener('change', function () {
+        if (typeof store.setControllerTakeover === 'function') {
+          store.setControllerTakeover(takeoverSel.value);
+        }
+        notify();
+      });
+    }
+
+    var exportMapBtn = containerEl.querySelector('[data-sm-cmap-export]');
+    if (exportMapBtn) {
+      exportMapBtn.addEventListener('click', function () {
+        if (typeof store.exportControllerMapYaml === 'function') {
+          var res = store.exportControllerMapYaml();
+          if (res && res.fallback && res.yaml) {
+            state.controllerMapFallbackYaml = res.yaml;
+          } else {
+            state.controllerMapFallbackYaml = '';
+          }
+        }
+        notify();
+      });
+    }
+
+    var cmapCtrlSels = containerEl.querySelectorAll('[data-sm-cmap-control]');
+    for (i = 0; i < cmapCtrlSels.length; i++) {
+      (function (sel) {
+        sel.addEventListener('change', function () {
+          var paramId = sel.getAttribute('data-sm-cmap-param') || '';
+          var cfg = typeof store.getControllerMapConfig === 'function' ? store.getControllerMapConfig() : null;
+          var pageId = cfg ? cfg.activePage : 'A';
+          if (cfg && cfg.pages && Array.isArray(cfg.pages[pageId])) {
+            for (var bi = 0; bi < cfg.pages[pageId].length; bi++) {
+              if (cfg.pages[pageId][bi] && cfg.pages[pageId][bi].param === paramId && typeof store.clearControllerPageBinding === 'function') {
+                store.clearControllerPageBinding(pageId, cfg.pages[pageId][bi].control);
+              }
+            }
+          }
+          if (sel.value && paramId && typeof store.setControllerPageBinding === 'function') {
+            store.setControllerPageBinding(pageId, sel.value, paramId, { part_target: 'active' });
+          }
+          notify();
+        });
+      })(cmapCtrlSels[i]);
+    }
+
+    var armBtns = containerEl.querySelectorAll('[data-sm-cc-arm]');
+    for (i = 0; i < armBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          var idx = parseInt(btn.getAttribute('data-sm-cc-arm'), 10);
+          if (!isNaN(idx)) {
+            if (typeof store.setLearnMode === 'function') store.setLearnMode(true);
+            if (typeof store.setLearnTargetIndex === 'function') store.setLearnTargetIndex(idx);
+          }
+          notify();
+        });
+      })(armBtns[i]);
+    }
 
     var learnToggle = containerEl.querySelector('[data-sm-cc-learn-toggle]');
     if (learnToggle) {
@@ -201,10 +413,16 @@
     if (clearAll) {
       clearAll.addEventListener('click', function () {
         var idx;
+        var activeSynth = typeof store.getSynth === 'function' ? store.getSynth() : null;
+        var total = (activeSynth && Array.isArray(activeSynth.controls)) ? Math.max(16, activeSynth.controls.length) : 16;
         if (typeof store.clearControllerBinding === 'function') {
-          for (idx = 0; idx < 16; idx++) {
+          for (idx = 0; idx < total; idx++) {
             store.clearControllerBinding(idx);
           }
+        }
+        if (typeof store.clearAllControllerPageBindings === 'function' && typeof store.getControllerMapConfig === 'function') {
+          var cfg = store.getControllerMapConfig();
+          store.clearAllControllerPageBindings(cfg ? cfg.activePage : 'A');
         }
         notify();
       });

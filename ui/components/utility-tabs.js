@@ -635,6 +635,7 @@
     var refreshBtnHtml = liveMode
       ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-midi-refresh="1">Refresh Ports</button>'
       : '';
+    var overlaysHtml = renderHardwareOverlaysSubcardHtml(store);
 
     return '' +
       '<section class="sm-codec-card" aria-label="Synth Settings">' +
@@ -683,11 +684,128 @@
       '<span>Allow writing patches to synth memory (Beta)</span>' +
       '</label>' +
       '<p class="sm-hw-protect-note">Keeps hidden synth settings intact. Always creates a backup first and blocks read-only ROM or locked recall slots. Turn Memory Protect OFF on your synth before writing.</p>' +
+      overlaysHtml +
       errHtml +
       pingHtml +
       '<div class="sm-save-actions">' +
       '<button type="button" class="sm-btn sm-btn-primary" data-sm-settings-save="1">Save Settings</button>' +
       '<button type="button" class="sm-btn" data-sm-ping-midi="1">Test MIDI Link</button>' +
+      '</div>' +
+      '</section>';
+  }
+
+  function formatOverlayKindLabel(kind) {
+    var k = String(kind || '').toLowerCase();
+    if (k === 'firmware' || k === 'firmware_upgrade') return 'Firmware';
+    if (k === 'synth_board') return 'Synth Board';
+    if (k === 'rom_expansion' || k === 'rom') return 'ROM Expansion';
+    return 'Expansion';
+  }
+
+  function renderHardwareOverlaysSubcardHtml(store) {
+    if (!store || typeof store.getHardwareOverlays !== 'function') {
+      return '';
+    }
+    var ov = store.getHardwareOverlays() || { enabled_overlays: [], available_overlays: [] };
+    var avail = Array.isArray(ov.available_overlays) ? ov.available_overlays : [];
+    var enabled = Array.isArray(ov.enabled_overlays) ? ov.enabled_overlays : [];
+    var enabledMap = {};
+    var i;
+    for (i = 0; i < enabled.length; i++) {
+      enabledMap[String(enabled[i])] = true;
+    }
+
+    var listHtml = '';
+    if (!avail.length) {
+      listHtml = '<p class="sm-section-sub sm-overlays-empty">Stock hardware configuration &mdash; no modular ROM or firmware overlays registered for this synth profile.</p>';
+    } else {
+      for (i = 0; i < avail.length; i++) {
+        var item = avail[i];
+        if (!item || !item.id) continue;
+        var checked = Boolean(enabledMap[String(item.id)]);
+        listHtml += '' +
+          '<label class="sm-overlay-check-row' + (checked ? ' is-enabled' : '') + '">' +
+          '<input type="checkbox" data-sm-overlay-toggle="' + escapeHtml(item.id) + '"' + (checked ? ' checked="checked"' : '') + ' />' +
+          '<span class="sm-overlay-name">' + escapeHtml(item.name || item.id) + '</span>' +
+          '<span class="sm-mini-tag">' + escapeHtml(formatOverlayKindLabel(item.kind)) + '</span>' +
+          '</label>';
+      }
+    }
+
+    return '' +
+      '<div class="sm-overlays-box" data-sm-overlays-card="1" role="group" aria-label="Hardware Expansions and Firmware Overlays">' +
+      '<div class="sm-overlays-head">' +
+      '<span class="sm-settings-label">Hardware Expansions &amp; Firmware Overlays</span>' +
+      '<span class="sm-mini-tag' + (enabled.length ? ' sm-mini-tag-sync' : '') + '">' +
+      escapeHtml(enabled.length ? (String(enabled.length) + ' Enabled') : 'Stock Base') +
+      '</span>' +
+      '</div>' +
+      '<p class="sm-section-sub">Enable installed SIMM ROMs, expansion boards, or upgraded firmware without modifying the base synth profile.</p>' +
+      '<div class="sm-overlays-list">' + listHtml + '</div>' +
+      '</div>';
+  }
+
+  function formatBridgeTierLabel(tier) {
+    var t = String(tier || 'tier1').toLowerCase();
+    if (t === 'tier2b') return 'Tier 2B · Scratch Slots';
+    if (t === 'tier2a') return 'Tier 2A · RAM Edit Buffer';
+    return 'Tier 1 · Multi + Macros';
+  }
+
+  function renderBridgeConfigCardHtml(store, uiState) {
+    if (!store || typeof store.getBridgeConfig !== 'function') {
+      return '';
+    }
+    var state = uiState || {};
+    var synth = store.getSynth() || { shortName: 'Synth', id: 'synth' };
+    var cfg = store.getBridgeConfig() || {
+      recall_tier: 'tier1',
+      allow_flash_writes: false,
+      hub_url: 'ws://127.0.0.1:48100/v1/ws',
+      macro_params: []
+    };
+    var tierVal = state.bridgeTier !== undefined ? String(state.bridgeTier) : String(cfg.recall_tier || 'tier1');
+    var hubUrlVal = state.bridgeHubUrl !== undefined ? String(state.bridgeHubUrl) : String(cfg.hub_url || 'ws://127.0.0.1:48100/v1/ws');
+    var allowFlashVal = state.bridgeAllowFlash !== undefined ? Boolean(state.bridgeAllowFlash) : Boolean(cfg.allow_flash_writes);
+    var macroCount = Array.isArray(cfg.macro_params) ? cfg.macro_params.length : 0;
+    var errHtml = state.bridgeError
+      ? '<div class="sm-hw-dryrun is-blocked"><div class="sm-hw-dryrun-head">' + escapeHtml(state.bridgeError) + '</div></div>'
+      : '';
+
+    return '' +
+      '<section class="sm-codec-card" data-sm-bridge-config-card="1" aria-label="DAW Total-Recall Bridge">' +
+      '<div class="sm-codec-head">' +
+      '<div>' +
+      '<h3 class="sm-section-title">DAW Total-Recall Bridge (' + escapeHtml(synth.shortName || synth.id) + ')</h3>' +
+      '<p class="sm-section-sub">Configure how CLAP, AUv2, and VST3 Bridge instances recall this synth when opening a DAW session (' + escapeHtml(String(macroCount)) + ' host macros hydrated).</p>' +
+      '</div>' +
+      '<div class="sm-codec-actions">' +
+      '<span class="sm-badge ' + (tierVal === 'tier2b' && allowFlashVal ? 'sm-badge-accent' : 'sm-badge-sync') + '">' +
+      escapeHtml(formatBridgeTierLabel(tierVal)) +
+      '</span>' +
+      '</div>' +
+      '</div>' +
+      '<div class="sm-settings-grid sm-settings-ports">' +
+      '<label class="sm-settings-field">' +
+      '<span class="sm-settings-label">Recall Mode</span>' +
+      '<select class="sm-select" data-sm-bridge-tier="1" aria-label="DAW Bridge Recall Mode">' +
+      '<option value="tier1"' + (tierVal === 'tier1' ? ' selected="selected"' : '') + '>Tier 1 &middot; Multi Bank/PC + Macros (Zero Flash Wear)</option>' +
+      '<option value="tier2a"' + (tierVal === 'tier2a' ? ' selected="selected"' : '') + '>Tier 2A &middot; RAM Edit-Buffer Dump (Zero Flash Wear)</option>' +
+      '<option value="tier2b"' + (tierVal === 'tier2b' ? ' selected="selected"' : '') + '>Tier 2B &middot; Scratch Slots (Multi-Part Deep Recall)</option>' +
+      '</select>' +
+      '</label>' +
+      '<label class="sm-settings-field">' +
+      '<span class="sm-settings-label">Hub WebSocket URL</span>' +
+      '<input type="text" class="sm-text-input" data-sm-bridge-hub-url="1" data-sm-keep-focus="1" value="' + escapeHtml(hubUrlVal) + '" placeholder="ws://127.0.0.1:48100/v1/ws" aria-label="Bridge Hub WebSocket URL" />' +
+      '</label>' +
+      '</div>' +
+      '<label class="sm-save-hw-toggle sm-settings-exp-toggle">' +
+      '<input type="checkbox" data-sm-bridge-allow-flash="1"' + (allowFlashVal ? ' checked="checked"' : '') + ' />' +
+      '<span>Allow Scratch Slot Writes (Tier 2B reserved scratch slots only)</span>' +
+      '</label>' +
+      errHtml +
+      '<div class="sm-save-actions">' +
+      '<button type="button" class="sm-btn sm-btn-primary" data-sm-bridge-save="1">Save Bridge Config</button>' +
       '</div>' +
       '</section>';
   }
@@ -828,7 +946,7 @@
 
   function renderSynthsTabHtml(store, uiState) {
     var controllerTableHtml = typeof Components.renderControllerTableHtml === 'function'
-      ? Components.renderControllerTableHtml(store)
+      ? Components.renderControllerTableHtml(store, uiState)
       : '';
 
     return '' +
@@ -838,6 +956,7 @@
       renderLiveHubInstrumentsHtml(store) +
       renderRecallBannerHtml(store) +
       renderSynthSettingsCardHtml(store, uiState) +
+      renderBridgeConfigCardHtml(store, uiState) +
       renderSynthSelectorGridHtml(store) +
       controllerTableHtml +
       '</div>';
@@ -1194,10 +1313,10 @@
 
   function renderSetupTabHtml(store, uiState) {
     var controllerTableHtml = typeof Components.renderControllerTableHtml === 'function'
-      ? Components.renderControllerTableHtml(store)
+      ? Components.renderControllerTableHtml(store, uiState)
       : '';
     var controllerNoteHtml = controllerTableHtml
-      ? '<p class="sm-section-sub sm-controller-postmvp-note">Standalone Hub-routed Dedicated Controller Mode is planned post-MVP.</p>'
+      ? '<p class="sm-section-sub sm-controller-postmvp-note">Export portable <code>.map.yaml</code> mappings for Midi Fighter Twister, BeatStep, and Launch Control XL.</p>'
       : '';
 
     return '' +
@@ -1210,6 +1329,7 @@
       renderRecallBannerHtml(store) +
       renderLiveHubInstrumentsHtml(store) +
       renderSynthSettingsCardHtml(store, uiState) +
+      renderBridgeConfigCardHtml(store, uiState) +
       renderVaultBackupCardHtml(store, uiState) +
       renderSynthSelectorGridHtml(store) +
       controllerTableHtml +
@@ -1836,6 +1956,60 @@
       });
     }
 
+    var overlayChecks = containerEl.querySelectorAll('[data-sm-overlay-toggle]');
+    for (i = 0; i < overlayChecks.length; i++) {
+      (function (chk) {
+        chk.addEventListener('change', function () {
+          var ovId = chk.getAttribute('data-sm-overlay-toggle');
+          if (ovId && typeof store.toggleHardwareOverlay === 'function') {
+            store.toggleHardwareOverlay(ovId, Boolean(chk.checked));
+          }
+          notify();
+        });
+      })(overlayChecks[i]);
+    }
+
+    var bridgeTierSel = containerEl.querySelector('[data-sm-bridge-tier]');
+    var bridgeUrlInp = containerEl.querySelector('[data-sm-bridge-hub-url]');
+    var bridgeFlashChk = containerEl.querySelector('[data-sm-bridge-allow-flash]');
+    if (bridgeTierSel) {
+      bridgeTierSel.addEventListener('change', function () {
+        state.bridgeTier = bridgeTierSel.value;
+        state.bridgeError = '';
+      });
+    }
+    if (bridgeUrlInp) {
+      bridgeUrlInp.addEventListener('input', function () {
+        state.bridgeHubUrl = bridgeUrlInp.value;
+        state.bridgeError = '';
+      });
+    }
+    if (bridgeFlashChk) {
+      bridgeFlashChk.addEventListener('change', function () {
+        state.bridgeAllowFlash = Boolean(bridgeFlashChk.checked);
+      });
+    }
+    var bridgeSaveBtn = containerEl.querySelector('[data-sm-bridge-save]');
+    if (bridgeSaveBtn) {
+      bridgeSaveBtn.addEventListener('click', function () {
+        if (typeof store.updateBridgeConfig !== 'function') return;
+        var res = store.updateBridgeConfig({
+          recall_tier: bridgeTierSel ? bridgeTierSel.value : (state.bridgeTier || 'tier1'),
+          hub_url: bridgeUrlInp ? bridgeUrlInp.value : (state.bridgeHubUrl || 'ws://127.0.0.1:48100/v1/ws'),
+          allow_flash_writes: bridgeFlashChk ? Boolean(bridgeFlashChk.checked) : Boolean(state.bridgeAllowFlash)
+        });
+        if (res && !res.ok) {
+          state.bridgeError = res.error || 'Invalid DAW Bridge configuration.';
+        } else {
+          state.bridgeError = '';
+          delete state.bridgeTier;
+          delete state.bridgeHubUrl;
+          delete state.bridgeAllowFlash;
+        }
+        notify();
+      });
+    }
+
     var synthBtns = containerEl.querySelectorAll('[data-sm-util-synth]');
     for (i = 0; i < synthBtns.length; i++) {
       (function (btn) {
@@ -1847,6 +2021,11 @@
           delete state.settingsSoftThru;
           delete state.settingsDelayMs;
           delete state.settingsExpWrite;
+          delete state.bridgeTier;
+          delete state.bridgeHubUrl;
+          delete state.bridgeAllowFlash;
+          state.bridgeError = '';
+          state.controllerMapFallbackYaml = '';
           state.settingsError = '';
           state.hwBankId = '';
           state.hwPreviewResult = null;
@@ -1873,7 +2052,7 @@
     }
 
     if (typeof Components.bindControllerTable === 'function') {
-      Components.bindControllerTable(containerEl, store, notify);
+      Components.bindControllerTable(containerEl, store, notify, state);
     }
 
     var hubUrlInput = containerEl.querySelector('[data-sm-diag-hub-url]');

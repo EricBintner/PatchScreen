@@ -155,7 +155,7 @@
     if (s.indexOf('xl7') !== -1 || p.indexOf('xl7') !== -1) return 'xl7';
     if (s.indexOf('p2000') !== -1 || s.indexOf('p2k') !== -1 || p.indexOf('proteus') !== -1) return 'p2000';
     if (s.indexOf('m1000') !== -1 || p.indexOf('matrix') !== -1) return 'm1000';
-    if (s.indexOf('jv1080') !== -1 || s.indexOf('jv-1080') !== -1 || p.indexOf('jv1080') !== -1) return 'jv1080';
+    if (s.indexOf('jv1080') !== -1 || s.indexOf('jv-1080') !== -1 || p.indexOf('jv1080') !== -1 || p.indexOf('jv_1080') !== -1) return 'jv1080';
     if (s.indexOf('blofeld') !== -1 || p.indexOf('blofeld') !== -1) return 'blofeld';
     if (s.indexOf('rev2') !== -1 || p.indexOf('rev2') !== -1) return 'rev2';
     if (s.indexOf('tx81z') !== -1 || p.indexOf('tx81z') !== -1) return 'tx81z';
@@ -425,6 +425,320 @@
     return 'hardware';
   }
 
+  function buildControllerControls(prefix, labelPrefix, count, ccBase, kind) {
+    var list = [];
+    for (var i = 1; i <= count; i++) {
+      var num = i < 10 ? ('0' + i) : String(i);
+      list.push({
+        id: prefix + num,
+        label: labelPrefix + ' ' + i,
+        kind: kind || 'encoder',
+        cc: ccBase + (i - 1),
+        channel: 1
+      });
+    }
+    return list;
+  }
+
+  function buildBeatstepControls() {
+    var beatstepCcs = [10, 74, 71, 76, 77, 93, 73, 75, 114, 18, 19, 16, 17, 91, 79, 72];
+    var list = [];
+    for (var i = 1; i <= 16; i++) {
+      var num = i < 10 ? ('0' + i) : String(i);
+      list.push({
+        id: 'enc_' + num,
+        label: 'Encoder ' + i,
+        kind: 'encoder',
+        cc: beatstepCcs[i - 1],
+        channel: 1
+      });
+    }
+    list.push({
+      id: 'enc_master',
+      label: 'Large Encoder',
+      kind: 'encoder',
+      cc: 7,
+      channel: 1
+    });
+    return list;
+  }
+
+  function buildLcxlControls() {
+    var list = [];
+    var i;
+    var num;
+    for (i = 1; i <= 8; i++) {
+      num = '0' + i;
+      list.push({ id: 'send_a_' + num, label: 'Send A ' + i, kind: 'knob', cc: 12 + i, channel: 9 });
+    }
+    for (i = 1; i <= 8; i++) {
+      num = '0' + i;
+      list.push({ id: 'send_b_' + num, label: 'Send B ' + i, kind: 'knob', cc: 28 + i, channel: 9 });
+    }
+    for (i = 1; i <= 8; i++) {
+      num = '0' + i;
+      list.push({ id: 'pan_' + num, label: 'Pan/Dev ' + i, kind: 'knob', cc: 48 + i, channel: 9 });
+    }
+    for (i = 1; i <= 8; i++) {
+      num = '0' + i;
+      list.push({ id: 'fader_' + num, label: 'Fader ' + i, kind: 'fader', cc: 76 + i, channel: 9 });
+    }
+    return list;
+  }
+
+  var CONTROLLER_TEMPLATES = {
+    twister: {
+      key: 'twister',
+      controller_id: 'djtechtools.midi_fighter_twister',
+      slug: 'twister',
+      name: 'Midi Fighter Twister',
+      manufacturer: 'DJ TechTools',
+      controls: buildControllerControls('enc_', 'Encoder', 16, 0, 'encoder')
+    },
+    beatstep: {
+      key: 'beatstep',
+      controller_id: 'arturia.beatstep',
+      slug: 'beatstep',
+      name: 'Arturia BeatStep',
+      manufacturer: 'Arturia',
+      controls: buildBeatstepControls()
+    },
+    launch_control_xl: {
+      key: 'launch_control_xl',
+      controller_id: 'novation.launch_control_xl',
+      slug: 'launch_control_xl',
+      name: 'Novation Launch Control XL',
+      manufacturer: 'Novation',
+      controls: buildLcxlControls()
+    }
+  };
+
+  var CONTROLLER_PAGES = ['A', 'B', 'C', 'D'];
+  var CONTROLLER_PAGE_LABELS = {
+    A: 'Page A · Primary Tone',
+    B: 'Page B · Modulation & Env',
+    C: 'Page C · Space & FX',
+    D: 'Page D · Performance & Mix'
+  };
+
+  var DEFAULT_OVERLAYS_BY_SYNTH = {
+    xl7: [
+      { id: 'emu.rom.composer', name: 'E-MU Composer SIMM ROM (ID 4 · 32 MB)', kind: 'rom_expansion' }
+    ],
+    p2000: [
+      { id: 'emu.rom.composer', name: 'E-MU Composer SIMM ROM (ID 4 · 32 MB)', kind: 'rom_expansion' }
+    ],
+    jv1080: [
+      { id: 'roland.sr_jv80.vintage', name: 'Roland SR-JV80-04 Vintage Synth Expansion Board', kind: 'synth_board' }
+    ],
+    m1000: [
+      { id: 'oberheim.matrix1000.v120', name: 'Oberheim Matrix-1000 Firmware v1.20', kind: 'firmware_upgrade' }
+    ]
+  };
+
+  function normalizeRecallTier(raw) {
+    var s = String(raw || '').toLowerCase();
+    if (s === 'tier2b' || s === 'tier2b_scratch_slots') return 'tier2b';
+    if (s === 'tier2a' || s === 'tier2a_edit_buffer') return 'tier2a';
+    return 'tier1';
+  }
+
+  function isValidBridgeTier(raw) {
+    var s = String(raw || '').toLowerCase();
+    return (
+      s === 'tier1' || s === 'tier2a' || s === 'tier2b' ||
+      s === 'tier1_multi_macro' || s === 'tier2a_edit_buffer' || s === 'tier2b_scratch_slots'
+    );
+  }
+
+  function defaultMacroParamsForDef(def) {
+    var out = [];
+    var seen = {};
+    var ctrls = (def && Array.isArray(def.controls)) ? def.controls : [];
+    for (var i = 0; i < ctrls.length && out.length < 16; i++) {
+      var c = ctrls[i];
+      if (!c) continue;
+      var pid = String(c.wireParamId || c.key || '');
+      if (pid && !seen[pid]) {
+        seen[pid] = true;
+        out.push(pid);
+      }
+    }
+    return out;
+  }
+
+  function buildDefaultBridgeConfig(sid, def, saved) {
+    var src = (saved && typeof saved === 'object') ? saved : {};
+    var macros = [];
+    if (Array.isArray(src.macro_params) && src.macro_params.length > 0) {
+      for (var i = 0; i < src.macro_params.length; i++) {
+        var mp = String(src.macro_params[i] || '').trim();
+        if (mp) macros.push(mp);
+      }
+    }
+    if (!macros.length) {
+      macros = defaultMacroParamsForDef(def);
+    }
+    var rawUrl = typeof src.hub_url === 'string' ? src.hub_url.trim() : '';
+    var hubUrl = (rawUrl.indexOf('ws://') === 0 || rawUrl.indexOf('wss://') === 0) ? rawUrl : DEFAULT_WS_URL;
+    return {
+      inst_id: sid,
+      recall_tier: normalizeRecallTier(src.recall_tier),
+      allow_flash_writes: Boolean(src.allow_flash_writes),
+      hub_url: hubUrl,
+      macro_params: macros
+    };
+  }
+
+  function buildDefaultOverlaysState(sid, saved) {
+    var defaults = DEFAULT_OVERLAYS_BY_SYNTH[sid] || [];
+    var avail = [];
+    var seenAvail = {};
+    var i;
+    var item;
+    if (saved && Array.isArray(saved.available_overlays) && saved.available_overlays.length > 0) {
+      for (i = 0; i < saved.available_overlays.length; i++) {
+        item = saved.available_overlays[i];
+        if (item && item.id && !seenAvail[item.id]) {
+          seenAvail[item.id] = true;
+          avail.push({
+            id: String(item.id),
+            name: String(item.name || item.id),
+            kind: String(item.kind || 'expansion')
+          });
+        }
+      }
+    }
+    for (i = 0; i < defaults.length; i++) {
+      item = defaults[i];
+      if (item && item.id && !seenAvail[item.id]) {
+        seenAvail[item.id] = true;
+        avail.push({
+          id: String(item.id),
+          name: String(item.name),
+          kind: String(item.kind)
+        });
+      }
+    }
+    var enabled = [];
+    var seenEn = {};
+    var rawEnabled = (saved && Array.isArray(saved.enabled_overlays))
+      ? saved.enabled_overlays
+      : (Array.isArray(saved) ? saved : []);
+    for (i = 0; i < rawEnabled.length; i++) {
+      var eid = String(rawEnabled[i] || '').trim();
+      if (eid && !seenEn[eid]) {
+        seenEn[eid] = true;
+        enabled.push(eid);
+      }
+    }
+    return {
+      enabled_overlays: enabled,
+      available_overlays: avail
+    };
+  }
+
+  function normalizePartTarget(raw, maxParts) {
+    if (raw === undefined || raw === null || raw === '' || raw === 'active') return 'active';
+    if (raw === 'global' || raw === 0 || raw === '0') return 'global';
+    var pn = Number(raw);
+    var limit = (typeof maxParts === 'number' && maxParts >= 1) ? Math.floor(maxParts) : 255;
+    if (!isNaN(pn) && pn >= 1 && pn <= limit) {
+      return Math.floor(pn);
+    }
+    return 'active';
+  }
+
+  function normalizeTakeoverMode(raw) {
+    var s = String(raw || '').toLowerCase();
+    if (s === 'scaled' || s === 'jump' || s === 'pickup') return s;
+    return 'pickup';
+  }
+
+  function normalizeControllerPage(raw) {
+    var s = String(raw || 'A').toUpperCase();
+    if (s === 'A' || s === 'B' || s === 'C' || s === 'D') return s;
+    if (s === 'PAGE_A') return 'A';
+    if (s === 'PAGE_B') return 'B';
+    if (s === 'PAGE_C') return 'C';
+    if (s === 'PAGE_D') return 'D';
+    return 'A';
+  }
+
+  function matchControllerTemplateKey(raw) {
+    var s = String(raw || '').toLowerCase();
+    if (s === 'beatstep' || s.indexOf('beatstep') !== -1) return 'beatstep';
+    if (s === 'launch_control_xl' || s === 'lcxl' || s.indexOf('launch_control') !== -1 || s.indexOf('launch control') !== -1) {
+      return 'launch_control_xl';
+    }
+    return 'twister';
+  }
+
+  function sanitizeCleanRoomString(val) {
+    var s = String(val == null ? '' : val);
+    s = s.replace(/<script/gi, '')
+      .replace(/<svg/gi, '')
+      .replace(/onerror\s*=/gi, '')
+      .replace(/javascript:/gi, '')
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/data:image\/\S+/gi, '');
+    return s.replace(/[\r\n\t]+/g, ' ').trim();
+  }
+
+  function sanitizeIdToken(val, fallback) {
+    var clean = sanitizeCleanRoomString(val).toLowerCase().replace(/[^a-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
+    return clean || fallback || 'custom';
+  }
+
+  function buildDefaultControllerMapState(sid, def, saved) {
+    var src = (saved && typeof saved === 'object') ? saved : {};
+    var tKey = matchControllerTemplateKey(src.templateKey || src.controllerId || 'twister');
+    var tmpl = CONTROLLER_TEMPLATES[tKey] || CONTROLLER_TEMPLATES.twister;
+    var pages = { A: [], B: [], C: [], D: [] };
+    if (src.pages && typeof src.pages === 'object') {
+      for (var p = 0; p < CONTROLLER_PAGES.length; p++) {
+        var pid = CONTROLLER_PAGES[p];
+        var rawList = src.pages[pid];
+        if (Array.isArray(rawList)) {
+          for (var i = 0; i < rawList.length; i++) {
+            var b = rawList[i];
+            if (!b || !b.control || !b.param) continue;
+            var entry = {
+              control: sanitizeIdToken(b.control, 'enc_01'),
+              param: sanitizeIdToken(b.param, 'param'),
+              part_target: normalizePartTarget(b.part_target, 255)
+            };
+            if (b.takeover) {
+              entry.takeover = normalizeTakeoverMode(b.takeover);
+            }
+            pages[pid].push(entry);
+          }
+        }
+      }
+    }
+    return {
+      templateKey: tKey,
+      controllerId: src.controllerId ? sanitizeIdToken(src.controllerId, tmpl.controller_id) : tmpl.controller_id,
+      activePage: normalizeControllerPage(src.activePage),
+      defaultTakeover: normalizeTakeoverMode(src.defaultTakeover),
+      pages: pages
+    };
+  }
+
+  function yamlQuoteScalar(val) {
+    if (typeof val === 'number' && !isNaN(val)) {
+      return String(Math.floor(val));
+    }
+    if (typeof val === 'boolean') {
+      return val ? 'true' : 'false';
+    }
+    var s = sanitizeCleanRoomString(val);
+    if (/^[a-zA-Z0-9._-]+$/.test(s) && s !== 'true' && s !== 'false' && s !== 'null' && !/^\d+$/.test(s)) {
+      return s;
+    }
+    return '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  }
+
   function defaultSynthSettings(sid, def, themeId, layoutId, complexity) {
     return {
       inst_id: sid,
@@ -598,6 +912,9 @@
       var savedMixPatches = (persisted.mixerPatches && persisted.mixerPatches[sid] && typeof persisted.mixerPatches[sid] === 'object')
         ? cloneObj(persisted.mixerPatches[sid])
         : {};
+      var savedBridgeCfg = buildDefaultBridgeConfig(sid, def, persisted.bridgeConfigs && persisted.bridgeConfigs[sid]);
+      var savedOverlays = buildDefaultOverlaysState(sid, persisted.overlays && persisted.overlays[sid]);
+      var savedCtrlMap = buildDefaultControllerMapState(sid, def, persisted.controllerMaps && persisted.controllerMaps[sid]);
 
       synthStates[sid] = {
         patches: allPatches,
@@ -615,6 +932,9 @@
         redoStack: [],
         bindings: initBindings,
         settings: mergedSettings,
+        bridgeConfig: savedBridgeCfg,
+        overlays: savedOverlays,
+        controllerMap: savedCtrlMap,
         hwMemory: createDemoHwMemory(def),
         hwBackups: savedBackups,
         hubStorage: null,
@@ -641,6 +961,13 @@
     var patchDrawerSubTab = 'library';
     var learnMode = false;
     var learnTargetIndex = -1;
+    var learnTargetParamId = '';
+    var lastControllerActivity = null;
+    var lastMixerEmit = null;
+    var MIXER_THROTTLE_MS = 25;
+    var mixerThrottleTimers = {};
+    var mixerThrottleLastSent = {};
+    var mixerThrottlePending = {};
     var broadcastLog = [];
     var lastBroadcast = null;
     var toast = null;
@@ -1010,6 +1337,9 @@
       var mixerPansOut = {};
       var mixerMutesOut = {};
       var mixerPatchesOut = {};
+      var bridgeConfigsOut = {};
+      var overlaysOut = {};
+      var controllerMapsOut = {};
       for (var i = 0; i < synthIds.length; i++) {
         var sid = synthIds[i];
         var sst = synthStates[sid];
@@ -1027,6 +1357,9 @@
         mixerPansOut[sid] = cloneArray(sst.mixerPans || DEFAULT_MIXER_PANS);
         mixerMutesOut[sid] = cloneArray(sst.mixerMutes || DEFAULT_MIXER_MUTES);
         mixerPatchesOut[sid] = cloneObj(sst.mixerPatches || {});
+        bridgeConfigsOut[sid] = deepCloneJson(sst.bridgeConfig);
+        overlaysOut[sid] = deepCloneJson(sst.overlays);
+        controllerMapsOut[sid] = deepCloneJson(sst.controllerMap);
       }
       safeWriteStorage({
         themeId: themeId,
@@ -1043,6 +1376,9 @@
         mixerPans: mixerPansOut,
         mixerMutes: mixerMutesOut,
         mixerPatches: mixerPatchesOut,
+        bridgeConfigs: bridgeConfigsOut,
+        overlays: overlaysOut,
+        controllerMaps: controllerMapsOut,
         userPanels: deepCloneJson(userPanelsBySynth),
         activePanelIds: cloneObj(activePanelIdsBySynth)
       });
@@ -1544,6 +1880,85 @@
       });
     }
 
+    function syncBridgeConfigFromHub() {
+      if (!isHubConnected() || !transport || typeof transport.getBridgeConfig !== 'function') return null;
+      var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
+      var p = transport.getBridgeConfig(targetId);
+      if (!p || typeof p.then !== 'function') return null;
+      return p.then(function (dto) {
+        if (!dto || typeof dto !== 'object' || dto.error) return null;
+        var st = synthStates[reqSynthId];
+        if (!st) return null;
+        if (dto.recall_tier && isValidBridgeTier(dto.recall_tier)) {
+          st.bridgeConfig.recall_tier = normalizeRecallTier(dto.recall_tier);
+        }
+        if (typeof dto.allow_flash_writes === 'boolean') {
+          st.bridgeConfig.allow_flash_writes = dto.allow_flash_writes;
+        }
+        if (typeof dto.hub_url === 'string' && (dto.hub_url.indexOf('ws://') === 0 || dto.hub_url.indexOf('wss://') === 0)) {
+          st.bridgeConfig.hub_url = dto.hub_url.trim();
+        }
+        if (Array.isArray(dto.macro_params) && dto.macro_params.length > 0) {
+          var cleanMacros = [];
+          for (var i = 0; i < dto.macro_params.length; i++) {
+            var mp = String(dto.macro_params[i] || '').trim();
+            if (mp) cleanMacros.push(mp);
+          }
+          if (cleanMacros.length > 0) {
+            st.bridgeConfig.macro_params = cleanMacros;
+          }
+        }
+        persistAll();
+        emit();
+        return cloneObj(st.bridgeConfig);
+      });
+    }
+
+    function syncOverlaysFromHub() {
+      if (!isHubConnected() || !transport || typeof transport.getOverlays !== 'function') return null;
+      var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
+      var p = transport.getOverlays(targetId);
+      if (!p || typeof p.then !== 'function') return null;
+      return p.then(function (dto) {
+        if (!dto || typeof dto !== 'object' || dto.error) return null;
+        var st = synthStates[reqSynthId];
+        if (!st) return null;
+        if (Array.isArray(dto.available_overlays)) {
+          var nextAvail = [];
+          var seenA = {};
+          for (var i = 0; i < dto.available_overlays.length; i++) {
+            var item = dto.available_overlays[i];
+            if (item && item.id && !seenA[item.id]) {
+              seenA[item.id] = true;
+              nextAvail.push({
+                id: String(item.id),
+                name: String(item.name || item.id),
+                kind: String(item.kind || 'expansion')
+              });
+            }
+          }
+          st.overlays.available_overlays = nextAvail;
+        }
+        if (Array.isArray(dto.enabled_overlays)) {
+          var nextEn = [];
+          var seenE = {};
+          for (var j = 0; j < dto.enabled_overlays.length; j++) {
+            var eid = String(dto.enabled_overlays[j] || '').trim();
+            if (eid && !seenE[eid]) {
+              seenE[eid] = true;
+              nextEn.push(eid);
+            }
+          }
+          st.overlays.enabled_overlays = nextEn;
+        }
+        persistAll();
+        emit();
+        return deepCloneJson(st.overlays);
+      });
+    }
+
     function syncPatchesFromHub() {
       var targetId = effectiveHubInstId();
       var p = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/patches');
@@ -1825,6 +2240,127 @@
       if (changed) emit();
     }
 
+    function upsertPageBindingOnState(st, pageId, controlId, paramId, opts) {
+      var o = opts || {};
+      var pId = normalizeControllerPage(pageId || st.controllerMap.activePage);
+      var cId = sanitizeIdToken(controlId, 'enc_01');
+      var prm = sanitizeCleanRoomString(paramId);
+      if (!cId || !prm) return null;
+      var list = st.controllerMap.pages[pId];
+      if (!Array.isArray(list)) {
+        list = [];
+        st.controllerMap.pages[pId] = list;
+      }
+      var maxP = getMaxPartForState(st, currentSynth());
+      var partTarget = normalizePartTarget(o.part_target, maxP);
+      var entry = {
+        control: cId,
+        param: sanitizeIdToken(prm, 'param'),
+        part_target: partTarget
+      };
+      if (o.takeover) {
+        entry.takeover = normalizeTakeoverMode(o.takeover);
+      }
+      var replaced = false;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].control === cId) {
+          list[i] = entry;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) {
+        list.push(entry);
+      }
+      return entry;
+    }
+
+    function findTemplateControlForCcOrSlot(tmpl, cc, uiSlot) {
+      var controls = (tmpl && Array.isArray(tmpl.controls)) ? tmpl.controls : CONTROLLER_TEMPLATES.twister.controls;
+      var i;
+      if (typeof cc === 'number' && !isNaN(cc)) {
+        for (i = 0; i < controls.length; i++) {
+          if (controls[i].cc === cc) return controls[i].id;
+        }
+      }
+      if (typeof uiSlot === 'number' && uiSlot >= 0 && controls.length > 0) {
+        return controls[uiSlot % controls.length].id;
+      }
+      return controls[0] ? controls[0].id : 'enc_01';
+    }
+
+    function applyControllerActivity(msg) {
+      if (!msg || typeof msg !== 'object') return false;
+      var ctrlBoxId = msg.controller_id ? String(msg.controller_id) : (msg.controller ? String(msg.controller) : '');
+      var physCtrlId = msg.control_id ? String(msg.control_id) : (msg.control ? String(msg.control) : '');
+      var cc = (typeof msg.cc === 'number' && !isNaN(msg.cc)) ? clamp(msg.cc, 0, 127) : null;
+      var ch = (typeof msg.channel === 'number' && !isNaN(msg.channel)) ? clamp(msg.channel, 1, 16) : 1;
+      var nrpn = (typeof msg.nrpn === 'number' && !isNaN(msg.nrpn)) ? clamp(msg.nrpn, 0, 16383) : null;
+      var rawVal = (typeof msg.raw_value === 'number' && !isNaN(msg.raw_value))
+        ? msg.raw_value
+        : ((typeof msg.value === 'number' && !isNaN(msg.value)) ? msg.value : null);
+
+      lastControllerActivity = {
+        controller_id: ctrlBoxId,
+        control_id: physCtrlId,
+        channel: ch,
+        cc: cc,
+        nrpn: nrpn,
+        raw_value: rawVal,
+        encoding: msg.encoding ? String(msg.encoding) : '',
+        ts: Date.now()
+      };
+
+      if (!learnMode) {
+        emit();
+        return false;
+      }
+
+      var st = currentState();
+      if (ctrlBoxId) {
+        var matchedKey = matchControllerTemplateKey(ctrlBoxId);
+        if (
+          ctrlBoxId.toLowerCase().indexOf('twister') !== -1 ||
+          ctrlBoxId.toLowerCase().indexOf('beatstep') !== -1 ||
+          ctrlBoxId.toLowerCase().indexOf('launch') !== -1 ||
+          ctrlBoxId.toLowerCase().indexOf('lcxl') !== -1
+        ) {
+          st.controllerMap.templateKey = matchedKey;
+        }
+        st.controllerMap.controllerId = sanitizeIdToken(ctrlBoxId, CONTROLLER_TEMPLATES[st.controllerMap.templateKey].controller_id);
+      }
+
+      var targetSlot = learnTargetIndex;
+      var targetParam = learnTargetParamId;
+      if (!targetParam && targetSlot >= 0 && targetSlot < getActiveSlotCount()) {
+        targetParam = slotToParamId(targetSlot);
+      } else if (targetParam && targetSlot < 0) {
+        targetSlot = paramIdToSlot(targetParam);
+      }
+
+      if (!targetParam) {
+        emit();
+        return false;
+      }
+
+      var tmpl = CONTROLLER_TEMPLATES[st.controllerMap.templateKey] || CONTROLLER_TEMPLATES.twister;
+      var resolvedControlId = physCtrlId
+        ? sanitizeIdToken(physCtrlId, 'enc_01')
+        : findTemplateControlForCcOrSlot(tmpl, cc, targetSlot);
+      var activePage = st.controllerMap.activePage || 'A';
+
+      upsertPageBindingOnState(st, activePage, resolvedControlId, targetParam, { part_target: 'active' });
+      if (cc !== null && targetSlot >= 0 && targetSlot < getActiveSlotCount()) {
+        st.bindings[targetSlot] = cc;
+      }
+
+      var friendlyLabel = targetSlot >= 0 ? store.getControlName(targetSlot) : targetParam;
+      persistAll();
+      setToast('Learned ' + resolvedControlId + ' → ' + friendlyLabel + ' (Page ' + activePage + ')');
+      emit();
+      return true;
+    }
+
     /* Wire up single Transport adapter (zero duplicate WebSocket code in store.js) */
     var transport = (typeof T.createTransport === 'function')
       ? T.createTransport({
@@ -1887,6 +2423,8 @@
             fetchSchemaForCurrent();
             fetchPanelsForCurrent();
             syncSettingsFromHub();
+            syncBridgeConfigFromHub();
+            syncOverlaysFromHub();
             syncMidiPortsFromHub();
             syncPairingFromHub();
             syncPatchesFromHub();
@@ -1928,6 +2466,7 @@
             emit();
           },
           onBroadcastRemote: applyRemoteRename,
+          onControllerActivity: applyControllerActivity,
           onError: function (msg, errText) {
             setToast(errText);
             emit();
@@ -2681,6 +3220,7 @@
       }
       learnMode = false;
       learnTargetIndex = -1;
+      learnTargetParamId = '';
       clearAuditionGateTimer();
       auditionHeldNotes = [];
       auditionActivePad = '';
@@ -2700,6 +3240,8 @@
         transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
         fetchSchemaForCurrent();
         fetchPanelsForCurrent();
+        syncBridgeConfigFromHub();
+        syncOverlaysFromHub();
       }
       persistAll();
       setToast('Active synth: ' + def.shortName);
@@ -2869,6 +3411,12 @@
       var cc = clamp(ccNum, 0, 127);
       var st = currentState();
       st.bindings[uiSlot] = cc;
+      var tmpl = CONTROLLER_TEMPLATES[st.controllerMap.templateKey] || CONTROLLER_TEMPLATES.twister;
+      var ctrlId = findTemplateControlForCcOrSlot(tmpl, cc, uiSlot);
+      var paramId = slotToParamId(uiSlot);
+      if (ctrlId && paramId) {
+        upsertPageBindingOnState(st, st.controllerMap.activePage, ctrlId, paramId, { part_target: 'active' });
+      }
       persistAll();
       setToast('Bound ' + store.getControlName(uiSlot) + ' to CC ' + cc);
       emit();
@@ -2876,8 +3424,23 @@
 
     store.clearControllerBinding = function (uiSlot) {
       var st = currentState();
+      var changed = false;
       if (st.bindings[uiSlot] != null) {
         delete st.bindings[uiSlot];
+        changed = true;
+      }
+      var paramId = slotToParamId(uiSlot);
+      var activeList = st.controllerMap.pages[st.controllerMap.activePage] || [];
+      var nextList = [];
+      for (var i = 0; i < activeList.length; i++) {
+        if (activeList[i].param === paramId) {
+          changed = true;
+          continue;
+        }
+        nextList.push(activeList[i]);
+      }
+      st.controllerMap.pages[st.controllerMap.activePage] = nextList;
+      if (changed) {
         persistAll();
         emit();
       }
@@ -2889,7 +3452,10 @@
 
     store.setLearnMode = function (flag) {
       learnMode = Boolean(flag);
-      if (!learnMode) learnTargetIndex = -1;
+      if (!learnMode) {
+        learnTargetIndex = -1;
+        learnTargetParamId = '';
+      }
       emit();
     };
 
@@ -2899,7 +3465,470 @@
 
     store.setLearnTargetIndex = function (idx) {
       learnTargetIndex = typeof idx === 'number' ? idx : -1;
+      if (learnTargetIndex >= 0 && learnTargetIndex < getActiveSlotCount()) {
+        learnTargetParamId = slotToParamId(learnTargetIndex);
+      } else if (learnTargetIndex < 0) {
+        learnTargetParamId = '';
+      }
       emit();
+    };
+
+    store.getLearnTargetParamId = function () {
+      return learnTargetParamId;
+    };
+
+    store.armControllerLearnForParam = function (paramId) {
+      var clean = String(paramId || '').trim();
+      if (!clean) {
+        learnTargetParamId = '';
+        learnTargetIndex = -1;
+        emit();
+        return false;
+      }
+      learnMode = true;
+      learnTargetParamId = clean;
+      learnTargetIndex = paramIdToSlot(clean);
+      setToast('MIDI Learn armed for ' + clean + ' — move a hardware controller knob');
+      emit();
+      return true;
+    };
+
+    store.getLastControllerActivity = function () {
+      return lastControllerActivity ? cloneObj(lastControllerActivity) : null;
+    };
+
+    store.handleControllerActivity = function (msg) {
+      return applyControllerActivity(msg);
+    };
+
+    /* -------------------- Q2 DAW Bridge Config & Q3 Hardware Overlays -------------------- */
+
+    store.getBridgeConfig = function (instId) {
+      var sid = instId && synthStates[instId] ? instId : store.instId;
+      var st = synthStates[sid];
+      var cfg = st.bridgeConfig;
+      return {
+        inst_id: cfg.inst_id || sid,
+        recall_tier: normalizeRecallTier(cfg.recall_tier),
+        allow_flash_writes: Boolean(cfg.allow_flash_writes),
+        hub_url: cfg.hub_url || DEFAULT_WS_URL,
+        macro_params: cloneArray(cfg.macro_params || [])
+      };
+    };
+
+    store.syncBridgeConfig = function () {
+      return syncBridgeConfigFromHub();
+    };
+
+    store.updateBridgeConfig = function (partial) {
+      var p = partial || {};
+      var st = currentState();
+      var next = store.getBridgeConfig();
+
+      if (p.recall_tier !== undefined) {
+        if (!isValidBridgeTier(p.recall_tier)) {
+          return { ok: false, error: 'Recall Mode must be "tier1", "tier2a", or "tier2b".' };
+        }
+        next.recall_tier = normalizeRecallTier(p.recall_tier);
+      }
+      if (p.allow_flash_writes !== undefined) {
+        next.allow_flash_writes = Boolean(p.allow_flash_writes);
+      }
+      if (p.hub_url !== undefined) {
+        var trimmedUrl = String(p.hub_url || '').trim();
+        if (trimmedUrl.indexOf('ws://') !== 0 && trimmedUrl.indexOf('wss://') !== 0) {
+          return { ok: false, error: 'Hub WebSocket URL must start with ws:// or wss://.' };
+        }
+        next.hub_url = trimmedUrl;
+      }
+      if (Array.isArray(p.macro_params)) {
+        var macros = [];
+        for (var i = 0; i < p.macro_params.length; i++) {
+          var mp = String(p.macro_params[i] || '').trim();
+          if (mp) macros.push(mp);
+        }
+        if (macros.length > 0) {
+          next.macro_params = macros;
+        }
+      }
+
+      st.bridgeConfig = next;
+      persistAll();
+
+      var hubSync = isHubConnected() && Boolean(transport && typeof transport.putBridgeConfig === 'function');
+      var payload = {
+        inst_id: effectiveHubInstId(),
+        recall_tier: next.recall_tier,
+        allow_flash_writes: Boolean(next.allow_flash_writes),
+        hub_url: next.hub_url,
+        macro_params: cloneArray(next.macro_params)
+      };
+      var req = hubSync ? transport.putBridgeConfig(effectiveHubInstId(), payload) : null;
+      setToast('Saved DAW Bridge config (' + next.recall_tier.toUpperCase() + ')');
+      emit();
+      return {
+        ok: true,
+        config: store.getBridgeConfig(),
+        hub_sync: hubSync,
+        request: req
+      };
+    };
+
+    store.getHardwareOverlays = function (instId) {
+      var sid = instId && synthStates[instId] ? instId : store.instId;
+      var st = synthStates[sid];
+      return {
+        inst_id: sid,
+        enabled_overlays: cloneArray(st.overlays.enabled_overlays || []),
+        available_overlays: deepCloneJson(st.overlays.available_overlays || [])
+      };
+    };
+
+    store.syncHardwareOverlays = function () {
+      return syncOverlaysFromHub();
+    };
+
+    store.setHardwareOverlays = function (enabledIds) {
+      var st = currentState();
+      var raw = Array.isArray(enabledIds) ? enabledIds : [];
+      var clean = [];
+      var seen = {};
+      for (var i = 0; i < raw.length; i++) {
+        var id = String(raw[i] || '').trim();
+        if (id && !seen[id]) {
+          seen[id] = true;
+          clean.push(id);
+        }
+      }
+      st.overlays.enabled_overlays = clean;
+      persistAll();
+
+      var hubSync = isHubConnected() && Boolean(transport && typeof transport.putOverlays === 'function');
+      var payload = {
+        inst_id: effectiveHubInstId(),
+        enabled_overlays: cloneArray(clean),
+        available_overlays: deepCloneJson(st.overlays.available_overlays || [])
+      };
+      var req = hubSync ? transport.putOverlays(effectiveHubInstId(), payload) : null;
+      if (req && typeof req.then === 'function') {
+        req.then(function (resp) {
+          if (resp && !resp.error) {
+            fetchSchemaForCurrent();
+          }
+        });
+      }
+      setToast(clean.length
+        ? ('Enabled ' + clean.length + ' hardware expansion' + (clean.length === 1 ? '' : 's'))
+        : 'Cleared hardware expansions (stock profile)');
+      emit();
+      return {
+        ok: true,
+        inst_id: store.instId,
+        enabled_overlays: cloneArray(clean),
+        available_overlays: deepCloneJson(st.overlays.available_overlays || []),
+        hub_sync: hubSync,
+        request: req
+      };
+    };
+
+    store.toggleHardwareOverlay = function (overlayId, forceEnabled) {
+      var id = String(overlayId || '').trim();
+      if (!id) return { ok: false, error: 'Missing overlay ID.' };
+      var st = currentState();
+      var cur = cloneArray(st.overlays.enabled_overlays || []);
+      var idx = cur.indexOf(id);
+      var shouldEnable = forceEnabled !== undefined ? Boolean(forceEnabled) : (idx === -1);
+      if (shouldEnable && idx === -1) {
+        cur.push(id);
+      } else if (!shouldEnable && idx !== -1) {
+        cur.splice(idx, 1);
+      }
+      return store.setHardwareOverlays(cur);
+    };
+
+    /* -------------------- Q7 Controller Map Builder & .map.yaml Export -------------------- */
+
+    store.getControllerTemplates = function () {
+      var keys = ['twister', 'beatstep', 'launch_control_xl'];
+      var out = [];
+      for (var i = 0; i < keys.length; i++) {
+        var t = CONTROLLER_TEMPLATES[keys[i]];
+        out.push({
+          key: t.key,
+          controller_id: t.controller_id,
+          name: t.name,
+          manufacturer: t.manufacturer,
+          control_count: t.controls.length,
+          controls: deepCloneJson(t.controls)
+        });
+      }
+      return out;
+    };
+
+    store.getControllerMapConfig = function (instId) {
+      var sid = instId && synthStates[instId] ? instId : store.instId;
+      var st = synthStates[sid];
+      var cm = st.controllerMap;
+      var tmpl = CONTROLLER_TEMPLATES[cm.templateKey] || CONTROLLER_TEMPLATES.twister;
+      return {
+        templateKey: cm.templateKey,
+        controllerId: cm.controllerId || tmpl.controller_id,
+        controllerName: tmpl.name,
+        activePage: cm.activePage,
+        defaultTakeover: cm.defaultTakeover,
+        pages: deepCloneJson(cm.pages),
+        controls: deepCloneJson(tmpl.controls)
+      };
+    };
+
+    store.setControllerTemplate = function (templateKeyOrId) {
+      var st = currentState();
+      var nextKey = matchControllerTemplateKey(templateKeyOrId);
+      var tmpl = CONTROLLER_TEMPLATES[nextKey] || CONTROLLER_TEMPLATES.twister;
+      st.controllerMap.templateKey = nextKey;
+      st.controllerMap.controllerId = tmpl.controller_id;
+      persistAll();
+      setToast('Controller template: ' + tmpl.name);
+      emit();
+      return store.getControllerMapConfig();
+    };
+
+    store.setControllerPage = function (pageId) {
+      var st = currentState();
+      st.controllerMap.activePage = normalizeControllerPage(pageId);
+      persistAll();
+      emit();
+      return st.controllerMap.activePage;
+    };
+
+    store.setControllerTakeover = function (mode) {
+      var st = currentState();
+      st.controllerMap.defaultTakeover = normalizeTakeoverMode(mode);
+      persistAll();
+      emit();
+      return st.controllerMap.defaultTakeover;
+    };
+
+    store.setControllerPageBinding = function (pageId, controlId, paramId, opts) {
+      var st = currentState();
+      var entry = upsertPageBindingOnState(st, pageId, controlId, paramId, opts);
+      if (!entry) return { ok: false, error: 'Invalid control or parameter ID.' };
+      persistAll();
+      emit();
+      return { ok: true, page: normalizeControllerPage(pageId || st.controllerMap.activePage), binding: cloneObj(entry) };
+    };
+
+    store.clearControllerPageBinding = function (pageId, controlId) {
+      var st = currentState();
+      var pId = normalizeControllerPage(pageId || st.controllerMap.activePage);
+      var cId = sanitizeIdToken(controlId, '');
+      var list = st.controllerMap.pages[pId] || [];
+      var next = [];
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].control !== cId) next.push(list[i]);
+      }
+      st.controllerMap.pages[pId] = next;
+      persistAll();
+      emit();
+      return true;
+    };
+
+    store.clearAllControllerPageBindings = function (pageId) {
+      var st = currentState();
+      if (pageId) {
+        var pId = normalizeControllerPage(pageId);
+        st.controllerMap.pages[pId] = [];
+      } else {
+        st.controllerMap.pages = { A: [], B: [], C: [], D: [] };
+      }
+      persistAll();
+      emit();
+      return true;
+    };
+
+    store.buildControllerMapSpec = function (opts) {
+      var o = opts || {};
+      var st = currentState();
+      var def = currentSynth();
+      var cm = st.controllerMap;
+      var tmpl = CONTROLLER_TEMPLATES[cm.templateKey] || CONTROLLER_TEMPLATES.twister;
+      var profileId = sanitizeIdToken(o.profile_id || def.profileId || ('official.' + def.id), 'synth.profile');
+      var controllerId = sanitizeIdToken(o.controller_id || cm.controllerId || tmpl.controller_id, tmpl.controller_id);
+      var mapId = sanitizeIdToken(o.id || ('community.' + tmpl.slug + '_' + def.id), 'community.controller_map');
+      var defaultTakeover = normalizeTakeoverMode(o.default_takeover || cm.defaultTakeover);
+
+      var maxParts = getMaxPartForState(st, def);
+      var pagesOut = [];
+      for (var p = 0; p < CONTROLLER_PAGES.length; p++) {
+        var pCode = CONTROLLER_PAGES[p];
+        var rawBindings = cm.pages[pCode] || [];
+        if (!rawBindings.length) continue;
+        var cleanBindings = [];
+        var seenCtrlOnPage = {};
+        for (var bi = 0; bi < rawBindings.length; bi++) {
+          var b = rawBindings[bi];
+          if (!b || !b.control || !b.param) continue;
+          var ctrlKey = sanitizeIdToken(b.control, 'enc_01');
+          if (seenCtrlOnPage[ctrlKey]) continue;
+          seenCtrlOnPage[ctrlKey] = true;
+          var item = {
+            control: ctrlKey,
+            param: sanitizeIdToken(b.param, 'param'),
+            part_target: normalizePartTarget(b.part_target, maxParts)
+          };
+          if (b.takeover) {
+            item.takeover = normalizeTakeoverMode(b.takeover);
+          }
+          cleanBindings.push(item);
+        }
+        if (cleanBindings.length > 0) {
+          pagesOut.push({
+            id: pCode,
+            label: sanitizeCleanRoomString(CONTROLLER_PAGE_LABELS[pCode] || ('Page ' + pCode)),
+            bindings: cleanBindings
+          });
+        }
+      }
+
+      /* If no explicit page bindings exist yet, derive Page A deterministically from CC bindings or top controls */
+      if (!pagesOut.length) {
+        var fallbackBindings = [];
+        var bindKeys = Object.keys(st.bindings || {});
+        var k;
+        if (bindKeys.length > 0) {
+          bindKeys.sort(function (a, b) { return Number(a) - Number(b); });
+          var usedCtrl = {};
+          for (k = 0; k < bindKeys.length; k++) {
+            var slotNum = Number(bindKeys[k]);
+            if (isNaN(slotNum) || slotNum < 0) continue;
+            var ccVal = Number(st.bindings[bindKeys[k]]);
+            var cId = findTemplateControlForCcOrSlot(tmpl, ccVal, slotNum);
+            if (usedCtrl[cId] && tmpl.controls[slotNum % tmpl.controls.length]) {
+              cId = tmpl.controls[slotNum % tmpl.controls.length].id;
+            }
+            if (usedCtrl[cId]) continue;
+            usedCtrl[cId] = true;
+            fallbackBindings.push({
+              control: cId,
+              param: sanitizeIdToken(slotToParamId(slotNum), 'param'),
+              part_target: 'active'
+            });
+          }
+        }
+        if (!fallbackBindings.length) {
+          var ctrls = def.controls || [];
+          var maxSeed = Math.min(8, ctrls.length, tmpl.controls.length);
+          for (k = 0; k < maxSeed; k++) {
+            fallbackBindings.push({
+              control: tmpl.controls[k].id,
+              param: sanitizeIdToken(slotToParamId(k), 'param'),
+              part_target: 'active'
+            });
+          }
+        }
+        pagesOut.push({
+          id: 'A',
+          label: sanitizeCleanRoomString(CONTROLLER_PAGE_LABELS.A),
+          bindings: fallbackBindings
+        });
+      }
+
+      var synthTitle = sanitizeCleanRoomString(def.shortName || def.name || def.id);
+      return {
+        schema: 'synthmod.controller_map/v1',
+        id: mapId,
+        name: sanitizeCleanRoomString(tmpl.name + ' · ' + synthTitle),
+        description: sanitizeCleanRoomString('Clean-room controller mapping exported from PatchScreen.'),
+        license: 'MIT OR Apache-2.0',
+        controller_id: controllerId,
+        profile_id: profileId,
+        default_takeover: defaultTakeover,
+        default_part_target: 'active',
+        pages: pagesOut
+      };
+    };
+
+    store.serializeControllerMapToYaml = function (opts) {
+      var spec = store.buildControllerMapSpec(opts);
+      var lines = [
+        '# Exported by PatchScreen Controller Map Builder (synthmod.controller_map/v1).',
+        '# Clean-room hardware controller mapping — dual-licensed MIT OR Apache-2.0.',
+        'schema: ' + yamlQuoteScalar(spec.schema),
+        'id: ' + yamlQuoteScalar(spec.id),
+        'name: ' + yamlQuoteScalar(spec.name),
+        'description: ' + yamlQuoteScalar(spec.description),
+        'license: ' + yamlQuoteScalar(spec.license),
+        'controller_id: ' + yamlQuoteScalar(spec.controller_id),
+        'profile_id: ' + yamlQuoteScalar(spec.profile_id),
+        'default_takeover: ' + yamlQuoteScalar(spec.default_takeover),
+        'default_part_target: ' + yamlQuoteScalar(spec.default_part_target),
+        'pages:'
+      ];
+      for (var i = 0; i < spec.pages.length; i++) {
+        var pg = spec.pages[i];
+        lines.push('  - id: ' + yamlQuoteScalar(pg.id));
+        lines.push('    label: ' + yamlQuoteScalar(pg.label));
+        lines.push('    bindings:');
+        for (var j = 0; j < pg.bindings.length; j++) {
+          var b = pg.bindings[j];
+          lines.push('      - control: ' + yamlQuoteScalar(b.control));
+          lines.push('        param: ' + yamlQuoteScalar(b.param));
+          lines.push('        part_target: ' + yamlQuoteScalar(b.part_target));
+          if (b.takeover) {
+            lines.push('        takeover: ' + yamlQuoteScalar(b.takeover));
+          }
+        }
+      }
+      return lines.join('\n') + '\n';
+    };
+
+    store.exportControllerMapYaml = function (opts) {
+      var spec = store.buildControllerMapSpec(opts);
+      var yamlStr = store.serializeControllerMapToYaml(opts);
+      var def = currentSynth();
+      var tmpl = CONTROLLER_TEMPLATES[currentState().controllerMap.templateKey] || CONTROLLER_TEMPLATES.twister;
+      var filename = sanitizeIdToken(tmpl.slug + '_' + def.id, 'controller') + '.map.yaml';
+      var downloaded = false;
+      try {
+        if (
+          typeof Blob === 'function' &&
+          typeof URL !== 'undefined' &&
+          typeof URL.createObjectURL === 'function' &&
+          typeof document !== 'undefined' &&
+          document &&
+          document.body &&
+          typeof document.createElement === 'function' &&
+          typeof document.body.appendChild === 'function' &&
+          typeof document.body.removeChild === 'function'
+        ) {
+          var blob = new Blob([yamlStr], { type: 'text/yaml' });
+          var url = URL.createObjectURL(blob);
+          var link = document.createElement('a');
+          link.href = url;
+          link.download = filename;
+          document.body.appendChild(link);
+          if (typeof link.click === 'function') {
+            link.click();
+            downloaded = true;
+          }
+          document.body.removeChild(link);
+          if (typeof URL.revokeObjectURL === 'function') {
+            URL.revokeObjectURL(url);
+          }
+        }
+      } catch (err) {
+        downloaded = false;
+      }
+      setToast(downloaded ? ('Exported ' + filename) : ('Controller map YAML ready (' + filename + ')'));
+      emit();
+      return {
+        ok: true,
+        downloaded: downloaded,
+        fallback: !downloaded,
+        filename: filename,
+        spec: spec,
+        yaml: yamlStr
+      };
     };
 
     store.getPatchState = function () {
@@ -4208,6 +5237,93 @@
 
     store.bindSchemaParameters = bindSchemaParameters;
 
+    function resolvePatchProgramInfo(st, patchId) {
+      var patches = (st && Array.isArray(st.patches)) ? st.patches : [];
+      var patch = null;
+      var patchIdx = 0;
+      for (var i = 0; i < patches.length; i++) {
+        if (patches[i] && patches[i].id === patchId) {
+          patch = patches[i];
+          patchIdx = i;
+          break;
+        }
+      }
+      var prog = patchIdx % 128;
+      if (patch) {
+        if (typeof patch.program === 'number' && !isNaN(patch.program)) {
+          prog = clamp(patch.program, 0, 127);
+        } else if (patch.hwLink && typeof patch.hwLink.slot === 'number' && !isNaN(patch.hwLink.slot)) {
+          prog = clamp(patch.hwLink.slot, 0, 127);
+        } else if (typeof patch.bank === 'string') {
+          var m = /(\d{1,3})\s*$/.exec(patch.bank);
+          if (m && m[1]) {
+            prog = clamp(parseInt(m[1], 10), 0, 127);
+          }
+        }
+      }
+      var info = { program: prog };
+      if (patch && typeof patch.bank_msb === 'number') info.bank_msb = clamp(patch.bank_msb, 0, 127);
+      if (patch && typeof patch.bank_lsb === 'number') info.bank_lsb = clamp(patch.bank_lsb, 0, 127);
+      return info;
+    }
+
+    function emitMixerUpdate(partNum, fields, opts) {
+      var o = opts || {};
+      var f = fields || {};
+      var payload = { part: partNum };
+      var fieldKey = 'mix';
+      if (f.volume !== undefined) { payload.volume = clamp(f.volume, 0, 127); fieldKey = 'vol'; }
+      if (f.pan !== undefined) { payload.pan = clamp(f.pan, 0, 127); fieldKey = 'pan'; }
+      if (f.mute !== undefined) { payload.mute = Boolean(f.mute); fieldKey = 'mute'; }
+      if (f.bank_msb !== undefined) { payload.bank_msb = clamp(f.bank_msb, 0, 127); }
+      if (f.bank_lsb !== undefined) { payload.bank_lsb = clamp(f.bank_lsb, 0, 127); }
+      if (f.program !== undefined) { payload.program = clamp(f.program, 0, 127); fieldKey = 'prog'; }
+
+      var targetInst = effectiveHubInstId();
+      var hubLive = isHubConnected() && Boolean(transport && typeof transport.sendMixerUpdate === 'function');
+      lastMixerEmit = {
+        inst_id: targetInst,
+        part: partNum,
+        port: partNum > 16 ? 'B' : 'A',
+        payload: cloneObj(payload),
+        hub_sync: hubLive
+      };
+
+      if (!hubLive) return null;
+
+      var tKey = targetInst + ':' + partNum + ':' + fieldKey;
+      var now = Date.now();
+      var last = mixerThrottleLastSent[tKey] || 0;
+      if (o.immediate || (now - last >= MIXER_THROTTLE_MS) || typeof setTimeout !== 'function') {
+        if (mixerThrottleTimers[tKey] && typeof clearTimeout === 'function') {
+          clearTimeout(mixerThrottleTimers[tKey]);
+          delete mixerThrottleTimers[tKey];
+          delete mixerThrottlePending[tKey];
+        }
+        mixerThrottleLastSent[tKey] = now;
+        return transport.sendMixerUpdate(targetInst, payload);
+      }
+
+      mixerThrottlePending[tKey] = { instId: targetInst, payload: payload };
+      if (!mixerThrottleTimers[tKey]) {
+        var wait = Math.max(4, MIXER_THROTTLE_MS - (now - last));
+        mixerThrottleTimers[tKey] = setTimeout(function () {
+          delete mixerThrottleTimers[tKey];
+          var pend = mixerThrottlePending[tKey];
+          delete mixerThrottlePending[tKey];
+          if (pend && isHubConnected() && transport && typeof transport.sendMixerUpdate === 'function') {
+            mixerThrottleLastSent[tKey] = Date.now();
+            transport.sendMixerUpdate(pend.instId, pend.payload);
+          }
+        }, wait);
+      }
+      return null;
+    }
+
+    store.getLastMixerEmit = function () {
+      return lastMixerEmit ? deepCloneJson(lastMixerEmit) : null;
+    };
+
     store.getChannelVolume = function (ch) {
       var st = currentState();
       var maxCh = getMaxPartForState(st, currentSynth());
@@ -4216,15 +5332,22 @@
       return st.mixerVolumes[idx];
     };
 
-    store.setChannelVolume = function (ch, val) {
+    store.setChannelVolume = function (ch, val, opts) {
       var st = currentState();
       var maxCh = getMaxPartForState(st, currentSynth());
       ensureMixerCapacity(st, maxCh);
-      var idx = clamp(ch, 1, maxCh) - 1;
+      var partNum = clamp(ch, 1, maxCh);
+      var idx = partNum - 1;
       var next = clamp(val, 0, 127);
-      if (st.mixerVolumes[idx] !== next) {
+      var changed = st.mixerVolumes[idx] !== next;
+      if (changed) {
         st.mixerVolumes[idx] = next;
         persistAll();
+      }
+      if (changed || (opts && opts.immediate)) {
+        emitMixerUpdate(partNum, { volume: next }, opts);
+      }
+      if (changed) {
         emit();
       }
       return next;
@@ -4238,15 +5361,22 @@
       return st.mixerPans[idx];
     };
 
-    store.setChannelPan = function (ch, pan) {
+    store.setChannelPan = function (ch, pan, opts) {
       var st = currentState();
       var maxCh = getMaxPartForState(st, currentSynth());
       ensureMixerCapacity(st, maxCh);
-      var idx = clamp(ch, 1, maxCh) - 1;
+      var partNum = clamp(ch, 1, maxCh);
+      var idx = partNum - 1;
       var next = clamp(pan, 0, 127);
-      if (st.mixerPans[idx] !== next) {
+      var changed = st.mixerPans[idx] !== next;
+      if (changed) {
         st.mixerPans[idx] = next;
         persistAll();
+      }
+      if (changed || (opts && opts.immediate)) {
+        emitMixerUpdate(partNum, { pan: next }, opts);
+      }
+      if (changed) {
         emit();
       }
       return next;
@@ -4264,11 +5394,13 @@
       var st = currentState();
       var maxCh = getMaxPartForState(st, currentSynth());
       ensureMixerCapacity(st, maxCh);
-      var idx = clamp(ch, 1, maxCh) - 1;
+      var partNum = clamp(ch, 1, maxCh);
+      var idx = partNum - 1;
       var next = Boolean(muted);
       if (Boolean(st.mixerMutes[idx]) !== next) {
         st.mixerMutes[idx] = next;
         persistAll();
+        emitMixerUpdate(partNum, { mute: next }, { immediate: true });
         emit();
       }
       return next;
@@ -4302,6 +5434,8 @@
         st.mixerPatches = {};
       }
       st.mixerPatches[String(partNum)] = String(patchId || '');
+      var progInfo = resolvePatchProgramInfo(st, patchId);
+      emitMixerUpdate(partNum, progInfo, { immediate: true });
       if (partNum === st.activePart && findPatchById(st, patchId)) {
         store.selectPatch(patchId);
         return true;
