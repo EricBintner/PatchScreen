@@ -218,6 +218,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
 
       const rx = Math.round(sx * 2) / 2;
       const ry = Math.round(sy * 2) / 2;
+      const muted = Boolean(c.muted || actor.getOpacity() <= 0.62);
 
       projected.push({
         id: c.id,
@@ -227,8 +228,9 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
         x: rx,
         y: ry,
         visible: onScreen,
+        muted,
       });
-      sig += `${c.id}:${onScreen ? 1 : 0}:${rx}:${ry}:${c.label}:${c.tone}|`;
+      sig += `${c.id}:${onScreen ? 1 : 0}:${rx}:${ry}:${c.label}:${c.tone}:${muted ? 1 : 0}|`;
     }
 
     if (sig !== lastAnchorSig) {
@@ -411,6 +413,12 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       }
       if (id === 'synth2' && actors.synth2?.setVariant) {
         actors.synth2.setVariant(target.variant || 'rack');
+      }
+      if (id === 'largeKeys1' && actors.largeKeys1?.setVariant) {
+        actors.largeKeys1.setVariant(target.variant || 'keyboard');
+      }
+      if (id === 'largeKeys2' && actors.largeKeys2?.setVariant) {
+        actors.largeKeys2.setVariant(target.variant || 'keyboard');
       }
       if (id === 'interface' && actors.interface?.setVariant) {
         actors.interface.setVariant(target.variant || 'single');

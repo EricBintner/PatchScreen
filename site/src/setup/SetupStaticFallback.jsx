@@ -59,7 +59,50 @@ function SynthKeysStrip({ x, y, w, h, keysCount = 12 }) {
   );
 }
 
-function SynthBox({ x, y, w, h, formFactor, activeCurve = 'none', curveColor = ACCENT }) {
+function ControllerGlyph({ x, y, w = 188, h = 58, variant = 'keyboard', opacity = 0.5 }) {
+  if (variant === 'drumpad') {
+    const padCols = 4;
+    const padRows = 4;
+    const areaX = x + 36;
+    const areaW = w - 48;
+    const padW = (areaW - 12) / padCols;
+    const padH = (h - 22) / padRows;
+    return (
+      <g opacity={opacity}>
+        <rect x={x} y={y} width={w} height={h} rx="4" fill={RAISE} stroke={INK} strokeWidth="1.8" />
+        {[0, 1, 2, 3].map((r) => (
+          <circle key={`enc-${r}`} cx={x + 16} cy={y + 12 + r * 11} r="3" fill={CANVAS} stroke={INK} strokeWidth="1" />
+        ))}
+        {Array.from({ length: padRows }).map((_, r) =>
+          Array.from({ length: padCols }).map((__, c) => (
+            <rect
+              key={`pad-${r}-${c}`}
+              x={areaX + c * (padW + 4)}
+              y={y + 6 + r * (padH + 3.2)}
+              width={padW}
+              height={padH}
+              rx="1.2"
+              fill={CANVAS}
+              stroke={INK}
+              strokeWidth="1"
+            />
+          )),
+        )}
+      </g>
+    );
+  }
+
+  return (
+    <g opacity={opacity}>
+      <rect x={x} y={y} width={w} height={h} rx="4" fill={RAISE} stroke={INK} strokeWidth="1.8" />
+      <rect x={x + 10} y={y + 7} width={w - 20} height="8" rx="1.5" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
+      <circle cx={x + 18} cy={y + 11} r="2.2" fill={CYAN} />
+      <SynthKeysStrip x={x + 10} y={y + 20} w={w - 20} h={h - 26} keysCount={14} />
+    </g>
+  );
+}
+
+function SynthBox({ x, y, w, h, formFactor, activeCurve = 'filter', curveColor = ACCENT }) {
   return (
     <g transform={`translate(${x}, ${y})`}>
       {formFactor === 'rack' && (
@@ -69,10 +112,10 @@ function SynthBox({ x, y, w, h, formFactor, activeCurve = 'none', curveColor = A
         </>
       )}
       <rect x="0" y="0" width={w} height={h} rx="5" fill={RAISE} stroke={INK} strokeWidth="1.9" />
-      <rect x="12" y="12" width={Math.min(72, w * 0.48)} height="20" rx="2" fill={OLED} />
+      <rect x="12" y="10" width={Math.min(72, w * 0.48)} height="18" rx="2" fill={OLED} />
       {activeCurve === 'filter' && (
         <path
-          d={`M 18 26 Q 34 15, ${Math.min(68, w * 0.42)} 24`}
+          d={`M 18 23 Q 34 13, ${Math.min(68, w * 0.42)} 21`}
           fill="none"
           stroke={curveColor}
           strokeWidth="1.6"
@@ -80,24 +123,24 @@ function SynthBox({ x, y, w, h, formFactor, activeCurve = 'none', curveColor = A
       )}
       {activeCurve === 'adsr' && (
         <path
-          d={`M 18 28 L 28 16 L 38 22 L ${Math.min(64, w * 0.38)} 22 L ${Math.min(78, w * 0.46)} 28`}
+          d={`M 18 24 L 28 14 L 38 19 L ${Math.min(64, w * 0.38)} 19 L ${Math.min(78, w * 0.46)} 24`}
           fill="none"
           stroke={curveColor}
           strokeWidth="1.6"
         />
       )}
-      <circle cx={w - 22} cy="22" r="8" fill={CANVAS} stroke={INK} strokeWidth="1.5" />
-      <line x1={w - 22} y1="22" x2={w - 17} y2="16" stroke={curveColor} strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx={w - 22} cy="19" r="7.5" fill={CANVAS} stroke={INK} strokeWidth="1.5" />
+      <line x1={w - 22} y1="19" x2={w - 17} y2="14" stroke={curveColor} strokeWidth="1.6" strokeLinecap="round" />
       {formFactor === 'keyboard' ? (
-        <SynthKeysStrip x={10} y={h - 32} w={w - 20} h={24} keysCount={14} />
+        <SynthKeysStrip x={10} y={h - 28} w={w - 20} h={21} keysCount={14} />
       ) : (
         [0, 1, 2, 3].map((i) => (
           <rect
             key={i}
             x={12 + i * ((w - 30) / 4)}
-            y={h - 24}
+            y={h - 21}
             width="16"
-            height="14"
+            height="12"
             rx="1.5"
             fill={CANVAS}
             stroke={INK}
@@ -109,32 +152,27 @@ function SynthBox({ x, y, w, h, formFactor, activeCurve = 'none', curveColor = A
   );
 }
 
-function LaptopScreen({ x, y, w = 160, h = 92, mode = 'filter' }) {
+function LaptopScreen({ x, y, w = 160, h = 92, opacity = 1 }) {
   return (
-    <g transform={`translate(${x}, ${y})`}>
+    <g transform={`translate(${x}, ${y})`} opacity={opacity}>
       <rect x="8" y="0" width={w - 16} height={h - 14} rx="5" fill={RAISE} stroke={INK} strokeWidth="1.9" />
       <rect x="16" y="8" width={w - 32} height={h - 30} rx="2" fill={OLED} stroke={INK} strokeWidth="1" />
       <line x1="24" y1="18" x2={w - 48} y2="18" stroke={OLED_INK} strokeWidth="1.2" opacity="0.55" />
-      {mode === 'filter' && (
-        <path
-          d={`M 26 ${h - 32} Q ${w * 0.42} 22, ${w * 0.68} ${h - 38} L ${w - 26} ${h - 32}`}
-          fill="none"
-          stroke={ACCENT}
-          strokeWidth="2.2"
-        />
-      )}
-      {mode === 'idle' && (
-        <line x1="26" y1={(h - 14) / 2 + 4} x2={w - 26} y2={(h - 14) / 2 + 4} stroke={OLED_INK} strokeWidth="1.4" opacity="0.35" />
-      )}
+      <path
+        d={`M 26 ${h - 32} Q ${w * 0.42} 22, ${w * 0.68} ${h - 38} L ${w - 26} ${h - 32}`}
+        fill="none"
+        stroke={ACCENT}
+        strokeWidth="2.2"
+      />
       <path d={`M 0 ${h - 14} L ${w} ${h - 14} L ${w - 10} ${h} L 10 ${h} Z`} fill={RAISE} stroke={INK} strokeWidth="1.8" />
     </g>
   );
 }
 
-function WirelessTablet({ x, y, w = 136, h = 84 }) {
+function WirelessTablet({ x, y, w = 136, h = 84, opacity = 1 }) {
   // HARD RULE: Zero cables, zero ports, zero dongles attached to tablet — open air on all 4 edges.
   return (
-    <g transform={`translate(${x}, ${y})`}>
+    <g transform={`translate(${x}, ${y})`} opacity={opacity}>
       <rect x="0" y="0" width={w} height={h} rx="7" fill={RAISE} stroke={INK} strokeWidth="1.9" />
       <rect x="7" y="7" width={w - 14} height={h - 14} rx="3" fill={OLED} stroke={INK} strokeWidth="1" />
       <line x1="16" y1="18" x2={w - 38} y2="18" stroke={OLED_INK} strokeWidth="1.2" opacity="0.6" />
@@ -170,12 +208,11 @@ function WifiLink({ x1, y1, x2, y2 }) {
   );
 }
 
-function DinPort({ cx, cy, r = 15, active = false, color = ACCENT, label }) {
-  const stroke = active ? color : INK;
+function DinPort({ cx, cy, r = 15, color = ACCENT, label }) {
   const angles = [180, 135, 90, 45, 0];
   return (
     <g>
-      <circle cx={cx} cy={cy} r={r} fill={CANVAS} stroke={stroke} strokeWidth={active ? 2 : 1.5} />
+      <circle cx={cx} cy={cy} r={r} fill={CANVAS} stroke={color} strokeWidth="2" />
       {angles.map((deg) => {
         const rad = (deg * Math.PI) / 180;
         return (
@@ -184,12 +221,12 @@ function DinPort({ cx, cy, r = 15, active = false, color = ACCENT, label }) {
             cx={cx + Math.cos(rad) * r * 0.56}
             cy={cy + Math.sin(rad) * r * 0.56}
             r="1.5"
-            fill={stroke}
+            fill={color}
           />
         );
       })}
       {label && (
-        <text x={cx} y={cy - r - 6} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="8.5" fontWeight="700" fill={stroke}>
+        <text x={cx} y={cy - r - 6} textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="8.5" fontWeight="700" fill={color}>
           {label}
         </text>
       )}
@@ -197,187 +234,207 @@ function DinPort({ cx, cy, r = 15, active = false, color = ACCENT, label }) {
   );
 }
 
-function Chapter01Diagram({ subsectionId, synthFormFactor, detailActive }) {
-  const isLive = subsectionId === 'live-ui';
+function ClassicSynthScenario({ subsectionId, synthFormFactor, detailActive }) {
+  const showPad = subsectionId === 'controller-pad';
+  const showKeys = !showPad && (subsectionId === 'controller-keys' || synthFormFactor === 'rack');
+  const showCtrl = showPad || showKeys;
+
   return (
-    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="One hardware synth paired 1 to 1 with its own screen">
+    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Single classic synth with dedicated 1 to 1 screen and direct audio">
       {detailActive && (
         <rect x="26" y="26" width="588" height="368" rx="4" fill="none" stroke={ACCENT} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.5" />
       )}
-      <g transform="translate(52, 108)" opacity="0.38">
-        <rect x="0" y="0" width="96" height="64" rx="4" fill={RAISE} stroke={HAIR} strokeWidth="1.5" />
-        <circle cx="28" cy="32" r="13" fill={CANVAS} stroke={HAIR} strokeWidth="1.3" />
-        <circle cx="68" cy="32" r="13" fill={CANVAS} stroke={HAIR} strokeWidth="1.3" />
+      {/* 50% contextual Direct Audio */}
+      <g transform="translate(52, 92)" opacity="0.5">
+        <rect x="0" y="0" width="96" height="62" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.5" />
+        <circle cx="28" cy="31" r="13" fill={CANVAS} stroke={INK} strokeWidth="1.3" />
+        <circle cx="68" cy="31" r="13" fill={CANVAS} stroke={INK} strokeWidth="1.3" />
       </g>
-      <path d="M 186 270 L 100 172" stroke={HAIR} strokeWidth="1.6" strokeDasharray="4 4" opacity="0.45" />
+      <path d="M 194 242 L 100 154" stroke={HAIR} strokeWidth="1.6" strokeDasharray="4 4" opacity="0.5" />
 
-      <LaptopScreen x={200} y={66} w={184} h={108} mode={isLive ? 'filter' : 'idle'} />
+      {/* 1:1 Screen directly behind Synth */}
+      <LaptopScreen x={200} y={54} w={184} h={104} />
 
-      <g transform="translate(446, 174)">
-        <rect x="0" y="0" width="112" height="58" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.8" />
-        <circle cx="18" cy="29" r="3.5" fill={isLive ? INK : ACCENT} />
-        <text x="64" y="33" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" fill={INK}>MIDI</text>
+      {/* USB-MIDI Interface */}
+      <g transform="translate(446, 152)">
+        <rect x="0" y="0" width="112" height="54" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.8" />
+        <circle cx="18" cy="27" r="3.5" fill={ACCENT} />
+        <text x="64" y="31" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9.5" fontWeight="700" fill={INK}>MIDI</text>
       </g>
 
-      <path d="M 384 128 L 446 202" stroke={isLive ? INK : ACCENT} strokeWidth={isLive ? 2.4 : 3.2} />
-      <path d="M 378 278 C 436 278, 496 278, 496 232" fill="none" stroke={isLive ? INK : ACCENT} strokeWidth={isLive ? 2.4 : 3.2} />
+      <path d="M 384 114 L 446 178" stroke={INK} strokeWidth="2.4" />
+      <path d="M 384 238 C 446 238, 496 238, 496 206" fill="none" stroke={ACCENT} strokeWidth="2.8" />
 
+      {/* Optional 50% front controller */}
+      {showCtrl && (
+        <>
+          <path d="M 196 332 L 148 332 L 148 118 L 208 118" fill="none" stroke={CYAN} strokeWidth="2" opacity="0.5" />
+          <ControllerGlyph
+            x={194}
+            y={306}
+            w={196}
+            h={62}
+            variant={showPad ? 'drumpad' : 'keyboard'}
+            opacity={0.5}
+          />
+        </>
+      )}
+
+      {/* Hero Synth */}
       <SynthBox
         x={194}
-        y={236}
+        y={showCtrl ? 202 : 226}
         w={196}
-        h={86}
+        h={78}
         formFactor={synthFormFactor}
-        activeCurve={isLive ? 'filter' : 'none'}
+        activeCurve="filter"
         curveColor={ACCENT}
       />
     </svg>
   );
 }
 
-function Chapter02Diagram({ synthFormFactor, synth2FormFactor, detailActive }) {
-  return (
-    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Two synths each paired with a dedicated screen: laptop and wireless iPad">
-      {detailActive && (
-        <rect x="26" y="26" width="588" height="368" rx="4" fill="none" stroke={CYAN} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.55" />
-      )}
-      <LaptopScreen x={56} y={64} w={172} h={102} mode="filter" />
-      <SynthBox x={48} y={244} w={188} h={84} formFactor={synthFormFactor} activeCurve="filter" curveColor={ACCENT} />
-
-      <WirelessTablet x={412} y={70} w={164} h={94} />
-      <SynthBox x={404} y={244} w={188} h={84} formFactor={synth2FormFactor} activeCurve="adsr" curveColor={OLED_CYAN} />
-
-      <WifiLink x1={232} y1={116} x2={406} y2={116} />
-
-      <g transform="translate(262, 188)">
-        <rect x="0" y="0" width="116" height="52" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.9" />
-        <circle cx="20" cy="26" r="3.5" fill={ACCENT} />
-        <circle cx="96" cy="26" r="3.5" fill={CYAN} />
-        <text x="58" y="30" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>P1 · P2</text>
-      </g>
-
-      <path d="M 236 276 C 254 276, 262 248, 286 240" fill="none" stroke={INK} strokeWidth="2.4" />
-      <path d="M 404 276 C 386 276, 378 248, 354 240" fill="none" stroke={INK} strokeWidth="2.4" />
-    </svg>
-  );
-}
-
-function Chapter03Diagram({ subsectionId, detailActive, synthFormFactor, synth2FormFactor }) {
-  const isRearDetail = subsectionId === 'rear-hub-3d' || detailActive;
-  return (
-    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="One central computer serves as the MIDI Hub for synths, DAW recall, and wireless UI">
-      {isRearDetail ? (
-        <>
-          <rect x="24" y="24" width="592" height="372" rx="4" fill="none" stroke={ACCENT} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.55" />
-          <g transform="translate(46, 74)">
-            <rect x="0" y="0" width="234" height="106" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
-            <DinPort cx={74} cy={66} r={18} active color={ACCENT} label="IN" />
-            <DinPort cx={158} cy={66} r={18} active color={INK} label="OUT" />
-          </g>
-          <g transform="translate(360, 74)">
-            <rect x="0" y="0" width="234" height="106" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
-            <DinPort cx={76} cy={66} r={18} active color={ACCENT} label="IN" />
-            <DinPort cx={160} cy={66} r={18} active color={INK} label="OUT" />
-          </g>
-          <g transform="translate(132, 276)">
-            <rect x="0" y="0" width="376" height="86" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
-            <DinPort cx={54} cy={46} r={14} active color={ACCENT} />
-            <DinPort cx={124} cy={46} r={14} active color={INK} />
-            <line x1="188" y1="16" x2="188" y2="70" stroke={HAIR} strokeWidth="1" strokeDasharray="3 3" />
-            <DinPort cx={252} cy={46} r={14} active color={ACCENT} />
-            <DinPort cx={322} cy={46} r={14} active color={INK} />
-            <text x="89" y="20" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>P1</text>
-            <text x="287" y="20" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>P2</text>
-          </g>
-          <path d="M 186 308 L 120 158" stroke={ACCENT} strokeWidth="2.8" />
-          <path d="M 256 308 L 204 158" stroke={INK} strokeWidth="2.6" />
-          <path d="M 384 308 L 436 158" stroke={ACCENT} strokeWidth="2.8" />
-          <path d="M 454 308 L 520 158" stroke={INK} strokeWidth="2.6" />
-        </>
-      ) : (
-        <>
-          <LaptopScreen x={232} y={54} w={176} h={104} mode="filter" />
-          <g transform="translate(46, 86)">
-            <rect x="0" y="0" width="132" height="68" rx="5" fill={RAISE} stroke={INK} strokeWidth="1.8" />
-            <rect x="12" y="14" width="108" height="8" rx="2" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
-            <rect x="12" y="29" width="76" height="8" rx="2" fill={CYAN} />
-            <rect x="26" y="44" width="94" height="8" rx="2" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
-            <text x="66" y="84" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="8.5" fontWeight="700" fill={INK}>DAW</text>
-          </g>
-          <line x1="178" y1="118" x2="238" y2="118" stroke={CYAN} strokeWidth="2.2" strokeDasharray="5 4" />
-
-          <WirelessTablet x={464} y={70} w={132} h={82} />
-          <WifiLink x1={408} y1={112} x2={460} y2={112} />
-
-          <g transform="translate(260, 188)">
-            <rect x="0" y="0" width="120" height="48" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.9" />
-            <text x="60" y="28" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>P1 · P2</text>
-          </g>
-          <line x1="320" y1="158" x2="320" y2="188" stroke={INK} strokeWidth="2.6" />
-
-          <SynthBox x={56} y={266} w={184} h={80} formFactor={synthFormFactor} activeCurve="filter" curveColor={ACCENT} />
-          <SynthBox x={400} y={266} w={184} h={80} formFactor={synth2FormFactor} activeCurve="adsr" curveColor={OLED_CYAN} />
-          <path d="M 240 296 C 272 296, 286 266, 294 236" fill="none" stroke={ACCENT} strokeWidth="2.4" />
-          <path d="M 400 296 C 368 296, 354 266, 346 236" fill="none" stroke={ACCENT} strokeWidth="2.4" />
-        </>
-      )}
-    </svg>
-  );
-}
-
-function Chapter04Diagram({ subsectionId, synthFormFactor, synth2FormFactor }) {
-  const isOverhead = subsectionId === 'overhead-map' || subsectionId === 'overhead-with-ipad';
-  const showIpad = subsectionId === 'overhead-with-ipad';
+function LocalDevicesScenario({ subsectionId, synthFormFactor, synth2FormFactor, detailActive }) {
+  const isOverhead = subsectionId === 'local-overhead';
+  const padMode = subsectionId === 'rack-pad';
+  const ctrlVariant = padMode ? 'drumpad' : 'keyboard';
+  const showCtrl1 = synthFormFactor === 'rack';
+  const showCtrl2 = !showCtrl1 && (synth2FormFactor === 'rack' || padMode);
 
   return (
-    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Dual full-size keyboard studio rig routed through one central MIDI Hub">
+    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Two synths paired with dedicated local screens including a wireless iPad">
       {isOverhead && <DraftingGrid />}
+      {detailActive && !isOverhead && (
+        <rect x="26" y="26" width="588" height="368" rx="4" fill="none" stroke={CYAN} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.5" />
+      )}
 
-      <LaptopScreen x={246} y={48} w={148} h={88} mode="filter" />
+      {/* Hero 1:1 Left Station */}
+      <LaptopScreen x={56} y={54} w={172} h={98} />
+      <SynthBox x={48} y={showCtrl1 || showCtrl2 ? 198 : 228} w={188} h={76} formFactor={synthFormFactor} activeCurve="filter" curveColor={ACCENT} />
 
-      <g transform="translate(262, 160)">
-        <rect x="0" y="0" width="116" height="42" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.8" />
-        <text x="58" y="25" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="8.5" fontWeight="700" fill={INK}>P1 · P2</text>
-      </g>
-      <line x1="320" y1="136" x2="320" y2="160" stroke={INK} strokeWidth="2.4" />
+      {/* Hero 1:1 Right Station (100% cable-free wireless iPad) */}
+      <WirelessTablet x={412} y={58} w={164} h={92} />
+      <SynthBox x={404} y={showCtrl1 || showCtrl2 ? 198 : 228} w={188} h={76} formFactor={synth2FormFactor} activeCurve="adsr" curveColor={OLED_CYAN} />
 
-      <SynthBox x={64} y={178} w={156} h={72} formFactor={synthFormFactor} activeCurve="filter" curveColor={ACCENT} />
-      <SynthBox x={420} y={178} w={156} h={72} formFactor={synth2FormFactor} activeCurve="adsr" curveColor={OLED_CYAN} />
-      <line x1="220" y1="202" x2="262" y2="188" stroke={INK} strokeWidth="2.2" />
-      <line x1="420" y1="202" x2="378" y2="188" stroke={INK} strokeWidth="2.2" />
+      <WifiLink x1={232} y1={106} x2={406} y2={106} />
 
-      <g transform="translate(46, 294)">
-        <rect x="0" y="0" width="224" height="72" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
-        <rect x="10" y="8" width="204" height="10" rx="2" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
-        <circle cx="20" cy="13" r="3" fill={CYAN} />
-        <SynthKeysStrip x={10} y={24} w={204} h={38} keysCount={16} />
-      </g>
-      <g transform="translate(370, 294)">
-        <rect x="0" y="0" width="224" height="72" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
-        <rect x="10" y="8" width="204" height="10" rx="2" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
-        <circle cx="20" cy="13" r="3" fill={CYAN} />
-        <SynthKeysStrip x={10} y={24} w={204} h={38} keysCount={16} />
+      <g transform="translate(262, 168)">
+        <rect x="0" y="0" width="116" height="48" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.9" />
+        <circle cx="20" cy="24" r="3.5" fill={ACCENT} />
+        <circle cx="96" cy="24" r="3.5" fill={CYAN} />
+        <text x="58" y="28" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>P1 · P2</text>
       </g>
 
-      <path d="M 46 322 L 26 322 L 26 98 L 246 98" fill="none" stroke={CYAN} strokeWidth="2.4" />
-      <path d="M 594 322 L 614 322 L 614 98 L 394 98" fill="none" stroke={CYAN} strokeWidth="2.4" />
+      <path d="M 236 244 C 254 244, 262 222, 286 216" fill="none" stroke={ACCENT} strokeWidth="2.4" />
+      <path d="M 404 244 C 386 244, 378 222, 354 216" fill="none" stroke={ACCENT} strokeWidth="2.4" />
 
-      {showIpad && (
-        <g>
-          <WirelessTablet x={464} y={46} w={122} h={72} />
-          <WifiLink x1={398} y1={84} x2={458} y2={84} />
+      {/* 50% front controller */}
+      {showCtrl1 && (
+        <>
+          <path d="M 48 332 L 26 332 L 26 112 L 64 112" fill="none" stroke={CYAN} strokeWidth="2" opacity="0.5" />
+          <ControllerGlyph x={48} y={306} w={188} h={62} variant={ctrlVariant} opacity={0.5} />
+        </>
+      )}
+      {showCtrl2 && (
+        <>
+          <path d="M 404 332 L 320 332 L 320 250 L 228 118" fill="none" stroke={CYAN} strokeWidth="2" opacity="0.5" />
+          <ControllerGlyph x={404} y={306} w={188} h={62} variant={ctrlVariant} opacity={0.5} />
+        </>
+      )}
+    </svg>
+  );
+}
+
+function DawWorkflowScenario({ subsectionId, synthFormFactor, synth2FormFactor, detailActive }) {
+  const isRearDetail = subsectionId === 'rear-ports-3d';
+  const isOverhead = subsectionId === 'daw-overhead';
+  const showCtrl1 = synthFormFactor === 'rack';
+  const showCtrl2 = !showCtrl1;
+  const ctrl2Variant = synth2FormFactor === 'rack' ? 'keyboard' : 'drumpad';
+
+  if (isRearDetail) {
+    return (
+      <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Symmetric rear 5-pin DIN ports for both synths into one 2-port MIDI interface">
+        <rect x="24" y="24" width="592" height="372" rx="4" fill="none" stroke={ACCENT} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.55" />
+        <g transform="translate(46, 74)">
+          <rect x="0" y="0" width="234" height="106" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+          <DinPort cx={74} cy={66} r={18} color={ACCENT} label="IN" />
+          <DinPort cx={158} cy={66} r={18} color={INK} label="OUT" />
         </g>
+        <g transform="translate(360, 74)">
+          <rect x="0" y="0" width="234" height="106" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+          <DinPort cx={76} cy={66} r={18} color={ACCENT} label="IN" />
+          <DinPort cx={160} cy={66} r={18} color={INK} label="OUT" />
+        </g>
+        <g transform="translate(132, 276)">
+          <rect x="0" y="0" width="376" height="86" rx="5" fill={RAISE} stroke={INK} strokeWidth="2" />
+          <DinPort cx={54} cy={46} r={14} color={ACCENT} />
+          <DinPort cx={124} cy={46} r={14} color={INK} />
+          <line x1="188" y1="16" x2="188" y2="70" stroke={HAIR} strokeWidth="1" strokeDasharray="3 3" />
+          <DinPort cx={252} cy={46} r={14} color={ACCENT} />
+          <DinPort cx={322} cy={46} r={14} color={INK} />
+          <text x="89" y="20" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>P1</text>
+          <text x="287" y="20" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="9" fontWeight="700" fill={INK}>P2</text>
+        </g>
+        <path d="M 186 308 L 120 158" stroke={ACCENT} strokeWidth="2.8" />
+        <path d="M 256 308 L 204 158" stroke={INK} strokeWidth="2.6" />
+        <path d="M 384 308 L 436 158" stroke={ACCENT} strokeWidth="2.8" />
+        <path d="M 454 308 L 520 158" stroke={INK} strokeWidth="2.6" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="DAW workflow keeping classic controllers and live 1 to 1 synth screens together">
+      {isOverhead && <DraftingGrid />}
+      {detailActive && !isOverhead && (
+        <rect x="26" y="26" width="588" height="368" rx="4" fill="none" stroke={CYAN} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.5" />
+      )}
+
+      {/* 50% contextual DAW */}
+      <g transform="translate(24, 72)" opacity="0.5">
+        <rect x="0" y="0" width="98" height="62" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.6" />
+        <rect x="10" y="12" width="78" height="7" rx="1.5" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
+        <rect x="10" y="26" width="54" height="7" rx="1.5" fill={CYAN} />
+        <rect x="22" y="40" width="66" height="7" rx="1.5" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
+        <text x="49" y="76" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="8.5" fontWeight="700" fill={INK}>DAW</text>
+      </g>
+      <line x1="122" y1="104" x2="152" y2="104" stroke={CYAN} strokeWidth="2" strokeDasharray="5 4" opacity="0.5" />
+
+      {/* Hero 1:1 Left Station + Wireless iPad Right Station */}
+      <LaptopScreen x={148} y={54} w={156} h={94} />
+      <WirelessTablet x={430} y={58} w={152} h={88} />
+      <WifiLink x1={308} y1={104} x2={426} y2={104} />
+
+      {/* P1/P2 MIDI Hub */}
+      <g transform="translate(296, 168)">
+        <rect x="0" y="0" width="96" height="44" rx="4" fill={RAISE} stroke={INK} strokeWidth="1.9" />
+        <text x="48" y="26" textAnchor="middle" fontFamily="ui-monospace, monospace" fontSize="8.5" fontWeight="700" fill={INK}>P1 · P2</text>
+      </g>
+
+      {/* Hero Synths */}
+      <SynthBox x={96} y={198} w={172} h={74} formFactor={synthFormFactor} activeCurve="filter" curveColor={ACCENT} />
+      <SynthBox x={416} y={198} w={172} h={74} formFactor={synth2FormFactor} activeCurve="adsr" curveColor={OLED_CYAN} />
+      <path d="M 268 232 L 296 196" stroke={ACCENT} strokeWidth="2.4" />
+      <path d="M 416 232 L 392 196" stroke={ACCENT} strokeWidth="2.4" />
+
+      {/* 50% front controller */}
+      {showCtrl1 && (
+        <ControllerGlyph x={96} y={306} w={172} h={62} variant="keyboard" opacity={0.5} />
+      )}
+      {showCtrl2 && (
+        <ControllerGlyph x={416} y={306} w={172} h={62} variant={ctrl2Variant} opacity={0.5} />
       )}
     </svg>
   );
 }
 
 /**
- * Minimal World B inline SVG diagrams.
+ * Minimal World B inline SVG diagrams for the 3 Studio Scenarios.
  * Used for SSR prerendering, prefers-reduced-motion users, and no-WebGL fallback.
  */
 export function SetupStaticFallback({
-  sectionId = 'one-to-one',
+  sectionId = 'classic-synth',
   subsectionId,
   detailActive = false,
   synthFormFactor = 'groovebox',
@@ -385,45 +442,30 @@ export function SetupStaticFallback({
   className = '',
 }) {
   let diagram;
-  if (sectionId === 'one-to-one') {
+  if (sectionId === 'local-devices') {
     diagram = (
-      <Chapter01Diagram
+      <LocalDevicesScenario
         subsectionId={subsectionId}
-        synthFormFactor={synthFormFactor}
-        detailActive={detailActive}
-      />
-    );
-  } else if (sectionId === 'dual-screens') {
-    diagram = (
-      <Chapter02Diagram
         synthFormFactor={synthFormFactor}
         synth2FormFactor={synth2FormFactor}
         detailActive={detailActive}
       />
     );
-  } else if (sectionId === 'hub-routing') {
+  } else if (sectionId === 'daw-workflow') {
     diagram = (
-      <Chapter03Diagram
+      <DawWorkflowScenario
         subsectionId={subsectionId}
+        synthFormFactor={synthFormFactor}
+        synth2FormFactor={synth2FormFactor}
         detailActive={detailActive}
-        synthFormFactor={synthFormFactor}
-        synth2FormFactor={synth2FormFactor}
-      />
-    );
-  } else if (sectionId === 'studio-scale') {
-    diagram = (
-      <Chapter04Diagram
-        subsectionId={subsectionId}
-        synthFormFactor={synthFormFactor}
-        synth2FormFactor={synth2FormFactor}
       />
     );
   } else {
     diagram = (
-      <Chapter01Diagram
-        subsectionId="simple-link"
+      <ClassicSynthScenario
+        subsectionId={subsectionId}
         synthFormFactor={synthFormFactor}
-        detailActive={false}
+        detailActive={detailActive}
       />
     );
   }

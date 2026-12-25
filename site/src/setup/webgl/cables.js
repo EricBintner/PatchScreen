@@ -277,29 +277,42 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
       pB.clone()
     );
   } else if (kind === 'keysLeft') {
-    // Sweeps cleanly around the outer-left studio perimeter into computer.ctrlIn1
-    const outerX = Math.min(pA.x, pB.x) - 0.42;
+    // Exits rear of largeKeys1, sweeps left past synth's outer-left cheek into computer.ctrlIn1
+    const outerX = Math.min(pA.x - 1.35, pB.x - 0.48);
     pts.push(
       pA.clone(),
-      pA.clone().addScaledVector(nA, 0.24),
-      new Vector3(outerX, 0.065, pA.z - 0.25),
-      new Vector3(outerX, 0.065, pB.z + 0.35),
-      new Vector3(outerX + 0.26, 0.065, pB.z),
-      pB.clone().addScaledVector(nB, 0.26),
+      new Vector3(pA.x, 0.065, pA.z - 0.22),
+      new Vector3(outerX, 0.065, pA.z - 0.36),
+      new Vector3(outerX, 0.065, pB.z + 0.32),
+      new Vector3(outerX + 0.28, 0.065, pB.z),
+      pB.clone().addScaledVector(nB, 0.24),
       pB.clone()
     );
   } else if (kind === 'keysRight') {
-    // Symmetric outer-right sweep past Synth 2 into computer.ctrlIn2
-    const outerX = Math.max(pA.x, pB.x) + 0.42;
-    pts.push(
-      pA.clone(),
-      pA.clone().addScaledVector(nA, 0.24),
-      new Vector3(outerX, 0.065, pA.z - 0.25),
-      new Vector3(outerX, 0.065, pB.z + 0.35),
-      new Vector3(outerX - 0.26, 0.065, pB.z),
-      pB.clone().addScaledVector(nB, 0.26),
-      pB.clone()
-    );
+    if (pB.x < -0.8) {
+      // Tablet sits upper-right: route left through open center aisle in front of 2-PORT MIDI, never near tablet.
+      pts.push(
+        pA.clone(),
+        new Vector3(pA.x, 0.065, pA.z - 0.22),
+        new Vector3(0.85, 0.065, pA.z - 0.38),
+        new Vector3(0.0, 0.065, 0.52),
+        new Vector3(-0.92, 0.065, (0.52 + pB.z) * 0.5),
+        pB.clone().addScaledVector(nB, 0.24),
+        pB.clone()
+      );
+    } else {
+      // Symmetric outer-right sweep when computer is centered.
+      const outerX = Math.max(pA.x + 1.35, pB.x + 0.48);
+      pts.push(
+        pA.clone(),
+        new Vector3(pA.x, 0.065, pA.z - 0.22),
+        new Vector3(outerX, 0.065, pA.z - 0.36),
+        new Vector3(outerX, 0.065, pB.z + 0.32),
+        new Vector3(outerX - 0.28, 0.065, pB.z),
+        pB.clone().addScaledVector(nB, 0.24),
+        pB.clone()
+      );
+    }
   } else if (kind === 'usb') {
     if (pA.x > pB.x + 0.1 && pA.z > pB.z + 0.25) {
       // Proportional corridor wrap behind interface and clearly in front of computer base across all spreads.
@@ -411,8 +424,8 @@ function createWifiLink() {
   const arcCount = 4;
   const arcs = [];
   for (let i = 0; i < arcCount; i++) {
-    // Base unit ring sector (-39.6°..+39.6° facing local +X); inner radius trimmed dynamically for constant world weight.
-    const geo = new RingGeometry(0.72, 1.0, 36, 1, -Math.PI * 0.22, Math.PI * 0.44);
+    // Narrower unit ring sector (-30.6°..+30.6° facing local +X); inner radius trimmed for constant world weight.
+    const geo = new RingGeometry(0.72, 1.0, 36, 1, -Math.PI * 0.17, Math.PI * 0.34);
     geo.rotateX(-Math.PI / 2);
     const mat = new ShaderMaterial({
       vertexShader: WIFI_ARC_VERT,
@@ -473,7 +486,7 @@ function createWifiLink() {
       group.visible = true;
       group.position.set(
         tmpFrom.x + tmpDir.x * startDist,
-        0.34,
+        0.42,
         tmpFrom.z + tmpDir.z * startDist
       );
       group.rotation.y = Math.atan2(-tmpDir.z, tmpDir.x);

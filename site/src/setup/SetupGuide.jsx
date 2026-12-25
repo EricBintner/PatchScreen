@@ -20,10 +20,27 @@ function getInitialSubsectionMap() {
   return map;
 }
 
+function getEffectiveSubsectionId(section, rawSubId, synthFormFactor) {
+  if (
+    section?.id === 'classic-synth' &&
+    synthFormFactor === 'rack' &&
+    rawSubId === 'controller-auto'
+  ) {
+    return 'controller-keys';
+  }
+  return rawSubId;
+}
+
+function getVisibleSubsections(section, synthFormFactor) {
+  if (!Array.isArray(section?.subsections)) return [];
+  return section.subsections.filter(
+    (sub) => !(sub.hideWhenRack && synthFormFactor === 'rack'),
+  );
+}
+
 /**
- * Compacted 4-chapter World B marketing storytelling stage (/setup/).
- * Dieter Rams declutter pass: zero color names in copy, dot-only legend,
- * single 2D | 3D stage toggle, and minimal chapter cards.
+ * Non-linear 3-Scenario World B Studio Showcase (/setup/).
+ * Rack Completeness + 50% contextual opacity hierarchy + responsive large-screen spread.
  */
 export function SetupGuide() {
   const [activeSectionId, setActiveSectionId] = useState(SECTIONS[0].id);
@@ -92,12 +109,15 @@ export function SetupGuide() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const activeIndex = useMemo(
-    () => Math.max(0, SECTIONS.findIndex((s) => s.id === activeSectionId)),
+  const activeSection = useMemo(
+    () => SECTIONS.find((s) => s.id === activeSectionId) || SECTIONS[0],
     [activeSectionId],
   );
-  const activeSection = SECTIONS[activeIndex] || SECTIONS[0];
-  const activeSubsectionId = subsectionBySection[activeSectionId];
+  const activeSubsectionId = getEffectiveSubsectionId(
+    activeSection,
+    subsectionBySection[activeSectionId],
+    synthFormFactor,
+  );
   const activeSubObj = activeSection.subsections?.find((s) => s.id === activeSubsectionId);
   const isOverheadSub = Boolean(activeSubObj?.isOverhead);
 
@@ -171,17 +191,7 @@ export function SetupGuide() {
     [activeSectionId],
   );
 
-  const handleStep = useCallback(
-    (delta) => {
-      const nextIdx = Math.max(0, Math.min(SECTIONS.length - 1, activeIndex + delta));
-      if (nextIdx !== activeIndex) {
-        selectSection(SECTIONS[nextIdx].id, { scroll: true });
-      }
-    },
-    [activeIndex, selectSection],
-  );
-
-  // Activate one chapter at a time as the user scrolls
+  // Activate whichever scenario card is centered as the user scrolls
   useEffect(() => {
     if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') {
       return undefined;
@@ -228,32 +238,6 @@ export function SetupGuide() {
 
     return () => observer.disconnect();
   }, []);
-
-  // Silent keyboard ← / → navigation
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const onKeyDown = (event) => {
-      const target = event.target;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        handleStep(1);
-      } else if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        handleStep(-1);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleStep]);
 
   const handleWebGLError = useCallback(() => {
     setWebglFailed(true);
@@ -313,56 +297,29 @@ export function SetupGuide() {
             })}
           </div>
 
-          {/* Bottom stage caption + Prev/Next */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-center justify-between gap-3 px-4 py-3 lg:px-6 lg:py-4 bg-gradient-to-t from-canvas via-canvas/90 to-transparent">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="font-mono text-[11px] font-bold tracking-[0.06em] tabular-nums text-accent shrink-0">
-                {activeSection.number}
+          {/* Bottom Scenario Switcher Bar */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-center justify-center sm:justify-between gap-3 px-3 py-3 lg:px-6 lg:py-4 bg-gradient-to-t from-canvas via-canvas/90 to-transparent">
+            <div className="hidden sm:flex items-center gap-2 min-w-0">
+              <span className="font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink truncate">
+                {activeSection.shortLabel}
               </span>
-              <span className="font-mono text-[11px] uppercase tracking-[0.06em] text-ink truncate">
-                {activeSubObj ? activeSubObj.label : activeSection.title}
-              </span>
+              {activeSubObj && (
+                <>
+                  <span className="text-hairline-strong font-mono text-[11px]" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="font-mono text-[11px] uppercase tracking-[0.05em] text-ink-secondary truncate">
+                    {activeSubObj.label}
+                  </span>
+                </>
+              )}
             </div>
 
-            <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => handleStep(-1)}
-                disabled={activeIndex === 0}
-                className="h-8 px-2.5 rounded-[4px] border border-hairline-strong bg-canvas/95 font-mono text-[11px] text-ink hover:border-ink disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                aria-label="Previous chapter"
-              >
-                ← Prev
-              </button>
-              <button
-                type="button"
-                onClick={() => handleStep(1)}
-                disabled={activeIndex === SECTIONS.length - 1}
-                className="h-8 px-2.5 rounded-[4px] border border-hairline-strong bg-canvas/95 font-mono text-[11px] text-ink hover:border-ink disabled:opacity-35 disabled:pointer-events-none transition-colors"
-                aria-label="Next chapter"
-              >
-                Next →
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 4-Chapter Story Column */}
-        <div className="relative z-10 px-5 sm:px-8 lg:px-8 xl:px-10 2xl:px-12 pb-20">
-          {/* Editorial Header + 01–04 Index Rail + Dot-Only Signal Legend */}
-          <div className="pt-8 pb-6 lg:pt-10 border-b border-hairline">
-            <p className="eyebrow">Architecture &amp; Setup</p>
-            <h1 className="mt-2 text-3xl sm:text-4xl font-bold tracking-[var(--tracking-display)] leading-[1.06] text-ink">
-              One MIDI Hub.
-              <br />
-              Dedicated 1:1 screens.
-            </h1>
-            <p className="mt-3 text-sm leading-relaxed text-ink-secondary max-w-md">
-              Plug your synths into one computer once—then pair every instrument with its own modern screen and route full-size controllers across your studio.
-            </p>
-
-            {/* Clickable 01–04 Index Rail */}
-            <nav aria-label="Setup chapters" className="mt-6 flex items-center gap-1.5 flex-wrap">
+            <div
+              role="group"
+              aria-label="Studio scenarios"
+              className="pointer-events-auto inline-flex items-center rounded-[4px] border border-hairline-strong/85 bg-canvas/95 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)] shrink-0"
+            >
               {SECTIONS.map((sec) => {
                 const isActive = sec.id === activeSectionId;
                 return (
@@ -370,14 +327,52 @@ export function SetupGuide() {
                     key={sec.id}
                     type="button"
                     onClick={() => selectSection(sec.id, { scroll: true })}
-                    aria-current={isActive ? 'step' : undefined}
-                    className={`h-8 min-w-[2.5rem] px-2.5 rounded-[4px] border font-mono text-xs tabular-nums transition-colors ${
+                    aria-pressed={isActive}
+                    className={`px-2 sm:px-2.5 py-1 rounded-[3px] font-mono text-[10px] sm:text-[10.5px] tracking-[0.03em] whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'bg-ink text-canvas font-semibold'
+                        : 'text-ink-secondary hover:text-ink'
+                    }`}
+                  >
+                    {sec.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* 3-Scenario Story Column */}
+        <div className="relative z-10 px-5 sm:px-8 lg:px-8 xl:px-10 2xl:px-12 pb-20">
+          {/* Editorial Header + Named Scenario Switcher + Dot-Only Signal Legend */}
+          <div className="pt-8 pb-6 lg:pt-10 border-b border-hairline">
+            <p className="eyebrow">Studio Scenarios</p>
+            <h1 className="mt-2 text-3xl sm:text-4xl font-bold tracking-[var(--tracking-display)] leading-[1.06] text-ink">
+              Modern 1:1 screens
+              <br />
+              for classic synths.
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-ink-secondary max-w-[30rem]">
+              Explore complete studio setups—from a single synth or rack module to wireless local screens and full DAW integration.
+            </p>
+
+            {/* Named Scenario Rail */}
+            <nav aria-label="Studio scenarios" className="mt-6 flex items-center gap-1.5 flex-wrap">
+              {SECTIONS.map((sec) => {
+                const isActive = sec.id === activeSectionId;
+                return (
+                  <button
+                    key={sec.id}
+                    type="button"
+                    onClick={() => selectSection(sec.id, { scroll: true })}
+                    aria-pressed={isActive}
+                    className={`h-8 px-3 rounded-[4px] border font-mono text-xs transition-colors ${
                       isActive
                         ? 'bg-ink text-canvas border-ink font-semibold'
                         : 'bg-canvas text-ink-secondary border-hairline-strong/80 hover:border-ink hover:text-ink'
                     }`}
                   >
-                    {sec.number}
+                    {sec.shortLabel}
                   </button>
                 );
               })}
@@ -396,16 +391,21 @@ export function SetupGuide() {
             </div>
           </div>
 
-          {/* 4 Minimal Chapter Blocks */}
-          <ol ref={listRef} className="divide-y divide-hairline">
+          {/* 3 Non-Linear Scenario Cards */}
+          <ul ref={listRef} className="divide-y divide-hairline">
             {SECTIONS.map((section) => {
               const isActive = section.id === activeSectionId;
-              const selectedSub = subsectionBySection[section.id];
+              const selectedSub = getEffectiveSubsectionId(
+                section,
+                subsectionBySection[section.id],
+                synthFormFactor,
+              );
+              const visibleSubs = getVisibleSubsections(section, synthFormFactor);
 
               return (
                 <li
                   key={section.id}
-                  id={`step-${section.id}`}
+                  id={`scenario-${section.id}`}
                   data-setup-section={section.id}
                   onClick={() => {
                     if (!isActive) selectSection(section.id, { scroll: false });
@@ -421,7 +421,7 @@ export function SetupGuide() {
                       }`}
                       aria-hidden="true"
                     />
-                    <span className="eyebrow tabular-nums">{section.eyebrow}</span>
+                    <span className="eyebrow">{section.eyebrow}</span>
                   </div>
 
                   <h2 className="mt-3 text-2xl sm:text-[1.7rem] font-bold tracking-[var(--tracking-display)] leading-[1.12] text-ink">
@@ -432,14 +432,14 @@ export function SetupGuide() {
                     {section.description}
                   </p>
 
-                  {/* Clean Subsection Pills */}
-                  {Array.isArray(section.subsections) && section.subsections.length > 0 && (
+                  {/* Scenario Variation Pills */}
+                  {visibleSubs.length > 0 && (
                     <div
                       className="mt-5 flex flex-wrap gap-2"
                       role="group"
-                      aria-label={`${section.title} views`}
+                      aria-label={`${section.shortLabel} views`}
                     >
-                      {section.subsections.map((sub) => {
+                      {visibleSubs.map((sub) => {
                         const isSubActive = selectedSub === sub.id;
                         return (
                           <button
@@ -473,7 +473,7 @@ export function SetupGuide() {
                 </li>
               );
             })}
-          </ol>
+          </ul>
 
           {/* Compact World B Closing CTA */}
           <section className="mt-8 rounded-[6px] border border-hairline-strong bg-raised p-6 sm:p-7">

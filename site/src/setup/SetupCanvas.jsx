@@ -47,7 +47,7 @@ function chipToneClasses(tone) {
 
 function getPoseKey(pose) {
   return pose
-    ? `${pose.sectionId}|${pose.subsectionId}|${Boolean(pose.detailActive)}|${pose.synthFormFactor}|${pose.synth2FormFactor}`
+    ? `${pose.sectionId}|${pose.subsectionId}|${Boolean(pose.detailActive)}|${pose.synthFormFactor}|${pose.synth2FormFactor}|${pose.actors?.largeKeys1?.variant || ''}|${pose.actors?.largeKeys2?.variant || ''}`
     : '';
 }
 
@@ -118,10 +118,13 @@ export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
 
         const x = Math.round(item.x * 10) / 10;
         const y = Math.round(item.y * 10) / 10;
+        const muted = Boolean(item.muted);
+        const nextOpacity = muted ? '0.58' : '1';
         el.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -100%)`;
-        if (el.dataset.vis !== '1') {
-          el.style.opacity = '1';
+        if (el.dataset.vis !== '1' || el.dataset.muted !== (muted ? '1' : '0')) {
+          el.style.opacity = nextOpacity;
           el.dataset.vis = '1';
+          el.dataset.muted = muted ? '1' : '0';
         }
 
         const tone = item.tone || 'ink';

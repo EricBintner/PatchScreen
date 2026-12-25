@@ -2404,22 +2404,27 @@ function buildWorkstationActor(sharedUniforms) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*                       7. MASTER KEYBOARD (61-KEY)                          */
+/*              7. FRONT MIDI CONTROLLER (61-KEY / 4x4 DRUM PAD)              */
 /* -------------------------------------------------------------------------- */
 function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1 } = {}) {
   const root = new Group();
   root.name = `actor:${id}`;
   const isRight = side > 0;
+  const rearUsbX = side < 0 ? -0.55 : -0.45;
+  const footH = 0.024;
+
+  // ---- Variant A: 61-Key MIDI Controller Keyboard ----
+  const keyboardGroup = new Group();
+  keyboardGroup.name = `${id}:keyboard`;
 
   const W = 3.26;
   const D = 1.22;
   const H = 0.23;
-  const footH = 0.024;
 
-  // Rubber feet touching y = 0
+  // Subtle raised-tone feet so opacity = 0.5 shows zero dark X-ray spots through the chassis
   for (const sx of [-1.42, 1.42]) {
     for (const sz of [-0.46, 0.46]) {
-      addCylPart(root, sharedUniforms, {
+      addCylPart(keyboardGroup, sharedUniforms, {
         radiusTop: 0.08,
         radiusBottom: 0.09,
         height: footH,
@@ -2427,15 +2432,15 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
         x: sx,
         y: footH / 2,
         z: sz,
-        color: PALETTE.ink,
+        color: PALETTE.raised,
         hull: false,
         edges: false,
+        renderOrder: 3,
       });
     }
   }
 
-  // Main low-profile studio controller chassis
-  addBoxPart(root, sharedUniforms, {
+  addBoxPart(keyboardGroup, sharedUniforms, {
     w: W,
     h: H,
     d: D,
@@ -2445,9 +2450,8 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
     renderOrder: 3,
   });
 
-  // Side cheeks
   for (const s of [-1, 1]) {
-    addBoxPart(root, sharedUniforms, {
+    addBoxPart(keyboardGroup, sharedUniforms, {
       w: 0.06,
       h: H + 0.02,
       d: D + 0.01,
@@ -2459,8 +2463,7 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
     });
   }
 
-  // Upper brushed top rail
-  addBoxPart(root, sharedUniforms, {
+  addBoxPart(keyboardGroup, sharedUniforms, {
     w: W - 0.14,
     h: 0.018,
     d: 0.34,
@@ -2471,17 +2474,15 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
     renderOrder: 3,
   });
 
-  // Cyan active indicator dot on upper rail
-  const activeLedMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
-  const activeLed = new Mesh(new CircleGeometry(0.036, 16), activeLedMat);
-  activeLed.rotation.x = -Math.PI / 2;
-  activeLed.position.set(1.24, footH + H + 0.021, -0.36);
-  activeLed.renderOrder = 5;
-  root.add(activeLed);
+  const kbActiveLedMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
+  const kbActiveLed = new Mesh(new CircleGeometry(0.036, 16), kbActiveLedMat);
+  kbActiveLed.rotation.x = -Math.PI / 2;
+  kbActiveLed.position.set(1.24, footH + H + 0.021, -0.36);
+  kbActiveLed.renderOrder = 5;
+  keyboardGroup.add(kbActiveLed);
 
-  // Subtle mini encoder bank on upper-right rail
   for (let i = 0; i < 4; i++) {
-    addCylPart(root, sharedUniforms, {
+    addCylPart(keyboardGroup, sharedUniforms, {
       radiusTop: 0.044,
       radiusBottom: 0.05,
       height: 0.045,
@@ -2495,8 +2496,7 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
     });
   }
 
-  // Left pitch & mod wheels bay
-  addBoxPart(root, sharedUniforms, {
+  addBoxPart(keyboardGroup, sharedUniforms, {
     w: 0.34,
     h: 0.036,
     d: 0.62,
@@ -2507,7 +2507,7 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
     lineWidth: 1.15,
   });
   for (const wx of [-1.43, -1.29]) {
-    addCylPart(root, sharedUniforms, {
+    addCylPart(keyboardGroup, sharedUniforms, {
       radiusTop: 0.092,
       radiusBottom: 0.092,
       height: 0.044,
@@ -2522,19 +2522,18 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
       edges: false,
     });
   }
-  const wheelDotMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
-  const wheelDot = new Mesh(new CircleGeometry(0.022, 12), wheelDotMat);
-  wheelDot.rotation.x = -Math.PI / 2;
-  wheelDot.position.set(-1.36, footH + H + 0.036, -0.02);
-  wheelDot.renderOrder = 5;
-  root.add(wheelDot);
+  const kbWheelDotMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
+  const kbWheelDot = new Mesh(new CircleGeometry(0.022, 12), kbWheelDotMat);
+  kbWheelDot.rotation.x = -Math.PI / 2;
+  kbWheelDot.position.set(-1.36, footH + H + 0.036, -0.02);
+  kbWheelDot.renderOrder = 5;
+  keyboardGroup.add(kbWheelDot);
 
-  // 28 crisp white keys + raised #1E2228 2+3 accidental key groups (4 full octaves)
   const keyBedW = 2.66;
   const keyBedX = 0.2;
   const keyBedD = 0.66;
   const keyBedZ = 0.22;
-  addBoxPart(root, sharedUniforms, {
+  addBoxPart(keyboardGroup, sharedUniforms, {
     w: keyBedW,
     h: 0.048,
     d: keyBedD,
@@ -2556,13 +2555,13 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
     div.rotation.x = -Math.PI / 2;
     div.position.set(keyBedX - keyBedW / 2 + i * keyW, footH + H + 0.049, keyBedZ);
     div.renderOrder = 4;
-    root.add(div);
+    keyboardGroup.add(div);
   }
 
   const blackPattern = [1, 1, 0, 1, 1, 1, 0];
   for (let i = 0; i < whiteCount - 1; i++) {
     if (!blackPattern[i % 7]) continue;
-    addBoxPart(root, sharedUniforms, {
+    addBoxPart(keyboardGroup, sharedUniforms, {
       w: keyW * 0.62,
       h: 0.048,
       d: keyBedD * 0.56,
@@ -2576,38 +2575,183 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
     });
   }
 
-  // Outer-side USB MIDI controller output port recess
-  addBoxPart(root, sharedUniforms, {
-    w: 0.032,
-    h: 0.06,
-    d: 0.12,
-    x: side * (W / 2 + 0.062),
+  // Rear USB MIDI port recess
+  addBoxPart(keyboardGroup, sharedUniforms, {
+    w: 0.14,
+    h: 0.065,
+    d: 0.032,
+    x: rearUsbX,
     y: 0.11,
-    z: -0.25,
+    z: -D / 2 - 0.012,
+    color: PALETTE.oled,
+    edges: false,
+  });
+  root.add(keyboardGroup);
+
+  // ---- Variant B: 4x4 MIDI Drum Pad Controller ----
+  const drumpadGroup = new Group();
+  drumpadGroup.name = `${id}:drumpad`;
+
+  const pW = 2.04;
+  const pD = 1.24;
+  const pH = 0.21;
+
+  for (const sx of [-0.82, 0.82]) {
+    for (const sz of [-0.46, 0.46]) {
+      addCylPart(drumpadGroup, sharedUniforms, {
+        radiusTop: 0.075,
+        radiusBottom: 0.085,
+        height: footH,
+        radialSegments: 12,
+        x: sx,
+        y: footH / 2,
+        z: sz,
+        color: PALETTE.raised,
+        hull: false,
+        edges: false,
+        renderOrder: 3,
+      });
+    }
+  }
+
+  addBoxPart(drumpadGroup, sharedUniforms, {
+    w: pW,
+    h: pH,
+    d: pD,
+    y: footH + pH / 2,
+    color: PALETTE.canvas,
+    lineWidth: 1.95,
+    renderOrder: 3,
+  });
+
+  for (const s of [-1, 1]) {
+    addBoxPart(drumpadGroup, sharedUniforms, {
+      w: 0.055,
+      h: pH + 0.018,
+      d: pD + 0.01,
+      x: s * (pW / 2 + 0.0275),
+      y: footH + pH / 2 + 0.009,
+      color: PALETTE.raised,
+      lineWidth: 1.6,
+      renderOrder: 3,
+    });
+  }
+
+  // Left control rail with 4 minimal rotary encoders + active status dot
+  addBoxPart(drumpadGroup, sharedUniforms, {
+    w: 0.42,
+    h: 0.016,
+    d: pD - 0.16,
+    x: -0.71,
+    y: footH + pH + 0.007,
+    color: PALETTE.raised,
+    lineWidth: 1.15,
+    renderOrder: 3,
+  });
+
+  const padLedMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
+  const padLed = new Mesh(new CircleGeometry(0.032, 16), padLedMat);
+  padLed.rotation.x = -Math.PI / 2;
+  padLed.position.set(-0.71, footH + pH + 0.02, -0.44);
+  padLed.renderOrder = 5;
+  drumpadGroup.add(padLed);
+
+  for (let i = 0; i < 4; i++) {
+    addCylPart(drumpadGroup, sharedUniforms, {
+      radiusTop: 0.052,
+      radiusBottom: 0.058,
+      height: 0.052,
+      radialSegments: 14,
+      x: -0.71,
+      y: footH + pH + 0.032,
+      z: -0.22 + i * 0.22,
+      color: PALETTE.canvas,
+      lineWidth: 1.15,
+      outlinePx: 1.05,
+    });
+  }
+
+  // 4x4 grid of 16 square velocity pads
+  const padW = 0.22;
+  const padH = 0.032;
+  const padD = 0.17;
+  const gapX = 0.285;
+  const gapZ = 0.235;
+  const startX = -0.18;
+  const startZ = -0.35;
+
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) {
+      const isAccentPad = row === 0 && col === 0;
+      addBoxPart(drumpadGroup, sharedUniforms, {
+        w: padW,
+        h: padH,
+        d: padD,
+        x: startX + col * gapX,
+        y: footH + pH + padH / 2,
+        z: startZ + row * gapZ,
+        color: isAccentPad ? PALETTE.oledInk : PALETTE.well,
+        lineWidth: 1.35,
+        renderOrder: 4,
+      });
+    }
+  }
+
+  // Rear USB MIDI port recess
+  addBoxPart(drumpadGroup, sharedUniforms, {
+    w: 0.14,
+    h: 0.065,
+    d: 0.032,
+    x: rearUsbX,
+    y: 0.11,
+    z: -pD / 2 - 0.012,
     color: PALETTE.oled,
     edges: false,
   });
 
+  drumpadGroup.visible = false;
+  root.add(drumpadGroup);
+
+  // Rear-panel midiOut socket shared cleanly by both keyboard and drumpad variants
   const sockets = {
-    midiOut: { pos: new Vector3(side * (W / 2 + 0.08), 0.11, -0.25), normal: new Vector3(side, 0, 0) },
-    top: { pos: new Vector3(0, 0.34, -0.15), normal: new Vector3(0, 1, 0) },
+    midiOut: { pos: new Vector3(rearUsbX, 0.11, -0.63), normal: new Vector3(0, 0, -1) },
+    top: { pos: new Vector3(0, 0.34, 0.1), normal: new Vector3(0, 1, 0) },
   };
 
+  let variant = 'keyboard';
   let currentOpacity = 1;
+
+  function applyVariantVisibility() {
+    keyboardGroup.visible = variant === 'keyboard';
+    drumpadGroup.visible = variant === 'drumpad';
+  }
+
+  function setVariant(nextVariant) {
+    const resolved = nextVariant === 'drumpad' ? 'drumpad' : 'keyboard';
+    if (resolved === variant) return;
+    variant = resolved;
+    applyActorOpacity(root, currentOpacity);
+    applyVariantVisibility();
+  }
+
   return {
     id,
     root,
     sockets,
+    setVariant,
+    getVariant: () => variant,
     setOpacity(op) {
       currentOpacity = op;
       applyActorOpacity(root, op);
+      applyVariantVisibility();
     },
     getOpacity: () => currentOpacity,
     update(time, state) {
       const active = Boolean(isRight ? state.keys2Active : state.keys1Active);
       const col = active ? PALETTE.cyan : PALETTE.inkSecondary;
-      activeLedMat.color.set(col);
-      wheelDotMat.color.set(col);
+      kbActiveLedMat.color.set(col);
+      kbWheelDotMat.color.set(col);
+      padLedMat.color.set(col);
     },
   };
 }

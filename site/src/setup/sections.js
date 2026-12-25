@@ -43,72 +43,57 @@ export function getComplementarySynthFormFactor(primaryId) {
 
 export const SECTIONS = [
   {
-    id: 'one-to-one',
-    number: '01',
-    eyebrow: '01 · 1:1 Screen',
-    title: 'One synth. One modern screen.',
+    id: 'classic-synth',
+    shortLabel: 'Classic Synth',
+    eyebrow: 'Scenario · Single Synth',
+    title: 'A complete UI for your classic synth.',
     description:
-      'Plug your synth into your computer once. Every hidden filter, envelope, and patch opens up 1:1 right behind the hardware—while analog audio stays direct to your speakers.',
+      'Give any hardware synth a dedicated 1:1 screen right behind it. Every hidden filter, envelope, and patch opens up clearly—while analog audio goes straight to your speakers.',
     detailView: {
-      id: 'desk-1-3d',
+      id: 'classic-3d',
       label: '3D',
       trigger: 'clickable',
     },
     subsections: [
-      { id: 'simple-link', label: 'MIDI Link' },
-      { id: 'live-ui', label: 'Live UI' },
+      { id: 'controller-auto', label: 'Direct', hideWhenRack: true },
+      { id: 'controller-keys', label: 'MIDI Keys' },
+      { id: 'controller-pad', label: 'Drum Pad' },
     ],
   },
   {
-    id: 'dual-screens',
-    number: '02',
-    eyebrow: '02 · Dedicated Screens',
-    title: 'Two synths. Each gets its own screen.',
+    id: 'local-devices',
+    shortLabel: 'Local Devices',
+    eyebrow: 'Scenario · Multi-Device',
+    title: 'Add linked MIDI instruments on other local devices.',
     description:
-      'Add a second synth and pair a wireless iPad over local Wi-Fi. Each instrument keeps its own dedicated 1:1 display side by side.',
+      'Connect additional synths through one computer and open dedicated 1:1 screens on a local iPad or second display over Wi-Fi—each instrument keeps its own hands-on view.',
     detailView: {
-      id: 'desk-2-3d',
+      id: 'local-3d',
       label: '3D',
       trigger: 'clickable',
     },
     subsections: [
-      { id: 'pair-second', label: 'Second Screen' },
-      { id: 'dual-sync', label: 'Dual Sync' },
+      { id: 'rack-keys', label: 'MIDI Keys' },
+      { id: 'rack-pad', label: 'Drum Pad' },
+      { id: 'local-overhead', label: 'Overhead', isOverhead: true },
     ],
   },
   {
-    id: 'hub-routing',
-    number: '03',
-    eyebrow: '03 · Central Hub',
-    title: 'One computer runs the whole rig.',
+    id: 'daw-workflow',
+    shortLabel: 'DAW & Studio',
+    eyebrow: 'Scenario · DAW Workflow',
+    title: 'Connect to your DAW just like always—with modern synth UIs at your fingertips.',
     description:
-      'One computer owns every MIDI port, feeds wireless screens, and lets your DAW sequence and recall patches without port conflicts.',
+      'Keep your DAW and MIDI controllers wired the way you work today. Your DAW sequences tracks without port conflicts while every synth keeps a live 1:1 interface beside you.',
     detailView: {
-      id: 'hub-3d',
+      id: 'daw-3d',
       label: '3D',
       trigger: 'clickable',
     },
     subsections: [
-      { id: 'hub-recall', label: 'DAW & Hub' },
-      { id: 'rear-hub-3d', label: 'Rear Ports', isDetail: true },
-    ],
-  },
-  {
-    id: 'studio-scale',
-    number: '04',
-    eyebrow: '04 · Studio Scale',
-    title: 'Slide the iPad out. Add full-size keys.',
-    description:
-      'Set the wireless screen aside and front each synth with a full-size master keyboard—every controller routes cleanly through the same Hub.',
-    detailView: {
-      id: 'studio-3d',
-      label: '3D',
-      trigger: 'clickable',
-    },
-    subsections: [
-      { id: 'dual-keyboards', label: 'Studio' },
-      { id: 'overhead-map', label: 'Overhead', isOverhead: true },
-      { id: 'overhead-with-ipad', label: '+ Sidecar', isOverhead: true },
+      { id: 'daw-desk', label: 'Studio' },
+      { id: 'daw-overhead', label: 'Overhead', isOverhead: true },
+      { id: 'rear-ports-3d', label: 'Rear Ports', isDetail: true },
     ],
   },
 ];
