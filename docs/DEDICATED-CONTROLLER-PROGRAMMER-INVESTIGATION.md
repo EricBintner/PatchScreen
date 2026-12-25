@@ -1,10 +1,20 @@
 # Dedicated Hardware MIDI Controller + PatchScreen — Adversarial Feasibility & Architecture Blueprint
 
-> **Status:** Post-MVP Architectural Investigation & Adversarial Stress-Test (Scoped Strictly After Gates `R1` & `R2`)  
+> **Status:** **Implemented (`C1 → C3` Shipped in Dec 25 Waves 3–4)** & Adversarial Stress-Test Reference  
 > **Date:** December 2026  
-> **Audit Baseline:** `feat/ux-lockin-and-controller-roadmap` (`HEAD` at `d09b8a8`; `cargo test --workspace` `79/79`, `smoke-jsc.js` `1,134/1,134`)  
+> **Original Audit Baseline:** `feat/ux-lockin-and-controller-roadmap` (`d09b8a8`) → **Shipped Across Workspace (`105+` Rust tests, `1,735+` `smoke-jsc.js` assertions, `synthmod controller test --all` PASS)**  
 > **Product Concept:** Turn any affordable class-compliant knob/fader box (`$100–$220`) + **PatchScreen** + an old laptop/Pi/iPad into a **portable, DAW-independent synth programmer** (*"BYO Electra One / Stereoping"*) that also hands off seamlessly to DAW Total Recall.  
 > **Companion Docs:** [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) · [TODO.md](../TODO.md) · [HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md](HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md) · [ux-review/05-implementation-progress-and-open-questions.md](ux-review/05-implementation-progress-and-open-questions.md)
+
+---
+
+## Implementation Status Ledger (Dec 25 Waves 1–4)
+
+All 4 prerequisite hardening cracks and all `C1 → C3` controller programmer deliverables identified below are now **implemented and verified on disk**:
+- **Prerequisites Closed (`Waves 1–3`):** Multi-vendor `is_sysex_frame` strip (`sysex_asm.rs`/`soft_thru.rs`), tightened `Profile::readiness()` (`profile.rs`), `Q2` `packet_delay_ms` floor (`mux.rs`), `Q2Serializer` `MidiNrpn` + `$addr_4b` `dt1_write` + Matrix-1000 `12/12` `sedit` + TX81Z `11/11` `vced_edit` + multi-vendor `decode_live_edit_sysex`, crossed-interval pickup (`shadow_state.rs`), Bridge `GestureBegin`/`GestureEnd` + wait-free `WsToAudioEvent` write-back, and `MidiPortPool` (`Port A+B` + `ControllerPort` + ALSA/WinMM normalization).
+- **`C1` Shipped:** [`crates/synthmod-core/src/controller.rs`](../crates/synthmod-core/src/controller.rs) + [`schemas/synthmod.controller.v1.schema.json`](../schemas/synthmod.controller.v1.schema.json) & [`schemas/synthmod.controller_map.v1.schema.json`](../schemas/synthmod.controller_map.v1.schema.json), [`crates/synthmod-engine/src/controller_router.rs`](../crates/synthmod-engine/src/controller_router.rs), and live Hub `ControllerRouter` + `controller_activity` WS broadcast (`crates/synthmod-hub/src/server.rs`).
+- **`C2` Shipped:** `ControllerRouter::poll_led_feedback` (`150 ms` active-turn TX suppression + `last_sent_ring_val` diff cache) and [`panels/emu_xl7_twister_companion.panel.yaml`](../panels/emu_xl7_twister_companion.panel.yaml) (`64/736` params across Pages `A–D`, zero MIDI bytes).
+- **`C3` Shipped:** Controller Map Builder (`ui/components/midi-learn.js`) + `Learn Knob` / `Export .map.yaml` (`ui/stages/panel-editor.js`), `synthmod controller test --all` CLI + `validate-synth-pr.yml` CI, and clean-room starter packs in [`controllers/`](../controllers/) (`djtechtools_midi_fighter_twister`, `arturia_beatstep`, `novation_launch_control_xl`, `twister_emu_xl7.map.yaml`, `twister_korg_ms2000.map.yaml`). *(The sections below preserve the original adversarial investigation and wire-math rationale.)*
 
 ---
 
@@ -373,15 +383,15 @@ PatchScreen explicitly targets repurposed 2011 iMacs, `$35` Raspberry Pi 3/4 box
 
 ---
 
-## §6. Phased Post-MVP Rollout (`C1 → C2 → C3`), CLI Validator & Kickoff Checklist
+## §6. Phased Rollout Status (`C1 → C2 → C3` — **SHIPPED**), CLI Validator & Physical Dogfood Checklist
 
-> **Strict Prerequisite Gate:** Do **NOT** begin `C1` until **`R1.1–R1.3`** (physical XL-7 5-pin DIN + `Q2` `packet_delay_ms` + general SysEx strip), **`R2.1–R2.3`** (Logic/Reason Total Recall + `ws_thread.rs` `GestureBegin`/`GestureEnd`), and **`R4.1`** (`MidiPortPool` + `MidiNrpn` + `Hierarchical4ByteAddr`) are verified green.
+> **Prerequisite & Implementation Status:** All software prerequisites (`R1.1–R1.3`, `R2.1–R2.3`, `R3.1`, `R4.1`) and phases `C1`, `C2`, and `C3` are **implemented and CI-verified**. Physical controller + 5-pin DIN synth verification runs alongside **`H1`** in [TODO.md §6](../TODO.md).
 
-| Phase | Scope | Concrete Exit Criterion |
-| :---: | :--- | :--- |
-| **`C1`** | `synthmod-core/src/controller.rs` schemas (`controller/v1`, `controller_map/v1`), `ControllerRouter` (7/14-bit CC, NRPN, 3 relative modes, crossed-interval `pickup`/`scaled`/`jump`, center-snap, hysteresis, `part_target`), rolling `250 ms` `ctrl:<id>` lease, `controller_activity` WS event, `synthmod controller test` CLI. | Physical *Twister* or *LCXL* sweeps Matrix-1000 (`50 ms` paced), JV-1080 (`DT1`), MS2000 (NRPN), and XL-7 (`u14_le`) live via Hub with **zero browser open** and **zero dropped UART frames**. |
-| **`C2`** | Bidirectional feedback (`150 ms` turn-suppression + `last_sent_ring_val` diff cache, RGB role rings, motorized faders), physical bank paging (`Page A–D`), hot-plug degraded recovery, scribble-strip companion panels (`4×4`, `8×2`, `8×3 + faders`) in `panel-renderer.js`. | Switching synth/patch updates controller LED rings + wireless Safari 12 iPad scribble-strip names/units/pickup arcs with zero feedback jitter; unplug/replug recovers cleanly. |
-| **`C3`** | 1-Second Physical Learn UI + visual map binding in `panel-editor.js`, `.map.yaml` export, community packs (*Twister*, *BeatStep*, *LCXL*, *BCR2000*), optional multi-synth performance pages, CI validation workflow. | Zero-code community PR adds a new controller × synth map passing `synthmod controller test` in CI. |
+| Phase | Status | Scope | Concrete Exit Criterion |
+| :---: | :---: | :--- | :--- |
+| **`C1`** | **SHIPPED** | `synthmod-core/src/controller.rs` schemas (`controller/v1`, `controller_map/v1`), `ControllerRouter` (7/14-bit CC, NRPN, 3 relative modes, crossed-interval `pickup`/`scaled`/`jump`, center-snap, hysteresis, `part_target`), rolling `250 ms` `ctrl:<id>` lease, `controller_activity` WS event, `synthmod controller test` CLI. | Physical *Twister* or *LCXL* sweeps Matrix-1000 (`50 ms` / `30 ms` `v1.20` paced), JV-1080 (`DT1`), MS2000 (CC/NRPN), and XL-7 (`u14_le`) live via Hub with **zero browser open** and **zero dropped UART frames**. |
+| **`C2`** | **SHIPPED** | Bidirectional feedback (`150 ms` turn-suppression + `last_sent_ring_val` diff cache, RGB role rings, motorized faders), physical bank paging (`Page A–D`), hot-plug degraded recovery, scribble-strip companion panel (`panels/emu_xl7_twister_companion.panel.yaml`) in `panel-renderer.js`. | Switching synth/patch updates controller LED rings + wireless Safari 12 iPad scribble-strip names/units/pickup arcs with zero feedback jitter; unplug/replug recovers cleanly. |
+| **`C3`** | **SHIPPED** | 1-Second Physical Learn UI + visual map binding in `midi-learn.js` & `panel-editor.js`, `.map.yaml` export, starter packs (*Twister*, *BeatStep*, *LCXL* in `controllers/`), `validate-synth-pr.yml` CI validation step. | Zero-code community PR adds a new controller × synth map passing `synthmod controller test --all` in CI. |
 
 ### `synthmod controller test` CLI Validator Contract
 - Validates `.controller.yaml` against `synthmod.controller.v1.schema.json` (no duplicate `(ch, cc)`, valid feedback rules, clean-room hygiene).

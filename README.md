@@ -1,6 +1,6 @@
 # PatchScreen
 
-Status: **v0.1 Alpha — Core Software Hardening (`R0–R4`) & 5-Essentials Pass Complete** — featuring 736-parameter **E-MU XL-7 & Proteus 2000** parity, the **Hardware Control Design System** (`v1` + `v1.5` `wheel`/`patch_bay`), declarative **`synthmod.panel/v1`** blueprints, the inline **`Edit Layout` Visual Panel Editor**, **AUv2/VST3/CLAP DAW Total-Recall Bridge**, and an **AI-first synth-authoring pipeline** (`AGENTS.md` + Browser Panel Sandbox). See **[TODO.md](TODO.md)** for the master engineering checklist and **`Q1 → Q8` Execution Queue**, **[SYNTHS.md](SYNTHS.md)** for supported synths & Two-Axis verification badges, and **[docs/CUSTOMER-ENTRY-AND-SETUP.md](docs/CUSTOMER-ENTRY-AND-SETUP.md)** for connecting vintage MIDI hardware.
+Status: **v0.1 Feature-Complete (Waves 1–4 Shipped)** — featuring 736-parameter **E-MU XL-7 & Proteus 2000** parity (with declarative `synthmod.panel/v1` faceplates), declarative **`synthmod.overlay/v1`** ROM/board/firmware overlays, **`C1 → C3` Dedicated Hardware MIDI Controller Programmer Mode** (`.controller.yaml` + `.map.yaml` + companion scribble-strip panels), the inline **`Edit Layout` Visual Panel Editor**, `auval -strict`-verified **AUv2 (`aumf`)/VST3/CLAP DAW Total-Recall Bridge**, zero-Electron **`PatchScreen.app`** packaging, and an **AI-first synth-authoring pipeline** (`AGENTS.md` + Browser Panel Sandbox). See **[TODO.md](TODO.md)** for the master engineering checklist and remaining hardware/host sign-off queue (`H1–H2`, `P1–P3`), **[SYNTHS.md](SYNTHS.md)** for supported synths & Two-Axis verification badges, and **[docs/CUSTOMER-ENTRY-AND-SETUP.md](docs/CUSTOMER-ENTRY-AND-SETUP.md)** for connecting vintage MIDI hardware.
 
 > **Don't see your synth yet? Let your AI build its faceplate with PatchScreen's real hardware controls.**
 > 1. **Grab the prompt** — Browser-only (zero Terminal/Git): **[docs/BUILD-MY-SYNTH-PROMPT.md](docs/BUILD-MY-SYNTH-PROMPT.md)**. Coding agents (Claude Code, Codex, Cursor, Gemini CLI, Antigravity): **[AGENTS.md](AGENTS.md)** ([`CLAUDE.md`](CLAUDE.md)).
@@ -17,18 +17,19 @@ PatchScreen is an open-source, open-standard studio hub, AUv2/VST3/CLAP DAW tota
 ├── CLAUDE.md         Short entrypoint forwarding Claude Code / coding agents to AGENTS.md
 ├── TODO.md           Master internal engineering checklist, non-cap rules & packaging gates
 ├── SYNTHS.md         Public synth compatibility matrix, Two-Axis badges & request board
-├── .github/          GitHub Issue templates (panel submission, synth & feature requests) + PR CI
-├── docs/             Specifications, Build-My-Synth prompt, customer entry point, plans, and ADRs
-├── schemas/          Closed JSON Schema contracts (synthmod.panel.v1.schema.json)
-├── panels/           Declarative front-panel blueprints (*.panel.yaml — zero MIDI bytes, zero JS/CSS)
-├── profiles/         Clean-room synth profiles (*.synth.yaml + optional CSV tables + templates/)
+├── .github/          Issue templates + PR validator CI (validate-synth-pr.yml) & cross-OS release matrix (release-builds.yml)
+├── docs/             Specifications (SPEC.md v0.1 + v0.2 overlays), Build-My-Synth prompt, customer setup, plans, and ADRs
+├── schemas/          Closed JSON Schema contracts (synthmod.{panel,controller,controller_map}.v1.schema.json)
+├── panels/           Declarative front-panel & controller companion blueprints (*.panel.yaml — zero MIDI bytes, zero JS/CSS)
+├── profiles/         Clean-room synth profiles (*.synth.yaml + CSV tables + overlays/*.overlay.yaml + templates/)
+├── controllers/      Clean-room MIDI controller hardware definitions (*.controller.yaml) & synth maps (*.map.yaml)
 ├── crates/
-│   ├── synthmod-core/    Profile & panel loaders/validators, CSV resolver, codecs/checksums, wire types
-│   ├── synthmod-engine/  Q0–Q3 Priority MUX, atomic Q2 serializer, ShadowState, Recall, SQLite+FTS5 DB
-│   └── synthmod-hub/     axum/WS :48100 Hub daemon, midir virtual port, mDNS, auth, unified CLI
+│   ├── synthmod-core/    Profile, overlay, panel & controller loaders/validators, CSV resolver, codecs/checksums, wire types
+│   ├── synthmod-engine/  Q0–Q3 MUX, Q2 serializer, ShadowState, Recall, ControllerRouter, 512-step History, SHA-256 .syx Vault, SQLite+FTS5 DB
+│   └── synthmod-hub/     axum/WS :48100 Hub daemon, MidiPortPool (32-ch Port A+B + ControllerPort), LiveDinTransport, mDNS, auth, unified CLI
 ├── plugins/
-│   └── synthmod-bridge/  CLAP/AUv2/VST3 DAW bridge (rtrb + 1 std::thread sync tungstenite, no tokio)
-├── scripts/          Plugin bundling, Universal 2 macOS builder & ad-hoc signing (bundle-bridge.sh, build-universal-macos.sh)
+│   └── synthmod-bridge/  CLAP/AUv2 (aumf)/VST3 DAW bridge (rtrb + 1 std::thread sync tungstenite, no tokio)
+├── scripts/          Plugin bundling, Universal 2 builder & zero-Electron PatchScreen.app packager (bundle-bridge.sh, build-universal-macos.sh, build-macos-app.sh)
 ├── ui/               Zero-Node ES2017 Safari-12-safe shell (3 CSS + 21 JS scripts), Design System controls, panel renderer/editor, QR pairing, showcase & jsc tests
 ├── site/             Marketing site & interactive 3-scenario WebGL /setup/ wiring guide (Vite MPA)
 └── reference-repos/  Local-only read-only research clones (gitignored)
@@ -44,11 +45,12 @@ cargo deny check licenses bans advisories
 # 2. Verify DAW bridge plugin stays free of tokio/axum/rusqlite/midir/vst3-sys
 cargo tree -p synthmod-bridge
 
-# 3. Validate synth profiles & golden SysEx byte vectors
+# 3. Validate synth profiles, expansion overlays (profiles/overlays/*.overlay.yaml) & golden SysEx vectors
 cargo run -p synthmod-hub -- profile test --all
 
-# 4. Validate declarative hardware panels (schema, param refs, grid collisions, hygiene)
+# 4. Validate declarative hardware panels & MIDI controller packs
 cargo run -p synthmod-hub -- panel test --all
+cargo run -p synthmod-hub -- controller test --all
 
 # 5. Run Safari-12 ES2017 UI + mocked WebSocket wire smoke suite (macOS JavaScriptCore)
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc ui/tests/smoke-jsc.js
@@ -64,19 +66,22 @@ open "http://127.0.0.1:48100/screen/xl7#token=${TOKEN}"
 ### Unified `synthmod` CLI
 
 - `synthmod hub [--port 48100] [--host 127.0.0.1] [--lan-host <host>] [--db <path>] [--token-file <path>] [--profile <yaml>] [--inst-id xl7] [--ui-dir ui] [--no-midi] [--no-mdns]`
-- `synthmod profile test [<path/to/profile.synth.yaml> | --all]`
+- `synthmod profile test [<path/to/profile.synth.yaml> | --all]` *(also validates `profiles/overlays/*.overlay.yaml`)*
 - `synthmod profile sim [<path/to/profile.synth.yaml> | --all]`
 - `synthmod panel test [<path/to/panel.panel.yaml> [--profile <yaml>] | --all] [--markdown-summary]`
+- `synthmod controller test [<path/to/controller_or_map.yaml> | --all]`
 - `synthmod token [--token-file <path>]`
 - `synthmod dump [--list-ports | --inspect <file.syx>]`
 - `synthmod midi list`
 
-### Building DAW Bridge & Universal 2 macOS Bundles (`.clap`, `.vst3`, `.component`)
+### Building `PatchScreen.app`, DAW Bridge & Universal 2 macOS Bundles
 
 ```zsh
-./scripts/bundle-bridge.sh                     # Native host DAW plugin bundles
+./scripts/bundle-bridge.sh                     # Native host DAW plugin bundles (.clap, .vst3, .component aumf)
 ./scripts/build-universal-macos.sh --check     # Verify rustup targets & MACOSX_DEPLOYMENT_TARGET=10.15
 ./scripts/build-universal-macos.sh             # Full x86_64 + arm64 Universal 2 Hub + Bridge build & lipo/otool check
+./scripts/build-macos-app.sh --check           # Verify zero-Electron PatchScreen.app launcher prerequisites
+./scripts/build-macos-app.sh --universal       # Assemble Universal 2 PatchScreen.app (with bundled ui/, profiles/, panels/, controllers/)
 ```
 
 ## Documentation

@@ -1,6 +1,6 @@
-# Synth Modernizer Open Standard Specification — v0.1 (Draft)
+# Synth Modernizer Open Standard Specification — v0.1 & Additive v0.2 Extensions
 
-> **Status:** Draft v0.1 | **Date:** December 2026  
+> **Status:** Draft v0.1 + Additive v0.2 (`storage:` & `synthmod.overlay/v1`) | **Date:** December 2026  
 > **Licenses:** Specification & schemas **`CC0-1.0`** (Public Domain Dedication) · Reference implementations & community profiles **`MIT OR Apache-2.0`**  
 > **Companion Docs:** [PLAN.md](PLAN.md) · [synth-modernizer-research-and-architecture.md](research/synth-modernizer-research-and-architecture.md) · [xl7-original-question-and-guide.md](research/xl7-original-question-and-guide.md)
 
@@ -590,6 +590,67 @@ To uphold the Strict Decoupling Rule (§1.2), `GET /v1/instruments/{inst_id}/sch
     ]
   }
 }
+```
+
+### 2.9 Additive Hardware Expansion & Firmware Overlay Standard (`synthmod.overlay/v1`, `v0.2`)
+
+Many hardware synthesizers in working studios have **installed SIMM ROMs, PCM/wave expansion boards, synthesis plug-in cards, or third-party/updated OS firmwares** (e.g., E-MU Proteus 2000 SIMM ROMs, Roland `SR-JV80` / `SRX` boards, Oberheim Matrix-1000 `v1.20` EPROM). Rather than forking or duplicating 95% of a base `.synth.yaml`, conformant `v0.2` Hubs support standalone declarative overlay files stored at `profiles/overlays/<name>.overlay.yaml`.
+
+#### Normative `synthmod.overlay/v1` Fields
+
+| Field | Type / Values | Required | Normative Semantics |
+| :--- | :--- | :---: | :--- |
+| `schema` | `"synthmod.overlay/v1"` | Yes | Exact literal schema identifier. |
+| `id` | `string` matching `[a-z0-9._-]+` | Yes | Canonical overlay ID (e.g., `emu.rom.composer`, `roland.sr_jv80.vintage`, `oberheim.matrix1000.v120`). |
+| `name` | `string` (non-empty) | Yes | Human-readable expansion or firmware title shown in `Setup`. |
+| `kind` | `rom_expansion` \| `synth_board` \| `firmware_upgrade` | Yes | High-level classification of the hardware/firmware add-on. |
+| `target_profiles` | `string[]` | Cond. | Target `Profile.meta.id` values. At least one entry in `target_profiles` or `target_families` **MUST** be declared. |
+| `target_families` | `string[]` | Cond. | Target `Profile.meta.family` values (allows one ROM/board overlay to match an entire rack family). |
+| `description` | `string` | No | Concise summary of added banks, waveforms, parameters, or timing overrides. |
+| `license` | `string` | Yes | SPDX license expression; official repository overlays **MUST** include `MIT` or `Apache-2.0` (`MIT OR Apache-2.0`). |
+| `rom_disclaimer` | `string` | No | Clean-room declaration confirming zero factory ROM waveforms, firmware binaries, or copyrighted preset banks are bundled. |
+| `discovery_match` | `{ emu_rom_id?: u16, identity_version_prefix?: string, sysex_prefix?: u8[] }` | No | Optional auto-discovery matcher linking live SysEx inquiry responses (`0x0A → 0x09` SIMM ROM IDs, `F0 7E <dev> 06 02` ASCII version prefixes, or vendor SysEx prefixes) to this overlay. |
+| `banks[]` | `StorageBank[]` | No | Additive preset banks merged idempotently by `bank.id` into `Profile.storage.banks` (target profile **MUST** define `storage:`). |
+| `enum_extensions` | `{ <param_id>: string[] }` | No | Appends deduplicated enum option labels to existing target `parameters[].id` entries; when `value_type == "enum"`, `range[1]` **MUST** expand automatically to `range[0] + enum_values.len() - 1`. |
+| `semantic_blocks[]` | `SemanticBlock[]` | No | Additive UI block descriptors merged idempotently by `block.id`. |
+| `codecs` | `{ <codec_name>: CodecDef }` | No | Additive wire codecs inserted if not already defined on the base profile. |
+| `parameters[]` | `ParameterDef[]` | No | Additive parameters appended to `Profile.parameters`; duplicate `id` or `index` values against the base profile (or earlier applied overlays) **MUST** be rejected. |
+| `packet_delay_ms` | `{ min?: u32, max?: u32, default?: u32, safe_fallback?: u32, dump_upload_min_ms?: u32 }` | No | Overrides `capabilities.packet_delay_ms` (`min <= max` enforced) — e.g., lowering Matrix-1000 `Q2` pacing from `50 ms` (`v1.11`) to `30 ms` (`v1.20`). |
+
+#### Atomic Application, Hygiene & Live Schema Rules
+1. **Strict String Hygiene:** Every string field in `synthmod.overlay/v1` **MUST** reject `<script`, `<svg`, `onerror=`, `javascript:`, `http://`, `https://`, and `data:image/` (case-insensitive).
+2. **Atomic Merge (`Profile::apply_overlay`):** Applying an overlay **MUST** operate atomically on a cloned `Profile` — merging `packet_delay_ms`, `semantic_blocks`, `codecs`, `banks`, `enum_extensions`, and `parameters`, re-running full profile invariant validation, and recomputing `schema_hash` before committing. If any step fails, the base profile remains unmodified.
+3. **Runtime Hub Sync:** Enabling or disabling overlays via `PUT /v1/instruments/{inst_id}/overlays` reloads the base profile, applies the ordered enabled overlays, updates `PriorityMux` `Q2` `packet_delay_ms` when overridden, and serves the updated `schema_hash`, `banks[]`, and `parameters[]` on `GET /v1/instruments/{inst_id}/schema`.
+
+```yaml
+# Example: profiles/overlays/oberheim_matrix1000_v120.overlay.yaml
+schema: synthmod.overlay/v1
+id: oberheim.matrix1000.v120
+name: "Oberheim Matrix-1000 Firmware v1.20"
+kind: firmware_upgrade
+target_profiles: [oberheim.matrix_1000]
+target_families: [oberheim_matrix]
+license: MIT OR Apache-2.0
+rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+discovery_match:
+  identity_version_prefix: "1.20"
+packet_delay_ms:
+  default: 30
+  safe_fallback: 50
+  dump_upload_min_ms: 180
+parameters:
+  - id: dco1.pulse_width
+    index: 12
+    block: dco
+    role: pw
+    label: "DCO 1 Pulse Width"
+    value_type: int
+    range: [0, 63]
+    default: 32
+    codec_ref: sedit
+    layer_context: -1
+    param_id_wire: [0x03]
+    automatable_priority: 1
 ```
 
 ### 2.7 Portability Proof Excerpts

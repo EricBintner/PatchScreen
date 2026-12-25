@@ -3,10 +3,11 @@
 Welcome to **PatchScreen** (`synthmod`). This file is the single source of truth for **Claude Code, Codex, Cursor, Gemini CLI, and Antigravity**. Follow it verbatim when adding or updating synthesizers, profiles, or hardware faceplates.
 
 > **Companion References:**
-> - Panel JSON Schema: [`schemas/synthmod.panel.v1.schema.json`](schemas/synthmod.panel.v1.schema.json)
-> - Reference Flagship Panels: [`panels/emu_xl7.panel.yaml`](panels/emu_xl7.panel.yaml) · [`panels/korg_ms2000.panel.yaml`](panels/korg_ms2000.panel.yaml)
+> - JSON Schemas: [`schemas/synthmod.panel.v1.schema.json`](schemas/synthmod.panel.v1.schema.json) · [`schemas/synthmod.controller.v1.schema.json`](schemas/synthmod.controller.v1.schema.json) · [`schemas/synthmod.controller_map.v1.schema.json`](schemas/synthmod.controller_map.v1.schema.json)
+> - Reference Flagship & Companion Panels: [`panels/emu_xl7.panel.yaml`](panels/emu_xl7.panel.yaml) · [`panels/emu_proteus2000.panel.yaml`](panels/emu_proteus2000.panel.yaml) · [`panels/korg_ms2000.panel.yaml`](panels/korg_ms2000.panel.yaml) · [`panels/emu_xl7_twister_companion.panel.yaml`](panels/emu_xl7_twister_companion.panel.yaml)
+> - Expansion Overlays & Controller Packs: [`profiles/overlays/`](profiles/overlays/) (`synthmod.overlay/v1`) · [`controllers/`](controllers/) (`synthmod.controller/v1` & `synthmod.controller_map/v1`)
 > - Live Control Catalog & Browser Sandbox: [`ui/showcase/index.html`](ui/showcase/index.html)
-> - Profile Authoring Guide & Storage Tiers: [`docs/CONTRIBUTING_PROFILES.md`](docs/CONTRIBUTING_PROFILES.md)
+> - Profile & Overlay Authoring Guide: [`docs/CONTRIBUTING_PROFILES.md`](docs/CONTRIBUTING_PROFILES.md)
 > - Browser-Only (No-CLI) Prompt: [`docs/BUILD-MY-SYNTH-PROMPT.md`](docs/BUILD-MY-SYNTH-PROMPT.md)
 
 ---
@@ -18,23 +19,26 @@ PatchScreen separates **hardware protocol truth** from **front-panel visual layo
 | Layer | Path | Responsibility |
 | :--- | :--- | :--- |
 | **Protocol Profile** | `profiles/<mfr>_<model>.synth.yaml` *(+ optional CSV)* | MIDI CCs, NRPNs, SysEx codecs, checksums, parameter ranges, `enum_values`, `storage:` dump specs, and byte-exact `golden_tests[]`. **Zero UI/layout fields.** |
+| **Expansion Overlay** | `profiles/overlays/<name>.overlay.yaml` | Declarative `synthmod.overlay/v1` add-ons (SIMM ROMs, wave/synth boards, firmware upgrades) merging additive `banks[]`, `enum_extensions`, `parameters[]`, and `packet_delay_ms`. |
 | **Panel Blueprint** | `panels/<mfr>_<model>.panel.yaml` | Declarative `synthmod.panel/v1` rack-grid layout referencing canonical `param` IDs from the profile. **Zero MIDI bytes, zero SysEx, zero JS/CSS.** |
-| **JSON Schema** | `schemas/synthmod.panel.v1.schema.json` | Closed contract validating every panel field, control `type`/`style`/`mode`/`iconSet`/`ledColor`, and grid bound. |
-| **Rust Core & Hub** | `crates/synthmod-core/`, `crates/synthmod-engine/`, `crates/synthmod-hub/` | Profile/panel loaders, validators (`synthmod profile test`, `synthmod panel test`), Priority MUX, SQLite+FTS5 library, HTTP/WS `:48100` Hub daemon. |
-| **DAW Bridge** | `plugins/synthmod-bridge/` | CLAP/AUv2/VST3 total-recall bridge (`rtrb` + sync WebSocket; no `tokio`/`axum`/`rusqlite`/`midir`). |
-| **Safari-12 UI** | `ui/` | Zero-Node classic `ES2017` IIFEs (`window.SynthMod.*`), 3 skins (`hardware`, `metal`, `vector`), universal `ui/stages/panel-renderer.js`, and `/showcase/` sandbox. |
+| **Controller & Map Packs** | `controllers/*.controller.yaml` · `controllers/*.map.yaml` | Clean-room `synthmod.controller/v1` knob-box hardware definitions & `synthmod.controller_map/v1` `Pages A–D` synth bindings (3-file separation from `.panel.yaml`). |
+| **JSON Schemas** | `schemas/synthmod.{panel,controller,controller_map}.v1.schema.json` | Closed contracts validating panels, controller definitions, controller maps, hygiene rules, and grid bounds. |
+| **Rust Core & Hub** | `crates/synthmod-core/`, `crates/synthmod-engine/`, `crates/synthmod-hub/` | Profile/overlay/panel/controller loaders & CLI validators (`profile test`, `panel test`, `controller test`), `Q0–Q3` MUX, `MidiPortPool`, `ControllerRouter`, `VaultEngine`, HTTP/WS `:48100` Hub. |
+| **DAW Bridge & Packaging** | `plugins/synthmod-bridge/`, `scripts/` | CLAP/AUv2 (`aumf`)/VST3 total-recall bridge (`rtrb` + sync WebSocket; no `tokio`) + `bundle-bridge.sh`, `build-universal-macos.sh`, and `build-macos-app.sh` (`PatchScreen.app`). |
+| **Safari-12 UI** | `ui/` | Zero-Node classic `ES2017` IIFEs (`window.SynthMod.*`, `3 CSS + 21 JS`), 3 skins (`hardware`, `metal`, `vector`), `panel-renderer.js`, `panel-editor.js`, and `/showcase/` sandbox. |
 
 ---
 
 ## 2. Inviolable Rules (Never Violate)
 
-1. **Synth Contribution File Boundary:**
-   For any synth/profile/panel PR, **ONLY** create or edit:
-   - `profiles/<mfr>_<model>.synth.yaml` *(and optional `profiles/<mfr>_<model>_params.csv`)*
+1. **Synth / Overlay / Controller Contribution File Boundary:**
+   For any synth, expansion overlay, panel, or controller-pack PR, **ONLY** create or edit:
+   - `profiles/<mfr>_<model>.synth.yaml` *(optional `profiles/<mfr>_<model>_params.csv`, or `profiles/overlays/<name>.overlay.yaml` for ROM/board/firmware overlays)*
    - `panels/<mfr>_<model>.panel.yaml`
+   - Optional `controllers/<model>.controller.yaml` and/or `controllers/<ctrl>_<synth>.map.yaml` *(for MIDI controller packs)*
    - Optionally **one row** in `SYNTHS.md`
    
-   **NEVER** edit `ui/`, `crates/`, `plugins/`, `schemas/`, or `docs/SPEC.md` in a synth contribution PR. Zero custom JavaScript, zero `<style>` blocks, zero inline `<svg>`, and zero raw HTML are ever allowed in synth PRs.
+   **NEVER** edit `ui/`, `crates/`, `plugins/`, `schemas/`, or `docs/SPEC.md` in a synth or controller contribution PR. Zero custom JavaScript, zero `<style>` blocks, zero inline `<svg>`, and zero raw HTML are ever allowed in synth PRs.
 2. **Strict Clean-Room Legal Hygiene:**
    - **Never** commit copyrighted factory ROM waveforms, firmware binaries (`.rom`, `.bin`, `.dli`, `.syx` OS updates), copyrighted factory preset banks, PDF manuals, or raster faceplate scans (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.tiff`).
    - All contributed profiles and panels are dual-licensed under **`MIT OR Apache-2.0`**. Cite public upstream references (e.g., official MIDI Implementation Chart, Edisyn, `midi.guide`) in a top-of-file YAML comment.
@@ -154,7 +158,7 @@ Container-specific fields:
    cargo run -p synthmod-hub -- panel test panels/<mfr>_<model>.panel.yaml --profile profiles/<mfr>_<model>.synth.yaml
    /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc ui/tests/smoke-jsc.js
    ```
-   *(Pass `--markdown-summary` to `panel test` to emit a GFM coverage table + ASCII section layout map. On Linux without `jsc`, run `node --check` on `ui/**/*.js` and rely on GitHub Actions PR CI for full cross-checks. If your profile has `storage:`, also run `cargo run -p synthmod-hub -- profile sim profiles/<mfr>_<model>.synth.yaml`.)*
+   *(Pass `--markdown-summary` to `panel test` to emit a GFM coverage table + ASCII section layout map. If you added an expansion overlay under `profiles/overlays/` or a controller pack under `controllers/`, also run `cargo run -p synthmod-hub -- profile test --all` and `cargo run -p synthmod-hub -- controller test --all`. On Linux without `jsc`, run `node --check` on `ui/**/*.js` and rely on GitHub Actions PR CI for full cross-checks. If your profile has `storage:`, also run `cargo run -p synthmod-hub -- profile sim profiles/<mfr>_<model>.synth.yaml`.)*
 
 5. **Step 5 — Branch, Commit, Push & Open PR**
    - Create branch: `git checkout -b synth/<mfr>-<model>`

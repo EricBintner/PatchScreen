@@ -2,7 +2,7 @@
 
 Thank you for helping grow Synth Modernizer's open hardware catalog! Profiles are **pure declarative YAML** (plus optional CSV parameter tables and byte-exact golden tests) — no Java, Lua, C++, or UI code required.
 
-> **Companion Docs:** [SPEC.md](SPEC.md) · [patch-storage-and-beta-roster.md](research/patch-storage-and-beta-roster.md) · Starter templates in [`profiles/templates/`](../profiles/templates/)
+> **Companion Docs:** [SPEC.md](SPEC.md) · [patch-storage-and-beta-roster.md](research/patch-storage-and-beta-roster.md) · Starter templates in [`profiles/templates/`](../profiles/templates/) · Expansion overlays in [`profiles/overlays/`](../profiles/overlays/)
 
 ---
 
@@ -28,6 +28,18 @@ Copy the template closest to your synth's SysEx dump protocol:
 | Roland 4-byte `RQ1`/`DT1` + fast name scan | [`s3_roland_4byte_dt1.synth.yaml`](../profiles/templates/s3_roland_4byte_dt1.synth.yaml) |
 
 Always keep **`preserve_unknown_bytes: true`** (the default). When mutating parameters inside a pulled dump, Synth Modernizer copies the entire unpacked byte array and modifies **only** the offsets declared in `field_map[]` and `name_format`, leaving every unmapped byte untouched.
+
+### Level 3 — Hardware Expansion ROMs, Plug-In Boards & Firmware Overlays (`synthmod.overlay/v1`)
+When a synth supports optional SIMM ROMs, wave/PCM expansion boards, synthesis plug-in cards, or third-party firmware upgrades, **do NOT fork the base `.synth.yaml`**. Author a declarative overlay in `profiles/overlays/<mfr>_<expansion>.overlay.yaml` (`schema: synthmod.overlay/v1`, normative spec in [SPEC.md §2.9](SPEC.md)):
+
+- **Reference overlays on disk:**
+  - SIMM ROM banks (`kind: rom_expansion`): [`emu_rom_composer.overlay.yaml`](../profiles/overlays/emu_rom_composer.overlay.yaml)
+  - Wave/Synth expansion board (`kind: synth_board`): [`roland_sr_jv80_vintage.overlay.yaml`](../profiles/overlays/roland_sr_jv80_vintage.overlay.yaml)
+  - Firmware upgrade pacing + extra live params (`kind: firmware_upgrade`): [`oberheim_matrix1000_v120.overlay.yaml`](../profiles/overlays/oberheim_matrix1000_v120.overlay.yaml)
+- **Key rules:**
+  1. Target base profile(s) via `target_profiles: [<meta.id>]` and/or `target_families: [<meta.family>]`.
+  2. Use `banks[]` to add expansion preset banks (`select_cc0`/`select_cc32`/`rom_id`), `enum_extensions` to append new waveforms/filters to existing `param` IDs (automatically expanding enum `range[1]`), `parameters[]` (with non-colliding `id` and `index`) for board/firmware-specific parameters, and `packet_delay_ms` when upgraded firmware relaxes vintage UART timing.
+  3. Include `license: MIT OR Apache-2.0`, `rom_disclaimer`, and zero HTML/SVG/URL tokens in string fields.
 
 ---
 
@@ -60,11 +72,16 @@ Every Level 2 profile **MUST** include `storage_golden_tests[]` verifying determ
 Before opening a PR, run the profile validator and simulator locally:
 
 ```bash
-# Validate YAML schema, param_table_csv references, golden_tests[], and storage_golden_tests[]
-synthmod profile test profiles/<manufacturer>_<model>.synth.yaml
+# Validate YAML schema, param_table_csv references, golden_tests[], storage_golden_tests[],
+# and all expansion overlays under profiles/overlays/*.overlay.yaml
+cargo run -p synthmod-hub -- profile test --all
 
 # Run an offline simulated hardware session (scan, pull, dry-run, write, restore-backup)
-synthmod profile sim profiles/<manufacturer>_<model>.synth.yaml
+cargo run -p synthmod-hub -- profile sim profiles/<manufacturer>_<model>.synth.yaml
+
+# Validate declarative front-panel blueprints (panels/*.panel.yaml) & controller packs (controllers/*.yaml)
+cargo run -p synthmod-hub -- panel test --all
+cargo run -p synthmod-hub -- controller test --all
 ```
 
 > **Note:** Check exact installed CLI flags with `synthmod profile --help`. Zero physical hardware is required to pass CI — all golden tests and simulator checks are pure and deterministic.
