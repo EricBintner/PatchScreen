@@ -110,6 +110,21 @@
     }
   }
 
+  function getEffectiveParts(store, synth) {
+    var base = (synth && Array.isArray(synth.parts) && synth.parts.length) ? synth.parts : [];
+    var count = (store && typeof store.getPartCount === 'function')
+      ? Number(store.getPartCount())
+      : (base.length || (store && store.partCount) || 0);
+    if (!isNaN(count) && count > base.length) {
+      var out = [];
+      for (var i = 1; i <= count; i++) {
+        out.push(i);
+      }
+      return out;
+    }
+    return base;
+  }
+
   function createMultiMixerStage() {
     var containerEl = null;
     var storeRef = null;
@@ -173,7 +188,7 @@
 
     function syncInPlace(store, synth) {
       if (!containerEl || !store || !synth) { return false; }
-      var parts = (synth.parts && synth.parts.length) ? synth.parts : [];
+      var parts = getEffectiveParts(store, synth);
       var activePart = Number(store.activePart || parts[0] || 1);
       var i;
 
@@ -258,10 +273,13 @@
         })(patchSelects[i]);
       }
 
+      var partsList = getEffectiveParts(store, synth);
+      var maxPart = Math.max(1, partsList.length || (store && store.partCount) || 16);
+
       var volInputs = containerEl.querySelectorAll('[data-sm-mixer-vol]');
       for (i = 0; i < volInputs.length; i++) {
         (function (inp) {
-          var ch = clampInt(inp.getAttribute('data-sm-mixer-vol'), 1, 16);
+          var ch = clampInt(inp.getAttribute('data-sm-mixer-vol'), 1, maxPart);
           function handleVol() {
             var v = setVol(store, ch, inp.value);
             var out = containerEl ? containerEl.querySelector('[data-sm-mixer-vol-val="' + ch + '"]') : null;
@@ -285,7 +303,7 @@
       var panInputs = containerEl.querySelectorAll('[data-sm-mixer-pan]');
       for (i = 0; i < panInputs.length; i++) {
         (function (inp) {
-          var ch = clampInt(inp.getAttribute('data-sm-mixer-pan'), 1, 16);
+          var ch = clampInt(inp.getAttribute('data-sm-mixer-pan'), 1, maxPart);
           function handlePan(val) {
             var v = setPan(store, ch, val);
             var out = containerEl ? containerEl.querySelector('[data-sm-mixer-pan-val="' + ch + '"]') : null;
@@ -356,7 +374,8 @@
         patchUiState.saveDraftTags = [];
       }
 
-      var parts = (synth.parts && synth.parts.length) ? synth.parts : [1, 2];
+      var effParts = getEffectiveParts(store, synth);
+      var parts = effParts.length ? effParts : [1, 2];
       lastPartCount = parts.length;
       var activePart = Number(store.activePart || parts[0] || 1);
       var patchState = typeof store.getPatchState === 'function' ? (store.getPatchState() || {}) : {};
@@ -444,7 +463,7 @@
       update: function (store) {
         storeRef = store;
         var synth = store && typeof store.getSynth === 'function' ? store.getSynth() : null;
-        var partCount = (synth && synth.multitimbral && synth.parts) ? synth.parts.length : 0;
+        var partCount = (synth && synth.multitimbral) ? getEffectiveParts(store, synth).length : 0;
         if (synth && synth.id === lastSynthId && partCount === lastPartCount && hasActiveRangeOrDrag()) {
           syncInPlace(store, synth);
           return;

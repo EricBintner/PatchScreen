@@ -7,6 +7,13 @@
 
   var MOOD_TAGS = ['Acid', 'Warm', 'Bass', 'Pad', 'Lead', 'Analog', 'Airy', 'Z-Plane'];
 
+  var AUDITION_PADS = [
+    { id: 'note', label: 'Note', title: 'Play middle C (MIDI 60)', action: 'note_on', notes: [60] },
+    { id: 'maj',  label: 'Maj',  title: 'Play C Major triad (60, 64, 67)', action: 'chord', notes: [60, 64, 67] },
+    { id: 'min',  label: 'Min',  title: 'Play C Minor triad (60, 63, 67)', action: 'chord', notes: [60, 63, 67] },
+    { id: 'm7',   label: 'm7',   title: 'Play C Minor 7th chord (60, 63, 67, 70)', action: 'chord', notes: [60, 63, 67, 70] }
+  ];
+
   function escapeHtml(value) {
     if (typeof Dom.escapeHtml === 'function') {
       return Dom.escapeHtml(value);
@@ -46,12 +53,14 @@
 
   function shortBankCode(bankId) {
     var s = String(bankId || 'U').toLowerCase();
-    var m = /^user_(\d+)$/.exec(s);
+    var m = /^user_?(\d+)$/.exec(s);
     if (m) return 'U' + m[1];
     if (s === 'user') return 'U0';
-    if (s === 'internal') return 'INT';
+    if (s === 'internal' || s === 'internal_ram') return 'INT';
     if (s.indexOf('bank_') === 0) return s.slice(5).toUpperCase();
-    if (s.indexOf('rom_') === 0) return 'R' + s.slice(4);
+    var rm = /^rom_?(\d+)$/.exec(s);
+    if (rm) return 'R' + rm[1];
+    if (s.indexOf('rom_') === 0) return 'R' + s.slice(4).slice(0, 3).toUpperCase();
     return s.slice(0, 4).toUpperCase();
   }
 
@@ -159,6 +168,107 @@
     return { text: text, over: over };
   }
 
+  function renderAuditionStripHtml(store, audState) {
+    var holdOn = Boolean(audState && audState.hold);
+    var activePad = (audState && audState.activePad) ? String(audState.activePad) : '';
+    var partNum = (store && typeof store.activePart === 'number') ? store.activePart : 1;
+    var padsHtml = '';
+    var i;
+    for (i = 0; i < AUDITION_PADS.length; i++) {
+      var pad = AUDITION_PADS[i];
+      var isLatched = holdOn && activePad === pad.id;
+      padsHtml +=
+        '<button type="button" class="sm-btn sm-btn-sm sm-hw-switch sm-audition-pad' + (isLatched ? ' is-active' : '') + '" ' +
+        'data-sm-audition-pad="' + escapeHtml(pad.id) + '" ' +
+        'data-sm-audition-notes="' + escapeHtml(pad.notes.join(',')) + '" ' +
+        'aria-pressed="' + (isLatched ? 'true' : 'false') + '" ' +
+        'title="' + escapeHtml(pad.title) + '">' +
+        (holdOn ? '<span class="sm-hw-switch-led" aria-hidden="true"></span>' : '') +
+        escapeHtml(pad.label) +
+        '</button>';
+    }
+
+    return '' +
+      '<div class="sm-audition-strip" data-sm-audition-strip="1" role="region" aria-label="MIDI Audition and Panic">' +
+      '<div class="sm-audition-left">' +
+      '<span class="sm-audition-label">MIDI Audition &middot; Part ' + escapeHtml(String(partNum)) + '</span>' +
+      padsHtml +
+      '</div>' +
+      '<div class="sm-audition-right">' +
+      '<button type="button" class="sm-btn sm-btn-sm sm-hw-switch' + (holdOn ? ' is-active' : '') + '" ' +
+      'data-sm-audition-hold="1" aria-pressed="' + (holdOn ? 'true' : 'false') + '" ' +
+      'title="Latch notes while tweaking knobs">' +
+      '<span class="sm-hw-switch-led" aria-hidden="true"></span>Hold' +
+      '</button>' +
+      '<button type="button" class="sm-btn sm-btn-sm sm-btn-danger sm-audition-panic" ' +
+      'data-sm-midi-panic="1" title="Send 3-layer MIDI Panic (Sustain Off, All Sound Off, All Notes Off)">' +
+      'Panic' +
+      '</button>' +
+      '</div>' +
+      '</div>';
+  }
+
+  function renderDiffPopoverHtml(store, diffMode, hasHwStorage, preserveUnknown) {
+    var mode = diffMode === 'ab' ? 'ab' : 'saved';
+    var diff = (store && typeof store.getPatchDiff === 'function')
+      ? store.getPatchDiff(mode)
+      : { mode: mode, count: 0, rows: [] };
+    var rows = Array.isArray(diff.rows) ? diff.rows : [];
+    var fromHeader = mode === 'ab' ? 'Slot A' : 'Saved';
+    var toHeader = mode === 'ab' ? 'Slot B' : 'Current';
+    var countBadgeText = rows.length === 1 ? '1 change' : (rows.length + ' changes');
+
+    var bodyHtml = '';
+    if (!rows.length) {
+      bodyHtml = '<p class="sm-diff-empty" data-sm-diff-empty="1">No parameter differences.</p>';
+    } else {
+      var trs = '';
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        var deltaNum = Number(r.delta || 0);
+        var deltaStr = deltaNum > 0 ? ('+' + String(deltaNum)) : String(deltaNum);
+        var deltaCls = deltaNum > 0 ? 'sm-diff-delta is-pos' : 'sm-diff-delta is-neg';
+        trs += '' +
+          '<tr>' +
+          '<td><strong>' + escapeHtml(r.label || r.key) + '</strong> <span class="sm-table-default sm-td-mono">(' + escapeHtml(r.key) + ')</span></td>' +
+          '<td class="sm-td-mono">' + escapeHtml(r.fromText) + '</td>' +
+          '<td class="sm-td-mono"><strong>' + escapeHtml(r.toText) + '</strong></td>' +
+          '<td class="sm-td-mono ' + deltaCls + '">' + escapeHtml(deltaStr) + '</td>' +
+          '</tr>';
+      }
+      bodyHtml = '' +
+        '<div class="sm-table-scroll sm-diff-scroll">' +
+        '<table class="sm-data-table sm-diff-table">' +
+        '<thead><tr><th>Parameter</th><th>' + escapeHtml(fromHeader) + '</th><th>' + escapeHtml(toHeader) + '</th><th>Delta</th></tr></thead>' +
+        '<tbody>' + trs + '</tbody>' +
+        '</table>' +
+        '</div>';
+    }
+
+    var noteHtml = (hasHwStorage && preserveUnknown)
+      ? '<p class="sm-section-sub sm-diff-note">Unmapped synth SysEx bytes remain preserved intact on slot writes.</p>'
+      : '';
+
+    return '' +
+      '<div class="sm-diff-popover" data-sm-diff-popover="1" tabindex="-1" role="dialog" aria-label="Compare Patch Changes">' +
+      '<div class="sm-diff-head">' +
+      '<div class="sm-diff-title-group">' +
+      '<span class="sm-save-label">Compare Changes</span>' +
+      '<span class="sm-badge ' + (rows.length > 0 ? 'sm-badge-accent' : 'sm-badge-sync') + ' sm-td-mono">' + escapeHtml(countBadgeText) + '</span>' +
+      '</div>' +
+      '<div class="sm-diff-actions">' +
+      '<div class="sm-seg-group" role="group" aria-label="Diff comparison target">' +
+      '<button type="button" class="sm-seg-btn' + (mode === 'saved' ? ' is-active' : '') + '" data-sm-diff-mode="saved" aria-pressed="' + (mode === 'saved' ? 'true' : 'false') + '">Current vs Saved</button>' +
+      '<button type="button" class="sm-seg-btn' + (mode === 'ab' ? ' is-active' : '') + '" data-sm-diff-mode="ab" aria-pressed="' + (mode === 'ab' ? 'true' : 'false') + '">A vs B</button>' +
+      '</div>' +
+      '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-diff-close="1" aria-label="Close comparison">Close</button>' +
+      '</div>' +
+      '</div>' +
+      bodyHtml +
+      noteHtml +
+      '</div>';
+  }
+
   function renderPatchBarHtml(store, uiState) {
     var state = uiState || {};
     var ps = (store && typeof store.getPatchState === 'function' ? store.getPatchState() : null) || {
@@ -208,6 +318,14 @@
     var abA = ps.activeAB !== 'B';
     var abMenuOpen = Boolean(state.abMenuOpen);
     var saveOpen = Boolean(state.saveOpen);
+    var diffOpen = Boolean(state.diffOpen);
+    var diffMode = state.diffMode === 'ab' ? 'ab' : 'saved';
+    var audState = (store && typeof store.getAuditionState === 'function')
+      ? store.getAuditionState()
+      : { open: false, hold: false, activePad: '', heldNotes: [] };
+    var auditionOpen = state.auditionOpen !== undefined
+      ? Boolean(state.auditionOpen)
+      : Boolean(audState.open);
     var draftName = (state.saveDraftName !== undefined && state.saveDraftName !== null)
       ? state.saveDraftName
       : (ps.patchName || '');
@@ -221,6 +339,11 @@
         '<div class="sm-ab-menu" role="menu" aria-label="Patch compare and history actions">' +
         '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-ab-copy="A:B">Copy A &rarr; B</button>' +
         '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-ab-copy="B:A">Copy B &rarr; A</button>' +
+        '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-ab-diff="1">Compare Changes&hellip;</button>' +
+        '<div class="sm-ab-menu-sep" role="separator"></div>' +
+        '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-mutate="subtle">Mutate Tone (Subtle)</button>' +
+        '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-mutate="bold">Mutate Tone (Bold)</button>' +
+        '<div class="sm-ab-menu-sep" role="separator"></div>' +
         '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-patch-revert="1"' + revertDisabled + '>Revert to Saved</button>' +
         '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-patch-init="1">Init Patch</button>' +
         '<button type="button" role="menuitem" class="sm-ab-menu-item" data-sm-patch-redo="1"' + redoDisabled + '>Redo</button>' +
@@ -359,15 +482,20 @@
       '<div class="sm-seg-group sm-ab-group" role="group" aria-label="A/B Compare">' +
       '<button type="button" class="sm-seg-btn sm-hw-switch' + (abA ? ' is-active' : '') + '" data-sm-ab="A" aria-pressed="' + (abA ? 'true' : 'false') + '"><span class="sm-hw-switch-led" aria-hidden="true"></span>A</button>' +
       '<button type="button" class="sm-seg-btn sm-hw-switch' + (!abA ? ' is-active' : '') + '" data-sm-ab="B" aria-pressed="' + (!abA ? 'true' : 'false') + '"><span class="sm-hw-switch-led" aria-hidden="true"></span>B</button>' +
-      '<button type="button" class="sm-seg-btn sm-hw-switch sm-ab-caret' + (abMenuOpen ? ' is-active' : '') + '" data-sm-ab-menu-toggle="1" aria-haspopup="menu" aria-expanded="' + (abMenuOpen ? 'true' : 'false') + '" aria-label="More patch compare actions" title="Copy A/B, Revert, Init, Redo">&#9662;</button>' +
+      '<button type="button" class="sm-seg-btn sm-hw-switch sm-ab-caret' + (abMenuOpen ? ' is-active' : '') + '" data-sm-ab-menu-toggle="1" aria-haspopup="menu" aria-expanded="' + (abMenuOpen ? 'true' : 'false') + '" aria-label="More patch compare actions" title="Compare Changes, Mutate Tone, Copy A/B, Revert, Init, Redo">&#9662;</button>' +
       '</div>' +
       abMenuHtml +
       '</div>' +
-      '<button type="button" class="sm-btn sm-hw-switch" data-sm-patch-mutate="1" title="Subtle tone variation (±15%)">Mutate</button>' +
+      '<button type="button" class="sm-btn sm-hw-switch' + ((auditionOpen || audState.hold) ? ' is-active' : '') + '" ' +
+      'data-sm-audition-toggle="1" aria-expanded="' + (auditionOpen ? 'true' : 'false') + '" title="Toggle 1-tap MIDI Audition &amp; Panic strip">' +
+      '<span class="sm-hw-switch-led" aria-hidden="true"></span>Audition' +
+      '</button>' +
       '<button type="button" class="sm-btn sm-hw-switch' + ((ps.dirty || saveOpen) ? ' sm-btn-primary' : '') + '" ' +
       'data-sm-patch-save-toggle="1" aria-expanded="' + (saveOpen ? 'true' : 'false') + '">Save Patch</button>' +
       '</div>' +
       '</div>' +
+      (auditionOpen ? renderAuditionStripHtml(store, audState) : '') +
+      (diffOpen ? renderDiffPopoverHtml(store, diffMode, hasHwStorage, storage.preserve_unknown_bytes !== false) : '') +
       popoverHtml +
       '</section>';
   }
@@ -509,13 +637,137 @@
       });
     }
 
+    var diffToggleBtn = containerEl.querySelector('[data-sm-ab-diff]');
+    if (diffToggleBtn) {
+      diffToggleBtn.addEventListener('click', function () {
+        state.abMenuOpen = false;
+        state.saveOpen = false;
+        state.diffOpen = !state.diffOpen;
+        if (!state.diffMode) {
+          state.diffMode = 'saved';
+        }
+        notify();
+      });
+    }
+
+    var diffModeBtns = containerEl.querySelectorAll('[data-sm-diff-mode]');
+    for (i = 0; i < diffModeBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          state.diffMode = btn.getAttribute('data-sm-diff-mode') === 'ab' ? 'ab' : 'saved';
+          notify();
+        });
+      })(diffModeBtns[i]);
+    }
+
+    var diffCloseBtn = containerEl.querySelector('[data-sm-diff-close]');
+    if (diffCloseBtn) {
+      diffCloseBtn.addEventListener('click', function () {
+        state.diffOpen = false;
+        notify();
+      });
+    }
+
+    var diffPopoverEl = containerEl.querySelector('[data-sm-diff-popover]');
+    if (diffPopoverEl) {
+      diffPopoverEl.addEventListener('keydown', function (ev) {
+        if (ev && (ev.key === 'Escape' || ev.key === 'Esc')) {
+          ev.preventDefault();
+          state.diffOpen = false;
+          notify();
+        }
+      });
+    }
+
+    var mutateMenuBtns = containerEl.querySelectorAll('[data-sm-mutate]');
+    for (i = 0; i < mutateMenuBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          var mMode = btn.getAttribute('data-sm-mutate') === 'bold' ? 'bold' : 'subtle';
+          if (typeof store.mutatePatch === 'function') {
+            store.mutatePatch(mMode);
+          }
+          state.abMenuOpen = false;
+          notify();
+        });
+      })(mutateMenuBtns[i]);
+    }
+
     var mutateBtn = containerEl.querySelector('[data-sm-patch-mutate]');
     if (mutateBtn) {
       mutateBtn.addEventListener('click', function () {
         if (typeof store.mutatePatch === 'function') {
-          store.mutatePatch();
+          store.mutatePatch('subtle');
         }
         state.abMenuOpen = false;
+        notify();
+      });
+    }
+
+    var auditionToggleBtn = containerEl.querySelector('[data-sm-audition-toggle]');
+    if (auditionToggleBtn) {
+      auditionToggleBtn.addEventListener('click', function () {
+        state.abMenuOpen = false;
+        if (typeof store.toggleAuditionOpen === 'function') {
+          delete state.auditionOpen;
+          store.toggleAuditionOpen();
+        } else {
+          state.auditionOpen = !state.auditionOpen;
+        }
+        notify();
+      });
+    }
+
+    var auditionPadBtns = containerEl.querySelectorAll('[data-sm-audition-pad]');
+    for (i = 0; i < auditionPadBtns.length; i++) {
+      (function (btn) {
+        btn.addEventListener('click', function () {
+          var padId = btn.getAttribute('data-sm-audition-pad') || 'note';
+          var chosen = AUDITION_PADS[0];
+          for (var pi = 0; pi < AUDITION_PADS.length; pi++) {
+            if (AUDITION_PADS[pi].id === padId) {
+              chosen = AUDITION_PADS[pi];
+              break;
+            }
+          }
+          if (typeof store.triggerAudition === 'function') {
+            var curAud = typeof store.getAuditionState === 'function'
+              ? store.getAuditionState()
+              : { hold: false, activePad: '', heldNotes: [] };
+            if (curAud.hold) {
+              if (curAud.activePad === chosen.id && curAud.heldNotes.length > 0) {
+                store.triggerAudition('note_off', curAud.heldNotes);
+              } else {
+                if (curAud.heldNotes.length > 0) {
+                  store.triggerAudition('note_off', curAud.heldNotes, { silentToast: true });
+                }
+                store.triggerAudition(chosen.action, chosen.notes, { padId: chosen.id });
+              }
+            } else {
+              store.triggerAudition(chosen.action, chosen.notes, { padId: chosen.id, autoGate: true, gateMs: 420 });
+            }
+          }
+          notify();
+        });
+      })(auditionPadBtns[i]);
+    }
+
+    var auditionHoldBtn = containerEl.querySelector('[data-sm-audition-hold]');
+    if (auditionHoldBtn) {
+      auditionHoldBtn.addEventListener('click', function () {
+        if (typeof store.toggleAuditionHold === 'function') {
+          store.toggleAuditionHold();
+        }
+        notify();
+      });
+    }
+
+    var midiPanicBtn = containerEl.querySelector('[data-sm-midi-panic]');
+    if (midiPanicBtn) {
+      midiPanicBtn.addEventListener('click', function () {
+        if (typeof store.triggerAudition === 'function') {
+          store.triggerAudition('panic', []);
+        }
         notify();
       });
     }
@@ -529,6 +781,7 @@
           var stInfo = typeof store.getHwStorageInfo === 'function' ? store.getHwStorageInfo() : { tier: 'none', banks: [] };
           var defBank = firstWritableBank(stInfo);
           state.saveOpen = true;
+          state.diffOpen = false;
           state.saveDraftName = ps.patchName || '';
           state.saveDraftTags = Array.isArray(ps.patchTags) ? ps.patchTags.slice() : [];
           state.saveToHw = false;

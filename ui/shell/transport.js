@@ -1030,6 +1030,14 @@
       return requestJson('POST', '/v1/instruments/' + encodeId(instId) + '/hw/restore-backup', payload || {});
     }
 
+    function pingInstrument(instId) {
+      return requestJson('POST', '/v1/instruments/' + encodeId(instId) + '/ping', {});
+    }
+
+    function sendAudition(instId, payload) {
+      return requestJson('POST', '/v1/instruments/' + encodeId(instId) + '/audition', payload || {});
+    }
+
     function setToken(nextToken) {
       token = String(nextToken == null ? '' : nextToken).trim();
       safeWriteToken(token);
@@ -1090,6 +1098,8 @@
       pullHwSlot: pullHwSlot,
       writeHwSlot: writeHwSlot,
       restoreHwBackup: restoreHwBackup,
+      pingInstrument: pingInstrument,
+      sendAudition: sendAudition,
       isEchoSuppressed: isEchoSuppressed,
       markLocalWrite: markLocalWrite,
       hasActiveDrag: hasActiveDrag,

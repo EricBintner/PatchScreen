@@ -72,16 +72,65 @@
     }
   }
 
-  function isProtectedFromMutate(ctrl) {
-    var key = (ctrl.key || '').toLowerCase();
-    var lbl = (ctrl.defaultLabel || '').toLowerCase();
-    if (key.indexOf('attack') !== -1 || key.indexOf('release') !== -1 || key.indexOf('level') !== -1) {
-      return true;
+  var MUTATE_BLOCKED_TOKENS = {
+    volume: true,
+    vol: true,
+    level: true,
+    gain: true,
+    master: true,
+    output: true,
+    pan: true,
+    tune: true,
+    coarse: true,
+    transpose: true,
+    pitch: true,
+    semitone: true,
+    channel: true,
+    part: true,
+    bank: true,
+    program: true,
+    midi: true,
+    clock: true,
+    tempo: true,
+    attack: true,
+    release: true
+  };
+
+  var MUTATE_BLOCKED_SUBSTRINGS = [
+    'volume', 'level', 'gain', 'master', 'output',
+    'tune', 'coarse', 'transpose', 'pitch', 'semitone',
+    'channel', 'bank', 'program', 'midi', 'clock', 'tempo',
+    'attack', 'release', 'amp_rel', 'vca_attack', 'vca_release'
+  ];
+
+  function matchesMutateBlocklist(text) {
+    if (!text) return false;
+    var norm = String(text).replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase();
+    var i;
+    for (i = 0; i < MUTATE_BLOCKED_SUBSTRINGS.length; i++) {
+      if (norm.indexOf(MUTATE_BLOCKED_SUBSTRINGS[i]) !== -1) {
+        return true;
+      }
     }
-    if (lbl.indexOf('attack') !== -1 || lbl.indexOf('release') !== -1 || lbl.indexOf('level') !== -1) {
-      return true;
+    var tokens = norm.split(/[^a-z0-9]+/);
+    for (i = 0; i < tokens.length; i++) {
+      if (tokens[i] && MUTATE_BLOCKED_TOKENS[tokens[i]]) {
+        return true;
+      }
     }
-    if (key === 'amp_rel' || key === 'vca_attack' || key === 'vca_release') {
+    return false;
+  }
+
+  function isProtectedFromMutate(ctrl, extraLabel) {
+    if (!ctrl) return true;
+    if (
+      matchesMutateBlocklist(ctrl.id) ||
+      matchesMutateBlocklist(ctrl.key) ||
+      matchesMutateBlocklist(ctrl.wireParamId) ||
+      matchesMutateBlocklist(ctrl.defaultLabel) ||
+      matchesMutateBlocklist(ctrl.label) ||
+      matchesMutateBlocklist(extraLabel)
+    ) {
       return true;
     }
     return false;
@@ -129,6 +178,35 @@
   var DEFAULT_MIXER_VOLUMES = [110, 96, 88, 102, 74, 80, 92, 68, 84, 76, 90, 62, 78, 86, 70, 94];
   var DEFAULT_MIXER_PANS = [64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64];
   var DEFAULT_MIXER_MUTES = [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
+
+  function buildMixerArray(savedArr, targetLen, seedArr, fallbackVal) {
+    var len = Math.max(16, Math.floor(Number(targetLen) || 16));
+    var src = Array.isArray(savedArr) ? savedArr : [];
+    var out = new Array(Math.max(len, src.length));
+    for (var i = 0; i < out.length; i++) {
+      if (i < src.length && src[i] !== undefined && src[i] !== null) {
+        out[i] = src[i];
+      } else if (seedArr && seedArr.length > 0) {
+        out[i] = seedArr[i % seedArr.length];
+      } else {
+        out[i] = fallbackVal;
+      }
+    }
+    return out;
+  }
+
+  function ensureMixerCapacity(st, partCount) {
+    var needed = Math.max(16, Math.floor(Number(partCount) || 16));
+    if (!st.mixerVolumes || st.mixerVolumes.length < needed) {
+      st.mixerVolumes = buildMixerArray(st.mixerVolumes, needed, DEFAULT_MIXER_VOLUMES, 100);
+    }
+    if (!st.mixerPans || st.mixerPans.length < needed) {
+      st.mixerPans = buildMixerArray(st.mixerPans, needed, DEFAULT_MIXER_PANS, 64);
+    }
+    if (!st.mixerMutes || st.mixerMutes.length < needed) {
+      st.mixerMutes = buildMixerArray(st.mixerMutes, needed, DEFAULT_MIXER_MUTES, false);
+    }
+  }
 
   /* ---- Schema-driven dynamic UI slot (0..N-1) <-> Hub wire index/paramId/key maps ---- */
   function buildDefaultWireMaps(def, schemaParamCount) {
@@ -513,15 +591,10 @@
         ? cloneArray(persisted.hwBackups[sid])
         : [];
 
-      var savedMix = (persisted.mixerVolumes && Array.isArray(persisted.mixerVolumes[sid]) && persisted.mixerVolumes[sid].length >= 16)
-        ? cloneArray(persisted.mixerVolumes[sid].slice(0, 16))
-        : cloneArray(DEFAULT_MIXER_VOLUMES);
-      var savedPans = (persisted.mixerPans && Array.isArray(persisted.mixerPans[sid]) && persisted.mixerPans[sid].length >= 16)
-        ? cloneArray(persisted.mixerPans[sid].slice(0, 16))
-        : cloneArray(DEFAULT_MIXER_PANS);
-      var savedMutes = (persisted.mixerMutes && Array.isArray(persisted.mixerMutes[sid]) && persisted.mixerMutes[sid].length >= 16)
-        ? cloneArray(persisted.mixerMutes[sid].slice(0, 16))
-        : cloneArray(DEFAULT_MIXER_MUTES);
+      var defPartCount = Math.max(1, (def && Array.isArray(def.parts) && def.parts.length) ? def.parts.length : 16);
+      var savedMix = buildMixerArray(persisted.mixerVolumes && persisted.mixerVolumes[sid], defPartCount, DEFAULT_MIXER_VOLUMES, 100);
+      var savedPans = buildMixerArray(persisted.mixerPans && persisted.mixerPans[sid], defPartCount, DEFAULT_MIXER_PANS, 64);
+      var savedMutes = buildMixerArray(persisted.mixerMutes && persisted.mixerMutes[sid], defPartCount, DEFAULT_MIXER_MUTES, false);
       var savedMixPatches = (persisted.mixerPatches && persisted.mixerPatches[sid] && typeof persisted.mixerPatches[sid] === 'object')
         ? cloneObj(persisted.mixerPatches[sid])
         : {};
@@ -548,12 +621,14 @@
         wireMaps: buildDefaultWireMaps(def),
         schemaParamsBySlot: {},
         schemaParamsByKey: {},
+        schemaPartCount: defPartCount,
         activePart: def.parts[0] || 1,
         activeLayer: def.layers.length ? def.layers[0] : 'L1',
         mixerVolumes: savedMix,
         mixerPans: savedPans,
         mixerMutes: savedMutes,
         mixerPatches: savedMixPatches,
+        lastMidiPing: null,
         syncStatus: def.oneWay ? 'Ready (send-only)' : 'Synced'
       };
     }
@@ -570,6 +645,19 @@
     var lastBroadcast = null;
     var toast = null;
     var toastTimer = null;
+    var auditionOpen = false;
+    var auditionHold = false;
+    var auditionActivePad = '';
+    var auditionHeldNotes = [];
+    var lastAuditionPayload = null;
+    var auditionGateTimer = null;
+
+    function clearAuditionGateTimer() {
+      if (auditionGateTimer && typeof clearTimeout === 'function') {
+        clearTimeout(auditionGateTimer);
+      }
+      auditionGateTimer = null;
+    }
 
     var encode0x53 = T.encodeFrame0x53;
     var decode0x53 = T.decodeFrame0x53;
@@ -770,7 +858,9 @@
     }
 
     function allocateDenseStorage(partCount, paramIndices, defaultUnconfirmed) {
-      var pCount = Math.max(1, Math.min(32, Math.floor(partCount || 16)));
+      var defParts = (currentSynth() && currentSynth().parts && currentSynth().parts.length) ? currentSynth().parts.length : 16;
+      var stParts = (currentState() && currentState().schemaPartCount) ? currentState().schemaPartCount : defParts;
+      var pCount = Math.max(1, Math.min(255, Math.floor(partCount || Math.max(defParts, stParts))));
       var baseCount = getActiveSlotCount();
       var seen = {};
       var maxIdx = baseCount - 1;
@@ -860,11 +950,24 @@
       return store.indexToSlot[paramIndex];
     }
 
+    function getMaxPartForState(st, def) {
+      var defLen = (def && Array.isArray(def.parts) && def.parts.length) ? def.parts.length : 1;
+      var schemaLen = (st && typeof st.schemaPartCount === 'number' && st.schemaPartCount > 0) ? st.schemaPartCount : 1;
+      return Math.max(1, defLen, schemaLen);
+    }
+
     function syncTypedArraysFromState() {
       var st = currentState();
       var def = currentSynth();
+      var neededParts = getMaxPartForState(st, def);
+      if (store.partCount < neededParts) {
+        allocateDenseStorage(neededParts, [], Boolean(def && def.oneWay));
+      } else {
+        store.partCount = Math.max(neededParts, store.partCount);
+      }
+      ensureMixerCapacity(st, neededParts);
       var activeBuf = st.buffers[st.activeAB];
-      var activePart = clamp(st.activePart, 1, Math.max(1, store.partCount));
+      var activePart = clamp(st.activePart, 1, Math.max(1, neededParts));
       var baseCount = getBaseControlCount();
       var maxSlot = Math.max(baseCount, activeBuf.values.length);
       for (var uiSlot = 0; uiSlot < maxSlot; uiSlot++) {
@@ -887,20 +990,12 @@
     function syncBufferFromActivePart() {
       var st = currentState();
       var buf = st.buffers[st.activeAB];
-      var bound = isSchemaBound();
-      var baseCount = getBaseControlCount();
-      for (var uiSlot = 0; uiSlot < baseCount; uiSlot++) {
+      var slotCount = getActiveSlotCount();
+      for (var uiSlot = 0; uiSlot < slotCount; uiSlot++) {
         var wireIdx = slotToWireIndex(uiSlot);
         var off = getDenseOffset(st.activePart, wireIdx);
         if (off !== -1) {
           buf.values[uiSlot] = store.values[off];
-          if (bound && wireIdx !== uiSlot) {
-            ensureParamIndexAllocated(uiSlot);
-            var uiOff = getDenseOffset(st.activePart, uiSlot);
-            if (uiOff !== -1) {
-              store.values[uiOff] = store.values[off];
-            }
-          }
         }
       }
     }
@@ -1145,6 +1240,20 @@
       if (schema.storage && typeof schema.storage === 'object') {
         st.hubStorage = cloneStorageSummary(schema.storage);
       }
+      var schemaParts = (schema.capabilities && typeof schema.capabilities.multitimbral_parts === 'number')
+        ? Math.floor(schema.capabilities.multitimbral_parts)
+        : (typeof schema.multitimbral_parts === 'number' ? Math.floor(schema.multitimbral_parts) : 0);
+      if (schemaParts > 0) {
+        st.schemaPartCount = Math.max(st.schemaPartCount || 1, Math.min(255, schemaParts));
+        ensureMixerCapacity(st, st.schemaPartCount);
+        if (store.partCount < st.schemaPartCount) {
+          var keepIndices = [];
+          for (var ki = 0; ki < store.indexToSlot.length; ki++) {
+            if (store.indexToSlot[ki] !== 0xffff) keepIndices.push(ki);
+          }
+          allocateDenseStorage(st.schemaPartCount, keepIndices, !store.confirmed);
+        }
+      }
       var params = Array.isArray(schema.parameters) ? schema.parameters : null;
       var wm = buildDefaultWireMaps(def, params ? params.length : 0);
       st.wireMaps = wm;
@@ -1281,18 +1390,9 @@
             var c = ctrls[i];
             if (!c || newWireToSlot[wm.uiSlotToWireIndex[c.index]] !== c.index) continue;
             var wIdx = wm.uiSlotToWireIndex[c.index];
-            for (var partNum = 0; partNum <= store.partCount; partNum++) {
-              var wOff = getDenseOffset(partNum, wIdx);
-              ensureParamIndexAllocated(c.index);
-              var uOff = getDenseOffset(partNum, c.index);
-              if (wOff !== -1 && uOff !== -1) {
-                store.values[uOff] = store.values[wOff];
-                store.ghosts[uOff] = store.ghosts[wOff];
-                store.unconfirmed[uOff] = store.unconfirmed[wOff];
-                if (partNum === st.activePart) {
-                  buf.values[c.index] = store.values[wOff];
-                }
-              }
+            var wOff = getDenseOffset(st.activePart, wIdx);
+            if (wOff !== -1) {
+              buf.values[c.index] = store.values[wOff];
             }
           }
         }
@@ -1539,7 +1639,6 @@
       hasHydratedFromHub = true;
 
       if (msg.values && typeof msg.values === 'object') {
-        var bound = isSchemaBound();
         var vpKeys = Object.keys(msg.values);
         for (var vi = 0; vi < vpKeys.length; vi++) {
           var vp = parseInt(vpKeys[vi], 10);
@@ -1554,21 +1653,11 @@
             if (vOff !== -1) {
               store.values[vOff] = vVal;
             }
-            if (bound) {
-              var vUiSlot = wireIndexToSlot(vIdx);
-              if (vUiSlot !== -1 && vUiSlot !== vIdx) {
-                var vUiOff = getDenseOffset(vp, vUiSlot);
-                if (vUiOff !== -1) {
-                  store.values[vUiOff] = vVal;
-                }
-              }
-            }
           }
         }
       }
 
       if (msg.hw_ghost_values && typeof msg.hw_ghost_values === 'object') {
-        var boundG = isSchemaBound();
         var gpKeys = Object.keys(msg.hw_ghost_values);
         for (var gi = 0; gi < gpKeys.length; gi++) {
           var gp = parseInt(gpKeys[gi], 10);
@@ -1582,15 +1671,6 @@
             var gOff = getDenseOffset(gp, gIdx);
             if (gOff !== -1) {
               store.ghosts[gOff] = gVal;
-            }
-            if (boundG) {
-              var gUiSlot = wireIndexToSlot(gIdx);
-              if (gUiSlot !== -1 && gUiSlot !== gIdx) {
-                var gUiOff = getDenseOffset(gp, gUiSlot);
-                if (gUiOff !== -1) {
-                  store.ghosts[gUiOff] = gVal;
-                }
-              }
             }
           }
         }
@@ -1612,11 +1692,6 @@
       var uiSlot = wireIndexToSlot(frame.paramIndex);
       var slotLimit = getActiveSlotCount();
       if (uiSlot >= 0 && uiSlot < slotLimit) {
-        if (uiSlot !== frame.paramIndex) {
-          ensureParamIndexAllocated(uiSlot);
-          var uiOff = getDenseOffset(frame.part, uiSlot);
-          if (uiOff !== -1) store.values[uiOff] = frame.value;
-        }
         if (frame.part === store.activePart) {
           var st = currentState();
           st.buffers[st.activeAB].values[uiSlot] = frame.value;
@@ -1631,12 +1706,6 @@
       var off = getDenseOffset(frame.part, frame.paramIndex);
       if (off === -1) return;
       store.ghosts[off] = frame.value;
-      var uiSlot = wireIndexToSlot(frame.paramIndex);
-      if (uiSlot >= 0 && uiSlot !== frame.paramIndex) {
-        ensureParamIndexAllocated(uiSlot);
-        var uiOff = getDenseOffset(frame.part, uiSlot);
-        if (uiOff !== -1) store.ghosts[uiOff] = frame.value;
-      }
       emit();
     }
 
@@ -1646,12 +1715,6 @@
       var off = getDenseOffset(frame.part, frame.paramIndex);
       if (off === -1) return;
       store.unconfirmed[off] = frame.value ? 1 : 0;
-      var uiSlot = wireIndexToSlot(frame.paramIndex);
-      if (uiSlot >= 0 && uiSlot !== frame.paramIndex) {
-        ensureParamIndexAllocated(uiSlot);
-        var uiOff = getDenseOffset(frame.part, uiSlot);
-        if (uiOff !== -1) store.unconfirmed[uiOff] = frame.value ? 1 : 0;
-      }
       if (frame.value) store.confirmed = false;
       emit();
     }
@@ -2195,17 +2258,10 @@
       var wireIdx = slotToWireIndex(uiSlot);
       var rng = getParamRangeForSlot(uiSlot, wireIdx);
       var clamped = clamp(rawValue, rng.min, rng.max);
-      ensureParamIndexAllocated(uiSlot);
       ensureParamIndexAllocated(wireIdx);
-      var uiOff = getDenseOffset(p, uiSlot);
-      if (uiOff !== -1) {
-        store.values[uiOff] = clamped;
-      }
-      if (wireIdx !== uiSlot) {
-        var wireOff = getDenseOffset(p, wireIdx);
-        if (wireOff !== -1) {
-          store.values[wireOff] = clamped;
-        }
+      var wireOff = getDenseOffset(p, wireIdx);
+      if (wireOff !== -1) {
+        store.values[wireOff] = clamped;
       }
       if (uiSlot < getActiveSlotCount() && p === st.activePart) {
         st.buffers[st.activeAB].values[uiSlot] = clamped;
@@ -2223,17 +2279,10 @@
       var wireId = slotToParamId(uiSlot);
       var rng = getParamRangeForSlot(uiSlot, wireIdx);
       var clamped = clamp(finalValue, rng.min, rng.max);
-      ensureParamIndexAllocated(uiSlot);
       ensureParamIndexAllocated(wireIdx);
-      var uiOff = getDenseOffset(p, uiSlot);
-      if (uiOff !== -1) {
-        store.values[uiOff] = clamped;
-      }
-      if (wireIdx !== uiSlot) {
-        var wireOff = getDenseOffset(p, wireIdx);
-        if (wireOff !== -1) {
-          store.values[wireOff] = clamped;
-        }
+      var wireOff = getDenseOffset(p, wireIdx);
+      if (wireOff !== -1) {
+        store.values[wireOff] = clamped;
       }
       if (uiSlot < getActiveSlotCount() && p === st.activePart) {
         st.buffers[st.activeAB].values[uiSlot] = clamped;
@@ -2246,10 +2295,15 @@
       emit();
     };
 
+    store.getPartCount = function () {
+      return getMaxPartForState(currentState(), currentSynth());
+    };
+
     store.setPart = function (part) {
       var def = currentSynth();
       var st = currentState();
-      var p = clamp(part, 1, Math.max(def.parts.length, store.partCount));
+      var maxParts = getMaxPartForState(st, def);
+      var p = clamp(part, 1, Math.max(maxParts, store.partCount));
       if (st.activePart === p) return;
       st.activePart = p;
       store.activePart = p;
@@ -2627,9 +2681,15 @@
       }
       learnMode = false;
       learnTargetIndex = -1;
+      clearAuditionGateTimer();
+      auditionHeldNotes = [];
+      auditionActivePad = '';
+      auditionHold = false;
       hasHydratedFromHub = false;
       var def = currentSynth();
-      currentState().wireMaps = buildDefaultWireMaps(def);
+      var st = currentState();
+      st.wireMaps = buildDefaultWireMaps(def);
+      allocateDenseStorage(getMaxPartForState(st, def), [], Boolean(def && def.oneWay));
       if (layoutId === 'hardware_map' && !def.hasHardwareMap) {
         layoutId = 'custom_grid';
       } else if (layoutId === 'multi_mixer' && !def.multitimbral) {
@@ -3041,19 +3101,106 @@
       emit();
     };
 
-    store.mutatePatch = function () {
+    function formatParamDiffValue(val, spec) {
+      if (spec && Array.isArray(spec.enum_values) && spec.enum_values.length > 0) {
+        var minBase = typeof spec.min === 'number' ? spec.min : 0;
+        var idx = val - minBase;
+        if (idx >= 0 && idx < spec.enum_values.length) {
+          return String(spec.enum_values[idx]);
+        }
+        if (val >= 0 && val < spec.enum_values.length) {
+          return String(spec.enum_values[val]);
+        }
+      }
+      if (spec && spec.value_type === 'bool') {
+        return val ? 'On' : 'Off';
+      }
+      var numStr = (spec && spec.signed && val > 0) ? ('+' + String(val)) : String(val);
+      if (spec && spec.unit) {
+        return numStr + ' ' + spec.unit;
+      }
+      return numStr;
+    }
+
+    store.getPatchDiff = function (mode) {
+      var diffMode = String(mode || '').toLowerCase() === 'ab' ? 'ab' : 'saved';
+      var st = currentState();
+      var fromValues = diffMode === 'ab' ? (st.buffers.A.values || []) : (st.savedValues || []);
+      var toValues = diffMode === 'ab' ? (st.buffers.B.values || []) : (st.buffers[st.activeAB].values || []);
+      var totalSlots = Math.max(getActiveSlotCount(), fromValues.length, toValues.length);
+      var rows = [];
+      for (var i = 0; i < totalSlots; i++) {
+        var spec = store.getParamSpec(i);
+        if (!spec && fromValues[i] === undefined && toValues[i] === undefined) {
+          continue;
+        }
+        var fallback = (spec && typeof spec.defaultValue === 'number') ? spec.defaultValue : 64;
+        var fromVal = fromValues[i] != null ? Number(fromValues[i]) : fallback;
+        var toVal = toValues[i] != null ? Number(toValues[i]) : fallback;
+        if (fromVal === toVal) {
+          continue;
+        }
+        var key = (spec && (spec.id || spec.key)) ? String(spec.id || spec.key) : slotToParamId(i);
+        rows.push({
+          index: i,
+          key: key,
+          label: store.getControlName(i),
+          fromVal: fromVal,
+          toVal: toVal,
+          fromText: formatParamDiffValue(fromVal, spec),
+          toText: formatParamDiffValue(toVal, spec),
+          delta: toVal - fromVal
+        });
+      }
+      return {
+        mode: diffMode,
+        count: rows.length,
+        preserveUnknownBytes: Boolean(getActiveStorage().preserve_unknown_bytes),
+        rows: rows
+      };
+    };
+
+    store.mutatePatch = function (amountMode) {
       var def = currentSynth();
       var st = currentState();
       var buf = st.buffers[st.activeAB];
+      var isBold = String(amountMode || '').toLowerCase() === 'bold';
+      var modeName = isBold ? 'bold' : 'subtle';
+      var amount = isBold ? 0.18 : 0.06;
+      var slotCount = getActiveSlotCount();
       pushUndoSnapshot();
       var changed = 0;
-      for (var uiSlot = 0; uiSlot < def.controls.length; uiSlot++) {
-        var ctrl = def.controls[uiSlot];
-        if (isProtectedFromMutate(ctrl)) continue;
-        var base = buf.values[uiSlot] != null ? buf.values[uiSlot] : 64;
-        var delta = Math.round((Math.random() * 2 - 1) * 19);
-        if (delta === 0) delta = uiSlot % 2 === 0 ? 4 : -4;
-        var next = clamp(base + delta, 0, 127);
+      for (var uiSlot = 0; uiSlot < slotCount; uiSlot++) {
+        var spec = store.getParamSpec(uiSlot);
+        if (!spec) continue;
+        if (isProtectedFromMutate(spec, store.getControlName(uiSlot))) continue;
+        if (
+          spec.value_type === 'bool' ||
+          spec.value_type === 'enum' ||
+          (Array.isArray(spec.enum_values) && spec.enum_values.length > 0)
+        ) {
+          continue;
+        }
+        var minVal = typeof spec.min === 'number' ? spec.min : 0;
+        var maxVal = typeof spec.max === 'number' ? spec.max : 127;
+        var span = maxVal - minVal;
+        if (span <= 2) continue;
+        var fallback = typeof spec.defaultValue === 'number' ? spec.defaultValue : clamp(64, minVal, maxVal);
+        var base = buf.values[uiSlot] != null ? Number(buf.values[uiSlot]) : fallback;
+        var gauss = ((Math.random() + Math.random() + Math.random()) / 1.5) - 1;
+        var maxDelta = Math.max(1, Math.round(span * amount));
+        var minStep = Math.max(1, Math.round(maxDelta * 0.25));
+        var delta = Math.round(gauss * maxDelta);
+        if (delta === 0) {
+          delta = (uiSlot % 2 === 0 ? 1 : -1) * minStep;
+        }
+        var next = clamp(base + delta, minVal, maxVal);
+        if (next === base) {
+          next = clamp(base - delta, minVal, maxVal);
+        }
+        if (next === base) {
+          next = base < maxVal ? base + 1 : base - 1;
+        }
         buf.values[uiSlot] = next;
         var wireIdx = slotToWireIndex(uiSlot);
         ensureParamIndexAllocated(wireIdx);
@@ -3064,10 +3211,206 @@
         }
         changed += 1;
       }
-      st.dirty = true;
+      if (changed > 0) {
+        st.dirty = true;
+      }
       st.syncStatus = def.oneWay ? 'Mutated (1-way)' : 'Mutated';
-      setToast('Mutated ' + changed + ' tone/mod controls (±15%)');
+      setToast('Mutated ' + changed + ' tone/mod controls (' + (isBold ? '±18%' : '±6%') + ')');
       emit();
+      return { ok: true, mode: modeName, amount: amount, mutated: changed };
+    };
+
+    store.getLastMidiPing = function () {
+      var st = currentState();
+      return (st && st.lastMidiPing) ? cloneObj(st.lastMidiPing) : null;
+    };
+
+    store.pingInstrument = function () {
+      var st = currentState();
+      if (!isHubConnected() || !transport || typeof transport.pingInstrument !== 'function') {
+        var demoPing = {
+          ok: false,
+          inst_id: store.instId,
+          mode: 'demo',
+          latency_ms: 0,
+          rx_bytes: 0,
+          detail: 'Demo mode — connect Desktop Hub to test 5-pin DIN MIDI cabling'
+        };
+        st.lastMidiPing = demoPing;
+        setToast(demoPing.detail);
+        emit();
+        return cloneObj(demoPing);
+      }
+      var targetId = effectiveHubInstId();
+      var req = transport.pingInstrument(targetId);
+      if (req && typeof req.then === 'function') {
+        return req.then(function (resp) {
+          var pingRes = {
+            ok: Boolean(resp && resp.ok),
+            inst_id: (resp && resp.inst_id) ? String(resp.inst_id) : targetId,
+            mode: (resp && resp.mode) ? String(resp.mode) : 'hub',
+            latency_ms: (resp && typeof resp.latency_ms === 'number') ? resp.latency_ms : 0,
+            rx_bytes: (resp && typeof resp.rx_bytes === 'number') ? resp.rx_bytes : 0,
+            detail: (resp && (resp.detail || resp.message))
+              ? String(resp.detail || resp.message)
+              : (resp && resp.ok ? 'MIDI SysEx link verified' : 'No MIDI SysEx reply received')
+          };
+          st.lastMidiPing = pingRes;
+          var toastMsg = pingRes.detail;
+          if (pingRes.ok && pingRes.latency_ms > 0 && toastMsg.indexOf('ms') === -1) {
+            toastMsg += ' (' + Math.round(pingRes.latency_ms) + ' ms · ' + pingRes.rx_bytes + ' B)';
+          }
+          setToast(toastMsg, { kind: pingRes.ok ? 'info' : 'warn' });
+          emit();
+          return cloneObj(pingRes);
+        });
+      }
+      return null;
+    };
+
+    store.isAuditionOpen = function () {
+      return Boolean(auditionOpen);
+    };
+
+    store.setAuditionOpen = function (flag) {
+      auditionOpen = Boolean(flag);
+      emit();
+      return auditionOpen;
+    };
+
+    store.toggleAuditionOpen = function () {
+      auditionOpen = !auditionOpen;
+      emit();
+      return auditionOpen;
+    };
+
+    store.isAuditionHold = function () {
+      return Boolean(auditionHold);
+    };
+
+    store.setAuditionHold = function (flag) {
+      var next = Boolean(flag);
+      if (auditionHold === next) return auditionHold;
+      auditionHold = next;
+      if (!auditionHold && auditionHeldNotes.length > 0) {
+        var toRelease = cloneArray(auditionHeldNotes);
+        auditionHeldNotes = [];
+        auditionActivePad = '';
+        store.triggerAudition('note_off', toRelease, { silentToast: true });
+        return auditionHold;
+      }
+      emit();
+      return auditionHold;
+    };
+
+    store.toggleAuditionHold = function () {
+      return store.setAuditionHold(!auditionHold);
+    };
+
+    store.getAuditionState = function () {
+      return {
+        open: Boolean(auditionOpen),
+        hold: Boolean(auditionHold),
+        activePad: auditionActivePad,
+        heldNotes: cloneArray(auditionHeldNotes),
+        lastPayload: lastAuditionPayload ? {
+          action: lastAuditionPayload.action,
+          notes: cloneArray(lastAuditionPayload.notes),
+          velocity: lastAuditionPayload.velocity,
+          part: lastAuditionPayload.part
+        } : null
+      };
+    };
+
+    store.triggerAudition = function (action, notes, opts) {
+      var o = opts || {};
+      var rawAct = String(action || 'note_on').toLowerCase();
+      var normAct = (rawAct === 'note_off' || rawAct === 'chord' || rawAct === 'panic') ? rawAct : 'note_on';
+      var cleanNotes = [];
+      if (Array.isArray(notes)) {
+        for (var ni = 0; ni < notes.length; ni++) {
+          var nVal = Number(notes[ni]);
+          if (!isNaN(nVal)) cleanNotes.push(clamp(nVal, 0, 127));
+        }
+      } else if (typeof notes === 'number' && !isNaN(notes)) {
+        cleanNotes.push(clamp(notes, 0, 127));
+      } else if (normAct !== 'panic') {
+        cleanNotes.push(60);
+      }
+      var vel = typeof o.velocity === 'number' ? clamp(o.velocity, 1, 127) : 100;
+      var part = typeof o.part === 'number'
+        ? clamp(o.part, 1, Math.max(1, store.partCount))
+        : currentState().activePart;
+
+      clearAuditionGateTimer();
+
+      if (normAct === 'panic') {
+        auditionHold = false;
+        auditionHeldNotes = [];
+        auditionActivePad = '';
+      } else if (normAct === 'note_off') {
+        auditionHeldNotes = [];
+        auditionActivePad = '';
+      } else if (auditionHold) {
+        auditionHeldNotes = cloneArray(cleanNotes);
+        auditionActivePad = o.padId ? String(o.padId) : cleanNotes.join(',');
+      } else {
+        auditionHeldNotes = [];
+        auditionActivePad = o.padId ? String(o.padId) : '';
+        if (o.autoGate && typeof setTimeout === 'function') {
+          var gateMs = typeof o.gateMs === 'number' && o.gateMs > 0 ? o.gateMs : 420;
+          var releaseNotes = cloneArray(cleanNotes);
+          auditionGateTimer = setTimeout(function () {
+            auditionGateTimer = null;
+            auditionActivePad = '';
+            store.triggerAudition('note_off', releaseNotes, { silentToast: true, part: part });
+          }, gateMs);
+        }
+      }
+
+      var payload = {
+        action: normAct,
+        notes: cleanNotes,
+        velocity: vel,
+        part: part
+      };
+      lastAuditionPayload = {
+        action: normAct,
+        notes: cloneArray(cleanNotes),
+        velocity: vel,
+        part: part
+      };
+
+      if (!isHubConnected() || !transport || typeof transport.sendAudition !== 'function') {
+        var demoMsg = 'MIDI Audition sends real notes via Desktop Hub';
+        if (!o.silentToast) {
+          setToast(demoMsg);
+        }
+        emit();
+        return {
+          ok: false,
+          mode: 'demo',
+          action: normAct,
+          notes: cloneArray(cleanNotes),
+          velocity: vel,
+          part: part,
+          detail: demoMsg
+        };
+      }
+
+      var targetId = effectiveHubInstId();
+      var req = transport.sendAudition(targetId, payload);
+      if (normAct === 'panic' && !o.silentToast) {
+        setToast('MIDI Panic sent (Sustain Off · All Sound Off · All Notes Off)');
+      }
+      emit();
+      if (req && typeof req.then === 'function') {
+        return req.then(function (resp) {
+          emit();
+          return resp;
+        });
+      }
+      return req;
     };
 
     store.savePatch = function (opts) {
@@ -3305,6 +3648,8 @@
       var targetIds = o.onlyCurrentSynth ? [store.instId] : synthIds;
       var patchesOut = [];
       var settingsOut = [];
+      var hwBackupsOut = [];
+      var viewsOut = [];
       for (var i = 0; i < targetIds.length; i++) {
         var sid = targetIds[i];
         var sst = synthStates[sid];
@@ -3327,15 +3672,77 @@
             is_user: true
           });
         }
+        if (Array.isArray(sst.hwBackups)) {
+          for (var bk = 0; bk < sst.hwBackups.length; bk++) {
+            hwBackupsOut.push(deepCloneJson(sst.hwBackups[bk]));
+          }
+        }
+        var uViews = userPanelsBySynth[sid];
+        if (uViews && typeof uViews === 'object') {
+          var uvKeys = Object.keys(uViews);
+          for (var uk = 0; uk < uvKeys.length; uk++) {
+            if (uViews[uvKeys[uk]]) {
+              viewsOut.push({ inst_id: sid, panel: stripInternalPanelMeta(uViews[uvKeys[uk]]) });
+            }
+          }
+        }
       }
       return JSON.stringify({
         schema: 'synthmod.backup/v1',
         exported_at: new Date().toISOString(),
         patches: patchesOut,
         settings: settingsOut,
+        hw_backups: hwBackupsOut,
         configs: [],
-        views: []
+        views: viewsOut
       }, null, 2);
+    };
+
+    store.downloadVaultBackup = function (opts) {
+      var jsonStr = store.exportBackup(opts);
+      var dateTag = new Date().toISOString().slice(0, 10);
+      var filename = 'patchscreen-vault-backup-' + dateTag + '.json';
+      var downloaded = false;
+      try {
+        if (
+          typeof Blob === 'function' &&
+          typeof URL !== 'undefined' &&
+          typeof URL.createObjectURL === 'function' &&
+          typeof document !== 'undefined' &&
+          document &&
+          document.body &&
+          typeof document.createElement === 'function' &&
+          typeof document.body.appendChild === 'function' &&
+          typeof document.body.removeChild === 'function'
+        ) {
+          var blob = new Blob([jsonStr], { type: 'application/json' });
+          var url = URL.createObjectURL(blob);
+          var link = document.createElement('a');
+          link.href = url;
+          link.download = filename;
+          document.body.appendChild(link);
+          if (typeof link.click === 'function') {
+            link.click();
+            downloaded = true;
+          }
+          document.body.removeChild(link);
+          if (typeof URL.revokeObjectURL === 'function') {
+            URL.revokeObjectURL(url);
+          }
+        }
+      } catch (err) {
+        downloaded = false;
+      }
+      setToast(downloaded ? ('Downloaded ' + filename) : 'Vault backup snapshot ready (.json)');
+      emit();
+      return {
+        ok: true,
+        downloaded: downloaded,
+        fallback: !downloaded,
+        filename: filename,
+        bytes: jsonStr.length,
+        json: jsonStr
+      };
     };
 
     store.importBackup = function (jsonInput) {
@@ -3803,20 +4210,18 @@
 
     store.getChannelVolume = function (ch) {
       var st = currentState();
-      var idx = clamp(ch, 1, 16) - 1;
-      if (!st.mixerVolumes || st.mixerVolumes.length < 16) {
-        st.mixerVolumes = cloneArray(DEFAULT_MIXER_VOLUMES);
-      }
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
       return st.mixerVolumes[idx];
     };
 
     store.setChannelVolume = function (ch, val) {
       var st = currentState();
-      var idx = clamp(ch, 1, 16) - 1;
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
       var next = clamp(val, 0, 127);
-      if (!st.mixerVolumes || st.mixerVolumes.length < 16) {
-        st.mixerVolumes = cloneArray(DEFAULT_MIXER_VOLUMES);
-      }
       if (st.mixerVolumes[idx] !== next) {
         st.mixerVolumes[idx] = next;
         persistAll();
@@ -3827,20 +4232,18 @@
 
     store.getChannelPan = function (ch) {
       var st = currentState();
-      var idx = clamp(ch, 1, 16) - 1;
-      if (!st.mixerPans || st.mixerPans.length < 16) {
-        st.mixerPans = cloneArray(DEFAULT_MIXER_PANS);
-      }
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
       return st.mixerPans[idx];
     };
 
     store.setChannelPan = function (ch, pan) {
       var st = currentState();
-      var idx = clamp(ch, 1, 16) - 1;
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
       var next = clamp(pan, 0, 127);
-      if (!st.mixerPans || st.mixerPans.length < 16) {
-        st.mixerPans = cloneArray(DEFAULT_MIXER_PANS);
-      }
       if (st.mixerPans[idx] !== next) {
         st.mixerPans[idx] = next;
         persistAll();
@@ -3851,20 +4254,18 @@
 
     store.isChannelMuted = function (ch) {
       var st = currentState();
-      var idx = clamp(ch, 1, 16) - 1;
-      if (!st.mixerMutes || st.mixerMutes.length < 16) {
-        st.mixerMutes = cloneArray(DEFAULT_MIXER_MUTES);
-      }
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
       return Boolean(st.mixerMutes[idx]);
     };
 
     store.setChannelMuted = function (ch, muted) {
       var st = currentState();
-      var idx = clamp(ch, 1, 16) - 1;
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
       var next = Boolean(muted);
-      if (!st.mixerMutes || st.mixerMutes.length < 16) {
-        st.mixerMutes = cloneArray(DEFAULT_MIXER_MUTES);
-      }
       if (Boolean(st.mixerMutes[idx]) !== next) {
         st.mixerMutes[idx] = next;
         persistAll();
@@ -3875,7 +4276,8 @@
 
     store.getChannelPatchName = function (ch) {
       var st = currentState();
-      var partNum = clamp(ch, 1, 16);
+      var maxCh = getMaxPartForState(st, currentSynth());
+      var partNum = clamp(ch, 1, maxCh);
       var ap = activePresets[String(partNum)];
       if (hasHydratedFromHub && ap && ap.name) {
         return String(ap.name);
@@ -3894,7 +4296,8 @@
 
     store.setChannelPatch = function (ch, patchId) {
       var st = currentState();
-      var partNum = clamp(ch, 1, 16);
+      var maxCh = getMaxPartForState(st, currentSynth());
+      var partNum = clamp(ch, 1, maxCh);
       if (!st.mixerPatches || typeof st.mixerPatches !== 'object') {
         st.mixerPatches = {};
       }

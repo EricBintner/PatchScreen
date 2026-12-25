@@ -3870,3 +3870,168 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   5 Essential UX Additions: QR Pairing, MIDI Ping, Diff Popover & Audition Strip
+   (Strict Safari 12 / ES2017: zero Flexbox gap, zero :where(), zero URLs)
+   ========================================================================== */
+
+.sm-pair-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.sm-pair-qr {
+  flex-shrink: 0;
+  margin-right: 14px;
+  margin-bottom: 8px;
+  padding: 6px;
+  background: #FFFFFF;
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  border-radius: var(--sm-radius);
+  line-height: 0;
+}
+.sm-qr-svg {
+  display: block;
+  width: 132px;
+  height: 132px;
+}
+.sm-pair-main {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.sm-ping-status {
+  margin-bottom: 8px;
+}
+.sm-ab-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--sm-line-strong, var(--sm-line));
+}
+
+/* --- Collapsible 1-Row MIDI Audition & Panic Strip --- */
+.sm-audition-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding: 6px 10px;
+  background: var(--sm-panel, var(--sm-deck));
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  border-radius: var(--sm-radius);
+  box-shadow: inset 0 1px 0 var(--sm-bevel-hi, rgba(255, 255, 255, 0.06));
+}
+.sm-audition-left,
+.sm-audition-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.sm-audition-left > *,
+.sm-audition-right > * {
+  margin-right: 6px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+.sm-audition-left > *:last-child,
+.sm-audition-right > *:last-child {
+  margin-right: 0;
+}
+.sm-audition-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--sm-silk, var(--sm-muted));
+  margin-right: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- Read-Only Visual Patch Diff Popover --- */
+.sm-diff-popover {
+  margin-top: 8px;
+  padding: 12px;
+  background: var(--sm-panel, var(--sm-deck));
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  border-radius: var(--sm-radius-lg);
+  box-shadow: var(--sm-shadow);
+}
+.sm-diff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.sm-diff-title-group,
+.sm-diff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.sm-diff-title-group > *,
+.sm-diff-actions > * {
+  margin-right: 8px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+.sm-diff-title-group > *:last-child,
+.sm-diff-actions > *:last-child {
+  margin-right: 0;
+}
+.sm-diff-scroll {
+  max-height: 260px;
+  overflow-y: auto;
+}
+.sm-diff-empty {
+  margin: 4px 0;
+  padding: 12px;
+  background: var(--sm-well);
+  border: 1px solid var(--sm-line);
+  border-radius: var(--sm-radius);
+  color: var(--sm-muted);
+  font-size: 13px;
+  text-align: center;
+}
+.sm-diff-delta.is-pos {
+  color: var(--sm-sync);
+  font-weight: 700;
+}
+.sm-diff-delta.is-neg {
+  color: var(--sm-accent);
+  font-weight: 700;
+}
+.sm-diff-note {
+  margin-top: 8px;
+}
+
+[data-theme="metal"] .sm-audition-strip,
+[data-theme="metal"] .sm-diff-popover {
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, 0.06) 0px,
+      rgba(255, 255, 255, 0.06) 1px,
+      rgba(0, 0, 0, 0.03) 1px,
+      rgba(0, 0, 0, 0.03) 2px,
+      transparent 2px,
+      transparent 4px
+    ),
+    linear-gradient(135deg, #DFE3E8 0%, #BFC6CF 42%, #A9B1BC 60%, #D4D9E0 86%, #B8BFC8 100%);
+  border-color: #88919D;
+}
+[data-theme="metal"] .sm-audition-label {
+  color: #1E2228;
+}
+[data-theme="vector"] .sm-audition-strip,
+[data-theme="vector"] .sm-diff-popover {
+  background: #050806;
+  border-color: #1C6B3A;
+  border-radius: 1px;
+  box-shadow: none;
+}
+[data-theme="vector"] .sm-pair-qr {
+  border-radius: 1px;
+  border-color: #39E575;
+}

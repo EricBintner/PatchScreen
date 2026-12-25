@@ -209,12 +209,13 @@ MockWebSocket.prototype._error = function () {
 var WebSocket = MockWebSocket;
 window.WebSocket = MockWebSocket;
 
-/* ---------- 1. Load all 20 scripts in exact index.html order ---------- */
+/* ---------- 1. Load all 21 scripts in exact index.html order ---------- */
 var loadOrder = [
   'ui/shell/synths.js',
   'ui/shell/transport.js',
   'ui/shell/store.js',
   'ui/components/dom.js',
+  'ui/components/qr-code.js',
   'ui/components/curves.js',
   'ui/components/knob.js',
   'ui/components/controls-basic.js',
@@ -247,7 +248,8 @@ assert(typeof SM.Stages.get('multi_mixer') === 'function', 'multi_mixer stage re
 assert(typeof SM.Components.renderUtilityHtml === 'function', 'utility-tabs loaded');
 assert(typeof SM.Components.renderPatchDrawerHtml === 'function', 'renderPatchDrawerHtml loaded');
 assert(typeof SM.Components.bindPatchDrawer === 'function', 'bindPatchDrawer loaded');
-assertEq(loadOrder.length, 20, '20 scripts loaded matching index.html');
+assert(SM.QrCode && typeof SM.QrCode.encodeMatrix === 'function' && typeof SM.QrCode.renderSvg === 'function', 'qr-code.js loaded');
+assertEq(loadOrder.length, 21, '21 scripts loaded matching index.html');
 var hdrHtml = docElements['sm-header'].innerHTML;
 assert(hdrHtml.indexOf('data-sm-synth-select') !== -1, 'app.js renders synth select');
 assert(hdrHtml.indexOf('sm-status-pill') !== -1, 'app.js renders status pill');
@@ -699,16 +701,20 @@ for (var bi = 0; bi < betaIds.length; bi++) {
 }
 assertEq(SM.SYNTHS.xl7.storage.tier, 'slot_read_write_with_names', 'xl7 tier S3');
 assertEq(SM.SYNTHS.xl7.storage.supports_fast_name_scan, true, 'xl7 supports fast name scan');
-assertEq(SM.SYNTHS.xl7.storage.banks[3].id, 'user_3', 'xl7 has user_3 bank');
-assertEq(SM.SYNTHS.xl7.storage.banks[3].reserved_slots[0][0], 112, 'xl7 user_3 reserved start 112');
-assertEq(SM.SYNTHS.xl7.storage.banks[3].reserved_slots[0][1], 127, 'xl7 user_3 reserved end 127');
-assertEq(SM.SYNTHS.xl7.storage.banks[4].writable, false, 'xl7 rom_14 read-only');
+assertEq(SM.SYNTHS.xl7.storage.banks[3].id, 'user3', 'xl7 has user3 bank');
+assertEq(SM.SYNTHS.xl7.storage.banks[3].reserved_slots[0][0], 112, 'xl7 user3 reserved start 112');
+assertEq(SM.SYNTHS.xl7.storage.banks[3].reserved_slots[0][1], 127, 'xl7 user3 reserved end 127');
+assertEq(SM.SYNTHS.xl7.storage.banks[4].id, 'rom14', 'xl7 has rom14 bank');
+assertEq(SM.SYNTHS.xl7.storage.banks[4].writable, false, 'xl7 rom14 read-only');
 assertEq(SM.SYNTHS.p2000.storage.tier, 'slot_read_write_with_names', 'p2000 tier S3');
+assertEq(SM.SYNTHS.p2000.storage.banks[0].id, 'user0', 'p2000 has user0 bank');
+assertEq(SM.SYNTHS.p2000.storage.banks[4].id, 'rom_composer', 'p2000 has rom_composer bank');
 assertEq(SM.SYNTHS.m1000.storage.tier, 'slot_read_write', 'm1000 tier S2');
 assertEq(SM.SYNTHS.jv1080.storage.tier, 'slot_read_write_with_names', 'jv1080 tier S3');
 assertEq(SM.SYNTHS.blofeld.storage.tier, 'slot_read_write', 'blofeld tier S2');
 assertEq(SM.SYNTHS.rev2.storage.tier, 'slot_read_write', 'rev2 tier S2');
 assertEq(SM.SYNTHS.tx81z.storage.tier, 'bank_container', 'tx81z tier S2-Bank');
+assertEq(SM.SYNTHS.tx81z.storage.banks[0].id, 'internal_ram', 'tx81z has internal_ram bank');
 
 /* Verify new beta synths render cleanly in custom_grid & utility tabs */
 var extraSynths = ['jv1080', 'blofeld', 'rev2', 'tx81z'];
@@ -764,14 +770,14 @@ assert(impHtml.indexOf('data-sm-import-toggle=') !== -1, 'Import JSON button sho
 demoStore.selectSynth('xl7');
 var stInfo = demoStore.getHwStorageInfo();
 assertEq(stInfo.tier, 'slot_read_write_with_names', 'xl7 storage info tier');
-var u0Slots = demoStore.getHwSlots('user_0');
-assertEq(u0Slots.slots.length, 128, 'xl7 user_0 has 128 slots');
-var scanRes = demoStore.scanHwBank('user_0', 'names');
+var u0Slots = demoStore.getHwSlots('user0');
+assertEq(u0Slots.slots.length, 128, 'xl7 user0 has 128 slots');
+var scanRes = demoStore.scanHwBank('user0', 'names');
 assertEq(scanRes.ok, true, 'scanHwBank ok');
 assertEq(scanRes.scanned, 128, 'scanHwBank scanned 128 slots');
 var origSlot0Name = u0Slots.slots[0].name;
 
-var pullRes = demoStore.pullHwSlot('user_0', 0, true);
+var pullRes = demoStore.pullHwSlot('user0', 0, true);
 assertEq(pullRes.ok, true, 'pullHwSlot ok');
 assertEq(demoStore.getPatchState().hwSyncState, 'synced', 'hwSyncState synced after pull');
 assert(demoStore.getPatchState().hwLink !== null, 'hwLink populated after pull');
@@ -783,24 +789,24 @@ demoStore.endGesture(1, 0, 111);
 assertEq(demoStore.getPatchState().hwSyncState, 'local_ahead', 'hwSyncState local_ahead after edit');
 
 /* Blocked while experimental_hw_write is OFF */
-var drOff = demoStore.previewHwWrite({ bank_id: 'user_0', slot: 0, name: 'Too Long Patch Name 12345' });
+var drOff = demoStore.previewHwWrite({ bank_id: 'user0', slot: 0, name: 'Too Long Patch Name 12345' });
 assertEq(drOff.blocked, true, 'dry-run blocked when hw write off');
 assertEq(drOff.code, 'HARDWARE_WRITE_DISABLED', 'dry-run code HARDWARE_WRITE_DISABLED');
 assert(drOff.warnings.length >= 1, 'dry-run reports truncation/protect warnings');
-assertEq(demoStore.writeHwSlot({ bank_id: 'user_0', slot: 0 }).code, 'HARDWARE_WRITE_DISABLED', 'live write blocked when disabled');
+assertEq(demoStore.writeHwSlot({ bank_id: 'user0', slot: 0 }).code, 'HARDWARE_WRITE_DISABLED', 'live write blocked when disabled');
 
 /* Blocked on Read-Only ROM & Reserved Tier 2B slots */
 demoStore.updateSynthSettings({ experimental_hw_write: true });
-assertEq(demoStore.previewHwWrite({ bank_id: 'rom_14', slot: 0 }).code, 'SLOT_READ_ONLY', 'ROM preview blocked');
-assertEq(demoStore.writeHwSlot({ bank_id: 'rom_14', slot: 0 }).code, 'SLOT_READ_ONLY', 'ROM write blocked');
-assertEq(demoStore.previewHwWrite({ bank_id: 'user_3', slot: 112 }).code, 'SLOT_READ_ONLY', 'reserved slot 112 preview blocked');
-assertEq(demoStore.writeHwSlot({ bank_id: 'user_3', slot: 127 }).code, 'SLOT_READ_ONLY', 'reserved slot 127 write blocked');
+assertEq(demoStore.previewHwWrite({ bank_id: 'rom14', slot: 0 }).code, 'SLOT_READ_ONLY', 'ROM preview blocked');
+assertEq(demoStore.writeHwSlot({ bank_id: 'rom14', slot: 0 }).code, 'SLOT_READ_ONLY', 'ROM write blocked');
+assertEq(demoStore.previewHwWrite({ bank_id: 'user3', slot: 112 }).code, 'SLOT_READ_ONLY', 'reserved slot 112 preview blocked');
+assertEq(demoStore.writeHwSlot({ bank_id: 'user3', slot: 127 }).code, 'SLOT_READ_ONLY', 'reserved slot 127 write blocked');
 
 /* Allowed write creates automatic backup & truncates name */
-var drOn = demoStore.previewHwWrite({ bank_id: 'user_0', slot: 0, name: 'Super Long Patch Name XYZ' });
+var drOn = demoStore.previewHwWrite({ bank_id: 'user0', slot: 0, name: 'Super Long Patch Name XYZ' });
 assertEq(drOn.blocked, false, 'dry-run unblocked on writable slot when enabled');
 assertEq(drOn.next_hw_name.length, 16, 'dry-run truncates name to 16');
-var wRes = demoStore.writeHwSlot({ bank_id: 'user_0', slot: 0, name: 'Super Long Patch Name XYZ' });
+var wRes = demoStore.writeHwSlot({ bank_id: 'user0', slot: 0, name: 'Super Long Patch Name XYZ' });
 assertEq(wRes.ok, true, 'writeHwSlot succeeds');
 assertEq(wRes.written, true, 'written=true');
 assertEq(wRes.hw_name.length, 16, 'written hw_name truncated to 16');
@@ -810,16 +816,16 @@ assert(Boolean(wRes.backup_id), 'backup_id returned');
 /* Restore Backup reverts hardware slot name */
 var rRes = demoStore.restoreHwBackup(wRes.backup_id);
 assertEq(rRes.ok, true, 'restoreHwBackup succeeds');
-assertEq(demoStore.getHwSlots('user_0').slots[0].name, origSlot0Name, 'restoreHwBackup restored original slot name');
+assertEq(demoStore.getHwSlots('user0').slots[0].name, origSlot0Name, 'restoreHwBackup restored original slot name');
 
 /* TX81Z bank_container dry-run estimate */
 demoStore.selectSynth('tx81z');
-var txDr = demoStore.previewHwWrite({ bank_id: 'internal', slot: 5, name: 'FM Bass' });
+var txDr = demoStore.previewHwWrite({ bank_id: 'internal_ram', slot: 5, name: 'FM Bass' });
 assertEq(txDr.bytes_to_send, 4096, 'tx81z bank_container estimates 4096 bytes');
 
 /* UI assertions: PatchBar sync pill + Save-to-Synth popover + HW sub-tab + Settings card */
 demoStore.selectSynth('xl7');
-var pbHtml = SM.Components.renderPatchBarHtml(demoStore, { saveOpen: true, saveToHw: true, saveHwBankId: 'user_3', saveHwSlot: 112 });
+var pbHtml = SM.Components.renderPatchBarHtml(demoStore, { saveOpen: true, saveToHw: true, saveHwBankId: 'user3', saveHwSlot: 112 });
 assert(pbHtml.indexOf('sm-hw-sync-pill') !== -1, 'PatchBar renders sync pill');
 assert(pbHtml.indexOf('Also write to synth memory') !== -1, 'Save popover has opt-in HW write toggle');
 assert(pbHtml.indexOf('Reserved for session recall') !== -1, 'Save popover blocks reserved slot 112');
@@ -827,11 +833,11 @@ assert(pbHtml.indexOf('data-sm-save-dry-run') !== -1, 'Save popover has Preview 
 assert(pbHtml.indexOf('data-sm-save-name-counter') !== -1, 'Save popover has live HW Name counter');
 assert(pbHtml.indexOf('data-sm-patch-browse') !== -1, 'PatchBar has Browse… button');
 
-var pbRomHtml = SM.Components.renderPatchBarHtml(demoStore, { saveOpen: true, saveToHw: true, saveHwBankId: 'rom_14', saveHwSlot: 0 });
+var pbRomHtml = SM.Components.renderPatchBarHtml(demoStore, { saveOpen: true, saveToHw: true, saveHwBankId: 'rom14', saveHwSlot: 0 });
 assert(pbRomHtml.indexOf('Read-Only ROM') !== -1, 'Save popover blocks ROM bank');
 
 demoStore.setUtilityTab('patches');
-var hwTabHtml = SM.Components.renderUtilityHtml(demoStore, { patchSubTab: 'hw', hwBankId: 'user_3', hwShowAllSlots: true });
+var hwTabHtml = SM.Components.renderUtilityHtml(demoStore, { patchSubTab: 'hw', hwBankId: 'user3', hwShowAllSlots: true });
 assert(hwTabHtml.indexOf('Library') !== -1, 'Patches tab has Library sub-tab');
 assert(hwTabHtml.indexOf('Synth Memory (Beta)') !== -1, 'Patches tab has Synth Memory (Beta) sub-tab');
 assert(hwTabHtml.indexOf('Beta') !== -1, 'HW sub-tab shows Beta verification tier badge');
@@ -841,7 +847,7 @@ assert(hwTabHtml.indexOf('Write to Slot') !== -1, 'HW sub-tab has Write to Slot 
 assert(hwTabHtml.indexOf('Restore Backup') !== -1, 'HW sub-tab has Restore Backup button');
 
 /* B-01: 2-step Write to Slot confirmation & 2-step user patch delete */
-var hwConfirmHtml = SM.Components.renderUtilityHtml(demoStore, { patchSubTab: 'hw', hwBankId: 'user_0', pendingHwWrite: { bank_id: 'user_0', slot: 0 }, hwPreviewResult: { ok: true, blocked: false, bank_id: 'user_0', bank_label: 'User Bank 0', slot: 0, current_hw_name: 'Old', next_hw_name: 'New', changed_params: 2, warnings: [] } });
+var hwConfirmHtml = SM.Components.renderUtilityHtml(demoStore, { patchSubTab: 'hw', hwBankId: 'user0', pendingHwWrite: { bank_id: 'user0', slot: 0 }, hwPreviewResult: { ok: true, blocked: false, bank_id: 'user0', bank_label: 'User Bank 0', slot: 0, current_hw_name: 'Old', next_hw_name: 'New', changed_params: 2, warnings: [] } });
 assert(hwConfirmHtml.indexOf('data-sm-hw-confirm-write=') !== -1, 'B-01 2-step Confirm Write rendered');
 
 demoStore.savePatch({ name: 'Delete Confirm Copy', tags: ['Warm'], asCopy: true });
@@ -1289,7 +1295,7 @@ fetch = undefined;
   assertEq(SM.SYNTHS.ms2000.controls.length, 81, 'ms2000 has all 81 controls');
   assertEq(SM.SYNTHS.ms2000.hasHardwareMap, true, 'ms2000 hasHardwareMap true');
   assertEq(SM.SYNTHS.ms2000.hardwareMapId, 'panel_renderer', 'ms2000 uses panel_renderer');
-  assertEq(SM.SYNTHS.ms2000.readiness, 'official_beta', 'ms2000 readiness official_beta');
+  assertEq(SM.SYNTHS.ms2000.readiness, 'storage_stub', 'ms2000 readiness honestly set to storage_stub');
   assertEq(SM.SYNTHS.ms2000.panelFidelity, 'visual_verified', 'ms2000 panelFidelity visual_verified');
   assertEq(SM.SYNTHS.ms2000.patches.length, 4, 'ms2000 has 4 demo patches');
 
@@ -1820,6 +1826,451 @@ fetch = undefined;
   dmStore.setChannelMuted(2, false);
   dmStore.setTheme('hardware');
   dmStore.setPart(1);
+})();
+
+/* ---------- 16c. Five Essential UX Features: QR SVG, MIDI Ping, Patch Diff, Scoped Mutate, Audition + Panic, Vault Backup ---------- */
+(function () {
+  /* 1. Zero-Dependency ISO/IEC 18004 QR Code Encoder & Inline SVG */
+  var Q = SM.QrCode;
+  assertEq(Q.encodeMatrix('').ok, false, 'QR rejects empty string');
+  assertEq(Q.encodeMatrix(new Array(210).join('x')).ok, false, 'QR rejects payload exceeding V8-L');
+
+  var qrV1 = Q.encodeMatrix('HELLO');
+  assertEq(qrV1.ok, true, 'QR V1 encodes short text');
+  assertEq(qrV1.version, 1, 'QR short text picks Version 1');
+  assertEq(qrV1.size, 21, 'QR Version 1 matrix is 21x21');
+
+  var pairUrl = 'http://imac-studio.local:48100/screen/xl7#token=a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  var qrPairA = Q.encodeMatrix(pairUrl);
+  var qrPairB = Q.encodeMatrix(pairUrl);
+  assertEq(qrPairA.ok, true, 'QR encodes LAN pairing URL with #token=');
+  assert(qrPairA.version >= 4 && qrPairA.version <= 6, 'pairing URL selects Version 4..6');
+  assertEq(qrPairA.size, 17 + 4 * qrPairA.version, 'QR matrix size equals 17 + 4*V');
+  assertEq(JSON.stringify(qrPairA.modules), JSON.stringify(qrPairB.modules), 'QR matrix deterministic across calls');
+
+  var longPairUrl = 'http://studio-rack-mac-mini.local:48100/screen/follow#token=0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab';
+  var qrV6 = Q.encodeMatrix(longPairUrl);
+  assertEq(qrV6.ok, true, 'QR encodes ~120-char pairing URL in V6-L');
+  assertEq(qrV6.version, 6, '120-char pairing URL picks 2-block Version 6-L');
+  assertEq(qrV6.size, 41, 'Version 6-L matrix is 41x41');
+
+  var qrSvg = Q.renderSvg(pairUrl, { ariaLabel: 'Pairing QR Code' });
+  assert(qrSvg.indexOf('<svg ') === 0, 'QR renderSvg outputs inline <svg>');
+  assert(qrSvg.indexOf('viewBox="0 0 ' + (qrPairA.size + 8) + ' ' + (qrPairA.size + 8) + '"') !== -1, 'QR SVG includes 4-module quiet zone viewBox');
+  assert(qrSvg.indexOf('role="img"') !== -1 && qrSvg.indexOf('aria-label="Pairing QR Code"') !== -1, 'QR SVG has accessible role and aria-label');
+  assert(qrSvg.indexOf('<path ') !== -1, 'QR SVG renders crisp module path');
+  var xssQrSvg = Q.renderSvg('OK', { ariaLabel: '<script>x</script>' });
+  assert(xssQrSvg.indexOf('<script>') === -1, 'QR SVG escapes aria-label XSS');
+
+  /* Verify Setup pairing card renders inline QR SVG beside LAN URL */
+  var origFetch = fetch;
+  var origWinFetch = window.fetch;
+  var capturedHttp = [];
+  function syncProm(val) {
+    return {
+      then: function (fn) {
+        var next = typeof fn === 'function' ? fn(val) : val;
+        return (next && typeof next.then === 'function') ? next : syncProm(next);
+      },
+      'catch': function () { return this; }
+    };
+  }
+
+  var eStore = SM.createStore();
+  eStore.selectSynth('xl7');
+
+  /* Offline Demo mode: Test MIDI Link ping + Vault Backup download + MIDI Audition fallback */
+  var demoPing = eStore.pingInstrument();
+  assertEq(demoPing.ok, false, 'Demo ping returns ok:false');
+  assertEq(demoPing.mode, 'demo', 'Demo ping mode is demo');
+  assertEq(demoPing.detail, 'Demo mode — connect Desktop Hub to test 5-pin DIN MIDI cabling', 'Demo ping honest message exact');
+  assertEq(eStore.getToast().message, 'Demo mode — connect Desktop Hub to test 5-pin DIN MIDI cabling', 'Demo ping surfaces toast');
+
+  eStore.openUtility('setup');
+  var demoSetupHtml = SM.Components.renderUtilityHtml(eStore, {});
+  assert(demoSetupHtml.indexOf('data-sm-ping-midi="1"') !== -1, 'Setup Synth Settings renders Test MIDI Link button');
+  assert(demoSetupHtml.indexOf('data-sm-ping-status="1"') !== -1, 'Setup Synth Settings renders inline ping status');
+  assert(demoSetupHtml.indexOf('Demo mode — connect Desktop Hub to test 5-pin DIN MIDI cabling') !== -1, 'Setup renders Demo ping fallback status');
+  assert(demoSetupHtml.indexOf('data-sm-vault-download="1"') !== -1, 'Setup renders Download Vault Backup button');
+  assert(demoSetupHtml.indexOf('SynthMod') === -1 && demoSetupHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in Setup');
+
+  /* 2A: Vault Insurance Backup headless fallback */
+  var vaultRes = eStore.downloadVaultBackup();
+  assertEq(vaultRes.ok, true, 'downloadVaultBackup succeeds');
+  assertEq(vaultRes.fallback, true, 'downloadVaultBackup falls back cleanly in headless jsc');
+  assert(vaultRes.json.indexOf('"schema": "synthmod.backup/v1"') !== -1, 'Vault backup uses synthmod.backup/v1 schema');
+  var parsedVault = JSON.parse(vaultRes.json);
+  assert(Array.isArray(parsedVault.patches) && Array.isArray(parsedVault.settings) && Array.isArray(parsedVault.hw_backups), 'Vault backup includes patches, settings, and hw_backups');
+
+  /* 2B: Read-Only Visual Patch Diff (store.getPatchDiff + Compare Changes UI + Close/Esc) */
+  eStore.setScreen('main');
+  eStore.selectSynth('ms2000');
+  eStore.selectPatch('ms2k-acid-lead');
+  var cleanSavedDiff = eStore.getPatchDiff('saved');
+  assertEq(cleanSavedDiff.mode, 'saved', 'getPatchDiff default saved mode');
+  assertEq(cleanSavedDiff.count, 0, 'clean patch has 0 saved differences');
+  assertEq(cleanSavedDiff.rows.length, 0, 'clean patch rows empty');
+  assertEq(eStore.getPatchDiff('ab').count, 0, 'clean patch has 0 A/B differences');
+
+  var abMenuOpenHtml = SM.Components.renderPatchBarHtml(eStore, { abMenuOpen: true });
+  assert(abMenuOpenHtml.indexOf('data-sm-ab-diff="1"') !== -1, 'A/B menu renders Compare Changes…');
+  assert(abMenuOpenHtml.indexOf('data-sm-mutate="subtle"') !== -1, 'A/B menu renders Mutate Tone (Subtle)');
+  assert(abMenuOpenHtml.indexOf('data-sm-mutate="bold"') !== -1, 'A/B menu renders Mutate Tone (Bold)');
+
+  var cleanDiffHtml = SM.Components.renderPatchBarHtml(eStore, { diffOpen: true, diffMode: 'saved' });
+  assert(cleanDiffHtml.indexOf('No parameter differences.') !== -1, 'Compare popover shows "No parameter differences." when clean');
+  assert(cleanDiffHtml.indexOf('data-sm-diff-mode="saved"') !== -1 && cleanDiffHtml.indexOf('data-sm-diff-mode="ab"') !== -1, 'Compare popover renders Current vs Saved | A vs B toggle');
+  assert(cleanDiffHtml.indexOf('data-sm-diff-close="1"') !== -1, 'Compare popover renders Close button');
+
+  var cutSlot = eStore.getParamSlotByKey('timbre1.filter.cutoff');
+  var waveSlot = eStore.getParamSlotByKey('timbre1.osc1.wave');
+  var origCut = eStore.getParamValue(cutSlot);
+  eStore.beginGesture(1, cutSlot);
+  eStore.setParam(1, cutSlot, origCut + 20);
+  eStore.endGesture(1, cutSlot, origCut + 20);
+  eStore.beginGesture(1, waveSlot);
+  eStore.setParam(1, waveSlot, 3); /* Sin */
+  eStore.endGesture(1, waveSlot, 3);
+
+  var editedDiff = eStore.getPatchDiff('saved');
+  assertEq(editedDiff.count, 2, 'getPatchDiff(saved) detects 2 changed params');
+  assertEq(editedDiff.rows[0].key, 'timbre1.osc1.wave', 'diff row 0 key matches wave');
+  assertEq(editedDiff.rows[0].fromText, 'Saw', 'diff row 0 formats enum Saw');
+  assertEq(editedDiff.rows[0].toText, 'Sin', 'diff row 0 formats enum Sin');
+  assertEq(editedDiff.rows[1].key, 'timbre1.filter.cutoff', 'diff row 1 key matches cutoff');
+  assertEq(editedDiff.rows[1].delta, 20, 'diff row 1 delta is +20');
+
+  var abDiff = eStore.getPatchDiff('ab');
+  assertEq(abDiff.mode, 'ab', 'getPatchDiff(ab) mode is ab');
+  assertEq(abDiff.count, 2, 'getPatchDiff(ab) detects 2 differences between A and B');
+  assertEq(abDiff.rows[1].delta, -20, 'A->B delta reflects B minus A (-20)');
+
+  var dirtyDiffHtml = SM.Components.renderPatchBarHtml(eStore, { diffOpen: true, diffMode: 'saved' });
+  assert(dirtyDiffHtml.indexOf('Filter Cutoff') !== -1 && dirtyDiffHtml.indexOf('+20') !== -1, 'Compare popover renders changed parameter row and +20 delta');
+  assert(dirtyDiffHtml.indexOf('SynthMod') === -1 && dirtyDiffHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in Compare popover');
+
+  /* Verify Esc and Close button close Compare popover via bindPatchBar */
+  var diffUiState = { diffOpen: true, diffMode: 'saved' };
+  var mockDiffPop = makeEl('div');
+  var mockDiffClose = makeEl('button');
+  var mockDiffHost = makeEl('div');
+  mockDiffHost.querySelector = function (sel) {
+    if (sel === '[data-sm-diff-popover]') return mockDiffPop;
+    if (sel === '[data-sm-diff-close]') return mockDiffClose;
+    return null;
+  };
+  SM.Components.bindPatchBar(mockDiffHost, eStore, diffUiState, function () {});
+  mockDiffPop.listeners.keydown({ key: 'Escape', preventDefault: function () {} });
+  assertEq(diffUiState.diffOpen, false, 'Esc key closes Compare popover');
+  diffUiState.diffOpen = true;
+  mockDiffClose.listeners.click();
+  assertEq(diffUiState.diffOpen, false, 'Close button closes Compare popover');
+
+  /* 3A: Scoped Smart Mutate (subtle 0.06 & bold 0.18 + strict safety blocklist + 1-step Undo) */
+  eStore.selectPatch('ms2k-warm-brass');
+  var msCount = SM.SYNTHS.ms2000.controls.length;
+  var snapBefore = [];
+  for (var mi = 0; mi < msCount; mi++) {
+    snapBefore.push(eStore.getParamValue(mi));
+  }
+  var blockedKeys = [
+    'global.volume',
+    'global.pan',
+    'arp.tempo',
+    'timbre1.osc1.pitch_mod',
+    'timbre1.osc2.semitone',
+    'timbre1.osc2.tune',
+    'timbre1.mixer.osc1_level',
+    'timbre1.mixer.osc2_level',
+    'timbre1.amp.level',
+    'fx.eq.low',
+    'fx.eq.high'
+  ];
+  var allowedKeys = [
+    'timbre1.filter.cutoff',
+    'timbre1.filter.resonance',
+    'timbre1.filter.eg1_int',
+    'timbre1.eg1.decay',
+    'timbre1.eg1.sustain'
+  ];
+
+  var subtleRes = eStore.mutatePatch('subtle');
+  assertEq(subtleRes.ok, true, 'mutatePatch(subtle) returns ok');
+  assertEq(subtleRes.mode, 'subtle', 'mutatePatch(subtle) mode');
+  assertEq(subtleRes.amount, 0.06, 'mutatePatch(subtle) uses 0.06 amount');
+  assert(subtleRes.mutated >= allowedKeys.length, 'mutatePatch(subtle) mutates allowed controls');
+  for (var bki = 0; bki < blockedKeys.length; bki++) {
+    var bSlot = eStore.getParamSlotByKey(blockedKeys[bki]);
+    assertEq(eStore.getParamValue(bSlot), snapBefore[bSlot], 'subtle mutate leaves blocked ' + blockedKeys[bki] + ' untouched');
+  }
+  for (var aki = 0; aki < allowedKeys.length; aki++) {
+    var aSlot = eStore.getParamSlotByKey(allowedKeys[aki]);
+    assert(eStore.getParamValue(aSlot) !== snapBefore[aSlot], 'subtle mutate changes allowed ' + allowedKeys[aki]);
+  }
+  eStore.undo();
+  for (mi = 0; mi < msCount; mi++) {
+    assertEq(eStore.getParamValue(mi), snapBefore[mi], '1-step Undo restores exact pre-mutate value at slot ' + mi);
+  }
+
+  var boldRes = eStore.mutatePatch('bold');
+  assertEq(boldRes.mode, 'bold', 'mutatePatch(bold) mode');
+  assertEq(boldRes.amount, 0.18, 'mutatePatch(bold) uses 0.18 amount');
+  for (bki = 0; bki < blockedKeys.length; bki++) {
+    var bSlot2 = eStore.getParamSlotByKey(blockedKeys[bki]);
+    assertEq(eStore.getParamValue(bSlot2), snapBefore[bSlot2], 'bold mutate leaves blocked ' + blockedKeys[bki] + ' untouched');
+  }
+  eStore.undo();
+  for (mi = 0; mi < msCount; mi++) {
+    assertEq(eStore.getParamValue(mi), snapBefore[mi], '1-step Undo after bold mutate restores exact value at slot ' + mi);
+  }
+
+  /* 5 (S-04): Collapsible 1-Tap MIDI-Only Audition & 3-Layer Panic Strip */
+  eStore.selectSynth('xl7');
+  eStore.setPart(3);
+  assertEq(eStore.isAuditionOpen(), false, 'Audition strip closed by default');
+  var closedBarHtml = SM.Components.renderPatchBarHtml(eStore, {});
+  assert(closedBarHtml.indexOf('data-sm-audition-toggle="1"') !== -1, 'PatchBar renders Audition toggle button');
+  assert(closedBarHtml.indexOf('data-sm-audition-strip="1"') === -1, 'Audition strip hidden when closed');
+
+  eStore.toggleAuditionOpen();
+  assertEq(eStore.isAuditionOpen(), true, 'toggleAuditionOpen opens strip');
+  var openBarHtml = SM.Components.renderPatchBarHtml(eStore, {});
+  assert(openBarHtml.indexOf('data-sm-audition-strip="1"') !== -1, 'Audition strip rendered when open');
+  assert(openBarHtml.indexOf('data-sm-audition-pad="note"') !== -1 && openBarHtml.indexOf('data-sm-audition-notes="60"') !== -1, 'Audition strip has Note (60)');
+  assert(openBarHtml.indexOf('data-sm-audition-pad="maj"') !== -1 && openBarHtml.indexOf('data-sm-audition-notes="60,64,67"') !== -1, 'Audition strip has Maj (60,64,67)');
+  assert(openBarHtml.indexOf('data-sm-audition-pad="min"') !== -1 && openBarHtml.indexOf('data-sm-audition-notes="60,63,67"') !== -1, 'Audition strip has Min (60,63,67)');
+  assert(openBarHtml.indexOf('data-sm-audition-pad="m7"') !== -1 && openBarHtml.indexOf('data-sm-audition-notes="60,63,67,70"') !== -1, 'Audition strip has m7 (60,63,67,70)');
+  assert(openBarHtml.indexOf('data-sm-audition-hold="1"') !== -1, 'Audition strip has Hold latch toggle');
+  assert(openBarHtml.indexOf('data-sm-midi-panic="1"') !== -1, 'Audition strip has Panic button');
+  assert(openBarHtml.indexOf('SynthMod') === -1 && openBarHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in Audition strip');
+
+  /* Offline Demo Audition + Hold + Panic */
+  eStore.setAuditionHold(true);
+  assertEq(eStore.isAuditionHold(), true, 'setAuditionHold(true) enables Hold');
+  var demoAud = eStore.triggerAudition('chord', [60, 64, 67], { padId: 'maj' });
+  assertEq(demoAud.ok, false, 'offline Demo triggerAudition returns ok:false');
+  assertEq(demoAud.mode, 'demo', 'offline Demo triggerAudition mode is demo');
+  assertEq(demoAud.part, 3, 'offline Demo triggerAudition uses activePart 3');
+  assertEq(eStore.getToast().message, 'MIDI Audition sends real notes via Desktop Hub', 'offline Demo audition shows calm Hub toast');
+  assertEq(eStore.getAuditionState().heldNotes.length, 3, 'Hold latches 3 chord notes');
+  eStore.triggerAudition('panic', []);
+  assertEq(eStore.isAuditionHold(), false, 'Panic clears Hold latch');
+  assertEq(eStore.getAuditionState().heldNotes.length, 0, 'Panic clears heldNotes');
+
+  /* Live Hub HTTP verification for QR Pairing Card, Test MIDI Link Ping & MIDI Audition + Panic */
+  fetch = function (url, init) {
+    capturedHttp.push({ url: String(url), init: init || {} });
+    var payload = { ok: true };
+    if (String(url).indexOf('/v1/hub/pairing') !== -1) {
+      payload = {
+        hub_id: 'studio-hub',
+        bind_host: '0.0.0.0',
+        port: 48100,
+        lan_enabled: true,
+        lan_hosts: ['imac-studio.local'],
+        local_url: 'http://127.0.0.1:48100/screen/xl7#token=tok-qr-1',
+        lan_urls: [pairUrl]
+      };
+    } else if (String(url).indexOf('/v1/midi/ports') !== -1) {
+      payload = { inputs: ['MOTU MIDI'], outputs: ['MOTU MIDI'], active_in: 'MOTU MIDI', active_out: 'MOTU MIDI', mock_mode: false };
+    } else if (String(url).indexOf('/ping') !== -1) {
+      payload = { ok: true, inst_id: 'xl7', mode: 'live_din', latency_ms: 4, rx_bytes: 15, detail: 'E-MU XL-7 Device Inquiry OK' };
+    } else if (String(url).indexOf('/audition') !== -1) {
+      var reqBody = (init && init.body) ? JSON.parse(init.body) : {};
+      payload = { ok: true, inst_id: 'xl7', action: reqBody.action || 'note_on', queued_messages: (reqBody.notes || []).length || 3 };
+    }
+    return syncProm({
+      ok: true,
+      status: 200,
+      json: function () { return syncProm(payload); },
+      text: function () { return syncProm(JSON.stringify(payload)); }
+    });
+  };
+  window.fetch = fetch;
+
+  wsInstances.length = 0;
+  eStore.connectHub('ws://127.0.0.1:48100/v1/ws', 'tok-qr-1');
+  var liveSock = wsInstances[wsInstances.length - 1];
+  liveSock._open();
+  liveSock._recvJson({
+    v: '0.1',
+    type: 'welcome',
+    hub_id: 'studio-hub',
+    client_id: 'c-ess-1',
+    ui_bundle_hash: 'h-ess',
+    instruments: [{ inst_id: 'xl7', inst_slot: 0, profile_id: 'emu.xl7_command_station', name: 'E-MU XL-7', online: true, two_way: true, confirmed: true }]
+  });
+
+  eStore.openUtility('setup');
+  var liveSetupQrHtml = SM.Components.renderUtilityHtml(eStore, {});
+  assert(liveSetupQrHtml.indexOf('data-sm-pair-qr="1"') !== -1, 'Live LAN Setup card renders data-sm-pair-qr');
+  assert(liveSetupQrHtml.indexOf('aria-label="Pairing QR Code"') !== -1, 'Live LAN Setup card renders inline Pairing QR Code SVG');
+
+  /* Live Test MIDI Link ping */
+  capturedHttp = [];
+  var livePingRes = null;
+  eStore.pingInstrument().then(function (r) { livePingRes = r; });
+  assertEq(capturedHttp.length, 1, 'pingInstrument issued 1 POST');
+  assertEq(capturedHttp[0].url, 'http://127.0.0.1:48100/v1/instruments/xl7/ping', 'pingInstrument exact endpoint');
+  assertEq(capturedHttp[0].init.method, 'POST', 'pingInstrument uses POST');
+  assertEq(capturedHttp[0].init.headers.Authorization, 'Bearer tok-qr-1', 'pingInstrument sends Bearer token');
+  assertEq(livePingRes.ok, true, 'livePingRes ok:true');
+  assertEq(livePingRes.mode, 'live_din', 'livePingRes mode live_din');
+  assertEq(livePingRes.latency_ms, 4, 'livePingRes latency_ms 4');
+  assertEq(livePingRes.rx_bytes, 15, 'livePingRes rx_bytes 15');
+  var afterPingHtml = SM.Components.renderUtilityHtml(eStore, {});
+  assert(afterPingHtml.indexOf('E-MU XL-7 Device Inquiry OK') !== -1 && afterPingHtml.indexOf('15 B') !== -1, 'Setup renders live MIDI ping result details');
+
+  /* Live Audition: 1-tap auto-gate, Hold latch + release, and 3-layer Panic */
+  eStore.setPart(2);
+  capturedHttp = [];
+  eStore.triggerAudition('note_on', [60], { padId: 'note', autoGate: true, gateMs: 420 });
+  assertEq(capturedHttp.length, 1, '1-tap Note issued POST /audition');
+  assertEq(capturedHttp[0].url, 'http://127.0.0.1:48100/v1/instruments/xl7/audition', 'audition exact endpoint');
+  var body1 = JSON.parse(capturedHttp[0].init.body);
+  assertEq(body1.action, 'note_on', '1-tap Note action=note_on');
+  assertEq(body1.notes[0], 60, '1-tap Note notes=[60]');
+  assertEq(body1.velocity, 100, '1-tap Note velocity=100');
+  assertEq(body1.part, 2, '1-tap Note part=2');
+  advanceTime(450);
+  assertEq(capturedHttp.length, 2, 'autoGate issued automatic note_off after 420 ms');
+  assertEq(JSON.parse(capturedHttp[1].init.body).action, 'note_off', 'autoGate sent note_off');
+
+  capturedHttp = [];
+  eStore.setAuditionHold(true);
+  eStore.triggerAudition('chord', [60, 63, 67, 70], { padId: 'm7' });
+  assertEq(capturedHttp.length, 1, 'latched m7 issued 1 POST');
+  var bodyM7 = JSON.parse(capturedHttp[0].init.body);
+  assertEq(bodyM7.action, 'chord', 'm7 action=chord');
+  assertEq(bodyM7.notes.join(','), '60,63,67,70', 'm7 notes=[60,63,67,70]');
+  advanceTime(1000);
+  assertEq(capturedHttp.length, 1, 'Hold=true keeps m7 latched without auto note_off');
+  eStore.setAuditionHold(false);
+  assertEq(capturedHttp.length, 2, 'toggling Hold OFF sends note_off for held chord');
+  assertEq(JSON.parse(capturedHttp[1].init.body).action, 'note_off', 'Hold OFF sent note_off');
+  assertEq(JSON.parse(capturedHttp[1].init.body).notes.join(','), '60,63,67,70', 'Hold OFF released m7 notes');
+
+  capturedHttp = [];
+  eStore.setAuditionHold(true);
+  eStore.triggerAudition('chord', [60, 63, 67], { padId: 'min' });
+  eStore.triggerAudition('panic', []);
+  assertEq(capturedHttp.length, 2, 'Panic after chord sent POST /audition');
+  var panicBody = JSON.parse(capturedHttp[1].init.body);
+  assertEq(panicBody.action, 'panic', 'Panic sends action=panic');
+  assertEq(panicBody.part, 2, 'Panic targets active part');
+  assertEq(eStore.isAuditionHold(), false, 'Panic resets Hold latch');
+
+  eStore.disconnectHub();
+  fetch = origFetch;
+  window.fetch = origWinFetch;
+})();
+
+/* ---------- 16d. Wave 2: 32-Part Proteus 2000 Multi Mixer, Bank-ID Parity & MS2000 Non-Contiguous wireIndex ---------- */
+(function () {
+  /* 1. 32-Part Proteus 2000 Multi Mixer (zero 1..16 clamping) */
+  assertEq(SM.SYNTHS.p2000.parts.length, 32, 'Proteus 2000 defines 32 parts (1..32)');
+  assert(SM.SYNTHS.p2000.note.indexOf('736') !== -1, 'Proteus 2000 note cites 736 parameters');
+
+  var p2kStore = SM.createStore();
+  p2kStore.selectSynth('p2000');
+  assertEq(p2kStore.getPartCount(), 32, 'store.getPartCount() returns 32 for Proteus 2000');
+
+  var p16VolBefore = p2kStore.getChannelVolume(16);
+  var p16PanBefore = p2kStore.getChannelPan(16);
+  var p16MuteBefore = p2kStore.isChannelMuted(16);
+
+  p2kStore.setChannelVolume(32, 87);
+  p2kStore.setChannelPan(32, 21);
+  p2kStore.setChannelMuted(32, true);
+  p2kStore.setChannelPatch(32, 'p2k-cinema-pad');
+  p2kStore.setPart(32);
+
+  assertEq(p2kStore.activePart, 32, 'setPart(32) selects Part 32 without clamping to 16');
+  assertEq(p2kStore.getChannelVolume(32), 87, 'Part 32 Volume set to 87');
+  assertEq(p2kStore.getChannelPan(32), 21, 'Part 32 Pan set to 21');
+  assertEq(p2kStore.isChannelMuted(32), true, 'Part 32 Mute set to true');
+  assertEq(p2kStore.getChannelPatchName(32), 'Drift Horizon', 'Part 32 Patch assigned');
+
+  /* Part 16 must remain completely untouched (zero 32->16 clamp collision!) */
+  assertEq(p2kStore.getChannelVolume(16), p16VolBefore, 'Part 32 Volume edit did NOT clobber Part 16');
+  assertEq(p2kStore.getChannelPan(16), p16PanBefore, 'Part 32 Pan edit did NOT clobber Part 16');
+  assertEq(p2kStore.isChannelMuted(16), p16MuteBefore, 'Part 32 Mute edit did NOT clobber Part 16');
+
+  /* Persistence across store reload */
+  var p2kReload = SM.createStore();
+  p2kReload.selectSynth('p2000');
+  assertEq(p2kReload.getChannelVolume(32), 87, 'Part 32 Volume persisted across reload');
+  assertEq(p2kReload.getChannelPan(32), 21, 'Part 32 Pan persisted across reload');
+  assertEq(p2kReload.isChannelMuted(32), true, 'Part 32 Mute persisted across reload');
+
+  /* Mount Multi Mixer stage on p2000 and verify all 32 strips + Part 32 slider wiring */
+  p2kStore.setLayout('multi_mixer');
+  var p2kMixHost = makeEl('div');
+  var mockVol32Input = makeEl('input');
+  mockVol32Input.setAttribute('data-sm-mixer-vol', '32');
+  mockVol32Input.value = '119';
+  var mockPan32Input = makeEl('input');
+  mockPan32Input.setAttribute('data-sm-mixer-pan', '32');
+  mockPan32Input.value = '99';
+  p2kMixHost.querySelectorAll = function (sel) {
+    if (sel === '[data-sm-mixer-vol]') return [mockVol32Input];
+    if (sel === '[data-sm-mixer-pan]') return [mockPan32Input];
+    return [];
+  };
+  var p2kMixStage = SM.Stages.get('multi_mixer')();
+  p2kMixStage.mount(p2kMixHost, p2kStore);
+  assert(p2kMixHost.innerHTML.indexOf('32 Parts') !== -1, 'Multi Mixer header shows 32 Parts on Proteus 2000');
+  assert(p2kMixHost.innerHTML.indexOf('data-sm-mixer-strip="32"') !== -1, 'Multi Mixer renders strip 32');
+  assert(p2kMixHost.innerHTML.indexOf('data-sm-mixer-vol="32"') !== -1 && p2kMixHost.innerHTML.indexOf('data-sm-mixer-pan="32"') !== -1, 'Multi Mixer renders Part 32 Volume & Pan controls');
+  mockVol32Input.listeners.input();
+  mockPan32Input.listeners.input();
+  assertEq(p2kStore.getChannelVolume(32), 119, 'Multi Mixer input listener updates Part 32 Volume without 1..16 clamp');
+  assertEq(p2kStore.getChannelPan(32), 99, 'Multi Mixer input listener updates Part 32 Pan without 1..16 clamp');
+  assertEq(p2kStore.getChannelVolume(16), p16VolBefore, 'Multi Mixer Part 32 drag did NOT clobber Part 16');
+  p2kMixStage.unmount();
+
+  /* Dynamic schema multitimbral_parts expansion beyond static def.parts */
+  p2kStore.selectSynth('xl7');
+  assertEq(p2kStore.getPartCount(), 16, 'XL-7 starts at 16 parts');
+  p2kStore.bindSchemaParameters({
+    schema_hash: 'sha256:exp32',
+    capabilities: { multitimbral_parts: 32 },
+    parameters: [{ id: 'quick_edit.knob_a', index: 18, range: [0, 127], fast_path_cc: 74 }]
+  });
+  assertEq(p2kStore.getPartCount(), 32, 'schema multitimbral_parts dynamically lifts partCount to 32');
+  p2kStore.setChannelVolume(28, 73);
+  assertEq(p2kStore.getChannelVolume(28), 73, 'dynamically expanded Part 28 Volume works');
+
+  /* 2. Korg MS2000 Non-Contiguous wireIndex Parity (0..8, 10..28, 30..45, 50..61, 65..72, 80..96) */
+  var expectedMsWire = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8,
+    10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+    30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+    50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61,
+    65, 66, 67, 68, 69, 70, 71, 72,
+    80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96
+  ];
+  assertEq(expectedMsWire.length, 81, '81 canonical MS2000 wire indices');
+  var msCtrls = SM.SYNTHS.ms2000.controls;
+  for (var wi = 0; wi < 81; wi++) {
+    assertEq(msCtrls[wi].index, wi, 'MS2000 control UI slot index is ' + wi);
+    assertEq(msCtrls[wi].wireIndex, expectedMsWire[wi], 'MS2000 control ' + msCtrls[wi].key + ' wireIndex === ' + expectedMsWire[wi]);
+  }
+
+  /* Verify pre-schema MS2000 wireIndex mapping & zero overlap clobber between uiSlot=21 (wire 22) and uiSlot=20 (wire 21) */
+  var msPreStore = SM.createStore();
+  msPreStore.selectSynth('ms2000');
+  var fltTypeSlot = msPreStore.getParamSlotByKey('timbre1.filter.type'); /* uiSlot 20, wireIndex 21 */
+  var fltCutSlot = msPreStore.getParamSlotByKey('timbre1.filter.cutoff'); /* uiSlot 21, wireIndex 22 */
+  var step16Slot = msPreStore.getParamSlotByKey('modseq.step16.on'); /* uiSlot 80, wireIndex 96 */
+  assertEq(msPreStore.getWireIndex(fltTypeSlot), 21, 'filter.type pre-schema wireIndex is 21');
+  assertEq(msPreStore.getWireIndex(fltCutSlot), 22, 'filter.cutoff pre-schema wireIndex is 22');
+  assertEq(msPreStore.getWireIndex(step16Slot), 96, 'modseq.step16.on pre-schema wireIndex is 96');
+
+  msPreStore.setParam(1, fltTypeSlot, 2); /* 12BPF */
+  msPreStore.setParam(1, fltCutSlot, 115);
+  assertEq(msPreStore.getParamValue(fltTypeSlot), 2, 'editing cutoff (uiSlot 21 / wire 22) does NOT clobber filter.type (wire 21)');
+  assertEq(msPreStore.getParamValue(fltCutSlot), 115, 'cutoff value updated to 115 at wire 22');
 })();
 
 /* ---------- 17. Static Safari 12 Forbidden-Syntax Audit ---------- */

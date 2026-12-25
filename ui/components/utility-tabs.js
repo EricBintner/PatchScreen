@@ -617,6 +617,21 @@
     var errHtml = (uiState && uiState.settingsError)
       ? '<div class="sm-hw-dryrun is-blocked"><div class="sm-hw-dryrun-head">' + escapeHtml(uiState.settingsError) + '</div></div>'
       : '';
+    var lastPing = typeof store.getLastMidiPing === 'function' ? store.getLastMidiPing() : null;
+    var pingHtml = '';
+    if (lastPing) {
+      var pingCls = lastPing.ok ? 'sm-hw-dryrun is-ok sm-ping-status' : 'sm-hw-dryrun sm-ping-status';
+      var pingMeta = (lastPing.mode && lastPing.mode !== 'demo')
+        ? ('<div class="sm-hw-dryrun-meta sm-td-mono">Mode: ' + escapeHtml(lastPing.mode) +
+            ' &middot; Latency: ' + escapeHtml(String(Math.round(lastPing.latency_ms || 0))) + ' ms' +
+            ' &middot; Reply: ' + escapeHtml(String(lastPing.rx_bytes || 0)) + ' B</div>')
+        : '';
+      pingHtml =
+        '<div class="' + pingCls + '" data-sm-ping-status="1" role="status">' +
+        '<div class="sm-hw-dryrun-head">' + escapeHtml(lastPing.detail || '') + '</div>' +
+        pingMeta +
+        '</div>';
+    }
     var refreshBtnHtml = liveMode
       ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-midi-refresh="1">Refresh Ports</button>'
       : '';
@@ -669,8 +684,10 @@
       '</label>' +
       '<p class="sm-hw-protect-note">Keeps hidden synth settings intact. Always creates a backup first and blocks read-only ROM or locked recall slots. Turn Memory Protect OFF on your synth before writing.</p>' +
       errHtml +
+      pingHtml +
       '<div class="sm-save-actions">' +
       '<button type="button" class="sm-btn sm-btn-primary" data-sm-settings-save="1">Save Settings</button>' +
+      '<button type="button" class="sm-btn" data-sm-ping-midi="1">Test MIDI Link</button>' +
       '</div>' +
       '</section>';
   }
@@ -885,8 +902,16 @@
         ? String(pInfo.lan_urls[0])
         : '';
       if (lanUrl) {
+        var qrSvgHtml = (SynthMod.QrCode && typeof SynthMod.QrCode.renderSvg === 'function')
+          ? ('<div class="sm-pair-qr" data-sm-pair-qr="1">' +
+              SynthMod.QrCode.renderSvg(lanUrl, { pxSize: 132, ariaLabel: 'Pairing QR Code' }) +
+              '</div>')
+          : '';
         pairSectionHtml = '' +
           '<div class="sm-pair-card" data-sm-pair-screen-card="1">' +
+          '<div class="sm-pair-layout">' +
+          qrSvgHtml +
+          '<div class="sm-pair-main">' +
           '<div class="sm-pair-head">' +
           '<span class="sm-settings-label">Pair iPad / Second Screen</span>' +
           '<span class="sm-mini-tag sm-mini-tag-sync">LAN Ready</span>' +
@@ -895,7 +920,9 @@
           '<input type="text" readonly="readonly" class="sm-text-input sm-pair-url" data-sm-pair-lan-url="1" data-sm-keep-focus="1" value="' + escapeHtml(lanUrl) + '" aria-label="iPad pairing link" />' +
           '<button type="button" class="sm-btn sm-btn-primary" data-sm-pair-copy="1">Copy Pairing Link</button>' +
           '</div>' +
-          '<p class="sm-section-sub">Open this link in Safari on any iPad or laptop on the same Wi-Fi &mdash; zero installs, zero MIDI cables.</p>' +
+          '<p class="sm-section-sub">Scan with your iPad camera or open this link in Safari on the same Wi-Fi &mdash; zero installs, zero MIDI cables.</p>' +
+          '</div>' +
+          '</div>' +
           '</div>';
       } else {
         pairSectionHtml = '' +
@@ -1138,6 +1165,33 @@
       '</section>';
   }
 
+  function renderVaultBackupCardHtml(store, uiState) {
+    if (!store || typeof store.exportBackup !== 'function') {
+      return '';
+    }
+    var state = uiState || {};
+    var fallbackBoxHtml = '';
+    if (state.vaultFallbackJson) {
+      fallbackBoxHtml =
+        '<textarea readonly="readonly" class="sm-text-input sm-import-textarea" data-sm-vault-fallback-json="1" data-sm-keep-focus="1" rows="4" aria-label="Vault backup JSON snapshot">' +
+        escapeHtml(state.vaultFallbackJson) +
+        '</textarea>';
+    }
+    return '' +
+      '<section class="sm-codec-card" aria-label="Vault Insurance Backup">' +
+      '<div class="sm-codec-head">' +
+      '<div>' +
+      '<h3 class="sm-section-title">Vault Insurance Backup</h3>' +
+      '<p class="sm-section-sub">Save a portable PatchScreen snapshot (.json) of your patches, custom labels, synth settings, and slot backups to protect against battery failure.</p>' +
+      '</div>' +
+      '<div class="sm-codec-actions">' +
+      '<button type="button" class="sm-btn sm-btn-primary" data-sm-vault-download="1">Download Vault Backup</button>' +
+      '</div>' +
+      '</div>' +
+      fallbackBoxHtml +
+      '</section>';
+  }
+
   function renderSetupTabHtml(store, uiState) {
     var controllerTableHtml = typeof Components.renderControllerTableHtml === 'function'
       ? Components.renderControllerTableHtml(store)
@@ -1156,6 +1210,7 @@
       renderRecallBannerHtml(store) +
       renderLiveHubInstrumentsHtml(store) +
       renderSynthSettingsCardHtml(store, uiState) +
+      renderVaultBackupCardHtml(store, uiState) +
       renderSynthSelectorGridHtml(store) +
       controllerTableHtml +
       controllerNoteHtml +
@@ -1884,6 +1939,37 @@
     var diagCheck = containerEl.querySelector('[data-sm-diag-check]');
     if (diagCheck) {
       diagCheck.addEventListener('click', function () {
+        notify();
+      });
+    }
+
+    var pingMidiBtn = containerEl.querySelector('[data-sm-ping-midi]');
+    if (pingMidiBtn) {
+      pingMidiBtn.addEventListener('click', function () {
+        if (typeof store.pingInstrument === 'function') {
+          var p = store.pingInstrument();
+          if (p && typeof p.then === 'function') {
+            p.then(function () { notify(); });
+            return;
+          }
+        }
+        notify();
+      });
+    }
+
+    var vaultDownloadBtn = containerEl.querySelector('[data-sm-vault-download]');
+    if (vaultDownloadBtn) {
+      vaultDownloadBtn.addEventListener('click', function () {
+        if (typeof store.downloadVaultBackup === 'function') {
+          var vRes = store.downloadVaultBackup();
+          if (vRes && vRes.fallback && vRes.json) {
+            state.vaultFallbackJson = vRes.json;
+          } else {
+            state.vaultFallbackJson = '';
+          }
+        } else if (typeof store.exportBackup === 'function') {
+          state.vaultFallbackJson = store.exportBackup();
+        }
         notify();
       });
     }

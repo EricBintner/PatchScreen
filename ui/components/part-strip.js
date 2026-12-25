@@ -51,13 +51,21 @@
       return html;
     }
 
-    var parts = (synth.parts && synth.parts.length) ? synth.parts : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    var baseParts = (synth.parts && synth.parts.length) ? synth.parts : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    var totalParts = (store && typeof store.getPartCount === 'function') ? Number(store.getPartCount()) : baseParts.length;
+    var parts = baseParts;
+    if (!isNaN(totalParts) && totalParts > baseParts.length) {
+      parts = [];
+      for (i = 1; i <= totalParts; i++) {
+        parts.push(i);
+      }
+    }
     var layers = (synth.layers && synth.layers.length) ? synth.layers : [];
 
     if (mode === 'tracks') {
-      html += '<section class="sm-ps-tracks-panel" data-sm-ps="tracks" aria-label="Parts 1 to 16">';
+      html += '<section class="sm-ps-tracks-panel" data-sm-ps="tracks" aria-label="Parts 1 to ' + parts.length + '">';
       html += '<div class="sm-ps-tracks-head">';
-      html += '<span class="sm-ps-tracks-title">Parts (1&ndash;16)</span>';
+      html += '<span class="sm-ps-tracks-title">Parts (1&ndash;' + parts.length + ')</span>';
       if (rightHtml) {
         html += '<div class="sm-part-strip-right">' + rightHtml + '</div>';
       }
