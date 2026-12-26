@@ -38,10 +38,38 @@
     var html = '';
     var i;
 
-    if (synth.oneWay === true || synth.multitimbral === false) {
+    function isNordFourSlotSynth(s, partLen) {
+      if (partLen !== 4) {
+        return false;
+      }
+      if (Array.isArray(s.partLabels) && s.partLabels.length === 4) {
+        return true;
+      }
+      var tag = (String(s.id || '') + ' ' + String(s.profileId || '') + ' ' + String(s.name || '')).toLowerCase();
+      return tag.indexOf('nord') !== -1;
+    }
+
+    var totalParts = (store && typeof store.getPartCount === 'function') ? Number(store.getPartCount()) : 0;
+    var parts = [];
+    if (!isNaN(totalParts) && totalParts >= 1) {
+      if (synth.parts && synth.parts.length === totalParts) {
+        parts = synth.parts.slice();
+      } else {
+        for (i = 1; i <= totalParts; i++) {
+          parts.push(i);
+        }
+      }
+    } else if (synth.parts && synth.parts.length) {
+      parts = synth.parts.slice();
+    } else {
+      parts = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    }
+
+    if (synth.oneWay === true || synth.multitimbral === false || parts.length <= 1) {
+      var singleBadge = synth.oneWay === true ? '1-Part &middot; Send-Only' : '1-Part &middot; 2-Way';
       html += '<div class="sm-ps-bar sm-ps-oneway" data-sm-ps="oneway" role="region" aria-label="Single-part send control">';
       html += '<div class="sm-ps-group">';
-      html += '<span class="sm-ps-badge">1-Part &middot; Send-Only</span>';
+      html += '<span class="sm-ps-badge">' + singleBadge + '</span>';
       html += '<button type="button" class="sm-ps-btn sm-ps-btn-primary" data-sm-ps-push="1">Send Sound</button>';
       html += '</div>';
       if (rightHtml) {
@@ -51,21 +79,30 @@
       return html;
     }
 
-    var baseParts = (synth.parts && synth.parts.length) ? synth.parts : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
-    var totalParts = (store && typeof store.getPartCount === 'function') ? Number(store.getPartCount()) : baseParts.length;
-    var parts = baseParts;
-    if (!isNaN(totalParts) && totalParts > baseParts.length) {
-      parts = [];
-      for (i = 1; i <= totalParts; i++) {
-        parts.push(i);
+    var useSlotLabels = isNordFourSlotSynth(synth, parts.length);
+    var slotLetters = (Array.isArray(synth.partLabels) && synth.partLabels.length === parts.length)
+      ? synth.partLabels
+      : ['A', 'B', 'C', 'D'];
+    function formatPartBtnLabel(partNum, idx) {
+      if (useSlotLabels && slotLetters[idx]) {
+        return esc(String(slotLetters[idx]));
       }
+      return pad2(partNum);
     }
+    function formatPartAriaLabel(partNum, idx) {
+      if (useSlotLabels && slotLetters[idx]) {
+        return 'Select Slot ' + esc(String(slotLetters[idx]));
+      }
+      return 'Select part ' + pad2(partNum);
+    }
+
     var layers = (synth.layers && synth.layers.length) ? synth.layers : [];
 
     if (mode === 'tracks') {
-      html += '<section class="sm-ps-tracks-panel" data-sm-ps="tracks" aria-label="Parts 1 to ' + parts.length + '">';
+      var tracksTitle = useSlotLabels ? 'Slots (A&ndash;D)' : ('Parts (1&ndash;' + parts.length + ')');
+      html += '<section class="sm-ps-tracks-panel" data-sm-ps="tracks" aria-label="' + (useSlotLabels ? 'Slots A to D' : ('Parts 1 to ' + parts.length)) + '">';
       html += '<div class="sm-ps-tracks-head">';
-      html += '<span class="sm-ps-tracks-title">Parts (1&ndash;' + parts.length + ')</span>';
+      html += '<span class="sm-ps-tracks-title">' + tracksTitle + '</span>';
       if (rightHtml) {
         html += '<div class="sm-part-strip-right">' + rightHtml + '</div>';
       }
@@ -76,9 +113,9 @@
         var chActive = activePart === ch;
         html += '<button type="button" class="sm-ps-ch-pad' + (chActive ? ' is-active' : '') + '" ' +
           'data-sm-ps-part="' + ch + '" aria-pressed="' + (chActive ? 'true' : 'false') + '" ' +
-          'aria-label="Select part ' + pad2(ch) + '">';
+          'aria-label="' + formatPartAriaLabel(ch, i) + '">';
         html += '<span class="sm-ps-ch-led" aria-hidden="true"></span>';
-        html += '<span>' + pad2(ch) + '</span>';
+        html += '<span>' + (useSlotLabels && slotLetters[i] ? ('Slot ' + esc(String(slotLetters[i]))) : pad2(ch)) + '</span>';
         html += '</button>';
       }
       html += '</div>';
@@ -87,14 +124,14 @@
     }
 
     var quickCount = parts.length < 4 ? parts.length : 4;
-    html += '<div class="sm-ps-bar" data-sm-ps="compact" role="region" aria-label="Part and layer selector">';
+    html += '<div class="sm-ps-bar" data-sm-ps="compact" role="region" aria-label="' + (useSlotLabels ? 'Slot selector' : 'Part and layer selector') + '">';
     html += '<div class="sm-ps-group">';
-    html += '<span class="sm-ps-label">Part</span>';
+    html += '<span class="sm-ps-label">' + (useSlotLabels ? 'Slot' : 'Part') + '</span>';
     for (i = 0; i < quickCount; i++) {
       var p = parts[i];
       var isAct = activePart === p;
       html += '<button type="button" class="sm-ps-btn' + (isAct ? ' is-active' : '') + '" ' +
-        'data-sm-ps-part="' + p + '" aria-pressed="' + (isAct ? 'true' : 'false') + '"><span class="sm-ps-btn-led" aria-hidden="true"></span>' + pad2(p) + '</button>';
+        'data-sm-ps-part="' + p + '" aria-label="' + formatPartAriaLabel(p, i) + '" aria-pressed="' + (isAct ? 'true' : 'false') + '"><span class="sm-ps-btn-led" aria-hidden="true"></span>' + formatPartBtnLabel(p, i) + '</button>';
     }
     if (parts.length > 4) {
       html += '<select class="sm-ps-select" data-sm-ps-part-select="1" aria-label="Select MIDI Part">';

@@ -22,14 +22,24 @@
   }
 
   function getSynthList() {
-    var preferred = ['xl7', 'ms2000', 'p2000', 'm1000'];
+    var preferred = ['xl7', 'ms2000', 'dx7', 'virus', 'nord_lead_2x', 'waldorf_q', 'sub37', 'p2000', 'm1000'];
     var out = [];
-    for (var i = 0; i < preferred.length; i++) {
+    var seen = {};
+    var i;
+    for (i = 0; i < preferred.length; i++) {
       if (SM.SYNTHS && SM.SYNTHS[preferred[i]]) {
         out.push(preferred[i]);
+        seen[preferred[i]] = true;
       }
     }
-    return out.length ? out : Object.keys(SM.SYNTHS || {});
+    var allKeys = Object.keys(SM.SYNTHS || {});
+    for (i = 0; i < allKeys.length; i++) {
+      if (!seen[allKeys[i]] && SM.SYNTHS[allKeys[i]]) {
+        out.push(allKeys[i]);
+        seen[allKeys[i]] = true;
+      }
+    }
+    return out;
   }
 
   function makeFallbackSampleBlueprint() {
@@ -77,9 +87,63 @@
     }, null, 2);
   }
 
-  function serializeBlueprintForEditor(synthId) {
-    if (SM.PANELS && SM.PANELS[synthId]) {
-      return JSON.stringify(SM.PANELS[synthId], null, 2);
+  function getPanelBlueprintChoices() {
+    var choices = [];
+    var seen = {};
+    function pushChoice(key, panelObj, synthId, labelOverride) {
+      if (!panelObj || typeof panelObj !== 'object') return;
+      var uniq = String(panelObj.id || key);
+      if (seen[uniq]) return;
+      seen[uniq] = true;
+      choices.push({
+        key: key,
+        panelId: uniq,
+        synthId: synthId || key,
+        label: labelOverride || panelObj.name || uniq,
+        panel: panelObj
+      });
+    }
+    var preferredKeys = [
+      'xl7', 'xl7_twister_companion', 'p2000', 'ms2000',
+      'dx7', 'virus', 'nord_lead_2x', 'waldorf_q', 'sub37'
+    ];
+    var i;
+    for (i = 0; i < preferredKeys.length; i++) {
+      var pk = preferredKeys[i];
+      if (SM.PANELS && SM.PANELS[pk]) {
+        pushChoice(pk, SM.PANELS[pk], pk === 'xl7_twister_companion' ? 'xl7' : pk);
+      }
+    }
+    if (SM.PANEL_CATALOG && typeof SM.PANEL_CATALOG === 'object') {
+      var catKeys = Object.keys(SM.PANEL_CATALOG);
+      for (i = 0; i < catKeys.length; i++) {
+        var arr = SM.PANEL_CATALOG[catKeys[i]];
+        if (!Array.isArray(arr)) continue;
+        for (var j = 0; j < arr.length; j++) {
+          if (arr[j]) pushChoice(arr[j].id || catKeys[i], arr[j], catKeys[i]);
+        }
+      }
+    }
+    if (SM.PANELS && typeof SM.PANELS === 'object') {
+      var panKeys = Object.keys(SM.PANELS);
+      for (i = 0; i < panKeys.length; i++) {
+        var k = panKeys[i];
+        var matchedS = matchSynthForPanel(SM.PANELS[k], null);
+        pushChoice(k, SM.PANELS[k], (matchedS && matchedS.id) || k);
+      }
+    }
+    return choices;
+  }
+
+  function serializeBlueprintForEditor(panelKey) {
+    if (SM.PANELS && SM.PANELS[panelKey]) {
+      return JSON.stringify(SM.PANELS[panelKey], null, 2);
+    }
+    var choices = getPanelBlueprintChoices();
+    for (var i = 0; i < choices.length; i++) {
+      if (choices[i].key === panelKey || choices[i].panelId === panelKey || choices[i].synthId === panelKey) {
+        return JSON.stringify(choices[i].panel, null, 2);
+      }
     }
     return makeFallbackSampleBlueprint();
   }
@@ -87,12 +151,25 @@
   function matchSynthForPanel(panelSpec, fallbackSynth) {
     if (!panelSpec || !SM.SYNTHS) return fallbackSynth;
     var pid = String(panelSpec.profile_id || '').toLowerCase();
+    if (!pid) return fallbackSynth;
     var keys = Object.keys(SM.SYNTHS);
-    for (var i = 0; i < keys.length; i++) {
-      var s = SM.SYNTHS[keys[i]];
+    var i;
+    var s;
+    /* Pass 1: exact canonical profileId match */
+    for (i = 0; i < keys.length; i++) {
+      s = SM.SYNTHS[keys[i]];
+      if (s && s.profileId && String(s.profileId).toLowerCase() === pid) return s;
+    }
+    /* Pass 2: normalized token/alias match */
+    var normPid = pid.replace(/[^a-z0-9]+/g, '_');
+    for (i = 0; i < keys.length; i++) {
+      s = SM.SYNTHS[keys[i]];
       if (!s) continue;
-      if (s.profileId && String(s.profileId).toLowerCase() === pid) return s;
-      if (pid.indexOf(s.id) !== -1) return s;
+      var sid = String(s.id || '').toLowerCase();
+      var normSid = sid.replace(/[^a-z0-9]+/g, '_');
+      if (sid && (pid === sid || normPid === normSid || normPid.indexOf('_' + normSid) !== -1 || normPid.indexOf(normSid) !== -1)) {
+        return s;
+      }
     }
     return fallbackSynth;
   }
@@ -586,15 +663,27 @@
       if (!sandboxParsedPanel && !sandboxParseError) {
         runSandboxValidation();
       }
+      var bpChoices = getPanelBlueprintChoices();
+      var bpOptionsHtml = '<option value="">Load Shipped Faceplate…</option>';
+      for (var bpi = 0; bpi < bpChoices.length; bpi++) {
+        var bpc = bpChoices[bpi];
+        var isSelBp = Boolean(sandboxParsedPanel && sandboxParsedPanel.id === bpc.panelId);
+        bpOptionsHtml += '<option value="' + esc(bpc.key) + '" data-wb-sb-synth="' + esc(bpc.synthId) + '"' + (isSelBp ? ' selected="selected"' : '') + '>' + esc(bpc.label) + '</option>';
+      }
+
       rootEl.innerHTML =
         '<section class="sm-wb-section">' +
           '<div class="sm-wb-head">' +
             '<h2 class="sm-wb-title">Panel Blueprint Sandbox (Zero-Install Validator)</h2>' +
             '<div style="display:flex;align-items:center;flex-wrap:wrap;">' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="xl7" style="margin-right:6px;">Load XL-7</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="xl7_twister_companion" style="margin-right:6px;">Load XL-7 Twister</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="p2000" style="margin-right:6px;">Load Proteus 2000</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="ms2000" style="margin-right:6px;">Load Korg MS2000</button>' +
+              '<select class="sm-select" data-wb-sb-load-select="1" aria-label="Load shipped faceplate blueprint" style="margin-right:6px;">' + bpOptionsHtml + '</select>' +
+              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="xl7" style="margin-right:6px;">XL-7</button>' +
+              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="ms2000" style="margin-right:6px;">MS2000</button>' +
+              (SM.PANELS && SM.PANELS.dx7 ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="dx7" style="margin-right:6px;">DX7</button>' : '') +
+              (SM.PANELS && SM.PANELS.virus ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="virus" style="margin-right:6px;">Virus C</button>' : '') +
+              (SM.PANELS && SM.PANELS.nord_lead_2x ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="nord_lead_2x" style="margin-right:6px;">Nord 2X</button>' : '') +
+              (SM.PANELS && SM.PANELS.waldorf_q ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="waldorf_q" style="margin-right:6px;">Waldorf Q</button>' : '') +
+              (SM.PANELS && SM.PANELS.sub37 ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="sub37" style="margin-right:6px;">Sub 37</button>' : '') +
               '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-edit="1" style="margin-right:6px;">Edit Visually</button>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-export="1" style="margin-right:6px;">Export YAML</button>' +
               '<button type="button" class="sm-btn sm-btn-sm sm-btn-primary" data-wb-sb-run="1">Validate &amp; Render</button>' +
@@ -641,20 +730,38 @@
         });
       }
 
+      function loadBlueprintByKey(bpKey) {
+        if (!bpKey) return;
+        var choices = getPanelBlueprintChoices();
+        var targetSynthId = bpKey === 'xl7_twister_companion' ? 'xl7' : bpKey;
+        for (var ci = 0; ci < choices.length; ci++) {
+          if (choices[ci].key === bpKey || choices[ci].panelId === bpKey) {
+            targetSynthId = choices[ci].synthId || targetSynthId;
+            break;
+          }
+        }
+        if (targetSynthId && SM.SYNTHS && SM.SYNTHS[targetSynthId]) {
+          suppressSandboxSync = true;
+          store.selectSynth(targetSynthId);
+          suppressSandboxSync = false;
+        }
+        sandboxText = serializeBlueprintForEditor(bpKey);
+        runSandboxValidation();
+        renderHeader();
+        renderSandbox();
+      }
+
+      var loadSelect = rootEl.querySelector('[data-wb-sb-load-select]');
+      if (loadSelect) {
+        loadSelect.addEventListener('change', function () {
+          loadBlueprintByKey(this.value);
+        });
+      }
+
       var loadBtns = rootEl.querySelectorAll('[data-wb-sb-load]');
       for (var i = 0; i < loadBtns.length; i++) {
         loadBtns[i].addEventListener('click', function () {
-          var sid = this.getAttribute('data-wb-sb-load');
-          var targetSynthId = sid === 'xl7_twister_companion' ? 'xl7' : sid;
-          if (targetSynthId && SM.SYNTHS && SM.SYNTHS[targetSynthId]) {
-            suppressSandboxSync = true;
-            store.selectSynth(targetSynthId);
-            suppressSandboxSync = false;
-          }
-          sandboxText = serializeBlueprintForEditor(sid);
-          runSandboxValidation();
-          renderHeader();
-          renderSandbox();
+          loadBlueprintByKey(this.getAttribute('data-wb-sb-load'));
         });
       }
 

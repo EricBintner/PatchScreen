@@ -242,12 +242,34 @@
       '</svg>';
   }
 
-  function renderEnvSvg(attack, decay, sustain, release, themeId, compact) {
+  function normRange(val, rangeSpec, fallbackMin, fallbackMax) {
+    var lo = (rangeSpec && typeof rangeSpec.min === 'number' && !isNaN(rangeSpec.min)) ? rangeSpec.min : fallbackMin;
+    var hi = (rangeSpec && typeof rangeSpec.max === 'number' && !isNaN(rangeSpec.max)) ? rangeSpec.max : fallbackMax;
+    if (hi <= lo) {
+      return 0;
+    }
+    var v = clamp(val, lo, hi);
+    return (v - lo) / (hi - lo);
+  }
+
+  function normBipolarRange(val, rangeSpec, fallbackMin, fallbackMax) {
+    var lo = (rangeSpec && typeof rangeSpec.min === 'number' && !isNaN(rangeSpec.min)) ? rangeSpec.min : fallbackMin;
+    var hi = (rangeSpec && typeof rangeSpec.max === 'number' && !isNaN(rangeSpec.max)) ? rangeSpec.max : fallbackMax;
+    var v = clamp(val, lo, hi);
+    if (lo < 0 && hi > 0) {
+      if (v === 0) { return 0; }
+      return v < 0 ? (v / Math.abs(lo)) : (v / hi);
+    }
+    var mid = (lo + hi) * 0.5;
+    var half = Math.max(1, (hi - lo) * 0.5);
+    return (v - mid) / half;
+  }
+
+  function renderEnvSvg(attack, decay, sustain, release, themeId, compact, envOpts) {
     var p = getPalette(themeId);
-    var aVal = clamp(attack, 0, 127);
-    var dVal = clamp(decay, 0, 127);
-    var sVal = clamp(sustain, 0, 127);
-    var rVal = clamp(release, 0, 127);
+    var opts = envOpts || {};
+    var ranges = opts.ranges || {};
+    var mode = opts.mode || 'adsr'; /* 'adsr' | 'dahdsr' | 'adstr' | 'fm_4rate' */
     var isCompact = Boolean(compact);
     var isVec = p.isVector;
 
@@ -265,30 +287,162 @@
     var plotH = h - padT - padB;
     var baseY = padT + plotH;
     var topY = padT + 2;
+    var spanY = baseY - topY;
 
-    var wA = 0.04 + Math.pow(aVal / 127, 0.85) * 0.24;
-    var wD = 0.06 + Math.pow(dVal / 127, 0.85) * 0.26;
-    var wS = 0.18;
-    var wR = 0.06 + Math.pow(rVal / 127, 0.85) * 0.26;
-    var totalW = wA + wD + wS + wR;
+    var points = [];
+    var stageLabels = [];
+    var guideXs = [];
+    var ariaDesc = '';
 
-    var scale = plotW / totalW;
-    var x0 = padL;
-    var xA = x0 + wA * scale;
-    var xD = xA + wD * scale;
-    var xS = xD + wS * scale;
-    var xR = xS + wR * scale;
+    if (mode === 'fm_4rate') {
+      /* Yamaha DX7 4-Rate / 4-Level inverted-rate envelope:
+       * Rate 99 (max) = instant 0 ms vertical jump; Rate 0 (min) = slowest ramp.
+       * Trajectory: L4 (start) -> L1 (via R1) -> L2 (via R2) -> L3 (via R3) -> [gate hold L3] -> L4 (via R4).
+       */
+      var r1Val = opts.rate1 !== undefined ? Number(opts.rate1) : Number(attack);
+      var r2Val = opts.rate2 !== undefined ? Number(opts.rate2) : Number(decay);
+      var r3Val = opts.rate3 !== undefined ? Number(opts.rate3) : 65;
+      var r4Val = opts.rate4 !== undefined ? Number(opts.rate4) : Number(release);
+      var l1Val = opts.level1 !== undefined ? Number(opts.level1) : 99;
+      var l2Val = opts.level2 !== undefined ? Number(opts.level2) : 90;
+      var l3Val = opts.level3 !== undefined ? Number(opts.level3) : Number(sustain);
+      var l4Val = opts.level4 !== undefined ? Number(opts.level4) : 0;
 
-    var sNorm = sVal / 127;
-    var yS = baseY - sNorm * (baseY - topY);
+      var invR1 = 1 - normRange(r1Val, ranges.rate1 || ranges.attack, 0, 99);
+      var invR2 = 1 - normRange(r2Val, ranges.rate2 || ranges.decay, 0, 99);
+      var invR3 = 1 - normRange(r3Val, ranges.rate3, 0, 99);
+      var invR4 = 1 - normRange(r4Val, ranges.rate4 || ranges.release, 0, 99);
 
-    var linePath = 'M' + fmtNum(x0) + ',' + fmtNum(baseY) +
-      ' L' + fmtNum(xA) + ',' + fmtNum(topY) +
-      ' L' + fmtNum(xD) + ',' + fmtNum(yS) +
-      ' L' + fmtNum(xS) + ',' + fmtNum(yS) +
-      ' L' + fmtNum(xR) + ',' + fmtNum(baseY);
+      var l1Norm = normRange(l1Val, ranges.level1, 0, 99);
+      var l2Norm = normRange(l2Val, ranges.level2, 0, 99);
+      var l3Norm = normRange(l3Val, ranges.level3 || ranges.sustain, 0, 99);
+      var l4Norm = normRange(l4Val, ranges.level4, 0, 99);
 
-    var areaPath = linePath + ' L' + fmtNum(x0) + ',' + fmtNum(baseY) + ' Z';
+      var wR1 = 0.014 + Math.pow(invR1, 0.9) * 0.23;
+      var wR2 = 0.018 + Math.pow(invR2, 0.9) * 0.22;
+      var wR3 = 0.018 + Math.pow(invR3, 0.9) * 0.22;
+      var wGate = 0.14;
+      var wR4 = 0.018 + Math.pow(invR4, 0.9) * 0.23;
+      var fmScale = plotW / (wR1 + wR2 + wR3 + wGate + wR4);
+
+      var fx0 = padL;
+      var fx1 = fx0 + wR1 * fmScale;
+      var fx2 = fx1 + wR2 * fmScale;
+      var fx3 = fx2 + wR3 * fmScale;
+      var fxG = fx3 + wGate * fmScale;
+      var fx4 = fxG + wR4 * fmScale;
+
+      var fy4 = baseY - l4Norm * spanY;
+      var fy1 = baseY - l1Norm * spanY;
+      var fy2 = baseY - l2Norm * spanY;
+      var fy3 = baseY - l3Norm * spanY;
+
+      points.push({ x: fx0, y: fy4, dot: true });
+      points.push({ x: fx1, y: fy1, dot: true, glow: true });
+      points.push({ x: fx2, y: fy2, dot: true });
+      points.push({ x: fx3, y: fy3, dot: true });
+      points.push({ x: fxG, y: fy3, dot: true });
+      points.push({ x: fx4, y: fy4, dot: true });
+
+      guideXs.push({ x: fx1, y: fy1 });
+      guideXs.push({ x: fxG, y: fy3 });
+      stageLabels.push({ x: (fx0 + fx1) * 0.5, text: 'R1' });
+      stageLabels.push({ x: (fx1 + fx2) * 0.5, text: 'R2' });
+      stageLabels.push({ x: (fx2 + fx3) * 0.5, text: 'R3' });
+      stageLabels.push({ x: (fx3 + fxG) * 0.5, text: 'L3' });
+      stageLabels.push({ x: (fxG + fx4) * 0.5, text: 'R4' });
+      ariaDesc = 'FM 4-rate envelope, R1 ' + Math.round(r1Val) + ', R2 ' + Math.round(r2Val) +
+        ', R3 ' + Math.round(r3Val) + ', R4 ' + Math.round(r4Val) + ', L3 ' + Math.round(l3Val);
+    } else {
+      var aNorm = normRange(attack, ranges.attack, 0, 127);
+      var dNorm = normRange(decay, ranges.decay, 0, 127);
+      var sNorm = normRange(sustain, ranges.sustain, 0, 127);
+      var rNorm = normRange(release, ranges.release, 0, 127);
+
+      var hasDelay = opts.delay !== undefined && opts.delay !== null && !isNaN(Number(opts.delay));
+      var hasHold = opts.hold !== undefined && opts.hold !== null && !isNaN(Number(opts.hold));
+      var hasSustainTime = (mode === 'adstr') ||
+        (opts.sustainTime !== undefined && opts.sustainTime !== null && !isNaN(Number(opts.sustainTime)));
+
+      var dlyNorm = hasDelay ? normRange(opts.delay, ranges.delay, 0, 127) : 0;
+      var hldNorm = hasHold ? normRange(opts.hold, ranges.hold, 0, 127) : 0;
+
+      var wDly = hasDelay ? (dlyNorm > 0 ? (0.02 + Math.pow(dlyNorm, 0.85) * 0.16) : 0) : 0;
+      var wA = 0.04 + Math.pow(aNorm, 0.85) * 0.24;
+      var wHld = hasHold ? (hldNorm > 0 ? (0.02 + Math.pow(hldNorm, 0.85) * 0.16) : 0) : 0;
+      var wD = 0.06 + Math.pow(dNorm, 0.85) * 0.26;
+      var wS = hasSustainTime ? 0.22 : 0.18;
+      var wR = 0.06 + Math.pow(rNorm, 0.85) * 0.26;
+      var totalW = wDly + wA + wHld + wD + wS + wR;
+      var scale = plotW / totalW;
+
+      var curX = padL;
+      var yS = baseY - sNorm * spanY;
+      var yEndS = yS;
+      points.push({ x: curX, y: baseY, dot: false });
+
+      if (wDly > 0) {
+        var xDly = curX + wDly * scale;
+        points.push({ x: xDly, y: baseY, dot: true });
+        stageLabels.push({ x: (curX + xDly) * 0.5, text: 'DL' });
+        curX = xDly;
+      }
+
+      var xA = curX + wA * scale;
+      points.push({ x: xA, y: topY, dot: true, glow: true });
+      guideXs.push({ x: xA, y: topY });
+      stageLabels.push({ x: (curX + xA) * 0.5, text: 'A' });
+      curX = xA;
+
+      if (wHld > 0) {
+        var xHld = curX + wHld * scale;
+        points.push({ x: xHld, y: topY, dot: true });
+        stageLabels.push({ x: (curX + xHld) * 0.5, text: 'H' });
+        curX = xHld;
+      }
+
+      var xD = curX + wD * scale;
+      points.push({ x: xD, y: yS, dot: true });
+      stageLabels.push({ x: (curX + xD) * 0.5, text: 'D' });
+      curX = xD;
+
+      var xS = curX + wS * scale;
+      if (hasSustainTime) {
+        var stBip = normBipolarRange(opts.sustainTime, ranges.sustain_time || ranges.sustainTime, 0, 127);
+        if (Math.abs(stBip) < 0.02) {
+          yEndS = yS;
+        } else if (stBip < 0) {
+          /* Negative / 0..63 on Virus: fall toward 0 during sustain-time */
+          var fallAmt = Math.min(1, Math.abs(stBip));
+          yEndS = yS + (baseY - yS) * fallAmt;
+        } else {
+          /* Positive / 65..127 on Virus: rise toward 100% during sustain-time */
+          var riseAmt = Math.min(1, stBip);
+          yEndS = yS - (yS - topY) * riseAmt;
+        }
+      }
+      points.push({ x: xS, y: yEndS, dot: true });
+      guideXs.push({ x: xS, y: yEndS });
+      stageLabels.push({ x: (curX + xS) * 0.5, text: hasSustainTime ? 'ST' : 'S' });
+      curX = xS;
+
+      var xR = curX + wR * scale;
+      points.push({ x: xR, y: baseY, dot: true });
+      stageLabels.push({ x: (curX + xR) * 0.5, text: 'R' });
+
+      ariaDesc = 'Envelope ' + (hasDelay || hasHold ? 'DAHDSR' : (hasSustainTime ? 'ADSTR' : 'ADSR')) +
+        ' curve, A ' + Math.round(Number(attack) || 0) + ', D ' + Math.round(Number(decay) || 0) +
+        ', S ' + Math.round(Number(sustain) || 0) + ', R ' + Math.round(Number(release) || 0);
+    }
+
+    var linePath = '';
+    var pi;
+    for (pi = 0; pi < points.length; pi++) {
+      linePath += (pi === 0 ? 'M' : ' L') + fmtNum(points[pi].x) + ',' + fmtNum(points[pi].y);
+    }
+    var lastPt = points[points.length - 1];
+    var firstPt = points[0];
+    var areaPath = linePath + ' L' + fmtNum(lastPt.x) + ',' + fmtNum(baseY) + ' L' + fmtNum(firstPt.x) + ',' + fmtNum(baseY) + ' Z';
 
     var strokeColor = getRoleColor(themeId, 'mod');
     var rDot = isCompact ? 2.6 : 3.4;
@@ -314,30 +468,27 @@
       gridHtml += '<line x1="' + fmtNum(padL + plotW * 0.75) + '" y1="' + fmtNum(padT) + '" x2="' + fmtNum(padL + plotW * 0.75) + '" y2="' + fmtNum(baseY) + '" stroke="' + p.lcdGrid + '" stroke-width="1" />';
     }
     gridHtml += '<line x1="' + fmtNum(padL) + '" y1="' + fmtNum(baseY) + '" x2="' + fmtNum(padL + plotW) + '" y2="' + fmtNum(baseY) + '" stroke="' + p.lcdBorder + '" stroke-width="1" />';
-    gridHtml += '<line x1="' + fmtNum(xA) + '" y1="' + fmtNum(topY) + '" x2="' + fmtNum(xA) + '" y2="' + fmtNum(baseY) + '" stroke="' + strokeColor + '" stroke-width="1" stroke-dasharray="2,3" opacity="0.34" />';
-    gridHtml += '<line x1="' + fmtNum(xS) + '" y1="' + fmtNum(yS) + '" x2="' + fmtNum(xS) + '" y2="' + fmtNum(baseY) + '" stroke="' + strokeColor + '" stroke-width="1" stroke-dasharray="2,3" opacity="0.34" />';
+    for (var gi = 0; gi < guideXs.length; gi++) {
+      gridHtml += '<line x1="' + fmtNum(guideXs[gi].x) + '" y1="' + fmtNum(guideXs[gi].y) + '" x2="' + fmtNum(guideXs[gi].x) + '" y2="' + fmtNum(baseY) + '" stroke="' + strokeColor + '" stroke-width="1" stroke-dasharray="2,3" opacity="0.34" />';
+    }
 
     var nodeFill = isVec ? p.lcdBg : strokeColor;
     var nodeStroke = isVec ? p.lcdInk : p.lcdBg;
     var nodesHtml = '';
-    if (!isVec) {
-      nodesHtml += '<circle cx="' + fmtNum(xA) + '" cy="' + fmtNum(topY) + '" r="' + (rDot + 2.6) + '" fill="' + strokeColor + '" fill-opacity="0.22" />';
+    for (pi = 0; pi < points.length; pi++) {
+      var pt = points[pi];
+      if (!pt.dot) { continue; }
+      if (!isVec && pt.glow) {
+        nodesHtml += '<circle cx="' + fmtNum(pt.x) + '" cy="' + fmtNum(pt.y) + '" r="' + (rDot + 2.6) + '" fill="' + strokeColor + '" fill-opacity="0.22" />';
+      }
+      nodesHtml += '<circle cx="' + fmtNum(pt.x) + '" cy="' + fmtNum(pt.y) + '" r="' + rDot + '" fill="' + nodeFill + '" stroke="' + nodeStroke + '" stroke-width="1.3" />';
     }
-    nodesHtml += '<circle cx="' + fmtNum(xA) + '" cy="' + fmtNum(topY) + '" r="' + rDot + '" fill="' + nodeFill + '" stroke="' + nodeStroke + '" stroke-width="1.3" />';
-    nodesHtml += '<circle cx="' + fmtNum(xD) + '" cy="' + fmtNum(yS) + '" r="' + rDot + '" fill="' + nodeFill + '" stroke="' + nodeStroke + '" stroke-width="1.3" />';
-    nodesHtml += '<circle cx="' + fmtNum(xS) + '" cy="' + fmtNum(yS) + '" r="' + rDot + '" fill="' + nodeFill + '" stroke="' + nodeStroke + '" stroke-width="1.3" />';
-    nodesHtml += '<circle cx="' + fmtNum(xR) + '" cy="' + fmtNum(baseY) + '" r="' + rDot + '" fill="' + nodeFill + '" stroke="' + nodeStroke + '" stroke-width="1.3" />';
 
     var labelsHtml = '';
     if (!isCompact) {
-      var lxA = (x0 + xA) * 0.5;
-      var lxD = (xA + xD) * 0.5;
-      var lxS = (xD + xS) * 0.5;
-      var lxR = (xS + xR) * 0.5;
-      labelsHtml += '<text x="' + fmtNum(lxA) + '" y="' + fmtNum(h - 6) + '" text-anchor="middle" font-size="9.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="' + p.lcdMuted + '">A</text>';
-      labelsHtml += '<text x="' + fmtNum(lxD) + '" y="' + fmtNum(h - 6) + '" text-anchor="middle" font-size="9.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="' + p.lcdMuted + '">D</text>';
-      labelsHtml += '<text x="' + fmtNum(lxS) + '" y="' + fmtNum(h - 6) + '" text-anchor="middle" font-size="9.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="' + p.lcdMuted + '">S</text>';
-      labelsHtml += '<text x="' + fmtNum(lxR) + '" y="' + fmtNum(h - 6) + '" text-anchor="middle" font-size="9.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="' + p.lcdMuted + '">R</text>';
+      for (var li = 0; li < stageLabels.length; li++) {
+        labelsHtml += '<text x="' + fmtNum(stageLabels[li].x) + '" y="' + fmtNum(h - 6) + '" text-anchor="middle" font-size="9.5" font-weight="600" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" fill="' + p.lcdMuted + '">' + stageLabels[li].text + '</text>';
+      }
     }
 
     var areaHtml = isVec
@@ -350,8 +501,9 @@
 
     return '' +
       '<svg class="sm-curve-svg sm-env-svg' + (isCompact ? ' is-compact' : '') + (isVec ? ' is-vector' : '') + '" ' +
+      'data-sm-env-mode="' + mode + '" ' +
       'viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="xMidYMid meet" ' +
-      'role="img" aria-label="Envelope ADSR curve, A ' + Math.round(aVal) + ', D ' + Math.round(dVal) + ', S ' + Math.round(sVal) + ', R ' + Math.round(rVal) + '">' +
+      'role="img" aria-label="' + ariaDesc + '">' +
       defsHtml +
       screenBgHtml +
       gridHtml +

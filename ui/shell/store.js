@@ -146,13 +146,51 @@
     if (instId === 'tx81z') return 6;
     if (instId === 'ms2000') return 7;
     if (instId === 'generic_cc') return 8;
+    if (instId === 'dx7') return 9;
+    if (instId === 'virus') return 10;
+    if (instId === 'nord_lead_2x') return 11;
+    if (instId === 'waldorf_q') return 12;
+    if (instId === 'sub37') return 13;
     return 0;
+  }
+
+  function sanitizeDynamicSynthId(raw) {
+    var clean = String(raw || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return clean;
+  }
+
+  function buildPartRange(partCount) {
+    var n = Math.max(1, Math.min(255, Math.floor(Number(partCount) || 1)));
+    var out = new Array(n);
+    for (var i = 0; i < n; i++) {
+      out[i] = i + 1;
+    }
+    return out;
+  }
+
+  function humanizeProfileName(profileId, fallbackId) {
+    var raw = String(profileId || fallbackId || 'Synth');
+    var tokens = raw.split(/[._-]+/);
+    var words = [];
+    for (var i = 0; i < tokens.length; i++) {
+      var w = tokens[i];
+      if (!w) continue;
+      if (w.length <= 3 && /[0-9]/.test(w)) {
+        words.push(w.toUpperCase());
+      } else {
+        words.push(w.charAt(0).toUpperCase() + w.slice(1));
+      }
+    }
+    return words.length ? words.join(' ') : raw;
   }
 
   function mapHubInstToLocalSynth(hubInstId, profileId) {
     var s = String(hubInstId || '').toLowerCase();
     var p = String(profileId || '').toLowerCase();
-    /* Match canonical profile_id FIRST so single-profile Hub launches (e.g. inst_id="xl7" + profile_id="korg.ms2000") map accurately */
+    /* Match canonical profile_id FIRST so single-profile Hub launches (e.g. inst_id="xl7" + profile_id="yamaha.dx7") map accurately */
     if (p) {
       if (SM.SYNTHS) {
         var skeys = Object.keys(SM.SYNTHS);
@@ -171,9 +209,25 @@
       if (p.indexOf('rev2') !== -1) return 'rev2';
       if (p.indexOf('tx81z') !== -1) return 'tx81z';
       if (p.indexOf('ms2000') !== -1) return 'ms2000';
+      if (p.indexOf('dx7') !== -1) return 'dx7';
+      if (p.indexOf('virus') !== -1) return 'virus';
+      if (p.indexOf('nord_lead_2x') !== -1 || p.indexOf('nord-lead-2x') !== -1 || p.indexOf('nordlead2') !== -1) return 'nord_lead_2x';
+      if (p === 'waldorf.q' || p.indexOf('waldorf_q') !== -1 || p.indexOf('waldorf.q') !== -1) return 'waldorf_q';
+      if (p.indexOf('sub37') !== -1 || p.indexOf('sub_37') !== -1) return 'sub37';
       if (p.indexOf('generic.cc_synth') !== -1 || p.indexOf('generic_cc') !== -1) return 'generic_cc';
     }
     if (SM.SYNTHS && SM.SYNTHS[s]) return s;
+    if (SM.SYNTHS && s) {
+      var sAlt = s.replace(/-/g, '_');
+      if (SM.SYNTHS[sAlt]) return sAlt;
+      var skeys2 = Object.keys(SM.SYNTHS);
+      for (var j = 0; j < skeys2.length; j++) {
+        var sd2 = SM.SYNTHS[skeys2[j]];
+        if (sd2 && sd2.profileId && String(sd2.profileId).toLowerCase() === s) {
+          return sd2.id;
+        }
+      }
+    }
     if (s.indexOf('xl7') !== -1) return 'xl7';
     if (s.indexOf('p2000') !== -1 || s.indexOf('p2k') !== -1 || s.indexOf('proteus') !== -1) return 'p2000';
     if (s.indexOf('m1000') !== -1 || s.indexOf('matrix') !== -1) return 'm1000';
@@ -182,7 +236,14 @@
     if (s.indexOf('rev2') !== -1) return 'rev2';
     if (s.indexOf('tx81z') !== -1) return 'tx81z';
     if (s.indexOf('ms2000') !== -1 || s.indexOf('ms-2000') !== -1) return 'ms2000';
+    if (s.indexOf('dx7') !== -1 || s.indexOf('dx-7') !== -1) return 'dx7';
+    if (s.indexOf('virus') !== -1) return 'virus';
+    if (s.indexOf('nord-lead-2x') !== -1 || s.indexOf('nord_lead_2x') !== -1 || s.indexOf('nordlead') !== -1) return 'nord_lead_2x';
+    if (s === 'q' || s === 'waldorf_q' || s === 'waldorf-q') return 'waldorf_q';
+    if (s.indexOf('sub37') !== -1 || s.indexOf('sub-37') !== -1 || s.indexOf('sub_37') !== -1) return 'sub37';
     if (s.indexOf('generic-cc') !== -1 || s.indexOf('generic_cc') !== -1) return 'generic_cc';
+    if (p) return sanitizeDynamicSynthId(s && s !== 'xl7' ? s : p);
+    if (s) return sanitizeDynamicSynthId(s);
     return '';
   }
 
@@ -928,11 +989,12 @@
 
     /* Build per-synth mutable state + seeded slot<->wire maps */
     var synthStates = {};
-    for (var sIdx = 0; sIdx < synthIds.length; sIdx++) {
-      var sid = synthIds[sIdx];
-      var def = SM.SYNTHS[sid];
+    function initSynthState(sid, def) {
       var savedCustomPatches = (persisted.customPatches && persisted.customPatches[sid]) || [];
-      var allPatches = cloneArray(def.patches);
+      var basePatches = (def && Array.isArray(def.patches) && def.patches.length > 0)
+        ? def.patches
+        : [{ id: sid + '-init', name: 'Init Patch', bank: 'Init', tags: ['Init'], values: [], labels: {} }];
+      var allPatches = cloneArray(basePatches);
       for (var cp = 0; cp < savedCustomPatches.length; cp++) {
         allPatches.push(savedCustomPatches[cp]);
       }
@@ -979,7 +1041,7 @@
         ? cloneArray(persisted.hwBackups[sid])
         : [];
 
-      var defPartCount = Math.max(1, (def && Array.isArray(def.parts) && def.parts.length) ? def.parts.length : 16);
+      var defPartCount = Math.max(1, (def && Array.isArray(def.parts) && def.parts.length) ? def.parts.length : (def && def.multitimbral === false ? 1 : 16));
       var savedMix = buildMixerArray(persisted.mixerVolumes && persisted.mixerVolumes[sid], defPartCount, DEFAULT_MIXER_VOLUMES, 100);
       var savedPans = buildMixerArray(persisted.mixerPans && persisted.mixerPans[sid], defPartCount, DEFAULT_MIXER_PANS, 64);
       var savedMutes = buildMixerArray(persisted.mixerMutes && persisted.mixerMutes[sid], defPartCount, DEFAULT_MIXER_MUTES, false);
@@ -1020,8 +1082,8 @@
         schemaParamList: [],
         extraSchemaControls: [],
         schemaPartCount: defPartCount,
-        activePart: def.parts[0] || 1,
-        activeLayer: def.layers.length ? def.layers[0] : 'L1',
+        activePart: (def.parts && def.parts[0]) ? def.parts[0] : 1,
+        activeLayer: (def.layers && def.layers.length) ? def.layers[0] : 'L1',
         mixerVolumes: savedMix,
         mixerPans: savedPans,
         mixerMutes: savedMutes,
@@ -1029,6 +1091,12 @@
         lastMidiPing: null,
         syncStatus: def.oneWay ? 'Ready (send-only)' : 'Synced'
       };
+      return synthStates[sid];
+    }
+
+    for (var sIdx = 0; sIdx < synthIds.length; sIdx++) {
+      var sid = synthIds[sIdx];
+      initSynthState(sid, SM.SYNTHS[sid]);
     }
 
     var listeners = [];
@@ -1137,6 +1205,73 @@
 
     for (var smIdx = 0; smIdx < synthIds.length; smIdx++) {
       seedDefaultParamMetaForSynth(synthIds[smIdx]);
+    }
+
+    function ensureHubInstrumentRegistered(hi) {
+      if (!hi || typeof hi !== 'object') return '';
+      var localId = mapHubInstToLocalSynth(hi.inst_id, hi.profile_id);
+      if (!localId) return '';
+      hi.local_id = localId;
+      if (!SM.SYNTHS) SM.SYNTHS = {};
+      var partCnt = (typeof hi.multitimbral_parts === 'number' && hi.multitimbral_parts >= 1)
+        ? Math.floor(hi.multitimbral_parts)
+        : 1;
+      var profStr = String(hi.profile_id || localId);
+      var dispName = hi.display_name || hi.name || humanizeProfileName(profStr, localId);
+      var existingPanel = (SM.PANELS && (SM.PANELS[localId] || SM.PANELS[profStr])) || null;
+      var isNord4 = partCnt === 4 && (profStr.toLowerCase().indexOf('nord') !== -1 || localId.indexOf('nord') !== -1);
+      if (!SM.SYNTHS[localId]) {
+        SM.SYNTHS[localId] = {
+          id: localId,
+          profileId: profStr,
+          name: dispName,
+          shortName: hi.short_name || dispName,
+          dawName: dispName,
+          oscSlug: localId,
+          badge: hi.two_way === false ? 'Hub · Send-Only' : 'Hub · Live',
+          readiness: hi.readiness || 'community_beta',
+          panelFidelity: (existingPanel && existingPanel.verification && existingPanel.verification.panel_fidelity) || 'ai_draft',
+          multitimbral: partCnt > 1,
+          oneWay: hi.two_way === false,
+          hasHardwareMap: Boolean(existingPanel || (SM.PANEL_CATALOG && Array.isArray(SM.PANEL_CATALOG[localId]) && SM.PANEL_CATALOG[localId].length > 0)),
+          hardwareMapId: 'panel_renderer',
+          parts: buildPartRange(partCnt),
+          partLabels: isNord4 ? ['A', 'B', 'C', 'D'] : undefined,
+          layers: [],
+          hwGhostIndex: -1,
+          hwGhostValue: 0,
+          storage: cloneObj(EMPTY_STORAGE),
+          controls: [],
+          patches: [
+            { id: localId + '-init', name: 'Init Patch', bank: 'Init', tags: ['Init'], values: [], labels: {} }
+          ],
+          modRoutes: [],
+          _dynamicFromHub: true
+        };
+      } else {
+        if (!SM.SYNTHS[localId].profileId && hi.profile_id) {
+          SM.SYNTHS[localId].profileId = String(hi.profile_id);
+        }
+        if (typeof hi.two_way === 'boolean' && SM.SYNTHS[localId]._dynamicFromHub) {
+          SM.SYNTHS[localId].oneWay = !hi.two_way;
+        }
+        if (typeof hi.multitimbral_parts === 'number' && hi.multitimbral_parts >= 1 && SM.SYNTHS[localId]._dynamicFromHub) {
+          SM.SYNTHS[localId].multitimbral = partCnt > 1;
+          SM.SYNTHS[localId].parts = buildPartRange(partCnt);
+          if (isNord4) SM.SYNTHS[localId].partLabels = ['A', 'B', 'C', 'D'];
+        }
+      }
+      if (synthIds.indexOf(localId) === -1) {
+        synthIds.push(localId);
+      }
+      if (!synthStates[localId]) {
+        initSynthState(localId, SM.SYNTHS[localId]);
+        seedDefaultParamMetaForSynth(localId);
+      }
+      if (typeof hi.multitimbral_parts === 'number' && hi.multitimbral_parts >= 1 && synthStates[localId]) {
+        synthStates[localId].schemaPartCount = partCnt;
+      }
+      return localId;
     }
 
     function currentParamMetaMap() {
@@ -1433,9 +1568,14 @@
     }
 
     function getMaxPartForState(st, def) {
-      var defLen = (def && Array.isArray(def.parts) && def.parts.length) ? def.parts.length : 1;
+      if (st && typeof st.schemaPartCount === 'number' && st.schemaPartCount > 0 && st.wireMaps && st.wireMaps.schemaBound) {
+        return Math.max(1, st.schemaPartCount);
+      }
+      if (def && Array.isArray(def.parts) && def.parts.length) {
+        return Math.max(1, def.parts.length);
+      }
       var schemaLen = (st && typeof st.schemaPartCount === 'number' && st.schemaPartCount > 0) ? st.schemaPartCount : 1;
-      return Math.max(1, defLen, schemaLen);
+      return Math.max(1, schemaLen);
     }
 
     function syncTypedArraysFromState() {
@@ -1779,7 +1919,18 @@
         ? Math.floor(schema.capabilities.multitimbral_parts)
         : (typeof schema.multitimbral_parts === 'number' ? Math.floor(schema.multitimbral_parts) : 0);
       if (schemaParts > 0) {
-        st.schemaPartCount = Math.max(st.schemaPartCount || 1, Math.min(255, schemaParts));
+        st.schemaPartCount = Math.max(1, Math.min(255, schemaParts));
+        if (def && (def._dynamicFromHub || !Array.isArray(def.parts) || def.parts.length !== st.schemaPartCount)) {
+          def.multitimbral = st.schemaPartCount > 1;
+          def.parts = buildPartRange(st.schemaPartCount);
+          if (st.schemaPartCount === 4 && (String(def.profileId || def.id || '').toLowerCase().indexOf('nord') !== -1)) {
+            def.partLabels = ['A', 'B', 'C', 'D'];
+          }
+        }
+        if (st.activePart > st.schemaPartCount) {
+          st.activePart = 1;
+          store.activePart = 1;
+        }
         ensureMixerCapacity(st, st.schemaPartCount);
         if (store.partCount < st.schemaPartCount) {
           var keepIndices = [];
@@ -1790,6 +1941,36 @@
         }
       }
       var params = Array.isArray(schema.parameters) ? schema.parameters : null;
+      if (params && params.length > 0 && def && def._dynamicFromHub && (!Array.isArray(def.controls) || def.controls.length === 0)) {
+        var seededCtrls = [];
+        var seedMax = Math.min(16, params.length);
+        for (var sc = 0; sc < seedMax; sc++) {
+          var sp0 = params[sc];
+          if (!sp0 || typeof sp0.index !== 'number') continue;
+          var sMin = (sp0.range && typeof sp0.range[0] === 'number') ? sp0.range[0] : (typeof sp0.min === 'number' ? sp0.min : 0);
+          var sMax = (sp0.range && typeof sp0.range[1] === 'number') ? sp0.range[1] : (typeof sp0.max === 'number' ? sp0.max : 127);
+          var sDef = typeof sp0.default === 'number' ? sp0.default : (typeof sp0.default_value === 'number' ? sp0.default_value : sMin);
+          seededCtrls.push({
+            index: seededCtrls.length,
+            wireIndex: sp0.index,
+            wireParamId: sp0.id || String(sp0.index),
+            key: sp0.id || String(sp0.index),
+            defaultLabel: sp0.label || sp0.name || sp0.id || ('Param ' + (seededCtrls.length + 1)),
+            addr: typeof sp0.fast_path_cc === 'number' ? ('CC ' + sp0.fast_path_cc) : ('Param ' + sp0.index),
+            cc: typeof sp0.fast_path_cc === 'number' ? sp0.fast_path_cc : null,
+            role: inferControlRole(sp0),
+            modAmt: 0,
+            min: sMin,
+            max: sMax,
+            defaultValue: sDef,
+            enumValues: Array.isArray(sp0.enum_values) ? cloneArray(sp0.enum_values) : null,
+            unit: sp0.unit ? String(sp0.unit) : '',
+            valueType: sp0.value_type || 'int'
+          });
+        }
+        def.controls = seededCtrls;
+        seedDefaultParamMetaForSynth(def.id);
+      }
       var wm = buildDefaultWireMaps(def, params ? params.length : 0);
       st.wireMaps = wm;
       st.schemaParamsBySlot = {};
@@ -1917,7 +2098,7 @@
             st.buffers.B.values[extraSlot] = epMeta.defaultValue;
             st.savedValues[extraSlot] = epMeta.defaultValue;
           }
-          if (epMeta.automatable_priority >= 1 && epMeta.automatable_priority <= 2 && st.extraSchemaControls.length < 112) {
+          if (epMeta.automatable_priority >= 1 && epMeta.automatable_priority <= 3 && st.extraSchemaControls.length < 512) {
             st.extraSchemaControls.push({
               index: extraSlot,
               wireIndex: ep.index,
@@ -1975,39 +2156,135 @@
       return anyBound;
     }
 
+    function parseIncomingPanelSpec(item) {
+      if (!item) return null;
+      if (typeof item === 'string') {
+        if (SM.Panels && typeof SM.Panels.parseSimplePanelText === 'function') {
+          try { return SM.Panels.parseSimplePanelText(item); } catch (e0) { return null; }
+        }
+        return null;
+      }
+      if (typeof item !== 'object') return null;
+      if (item.schema === 'synthmod.panel/v1' || Array.isArray(item.sections)) {
+        return deepCloneJson(item);
+      }
+      if (item.panel && typeof item.panel === 'object') {
+        return deepCloneJson(item.panel);
+      }
+      if (typeof item.yaml === 'string' && SM.Panels && typeof SM.Panels.parseSimplePanelText === 'function') {
+        try { return SM.Panels.parseSimplePanelText(item.yaml); } catch (e1) { return null; }
+      }
+      return null;
+    }
+
+    function extractPanelListFromResponse(data) {
+      if (!data) return [];
+      var rawList = [];
+      if (typeof data === 'string') {
+        rawList = [data];
+      } else if (Array.isArray(data)) {
+        rawList = data;
+      } else if (typeof data === 'object') {
+        if (Array.isArray(data.panels)) rawList = data.panels;
+        else if (data.panel) rawList = [data.panel];
+        else if (data.schema === 'synthmod.panel/v1' || Array.isArray(data.sections) || typeof data.yaml === 'string') rawList = [data];
+      }
+      var clean = [];
+      for (var i = 0; i < rawList.length; i++) {
+        var parsed = parseIncomingPanelSpec(rawList[i]);
+        if (parsed && typeof parsed === 'object') {
+          clean.push(parsed);
+        }
+      }
+      return clean;
+    }
+
+    function registerDiscoveredPanelsForSynth(synthId, cleanList) {
+      if (!synthId || !Array.isArray(cleanList) || !cleanList.length) return;
+      hubPanelsBySynth[synthId] = cleanList;
+      if (synthStates[synthId]) {
+        synthStates[synthId].hasHubPanels = true;
+      }
+      if (!SM.PANELS) SM.PANELS = {};
+      if (!SM.PANEL_CATALOG) SM.PANEL_CATALOG = {};
+      if (!SM.PANELS[synthId]) {
+        SM.PANELS[synthId] = deepCloneJson(cleanList[0]);
+      }
+      if (!Array.isArray(SM.PANEL_CATALOG[synthId])) {
+        SM.PANEL_CATALOG[synthId] = [];
+      }
+      for (var i = 0; i < cleanList.length; i++) {
+        var p = cleanList[i];
+        if (!p || !p.id) continue;
+        var exists = false;
+        for (var j = 0; j < SM.PANEL_CATALOG[synthId].length; j++) {
+          if (SM.PANEL_CATALOG[synthId][j] && SM.PANEL_CATALOG[synthId][j].id === p.id) {
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          SM.PANEL_CATALOG[synthId].push(deepCloneJson(p));
+        }
+        if (p.profile_id && !SM.PANELS[p.profile_id]) {
+          SM.PANELS[p.profile_id] = deepCloneJson(p);
+        }
+      }
+      if (SM.SYNTHS && SM.SYNTHS[synthId]) {
+        SM.SYNTHS[synthId].hasHardwareMap = true;
+        SM.SYNTHS[synthId].hardwareMapId = 'panel_renderer';
+      }
+    }
+
+    function fetchAllPanelsFromHub() {
+      var p = hubHttpJson('GET', '/v1/panels');
+      if (!p || typeof p.then !== 'function') return null;
+      return p.then(function (data) {
+        var list = extractPanelListFromResponse(data);
+        if (!list.length) return null;
+        var bySynth = {};
+        for (var i = 0; i < list.length; i++) {
+          var pan = list[i];
+          if (!pan) continue;
+          var sid = mapHubInstToLocalSynth('', pan.profile_id || '');
+          if (!sid) continue;
+          if (!bySynth[sid]) bySynth[sid] = [];
+          bySynth[sid].push(pan);
+        }
+        var sids = Object.keys(bySynth);
+        for (var k = 0; k < sids.length; k++) {
+          registerDiscoveredPanelsForSynth(sids[k], bySynth[sids[k]]);
+        }
+        if (sids.length > 0) emit();
+        return list;
+      });
+    }
+
     function fetchPanelsForCurrent() {
       if (!isInstrumentOnHub(store.instId)) return null;
       var targetId = effectiveHubInstId();
       var reqSynthId = store.instId;
-      var p = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/panels');
-      if (!p) return null;
-      return p.then(function (data) {
-        if (!data || typeof data !== 'object') return null;
-        var list = Array.isArray(data)
-          ? data
-          : (Array.isArray(data.panels) ? data.panels : (data.panel ? [data.panel] : []));
-        var cleanList = [];
-        for (var i = 0; i < list.length; i++) {
-          var item = list[i];
-          if (item && typeof item === 'object') {
-            cleanList.push(deepCloneJson(item));
-          }
-        }
+      function applyFetchedData(data) {
+        var cleanList = extractPanelListFromResponse(data);
         if (cleanList.length > 0) {
-          hubPanelsBySynth[reqSynthId] = cleanList;
-          if (synthStates[reqSynthId]) {
-            synthStates[reqSynthId].hasHubPanels = true;
-          }
-          if (SM.SYNTHS[reqSynthId] && !SM.SYNTHS[reqSynthId].hasHardwareMap) {
-            SM.SYNTHS[reqSynthId].hasHardwareMap = true;
-            SM.SYNTHS[reqSynthId].hardwareMapId = 'panel_renderer';
-          }
+          registerDiscoveredPanelsForSynth(reqSynthId, cleanList);
           /* Do NOT clobber user overrides or explicitly selected companion panels */
           var resolved = store.getPanel(reqSynthId);
           emit();
           return resolved || cleanList[0];
         }
         return null;
+      }
+      var p = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/panels');
+      if (!p || typeof p.then !== 'function') return null;
+      return p.then(function (data) {
+        if (data && !data.error) {
+          var res = applyFetchedData(data);
+          if (res) return res;
+        }
+        var pSingle = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/panel');
+        if (!pSingle || typeof pSingle.then !== 'function') return null;
+        return pSingle.then(applyFetchedData);
       });
     }
 
@@ -2489,17 +2766,22 @@
       }
 
       var targetHubId = String(msg.inst_id || '');
+      var matchedEntry = null;
       var matchedProfile = '';
       for (var i = 0; i < hubInstruments.length; i++) {
         if (hubInstruments[i] && hubInstruments[i].inst_id === targetHubId) {
+          matchedEntry = hubInstruments[i];
           matchedProfile = hubInstruments[i].profile_id || '';
           break;
         }
       }
+      if (matchedEntry) {
+        ensureHubInstrumentRegistered(matchedEntry);
+      }
       var localId = mapHubInstToLocalSynth(targetHubId, matchedProfile);
       var changed = false;
 
-      if (localId && localId !== store.instId) {
+      if (localId && SM.SYNTHS[localId] && localId !== store.instId) {
         lastFollowSwitchMs = now;
         store.instId = localId;
         hubInstId = targetHubId;
@@ -2507,7 +2789,7 @@
         learnMode = false;
         learnTargetIndex = -1;
         var def = currentSynth();
-        if (layoutId === 'hardware_map' && !def.hasHardwareMap && !hasBindingsFor(localId)) {
+        if (layoutId === 'hardware_map' && !store.hasHardwarePanel(localId) && !hasBindingsFor(localId)) {
           layoutId = 'custom_grid';
         }
         hasHydratedFromHub = false;
@@ -2731,8 +3013,13 @@
             }
             if (Array.isArray(msg.instruments)) {
               hubInstruments = cloneArray(msg.instruments);
-              var chosen = null;
               var i;
+              for (i = 0; i < hubInstruments.length; i++) {
+                if (hubInstruments[i]) {
+                  ensureHubInstrumentRegistered(hubInstruments[i]);
+                }
+              }
+              var chosen = null;
               if (hubInstId) {
                 for (i = 0; i < hubInstruments.length; i++) {
                   if (hubInstruments[i] && hubInstruments[i].inst_id === hubInstId) {
@@ -2753,18 +3040,22 @@
                 chosen = hubInstruments[0];
               }
               if (chosen) {
+                var mappedLocal = ensureHubInstrumentRegistered(chosen) || mapHubInstToLocalSynth(chosen.inst_id, chosen.profile_id);
                 hubInstId = chosen.inst_id || hubInstId;
                 if (typeof chosen.inst_slot === 'number') store.instSlot = chosen.inst_slot;
                 if (typeof chosen.two_way === 'boolean') store.confirmed = chosen.two_way;
                 if (typeof chosen.schema_hash === 'string') schemaHash = chosen.schema_hash;
                 if (typeof chosen.soft_thru === 'string') softThru = chosen.soft_thru;
-                var mappedLocal = mapHubInstToLocalSynth(chosen.inst_id, chosen.profile_id);
-                if (mappedLocal && mappedLocal !== store.instId) {
+                if (mappedLocal && SM.SYNTHS[mappedLocal] && mappedLocal !== store.instId) {
                   store.instId = mappedLocal;
+                  if (openDevices.indexOf(mappedLocal) === -1) {
+                    openDevices.push(mappedLocal);
+                  }
                   syncTypedArraysFromState();
                 }
               }
             }
+            fetchAllPanelsFromHub();
             if (isInstrumentOnHub(store.instId)) {
               transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
               fetchSchemaForCurrent();
@@ -3653,8 +3944,22 @@
       return true;
     };
 
-    store.selectSynth = function (instId) {
-      if (!SM.SYNTHS[instId]) return;
+    store.registerHubInstrument = function (hubEntry) {
+      var sid = ensureHubInstrumentRegistered(hubEntry);
+      if (sid) emit();
+      return sid;
+    };
+
+    store.selectSynth = function (rawInstId) {
+      var instId = String(rawInstId || '');
+      if (!SM.SYNTHS[instId]) {
+        var resolvedAlias = mapHubInstToLocalSynth(instId, instId.indexOf('.') !== -1 ? instId : '');
+        if (resolvedAlias && SM.SYNTHS[resolvedAlias]) {
+          instId = resolvedAlias;
+        } else {
+          return;
+        }
+      }
       if (openDevices.indexOf(instId) === -1) {
         openDevices.push(instId);
       }

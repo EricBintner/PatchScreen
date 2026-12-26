@@ -858,8 +858,16 @@
             : '<span class="sm-mini-tag">MIDI Ready</span>');
       }
 
+      var selectTargetId = inst.local_id || inst.inst_id || '';
+      var isCurrentInst = Boolean(selectTargetId && store.getSynth && store.getSynth() && store.getSynth().id === selectTargetId);
+      var selectRigBtn = selectTargetId
+        ? ('<button type="button" class="sm-btn sm-btn-sm' + (isCurrentInst ? '' : ' sm-btn-primary') + '" data-sm-util-synth="' + escapeHtml(selectTargetId) + '">' +
+            (isCurrentInst ? 'Active' : 'Open') +
+          '</button>')
+        : '';
+
       cards += '' +
-        '<div class="sm-hub-inst-card">' +
+        '<div class="sm-hub-inst-card' + (isCurrentInst ? ' is-active' : '') + '">' +
         '<div class="sm-hub-inst-head">' +
         '<span class="sm-hub-inst-name">' + escapeHtml(instName) + '</span>' +
         '<span class="sm-badge ' + (isOnline ? 'sm-badge-sync' : '') + '">' + (isOnline ? 'Online' : 'Offline') + '</span>' +
@@ -870,6 +878,7 @@
         portPillHtml +
         thruOverrideHtml +
         dawOverrideHtml +
+        selectRigBtn +
         '</div>' +
         '</div>';
     }
@@ -908,7 +917,7 @@
       mapBadge = s.hasHardwareMap ? 'Hardware + Standard Views' : 'Standard View Only';
       archText = s.multitimbral
         ? ((s.parts ? s.parts.length : 16) + ' Parts &middot; ' + (s.layers && s.layers.length ? s.layers.length + ' Layers' : 'Single Layer'))
-        : '1 Part &middot; Send-Only';
+        : ('1 Part &middot; ' + (s.oneWay ? 'Send-Only' : '2-Way'));
       storageBadge = (s.storage && s.storage.tier && s.storage.tier !== 'none')
         ? '<span class="sm-mini-tag sm-mini-tag-sync">' + escapeHtml(formatVerificationLabel(s.storage.verification)) + '</span>'
         : '';

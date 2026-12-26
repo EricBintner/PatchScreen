@@ -3118,6 +3118,286 @@ fetch = undefined;
   window.fetch = origWinFetch;
 })();
 
+/* ---------- 16b. Phase 2 Classic Synths Widgets, Live RX DOM & Dynamic Hub Discovery ---------- */
+(function () {
+  var C = SM.Components;
+
+  /* 1. All 32 Yamaha DX7 6-operator FM algorithms (0..31 -> ALG 1..32) + 4-op (1..8) */
+  function extractCarriers(svg) {
+    var out = [];
+    var re = /data-sm-fm-op="([0-9]+)"\s+data-sm-fm-carrier="1"/g;
+    var m;
+    while ((m = re.exec(svg)) !== null) {
+      out.push(Number(m[1]));
+    }
+    out.sort(function (a, b) { return a - b; });
+    return out.join(',');
+  }
+  for (var alg0 = 0; alg0 < 32; alg0++) {
+    var svg6 = C.renderFmAlgoSvg(alg0, { ops: 6, zeroBased: true });
+    assert(svg6.indexOf('data-sm-fm-ops="6"') !== -1, 'DX7 algo ' + (alg0 + 1) + ' renders 6-op mode');
+    assert(svg6.indexOf('data-sm-fm-algo="' + (alg0 + 1) + '"') !== -1, 'DX7 algo 0-based ' + alg0 + ' maps to ALG ' + (alg0 + 1));
+    assert(svg6.indexOf('>ALG ' + (alg0 + 1) + '<') !== -1, 'DX7 algo ' + (alg0 + 1) + ' SVG label exact');
+    for (var opId = 1; opId <= 6; opId++) {
+      assert(svg6.indexOf('data-sm-fm-op="' + opId + '"') !== -1, 'DX7 algo ' + (alg0 + 1) + ' renders OP ' + opId);
+    }
+  }
+  assertEq(extractCarriers(C.renderFmAlgoSvg(0, { ops: 6, zeroBased: true })), '1,3', 'DX7 ALG 1 carriers = OP 1, 3');
+  assertEq(extractCarriers(C.renderFmAlgoSvg(2, { ops: 6, zeroBased: true })), '1,4', 'DX7 ALG 3 carriers = OP 1, 4');
+  assertEq(extractCarriers(C.renderFmAlgoSvg(4, { ops: 6, zeroBased: true })), '1,3,5', 'DX7 ALG 5 carriers = OP 1, 3, 5');
+  assertEq(extractCarriers(C.renderFmAlgoSvg(15, { ops: 6, zeroBased: true })), '1', 'DX7 ALG 16 single carrier = OP 1');
+  assertEq(extractCarriers(C.renderFmAlgoSvg(31, { ops: 6, zeroBased: true })), '1,2,3,4,5,6', 'DX7 ALG 32 additive carriers = OP 1..6');
+  var svg4 = C.renderFmAlgoSvg(5);
+  assert(svg4.indexOf('data-sm-fm-ops="4"') !== -1 && svg4.indexOf('>ALG 5<') !== -1, '4-op TX81Z renderFmAlgoSvg(5) preserved');
+
+  /* 2. seven_seg 1-based 01..32 formatting + title preservation on updateDisplaysLive */
+  var segSpec = { min: 0, max: 31, enum_values: [] };
+  for (var si = 1; si <= 32; si++) segSpec.enum_values.push(String(si));
+  var segInitHtml = C.renderDisplayControlHtml(
+    { type: 'display', style: 'seven_seg', title: 'ALG', digits: 2, ledColor: 'red', params: { value: 'common.algorithm' } },
+    { value: 0, paramValuesByRole: { value: 0 }, paramSpecsByRole: { value: segSpec } },
+    'hardware'
+  );
+  assert(segInitHtml.indexOf('sm-hw-7seg-head">ALG<') !== -1, 'seven_seg renders ALG title header');
+  assert(segInitHtml.indexOf('aria-label="ALG 01"') !== -1, 'seven_seg formats 0 -> 01 on DX7 2-digit LED');
+
+  var mockDispStore = {
+    getParamSlotByKey: function (k) { return k === 'common.algorithm' ? 0 : -1; },
+    getParamValue: function () { return 31; },
+    getParamSpec: function (k) { return (k === 'common.algorithm' || k === 0) ? segSpec : null; }
+  };
+  var segEl = makeEl('div');
+  segEl.setAttribute('data-sm-display-type', 'seven_seg');
+  segEl.setAttribute('data-sm-display-params', JSON.stringify({ value: 'common.algorithm' }));
+  segEl.setAttribute('data-sm-digits', '2');
+  segEl.setAttribute('data-sm-led-color', 'red');
+  segEl.setAttribute('data-sm-title', 'ALG');
+  var segHost = makeEl('div');
+  segHost.querySelectorAll = function (sel) { return sel === '[data-sm-display-type]' ? [segEl] : []; };
+  C.updateDisplaysLive(segHost, mockDispStore, null, 'hardware', 0, 31);
+  assert(segEl.innerHTML.indexOf('sm-hw-7seg-head">ALG<') !== -1, 'updateDisplaysLive preserves seven_seg ALG title header');
+  assert(segEl.innerHTML.indexOf('aria-label="ALG 32"') !== -1, 'updateDisplaysLive formats 31 -> 32 on DX7 seven_seg');
+
+  /* 3. curve_env: Inverted-rate FM 4-rate/4-level, 6-stage DAHDSR (Sub 37), and 5-stage ADSTR (Virus) */
+  function parseSvgPathPoints(svg) {
+    var m = /<path d="([^"]+)"/.exec(svg);
+    if (!m) return [];
+    var raw = m[1].split(/\s+[MLZ]\s*|^M/);
+    var pts = [];
+    for (var i = 0; i < raw.length; i++) {
+      if (!raw[i] || raw[i].indexOf(',') === -1) continue;
+      var xy = raw[i].split(',');
+      pts.push({ x: parseFloat(xy[0]), y: parseFloat(xy[1]) });
+    }
+    return pts;
+  }
+  var fmFast = C.renderEnvSvg(99, 75, 99, 60, 'hardware', false, {
+    mode: 'fm_4rate', rate1: 99, rate2: 75, rate3: 65, rate4: 60, level1: 99, level2: 92, level3: 99, level4: 0
+  });
+  var fmSlow = C.renderEnvSvg(0, 75, 99, 60, 'hardware', false, {
+    mode: 'fm_4rate', rate1: 0, rate2: 75, rate3: 65, rate4: 60, level1: 99, level2: 92, level3: 99, level4: 0
+  });
+  var ptsFast = parseSvgPathPoints(fmFast);
+  var ptsSlow = parseSvgPathPoints(fmSlow);
+  assert((ptsFast[1].x - ptsFast[0].x) < (ptsSlow[1].x - ptsSlow[0].x) * 0.3, 'DX7 Rate 99 draws instant narrow attack vs Rate 0 wide slow ramp');
+  assertEq(ptsFast[1].y, ptsFast[3].y, 'DX7 Level 99 reaches 100% topY height on 0..99 range (not capped at 99/127)');
+
+  var dahNoDly = C.renderEnvSvg(20, 50, 80, 40, 'hardware', false, { mode: 'dahdsr', delay: 0, hold: 0 });
+  var dahWithDly = C.renderEnvSvg(20, 50, 80, 40, 'hardware', false, { mode: 'dahdsr', delay: 90, hold: 90 });
+  assert(dahWithDly.indexOf('>DL<') !== -1 && dahWithDly.indexOf('>H<') !== -1, 'Moog 6-stage DAHDSR renders DL and H stages when > 0');
+  assert(parseSvgPathPoints(dahWithDly).length > parseSvgPathPoints(dahNoDly).length, 'Moog DAHDSR adds delay & hold vertices');
+
+  var adstrFall = parseSvgPathPoints(C.renderEnvSvg(20, 50, 70, 40, 'hardware', false, {
+    mode: 'adstr', sustainTime: -50, ranges: { sustain_time: { min: -64, max: 63 } }
+  }));
+  var adstrFlat = parseSvgPathPoints(C.renderEnvSvg(20, 50, 70, 40, 'hardware', false, {
+    mode: 'adstr', sustainTime: 0, ranges: { sustain_time: { min: -64, max: 63 } }
+  }));
+  var adstrRise = parseSvgPathPoints(C.renderEnvSvg(20, 50, 70, 40, 'hardware', false, {
+    mode: 'adstr', sustainTime: 50, ranges: { sustain_time: { min: -64, max: 63 } }
+  }));
+  assert(adstrFall[3].y > adstrFlat[3].y, 'Virus ADSTR negative sustain_time slopes downward toward 0');
+  assertEq(adstrFlat[2].y, adstrFlat[3].y, 'Virus ADSTR center sustain_time holds flat sustain');
+  assert(adstrRise[3].y < adstrFlat[3].y, 'Virus ADSTR positive sustain_time slopes upward toward max');
+
+  /* 4. Live mod_matrix route derivation from synth matrix parameters */
+  var mmStore = SM.createStore();
+  mmStore.selectSynth('ms2000');
+  var liveRoutes0 = C.deriveLiveModRoutes(mmStore, mmStore.getSynth(), { routes: 'meta.mod_routes' });
+  assertEq(liveRoutes0.length, 3, 'MS2000 live mod_matrix derives 3 non-zero VP routes (filtering VP4 intensity=0)');
+  assertEq(liveRoutes0[0].src, 'Vel', 'MS2000 VP1 live route source = Vel');
+  assertEq(liveRoutes0[0].dst, 'Cutoff', 'MS2000 VP1 live route dest = Cutoff');
+  assertEq(liveRoutes0[0].amt, 28, 'MS2000 VP1 live route intensity = +28');
+  var vp4AmtSlot = mmStore.getParamSlotByKey('timbre1.vp4.intensity');
+  mmStore.setParam(1, vp4AmtSlot, -42);
+  var liveRoutes1 = C.deriveLiveModRoutes(mmStore, mmStore.getSynth(), { routes: 'meta.mod_routes' });
+  assertEq(liveRoutes1.length, 4, 'Editing VP4 intensity from 0 -> -42 activates 4th live mod_matrix route');
+  assertEq(liveRoutes1[3].amt, -42, 'VP4 live route reflects -42 intensity');
+
+  /* 5. part-strip.js: 4-slot Clavia Nord Lead 2X shrinks to 4 Slots A-D instead of 16 parts */
+  var nordStripHtml = C.renderPartStripHtml({
+    activePart: 2,
+    getPartCount: function () { return 4; },
+    getSynth: function () { return { id: 'nord_lead_2x', profileId: 'clavia.nord_lead_2x', name: 'Clavia Nord Lead 2X', multitimbral: true, oneWay: false, parts: [1, 2, 3, 4] }; }
+  }, { mode: 'compact' });
+  assert(nordStripHtml.indexOf('>Slot<') !== -1, 'Nord Lead 2X part-strip renders Slot label');
+  assert(nordStripHtml.indexOf('Select Slot A') !== -1 && nordStripHtml.indexOf('Select Slot D') !== -1, 'Nord Lead 2X part-strip renders Slots A..D');
+  assert(nordStripHtml.indexOf('data-sm-ps-part-select') === -1 && nordStripHtml.indexOf('data-sm-ps-part="5"') === -1, 'Nord Lead 2X part-strip has zero phantom parts 5..16');
+
+  /* 6. panel-renderer.js updateLive: 3-arg updateKnobCardLive & [data-sm-hw-control="1"][data-sm-param-index] */
+  var livePrStore = SM.createStore();
+  livePrStore.selectSynth('ms2000');
+  var knobWrapEl = makeEl('div');
+  var knobValEl = makeEl('span');
+  var knobCardEl = makeEl('div');
+  var cutSlot = livePrStore.getParamSlotByKey('timbre1.filter.cutoff');
+  knobCardEl.setAttribute('data-sm-knob-card', String(cutSlot));
+  knobCardEl.setAttribute('data-sm-min', '0');
+  knobCardEl.setAttribute('data-sm-max', '127');
+  knobCardEl.querySelector = function (sel) {
+    if (sel === '[data-sm-knob-svg-wrap="' + cutSlot + '"]') return knobWrapEl;
+    if (sel === '[data-sm-knob-val="' + cutSlot + '"]') return knobValEl;
+    return null;
+  };
+  var distSlot = livePrStore.getParamSlotByKey('timbre1.amp.distortion');
+  var btnHitEl = makeEl('button');
+  var btnValEl = makeEl('span');
+  var btnCardEl = makeEl('div');
+  btnCardEl.setAttribute('data-sm-hw-control', '1');
+  btnCardEl.setAttribute('data-sm-param-index', String(distSlot));
+  btnCardEl.setAttribute('data-sm-control-type', 'button');
+  btnCardEl.setAttribute('data-sm-min', '0');
+  btnCardEl.setAttribute('data-sm-max', '1');
+  btnCardEl.setAttribute('data-sm-active-value', '1');
+  btnCardEl.setAttribute('data-sm-inactive-value', '0');
+  btnCardEl.querySelector = function (sel) {
+    if (sel === '[data-sm-button-hit="' + distSlot + '"]') return btnHitEl;
+    if (sel === '[data-sm-hw-val="' + distSlot + '"]') return btnValEl;
+    return null;
+  };
+  var prHost = makeEl('div');
+  prHost.querySelectorAll = function (sel) {
+    if (sel === '[data-sm-knob-card]') return [knobCardEl];
+    if (sel === '[data-sm-hw-control="1"][data-sm-param-index]') return [btnCardEl];
+    if (sel === '[data-sm-hw-control="1"][data-sm-param-index="' + distSlot + '"]') return [btnCardEl];
+    return [];
+  };
+  prHost.querySelector = function () { return null; };
+  var prStage = SM.Stages.get('panel_renderer')();
+  prStage.mount(prHost, livePrStore);
+  livePrStore.setParam(1, cutSlot, 119);
+  livePrStore.setParam(1, distSlot, 1);
+  prStage.updateLive(livePrStore);
+  assertEq(knobValEl.textContent, '119', 'panel-renderer updateLive passes 3 args to updateKnobCardLive and updates readout to 119');
+  assert(knobWrapEl.innerHTML.indexOf('<svg') !== -1, 'panel-renderer updateLive updates knob SVG arc');
+  assertEq(btnValEl.textContent, 'ON', 'panel-renderer updateLive updates [data-sm-hw-control="1"] button state to ON');
+
+  /* 7. Dynamic Hub Synth & Panel Discovery (zero hardcoded 9-synth gate) */
+  var origFetchDyn = fetch;
+  var origWinFetchDyn = window.fetch;
+  var dynPanelYaml = [
+    'schema: "synthmod.panel/v1"',
+    'id: "community.juno_test.hardware"',
+    'profile_id: "roland.juno_dynamic_test"',
+    'name: "Dynamic Juno Test Panel"',
+    'description: "Dynamic Hub panel discovery proof"',
+    'author: "JSC Test"',
+    'verification:',
+    '  panel_fidelity: ai_draft',
+    'chassis:',
+    '  columns: 12',
+    '  show_part_strip: true',
+    'sections:',
+    '  - id: vcf',
+    '    title: "VCF"',
+    '    col: 1',
+    '    row: 1',
+    '    colSpan: 4',
+    '    grid:',
+    '      cols: 2',
+    '      rows: 1',
+    '    controls:',
+    '      - type: fader',
+    '        col: 1',
+    '        row: 1',
+    '        param: "vcf.cutoff"',
+    '        label: "FREQ"',
+    '      - type: fader',
+    '        col: 2',
+    '        row: 1',
+    '        param: "vcf.res"',
+    '        label: "RES"'
+  ].join('\n');
+
+  function syncPromDyn(val) {
+    return {
+      then: function (onOk) {
+        var next = typeof onOk === 'function' ? onOk(val) : val;
+        return (next && typeof next.then === 'function') ? next : syncPromDyn(next);
+      },
+      'catch': function () { return this; }
+    };
+  }
+
+  fetch = function (url) {
+    var u = String(url);
+    var payload = { ok: true };
+    if (u.indexOf('/v1/panels') !== -1) {
+      payload = [{ id: 'community.juno_test.hardware', profile_id: 'roland.juno_dynamic_test', yaml: dynPanelYaml }];
+    } else if (u.indexOf('/v1/instruments/juno-dyn/schema') !== -1) {
+      payload = {
+        schema_hash: 'sha-juno-dyn',
+        capabilities: { multitimbral_parts: 4, two_way: true },
+        parameters: [
+          { index: 0, id: 'vcf.cutoff', label: 'VCF Freq', range: [0, 127], default: 80, value_type: 'int', fast_path_cc: 74 },
+          { index: 1, id: 'vcf.res', label: 'VCF Res', range: [0, 127], default: 20, value_type: 'int', fast_path_cc: 71 }
+        ]
+      };
+    } else if (u.indexOf('/v1/instruments/juno-dyn/panels') !== -1 || u.indexOf('/v1/instruments/juno-dyn/panel') !== -1) {
+      payload = { yaml: dynPanelYaml };
+    }
+    return syncPromDyn({
+      ok: true,
+      status: 200,
+      json: function () { return syncPromDyn(payload); },
+      text: function () { return syncPromDyn(JSON.stringify(payload)); }
+    });
+  };
+  window.fetch = fetch;
+
+  var dynStore = SM.createStore();
+  dynStore.connectHub('ws://127.0.0.1:48100/v1/ws', 'tok-dyn');
+  var dynSock = wsInstances[wsInstances.length - 1];
+  dynSock._open();
+  dynSock._recvJson({
+    v: '0.1',
+    type: 'welcome',
+    hub_id: 'hub-dyn',
+    client_id: 'c-dyn',
+    instruments: [
+      { inst_id: 'juno-dyn', inst_slot: 0, profile_id: 'roland.juno_dynamic_test', display_name: 'Roland Juno Dynamic', online: true, two_way: true, multitimbral_parts: 4 }
+    ]
+  });
+  var openDevs = dynStore.getOpenDevices();
+  assert(openDevs.some(function (d) { return d && d.id === 'juno-dyn' && d.online === true; }), 'Dynamic Hub instrument appears in top-bar getOpenDevices()');
+  dynStore.selectSynth('juno-dyn');
+  assertEq(dynStore.getSynth().id, 'juno-dyn', 'Dynamic Hub instrument selectable via selectSynth');
+  assertEq(dynStore.getPartCount(), 4, 'Dynamic Hub instrument shrinks partCount to exact schema multitimbral_parts=4');
+  assert(Boolean(dynStore.getPanel('juno-dyn') && dynStore.getPanel('juno-dyn').id === 'community.juno_test.hardware'), 'Dynamic Hub YAML panel parsed and registered');
+  var dynMountHost = makeEl('div');
+  var dynStage = SM.Stages.get('panel_renderer')();
+  dynStage.mount(dynMountHost, dynStore);
+  assert(dynMountHost.innerHTML.indexOf('Dynamic Juno Test Panel') !== -1, 'panel_renderer renders dynamically discovered Hub synth & YAML panel');
+  dynStage.unmount();
+  dynStore.disconnectHub();
+  delete SM.SYNTHS['juno-dyn'];
+  delete SM.PANELS['juno-dyn'];
+  delete SM.PANELS['roland.juno_dynamic_test'];
+  delete SM.PANEL_CATALOG['juno-dyn'];
+  fetch = origFetchDyn;
+  window.fetch = origWinFetchDyn;
+})();
+
 /* ---------- 17. Static Safari 12 Forbidden-Syntax Audit ---------- */
 function stripComments(src) {
   return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
