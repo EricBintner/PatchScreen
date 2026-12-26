@@ -2423,7 +2423,10 @@ async fn tier2b_recall_populates_sqlite_dump_blobs_and_recall_cancel_stops_q3_e2
     let (mut bridge, _) =
         connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::DawBridge, "Bridge").await;
 
-    // 1. Cold Tier 2B RecallSnapshot referencing SQLite preset SHA-256 (must hydrate dump_blobs from DB!).
+    // 1. Cold Tier 2B RecallSnapshot referencing SQLite preset SHA-256:
+    //    - Hydrates `dump_blobs` from DB
+    //    - Emits initial `RecallProgress { cancelable: true }` (NEVER premature `RecallResult`!)
+    //    - Holds `pending_leases` in memory (`slot_leases` stays empty while `Q3` is draining!)
     let recall = WireEnvelope::new(
         Some(77),
         WireMessage::RecallSnapshot {
@@ -2447,27 +2450,29 @@ async fn tier2b_recall_populates_sqlite_dump_blobs_and_recall_cancel_stops_q3_e2
         .await
         .unwrap();
 
-    let rr_txt = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+    let bridge_prog_txt = tokio::time::timeout(Duration::from_secs(2), bridge.next())
         .await
-        .expect("recall_result timeout")
+        .expect("bridge recall_progress timeout")
         .unwrap()
         .unwrap()
         .into_text()
         .unwrap();
-    let rr_env: WireEnvelope = serde_json::from_str(&rr_txt).unwrap();
-    match rr_env.message {
-        WireMessage::RecallResult {
-            status,
-            flash_writes_count,
-            ..
-        } => {
-            assert_eq!(status, RecallStatus::Ok);
-            assert_eq!(flash_writes_count, 1);
-        }
-        other => panic!("expected Tier 2B RecallResult Ok, got {other:?}"),
-    }
+    let bridge_prog_env: WireEnvelope = serde_json::from_str(&bridge_prog_txt).unwrap();
+    assert_eq!(bridge_prog_env.seq, Some(77));
+    assert!(
+        matches!(
+            bridge_prog_env.message,
+            WireMessage::RecallProgress {
+                cancelable: true,
+                ..
+            }
+        ),
+        "expected initial cancelable RecallProgress on bridge, got {:?}",
+        bridge_prog_env.message
+    );
 
-    // Subscribed screen receives cancelable RecallProgress, and remaining Q3 packets stay queued.
+    // Subscribed screen also receives cancelable RecallProgress, remaining Q3 packets stay queued,
+    // and SQLite `slot_leases` is NOT yet populated!
     let prog_txt = tokio::time::timeout(Duration::from_secs(2), screen.next())
         .await
         .expect("recall_progress timeout")
@@ -2492,9 +2497,17 @@ async fn tier2b_recall_populates_sqlite_dump_blobs_and_recall_cancel_stops_q3_e2
             "expected remaining Q3 packets awaiting 150ms pacing, got {}",
             inst.mux.q3_packets_remaining()
         );
+        assert!(
+            guard
+                .db
+                .find_slot_lease_by_sha256("xl7", &blob_sha)
+                .unwrap()
+                .is_none(),
+            "slot_leases must NOT be committed before Q3 finishes draining"
+        );
     }
 
-    // 2. Send RecallCancel targeting seq 77 -> cancels pending Q3 job and emits immediate Canceled result!
+    // 2. Send RecallCancel targeting seq 77 -> cancels pending Q3 job, discards pending_leases, and emits Canceled result!
     let cancel = WireEnvelope::new(
         Some(78),
         WireMessage::RecallCancel {
@@ -2528,6 +2541,13 @@ async fn tier2b_recall_populates_sqlite_dump_blobs_and_recall_cancel_stops_q3_e2
         other => panic!("expected Canceled RecallResult, got {other:?}"),
     }
 
+    // Drain screen's cancel progress + cancel result messages.
+    for _ in 0..2 {
+        let _ = tokio::time::timeout(Duration::from_secs(2), screen.next())
+            .await
+            .expect("screen cancel event timeout");
+    }
+
     {
         let guard = srv.state.inner.lock().unwrap();
         let inst = guard.instruments.get("xl7").unwrap();
@@ -2536,6 +2556,156 @@ async fn tier2b_recall_populates_sqlite_dump_blobs_and_recall_cancel_stops_q3_e2
             0,
             "RecallCancel must clear all remaining Q3 dump packets immediately"
         );
+        assert!(
+            guard
+                .db
+                .find_slot_lease_by_sha256("xl7", &blob_sha)
+                .unwrap()
+                .is_none(),
+            "canceled Tier 2B recall must NOT poison SQLite slot_leases cache"
+        );
+    }
+
+    // 3. Re-issue cold Tier 2B RecallSnapshot (seq 88) and drain all Q3 packets via `flush_mux_tx`:
+    //    `slot_leases` commits and `RecallResult::Ok` emits ONLY after the final Q3 packet leaves MUX!
+    let recall_complete = WireEnvelope::new(
+        Some(88),
+        WireMessage::RecallSnapshot {
+            inst_id: "xl7".into(),
+            project_key: "proj-tier2b".into(),
+            tier: RecallTier::Tier2bScratchSlots,
+            parts: vec![RecallPartState {
+                part: 1,
+                bank_cc0: None,
+                bank_cc32: None,
+                program: None,
+                values: BTreeMap::new(),
+                deep_blob_sha256: Some(blob_sha.clone()),
+            }],
+            focused_edit_part: None,
+            allow_flash_writes: true,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(
+            serde_json::to_string(&recall_complete).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+
+    // First message on bridge is initial RecallProgress(cancelable=true).
+    let init_prog: WireEnvelope = serde_json::from_str(
+        &tokio::time::timeout(Duration::from_secs(2), bridge.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(matches!(
+        init_prog.message,
+        WireMessage::RecallProgress {
+            cancelable: true,
+            ..
+        }
+    ));
+
+    // Advance virtual clock across 150ms Q3 pacing intervals until Q3 finishes draining.
+    let base_now = synthmod_hub::midi_io::now_epoch_ms();
+    for step in 1..=8u64 {
+        srv.state.flush_mux_tx(base_now + step * 200);
+    }
+
+    // Drain incremental `RecallProgress` frames on `bridge` until final deferred `RecallResult::Ok` arrives!
+    let mut saw_final_ok = false;
+    for _ in 0..10 {
+        let txt = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+            .await
+            .expect("deferred recall_result timeout")
+            .unwrap()
+            .unwrap()
+            .into_text()
+            .unwrap();
+        let env: WireEnvelope = serde_json::from_str(&txt).unwrap();
+        assert_eq!(env.seq, Some(88));
+        if let WireMessage::RecallResult {
+            status,
+            flash_writes_count,
+            cache_hits,
+            bytes_sent,
+            ..
+        } = env.message
+        {
+            assert_eq!(status, RecallStatus::Ok);
+            assert_eq!(flash_writes_count, 1);
+            assert_eq!(cache_hits, 0);
+            assert!(bytes_sent > 628);
+            saw_final_ok = true;
+            break;
+        }
+    }
+    assert!(saw_final_ok, "expected deferred RecallResult::Ok after Q3 finished draining");
+
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        assert!(
+            guard
+                .db
+                .find_slot_lease_by_sha256("xl7", &blob_sha)
+                .unwrap()
+                .is_some(),
+            "slot_leases must be committed once Q3 completes"
+        );
+    }
+
+    // 4. Third recall for the same SHA-256 hits warm `slot_leases` cache (0 flash writes, immediate RecallResult)!
+    let recall_warm = WireEnvelope::new(
+        Some(89),
+        WireMessage::RecallSnapshot {
+            inst_id: "xl7".into(),
+            project_key: "proj-tier2b".into(),
+            tier: RecallTier::Tier2bScratchSlots,
+            parts: vec![RecallPartState {
+                part: 1,
+                bank_cc0: None,
+                bank_cc32: None,
+                program: None,
+                values: BTreeMap::new(),
+                deep_blob_sha256: Some(blob_sha.clone()),
+            }],
+            focused_edit_part: None,
+            allow_flash_writes: false,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(
+            serde_json::to_string(&recall_warm).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+    let warm_txt = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let warm_env: WireEnvelope = serde_json::from_str(&warm_txt).unwrap();
+    assert_eq!(warm_env.seq, Some(89));
+    match warm_env.message {
+        WireMessage::RecallResult {
+            status,
+            flash_writes_count,
+            cache_hits,
+            ..
+        } => {
+            assert_eq!(status, RecallStatus::Ok);
+            assert_eq!(flash_writes_count, 0);
+            assert_eq!(cache_hits, 1);
+        }
+        other => panic!("expected immediate warm-cache RecallResult, got {other:?}"),
     }
 }
 
@@ -3177,6 +3347,1049 @@ async fn wave4_controller_router_live_translation_led_feedback_and_ws_learn_e2e(
             .is_empty(),
         "expected bidirectional LED-ring feedback packets transmitted to Midi Fighter Twister"
     );
+
+    srv.handle.abort();
+}
+
+// ===========================================================================
+// Wave B Remediation E2E Regression Suite
+// ===========================================================================
+
+#[tokio::test]
+async fn wave_b_live_din_non_blocking_hub_exclusive_tx_gate_and_pre_write_backup_e2e() {
+    let profile = load_xl7_profile();
+    let live_midi =
+        MidiBridge::live_loopback_for_test(DEFAULT_VIRTUAL_PORT_NAME, "UM-ONE In", "UM-ONE Out");
+    let srv = TestServer::start_with_midi(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, profile.clone())],
+        live_midi,
+        600,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // Connect a WS Screen client before starting the slow live DIN SysEx pull.
+    let (mut screen, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen-Live").await;
+    let sub = WireEnvelope::new(
+        Some(1),
+        WireMessage::Subscribe {
+            inst_id: "xl7".into(),
+            parts: Default::default(),
+            follow_hw_touch: false,
+        },
+    );
+    screen
+        .send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+        .await
+        .unwrap();
+    let _snap = screen.next().await.unwrap().unwrap();
+
+    // Deterministic gated 5-pin DIN responder: notifies when `0x11 0x04` arrives, then holds DIN I/O
+    // open until the test verifies non-blocking REST/WS + zero mid-SysEx Q2 interleaving!
+    let responder_state = srv.state.clone();
+    let pull_request_seen = std::sync::Arc::new(tokio::sync::Notify::new());
+    let pull_seen_cl = pull_request_seen.clone();
+    let release_first_pull = std::sync::Arc::new(tokio::sync::Notify::new());
+    let release_cl = release_first_pull.clone();
+    let ack_writes = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ack_writes_cl = ack_writes.clone();
+    let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_clone = stop_flag.clone();
+    let responder = tokio::spawn(async move {
+        use synthmod_engine::{HwTransport, VirtualSynthSim};
+        let mut hw_unit = VirtualSynthSim::from_profile(&profile);
+        let bank = profile
+            .storage
+            .as_ref()
+            .unwrap()
+            .bank_by_id("user0")
+            .unwrap()
+            .clone();
+        let mut processed = 0usize;
+        let mut first_pull_gated = true;
+        while !stop_clone.load(std::sync::atomic::Ordering::Acquire) {
+            let log = responder_state.midi.mock_din_out_log();
+            while processed < log.len() {
+                let frame = log[processed].clone();
+                processed += 1;
+                if frame.len() >= 12 && frame.starts_with(&[0xF0, 0x18, 0x0F, 0x00, 0x55, 0x11, 0x04])
+                {
+                    if first_pull_gated {
+                        first_pull_gated = false;
+                        pull_seen_cl.notify_one();
+                        release_cl.notified().await;
+                    }
+                    let slot = (frame[7] as u16) | ((frame[8] as u16) << 7);
+                    let packets = hw_unit.request_dump(&profile, 0, &bank, slot).unwrap();
+                    for (idx, pkt) in packets.into_iter().enumerate() {
+                        responder_state.handle_raw_din_in(&pkt, 5000 + idx as u64);
+                    }
+                } else if frame.len() >= 9
+                    && frame.starts_with(&[0xF0, 0x18, 0x0F, 0x00, 0x55, 0x10])
+                    && matches!(frame[6], 0x03 | 0x04)
+                    && ack_writes_cl.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    // Closed-loop E-MU `0x7F` ACK packet for preset dump header (0x03) and data chunks (0x04).
+                    let ack = [0xF0, 0x18, 0x0F, 0x00, 0x55, 0x7F, frame[6], frame[7], 0xF7];
+                    responder_state.handle_raw_din_in(&ack, 6000);
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    });
+
+    // Launch slow `POST /hw/pull` concurrently.
+    let pull_addr = srv.addr;
+    let pull_tok = srv.token.clone();
+    let pull_task = tokio::spawn(async move {
+        let mut stream = TcpStream::connect(pull_addr).await.unwrap();
+        let body = r#"{"bank_id":"user0","slot":0,"save_to_library":true}"#;
+        let req = format!(
+            "POST /v1/instruments/xl7/hw/pull HTTP/1.1\r\nHost: {pull_addr}\r\nAuthorization: Bearer {pull_tok}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        stream.read_to_end(&mut buf).await.unwrap();
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+
+    // Wait until `LiveDinTransport` has sent the `0x11 0x04` request and is blocked awaiting DIN RX.
+    tokio::time::timeout(Duration::from_secs(2), pull_request_seen.notified())
+        .await
+        .expect("pull request should be transmitted");
+    let din_len_during_sysex = srv.state.midi.mock_din_out_log().len();
+
+    // 1. Concurrent REST `GET /v1/instruments` MUST respond immediately (< 80 ms) while DIN I/O waits!
+    let t0 = std::time::Instant::now();
+    let (st_inst, _, _) = srv
+        .raw_http_req("GET", "/v1/instruments", &auth, None)
+        .await;
+    let rest_latency = t0.elapsed();
+    assert_eq!(st_inst, 200);
+    assert!(
+        rest_latency < Duration::from_millis(80),
+        "Hub REST froze during live DIN SysEx transfer ({rest_latency:?})"
+    );
+
+    // 2. Concurrent WS `0x53` knob edit (`quick_edit.knob_a` = 99) updates ShadowState & WS immediately
+    //    WITHOUT interleaving any `Q2` MIDI bytes onto DIN Out while `din_tx_busy` is active!
+    let knob_a_idx = load_xl7_profile()
+        .param_by_id("quick_edit.knob_a")
+        .unwrap()
+        .index;
+    let knob_frame = BinaryFrame {
+        frame_type: BinaryFrameType::ParamSet,
+        inst_slot: 0,
+        part: 1,
+        param_index: knob_a_idx,
+        raw_value: 99,
+        rev: 1,
+    }
+    .encode(BinaryEncoding::U16Le)
+    .unwrap();
+    screen
+        .send(WsMessage::Binary(knob_frame.to_vec().into()))
+        .await
+        .unwrap();
+    let ws_echo = tokio::time::timeout(Duration::from_millis(80), screen.next())
+        .await
+        .expect("WS 0x53 broadcast must not block during live DIN SysEx")
+        .unwrap()
+        .unwrap()
+        .into_data();
+    let decoded = BinaryFrame::decode(&ws_echo, BinaryEncoding::U16Le).unwrap();
+    assert_eq!(decoded.raw_value, 99);
+
+    // Even if the 2ms `flush_mux_tx` loop ticks mid-SysEx, ZERO Q2 packets may interleave onto DIN Out!
+    srv.state.flush_mux_tx(synthmod_hub::midi_io::now_epoch_ms() + 100);
+    assert_eq!(
+        srv.state.midi.mock_din_out_log().len(),
+        din_len_during_sysex,
+        "flush_mux_tx must NOT interleave Q2 packets while LiveDinTransport owns DIN Out"
+    );
+
+    // Release the gated responder -> `hw/pull` completes and queued Q2 edit flushes cleanly!
+    release_first_pull.notify_one();
+    let raw_pull_resp = pull_task.await.unwrap();
+    srv.state.flush_mux_tx(synthmod_hub::midi_io::now_epoch_ms() + 200);
+    assert!(raw_pull_resp.starts_with("HTTP/1.1 200"), "{raw_pull_resp}");
+    let (_, pull_body) = raw_pull_resp.split_once("\r\n\r\n").unwrap();
+    let pull_json: serde_json::Value = serde_json::from_str(pull_body).unwrap();
+    let pulled_preset_id = pull_json["patch"]["preset_id"].as_str().unwrap().to_string();
+    assert!(
+        srv.state.midi.mock_din_out_log().len() > din_len_during_sysex,
+        "queued Q2 edit must flush to DIN Out once LiveDinTransport releases din_tx_gate"
+    );
+
+    // 3. Enable `experimental_hw_write` and run live DIN `POST /hw/write` + `POST /hw/restore-backup`.
+    let (st_set, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/settings",
+            &auth,
+            Some(r#"{"experimental_hw_write":true}"#),
+        )
+        .await;
+    assert_eq!(st_set, 200);
+
+    // 3a. First attempt with `ack_writes = false`: `write_dump` times out (502), YET pre-overwrite
+    //     backup for `user0` slot 1 MUST already be durably persisted in SQLite `hw_slot_backups`!
+    let write_body = serde_json::json!({
+        "preset_id": pulled_preset_id,
+        "bank_id": "user0",
+        "slot": 1,
+        "allow_hw_write": true,
+        "name": "bas:WaveB Live"
+    })
+    .to_string();
+    let (st_wr_fail, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/write",
+            &auth,
+            Some(&write_body),
+        )
+        .await;
+    assert_eq!(st_wr_fail, 502);
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        let pre_write_count: i64 = guard
+            .db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM hw_slot_backups WHERE inst_id = 'xl7' AND bank_id = 'user0' AND slot = 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            pre_write_count, 1,
+            "pre-overwrite backup MUST be committed to SQLite BEFORE write_dump transmits frames"
+        );
+    }
+
+    // 3b. Enable closed-loop `0x7F` ACKs -> `POST /hw/write` and `POST /hw/restore-backup` succeed 200 OK!
+    ack_writes.store(true, std::sync::atomic::Ordering::Release);
+    let (st_wr, _, wr_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/write",
+            &auth,
+            Some(&write_body),
+        )
+        .await;
+    assert_eq!(st_wr, 200, "live DIN hw/write failed: {wr_raw}");
+    let wr_json: serde_json::Value = serde_json::from_str(&wr_raw).unwrap();
+    assert_eq!(wr_json["written"], true);
+    let backup_id = wr_json["backup_id"].as_str().unwrap().to_string();
+
+    let restore_body = serde_json::json!({
+        "backup_id": backup_id,
+        "allow_hw_write": true
+    })
+    .to_string();
+    let (st_rs, _, rs_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/restore-backup",
+            &auth,
+            Some(&restore_body),
+        )
+        .await;
+    assert_eq!(st_rs, 200, "live DIN hw/restore-backup failed: {rs_raw}");
+
+    stop_flag.store(true, std::sync::atomic::Ordering::Release);
+    responder.await.unwrap();
+    srv.handle.abort();
+}
+
+#[tokio::test]
+async fn wave_b_port_pool_port_b_guard_explicit_unbind_and_soft_thru_sync_e2e() {
+    let live_midi = MidiBridge::live_loopback_for_test(
+        DEFAULT_VIRTUAL_PORT_NAME,
+        "UM-ONE In",
+        "UM-ONE Out A",
+    );
+    live_midi.set_simulated_ports_for_test(
+        vec!["UM-ONE In".into()],
+        vec!["UM-ONE Out A".into(), "UM-ONE Out B".into()],
+    );
+    let srv = TestServer::start_with_midi(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        live_midi,
+        200,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // 1. Live mode with unbound `midi_out_port_b`: Part 17 mixer & audition return 503 and emit 0 bytes on Port A!
+    let port_a_before = srv.state.midi.mock_din_out_log().len();
+    let (st_m17_off, _, err_m17) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth,
+            Some(r#"{"part":17,"volume":110}"#),
+        )
+        .await;
+    assert_eq!(st_m17_off, 503, "expected 503 when Port B unbound: {err_m17}");
+    let (st_a17_off, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/audition",
+            &auth,
+            Some(r#"{"action":"note_on","part":17,"notes":[60],"velocity":100}"#),
+        )
+        .await;
+    assert_eq!(st_a17_off, 503);
+    assert_eq!(
+        srv.state.midi.mock_din_out_log().len(),
+        port_a_before,
+        "unbound Port B must NEVER leak MIDI bytes onto Port A"
+    );
+
+    // 2. Bind `midi_out_port_b` + switch `soft_thru` to `"off"` via `PUT /settings`.
+    let (st_set, _, set_raw) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/settings",
+            &auth,
+            Some(r#"{"midi_out_port_b":"UM-ONE Out B","soft_thru":"off"}"#),
+        )
+        .await;
+    assert_eq!(st_set, 200, "PUT settings failed: {set_raw}");
+    let set_json: serde_json::Value = serde_json::from_str(&set_raw).unwrap();
+    assert_eq!(set_json["port_b_live"], true);
+    assert_eq!(
+        srv.state.midi.soft_thru_mode(),
+        synthmod_engine::SoftThruMode::Off,
+        "PUT /settings must update live MidiBridge soft_thru_mode"
+    );
+
+    // Part 17 mixer now succeeds and routes strictly to `Port B` (0 bytes on `Port A`).
+    let (st_m17_on, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/mixer",
+            &auth,
+            Some(r#"{"part":17,"volume":111}"#),
+        )
+        .await;
+    assert_eq!(st_m17_on, 200);
+    assert_eq!(
+        srv.state
+            .port_pool
+            .mock_instrument_out_log("xl7", MidiCablePort::B),
+        vec![vec![0xB0, 7, 111]]
+    );
+    assert_eq!(
+        srv.state.midi.mock_din_out_log().len(),
+        port_a_before,
+        "Port B traffic must stay isolated from Port A"
+    );
+
+    // 3. Explicit `""` port unbind on `Port A` must NOT auto-pick port 0 and must NOT flip into mock_mode!
+    let (st_unbind, _, unbind_raw) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/settings",
+            &auth,
+            Some(r#"{"midi_in_port":"","midi_out_port":""}"#),
+        )
+        .await;
+    assert_eq!(st_unbind, 200);
+    let unbind_json: serde_json::Value = serde_json::from_str(&unbind_raw).unwrap();
+    assert!(unbind_json["active_midi_in"].is_null());
+    assert!(unbind_json["active_midi_out"].is_null());
+    assert_eq!(unbind_json["midi_mock_mode"], false);
+
+    let (st_scan_offline, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/hw/scan",
+            &auth,
+            Some(r#"{"bank_id":"user0","max_slots":1}"#),
+        )
+        .await;
+    assert_eq!(
+        st_scan_offline, 503,
+        "unbound live DIN ports must report honest 503 HARDWARE_OFFLINE (not silently simulate)"
+    );
+
+    srv.handle.abort();
+}
+
+#[tokio::test]
+async fn wave_b_runtime_controller_map_hot_load_web_ui_led_feedback_and_tick_all_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // 1. GET /v1/controllers returns loaded hardware controller specs.
+    let (st_list, _, list_raw) = srv
+        .raw_http_req("GET", "/v1/controllers", &auth, None)
+        .await;
+    assert_eq!(st_list, 200);
+    let list_json: serde_json::Value = serde_json::from_str(&list_raw).unwrap();
+    assert!(
+        list_json["controllers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "djtechtools.midi_fighter_twister")
+    );
+
+    // 2. Invalid param ID in `.map.yaml` returns 400 BAD_REQUEST.
+    let bad_yaml = r#"
+schema: "synthmod.controller_map/v1"
+id: "custom.twister.bad"
+controller_id: "djtechtools.midi_fighter_twister"
+profile_id: "emu.xl7_command_station"
+name: "Bad Map"
+author: "Test"
+license: "MIT OR Apache-2.0"
+pages:
+  - id: "A"
+    label: "Page A"
+    bindings:
+      - control: "enc_01"
+        param: "nonexistent.param.id"
+"#;
+    let (st_bad, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/controller-maps/custom.twister.bad",
+            &auth,
+            Some(&serde_json::json!({ "yaml": bad_yaml }).to_string()),
+        )
+        .await;
+    assert_eq!(st_bad, 400);
+
+    // 3. Hot-load a custom `.map.yaml` binding `enc_01` (Ch 1, CC 0) -> `quick_edit.knob_b` (param index 1).
+    let good_yaml = r#"
+schema: "synthmod.controller_map/v1"
+id: "custom.twister.xl7"
+controller_id: "djtechtools.midi_fighter_twister"
+profile_id: "emu.xl7_command_station"
+name: "Custom XL-7 Twister Map"
+author: "Test"
+license: "MIT OR Apache-2.0"
+pages:
+  - id: "A"
+    label: "Custom Filter"
+    bindings:
+      - control: "enc_01"
+        param: "quick_edit.knob_b"
+"#;
+    let (st_good, _, good_raw) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/controller-maps/custom.twister.xl7",
+            &auth,
+            Some(&serde_json::json!({ "yaml": good_yaml }).to_string()),
+        )
+        .await;
+    assert_eq!(st_good, 200, "hot-load controller map failed: {good_raw}");
+    let good_json: serde_json::Value = serde_json::from_str(&good_raw).unwrap();
+    assert_eq!(good_json["ok"], true);
+    assert_eq!(good_json["activated"], true);
+    assert_eq!(good_json["pages"], 1);
+    assert_eq!(good_json["bindings"], 1);
+
+    // Ensure `__meta.controller_map.*` does not leak into `GET /panels`.
+    let (_, _, panels_raw) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/panels", &auth, None)
+        .await;
+    let panels_val: serde_json::Value = serde_json::from_str(&panels_raw).unwrap();
+    assert!(
+        panels_val["panels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| !p["id"].as_str().unwrap_or("").starts_with("__meta."))
+    );
+
+    // 4. Web UI `0x53` edit on `quick_edit.knob_b` (param_index = 1, value = 96) MUST immediately
+    //    push LED-ring feedback `[0xB0, 0, 96]` to `djtechtools.midi_fighter_twister`!
+    let (mut screen, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "UI").await;
+    let (mut bridge, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::DawBridge, "CLAP-Bridge").await;
+    let sub = WireEnvelope::new(
+        Some(1),
+        WireMessage::Subscribe {
+            inst_id: "xl7".into(),
+            parts: Default::default(),
+            follow_hw_touch: false,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+        .await
+        .unwrap();
+    let _ = bridge.next().await.unwrap().unwrap();
+
+    let led_before = srv
+        .state
+        .port_pool
+        .mock_controller_out_log("djtechtools.midi_fighter_twister")
+        .len();
+    let knob_b_idx = srv
+        .state
+        .inner
+        .lock()
+        .unwrap()
+        .instruments["xl7"]
+        .profile
+        .param_by_id("quick_edit.knob_b")
+        .unwrap()
+        .index;
+    let ui_frame = BinaryFrame {
+        frame_type: BinaryFrameType::ParamSet,
+        inst_slot: 0,
+        part: 1,
+        param_index: knob_b_idx,
+        raw_value: 96,
+        rev: 1,
+    }
+    .encode(BinaryEncoding::U16Le)
+    .unwrap();
+    screen
+        .send(WsMessage::Binary(ui_frame.to_vec().into()))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .unwrap();
+
+    let led_after_ui = srv
+        .state
+        .port_pool
+        .mock_controller_out_log("djtechtools.midi_fighter_twister");
+    assert!(
+        led_after_ui.len() > led_before && led_after_ui.contains(&vec![0xB0, 0, 96]),
+        "Web UI 0x53 knob write must update physical controller LED ring, got {led_after_ui:?}"
+    );
+
+    // 5. Turn physical `enc_01` at `ts_ms = 50_000` (without explicit `inst_id`!) -> resolves `xl7`,
+    //    emits `GestureBegin` to `DawBridge`, and `flush_mux_tx(50_300)` expires the 250ms lease -> `GestureEnd`!
+    let (st_ev, _, ev_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/controllers/event",
+            &auth,
+            Some(
+                r#"{"controller_id":"djtechtools.midi_fighter_twister","channel":1,"cc":0,"value":70,"ts_ms":50000}"#,
+            ),
+        )
+        .await;
+    assert_eq!(st_ev, 200, "{ev_raw}");
+
+    let mut saw_ctrl_gesture_begin = false;
+    for _ in 0..3 {
+        if let Ok(Some(Ok(WsMessage::Text(txt)))) =
+            tokio::time::timeout(Duration::from_millis(200), bridge.next()).await
+            && let Ok(env) = serde_json::from_str::<WireEnvelope>(&txt)
+            && matches!(env.message, WireMessage::GestureBegin { ref param_id, .. } if param_id == "quick_edit.knob_b")
+        {
+            saw_ctrl_gesture_begin = true;
+            break;
+        }
+    }
+    assert!(
+        saw_ctrl_gesture_begin,
+        "DawBridge must receive GestureBegin when physical controller encoder starts turning"
+    );
+
+    // Advance past 250 ms lease + 150 ms feedback suppress window via `flush_mux_tx`.
+    srv.state.flush_mux_tx(50_350);
+    let mut saw_ctrl_gesture_end = false;
+    for _ in 0..3 {
+        if let Ok(Some(Ok(WsMessage::Text(txt)))) =
+            tokio::time::timeout(Duration::from_millis(200), bridge.next()).await
+            && let Ok(env) = serde_json::from_str::<WireEnvelope>(&txt)
+            && matches!(env.message, WireMessage::GestureEnd { ref param_id, .. } if param_id == "quick_edit.knob_b")
+        {
+            saw_ctrl_gesture_end = true;
+            break;
+        }
+    }
+    assert!(
+        saw_ctrl_gesture_end,
+        "flush_mux_tx tick_all must expire 250ms controller lease and emit GestureEnd"
+    );
+
+    srv.handle.abort();
+}
+
+#[tokio::test]
+async fn wave_b_history_undo_redo_and_gesture_coalescing_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    let (mut screen, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen").await;
+    let (mut bridge, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::DawBridge, "Bridge").await;
+    let sub = WireEnvelope::new(
+        Some(1),
+        WireMessage::Subscribe {
+            inst_id: "xl7".into(),
+            parts: Default::default(),
+            follow_hw_touch: false,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+        .await
+        .unwrap();
+    let _ = bridge.next().await.unwrap().unwrap();
+
+    // Seed baseline value `quick_edit.knob_a` = 10 via single non-gesture write (1st undo step).
+    let knob_a_idx = load_xl7_profile()
+        .param_by_id("quick_edit.knob_a")
+        .unwrap()
+        .index;
+    let init_frame = BinaryFrame {
+        frame_type: BinaryFrameType::ParamSet,
+        inst_slot: 0,
+        part: 1,
+        param_index: knob_a_idx,
+        raw_value: 10,
+        rev: 1,
+    }
+    .encode(BinaryEncoding::U16Le)
+    .unwrap();
+    screen
+        .send(WsMessage::Binary(init_frame.to_vec().into()))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+
+    // Perform a 5-point knob drag bracketed by GestureBegin..GestureEnd -> must coalesce into ONE undo step!
+    let g_begin = WireEnvelope::new(
+        Some(10),
+        WireMessage::GestureBegin {
+            inst_id: "xl7".into(),
+            part: 1,
+            param_id: "quick_edit.knob_a".into(),
+        },
+    );
+    screen
+        .send(WsMessage::Text(serde_json::to_string(&g_begin).unwrap().into()))
+        .await
+        .unwrap();
+
+    // Verify DawBridge receives peer `GestureBegin`!
+    let b_begin_txt = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let b_begin: WireEnvelope = serde_json::from_str(&b_begin_txt).unwrap();
+    assert!(matches!(
+        b_begin.message,
+        WireMessage::GestureBegin { ref param_id, part: 1, .. } if param_id == "quick_edit.knob_a"
+    ));
+
+    for v in [25, 45, 65, 85, 105] {
+        let f = BinaryFrame {
+            frame_type: BinaryFrameType::ParamSet,
+            inst_slot: 0,
+            part: 1,
+            param_index: knob_a_idx,
+            raw_value: v,
+            rev: 2,
+        }
+        .encode(BinaryEncoding::U16Le)
+        .unwrap();
+        screen
+            .send(WsMessage::Binary(f.to_vec().into()))
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    let g_end = WireEnvelope::new(
+        Some(11),
+        WireMessage::GestureEnd {
+            inst_id: "xl7".into(),
+            part: 1,
+            param_id: "quick_edit.knob_a".into(),
+            final_value: serde_json::json!(105),
+        },
+    );
+    screen
+        .send(WsMessage::Text(serde_json::to_string(&g_end).unwrap().into()))
+        .await
+        .unwrap();
+
+    // Bridge receives final 0x02 delta + GestureEnd!
+    let mut saw_peer_gesture_end = false;
+    for _ in 0..2 {
+        let msg = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        if let WsMessage::Text(txt) = msg {
+            let env: WireEnvelope = serde_json::from_str(&txt).unwrap();
+            if matches!(env.message, WireMessage::GestureEnd { ref param_id, .. } if param_id == "quick_edit.knob_a")
+            {
+                saw_peer_gesture_end = true;
+            }
+        }
+    }
+    assert!(saw_peer_gesture_end, "DawBridge must receive peer GestureEnd");
+
+    // GET /history?part=1 -> undo_depth == 2 (1 initial write + 1 coalesced 5-frame drag, NOT 6!).
+    let (st_h, _, h_raw) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/history?part=1", &auth, None)
+        .await;
+    assert_eq!(st_h, 200);
+    let h_json: serde_json::Value = serde_json::from_str(&h_raw).unwrap();
+    assert_eq!(h_json["undo_depth"], 2);
+    assert_eq!(h_json["redo_depth"], 0);
+
+    // POST /history/undo -> reverts drag from 105 back to 10 in one step, emits Q2 + 0x02 delta!
+    let din_before_undo = srv.state.midi.mock_din_out_log().len();
+    let (st_u, _, u_raw) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/history/undo", &auth, Some("{}"))
+        .await;
+    assert_eq!(st_u, 200, "{u_raw}");
+    srv.state.flush_mux_tx(synthmod_hub::midi_io::now_epoch_ms() + 100);
+    let u_json: serde_json::Value = serde_json::from_str(&u_raw).unwrap();
+    assert_eq!(u_json["applied"], true);
+    assert_eq!(u_json["undo_depth"], 1);
+    assert_eq!(u_json["redo_depth"], 1);
+    assert_eq!(
+        srv.state.inner.lock().unwrap().instruments["xl7"]
+            .shadow
+            .values
+            .get(&(1, knob_a_idx))
+            .copied(),
+        Some(10)
+    );
+    assert!(srv.state.midi.mock_din_out_log().len() > din_before_undo);
+    let undo_delta = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_data();
+    assert_eq!(
+        BinaryFrame::decode(&undo_delta, BinaryEncoding::U16Le)
+            .unwrap()
+            .raw_value,
+        10
+    );
+
+    // POST /history/redo -> restores 105!
+    let (st_r, _, r_raw) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/history/redo", &auth, Some("{}"))
+        .await;
+    assert_eq!(st_r, 200);
+    let r_json: serde_json::Value = serde_json::from_str(&r_raw).unwrap();
+    assert_eq!(r_json["applied"], true);
+    assert_eq!(r_json["undo_depth"], 2);
+    assert_eq!(r_json["redo_depth"], 0);
+    assert_eq!(
+        srv.state.inner.lock().unwrap().instruments["xl7"]
+            .shadow
+            .values
+            .get(&(1, knob_a_idx))
+            .copied(),
+        Some(105)
+    );
+
+    srv.handle.abort();
+}
+
+#[tokio::test]
+async fn wave_b_emu_0x1c_setup_rx_subscribe_part_filter_bridge_disconnect_and_isolation_guards_e2e()
+{
+    // 1. Verify `cli::derive_inst_id` and `cli::order_loaded_profiles` align with UI IDs and slot-0 ordering.
+    let xl7 = load_xl7_profile();
+    let ms2000 = Profile::load_from_path(&repo_root().join("profiles/korg_ms2000.synth.yaml"))
+        .expect("korg_ms2000.synth.yaml");
+    let jv1080 = Profile::load_from_path(&repo_root().join("profiles/roland_jv1080.synth.yaml"))
+        .expect("roland_jv1080.synth.yaml");
+    let m1000 =
+        Profile::load_from_path(&repo_root().join("profiles/oberheim_matrix1000.synth.yaml"))
+            .expect("oberheim_matrix1000.synth.yaml");
+    let ordered = synthmod_hub::cli::order_loaded_profiles(
+        vec![
+            (
+                "jv1080".into(),
+                "Roland JV-1080".into(),
+                16,
+                jv1080.clone(),
+            ),
+            (
+                "m1000".into(),
+                "Oberheim Matrix-1000".into(),
+                0,
+                m1000.clone(),
+            ),
+            ("xl7".into(), "E-MU XL-7".into(), 0, xl7.clone()),
+            ("ms2000".into(), "Korg MS2000".into(), 0, ms2000.clone()),
+        ],
+        None,
+    );
+    assert_eq!(
+        ordered[0].0, "xl7",
+        "xl7 must be placed at inst_slot == 0 by default in multi-profile mode"
+    );
+
+    let srv = TestServer::start(
+        vec![
+            ("xl7".into(), "E-MU XL-7".into(), 0, xl7),
+            ("ms2000".into(), "Korg MS2000".into(), 0, ms2000),
+        ],
+        false,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // 2. Subscribe Client A to `parts: [2]` ONLY on `xl7`, and Client B to `parts: "all"`.
+    let (mut client_part2, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Part2-Only").await;
+    client_part2
+        .send(WsMessage::Text(
+            r#"{"v":"0.1","seq":1,"type":"subscribe","inst_id":"xl7","parts":[2]}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let _ = client_part2.next().await.unwrap().unwrap();
+
+    let (mut bridge, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::DawBridge, "DAW").await;
+    bridge
+        .send(WsMessage::Text(
+            r#"{"v":"0.1","seq":1,"type":"subscribe","inst_id":"xl7","parts":"all"}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let _ = bridge.next().await.unwrap().unwrap();
+
+    // Send Part 1 write then Part 2 write -> `client_part2` MUST receive ONLY Part 2!
+    let knob_a_idx = load_xl7_profile()
+        .param_by_id("quick_edit.knob_a")
+        .unwrap()
+        .index;
+    for (part, val) in [(1u8, 33i32), (2u8, 77i32)] {
+        let frame = BinaryFrame {
+            frame_type: BinaryFrameType::ParamSet,
+            inst_slot: 0,
+            part,
+            param_index: knob_a_idx,
+            raw_value: val,
+            rev: 1,
+        }
+        .encode(BinaryEncoding::U16Le)
+        .unwrap();
+        bridge
+            .send(WsMessage::Binary(frame.to_vec().into()))
+            .await
+            .unwrap();
+    }
+    let p2_only_bin = tokio::time::timeout(Duration::from_secs(2), client_part2.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_data();
+    let p2_decoded = BinaryFrame::decode(&p2_only_bin, BinaryEncoding::U16Le).unwrap();
+    assert_eq!(
+        p2_decoded.part, 2,
+        "client subscribed to parts=[2] must NOT receive part=1 binary frames"
+    );
+    assert_eq!(p2_decoded.raw_value, 77);
+
+    // 3. `DawBridge` sets `TransportState { playing: true }` then disconnects -> `clear_daw_transport()` resets playing to false!
+    let ts_play = WireEnvelope::new(
+        Some(5),
+        WireMessage::TransportState {
+            inst_id: "xl7".into(),
+            playing: true,
+            bpm: Some(128.0),
+            source: synthmod_core::wire::TransportSource::DawBridge,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(serde_json::to_string(&ts_play).unwrap().into()))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), client_part2.next())
+        .await
+        .unwrap();
+    assert!(
+        srv.state.inner.lock().unwrap().instruments["xl7"]
+            .mux
+            .transport_playing()
+    );
+    let _ = bridge.close(None).await;
+    drop(bridge);
+    for _ in 0..40 {
+        if !srv.state.inner.lock().unwrap().instruments["xl7"]
+            .mux
+            .transport_playing()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        !srv.state.inner.lock().unwrap().instruments["xl7"]
+            .mux
+            .transport_playing(),
+        "last DawBridge disconnect must clear stale DAW transport state on PriorityMux"
+    );
+
+    // 4. E-MU `0x1C` CurrentSetupDump DIN RX updates `part_rom_ids`, `part_bank_program`,
+    //    `q2_packet_delay_ms`, and broadcasts `StateSnapshot`!
+    let mut setup_1c = vec![0xF0, 0x18, 0x0F, 0x00, 0x55, 0x1C];
+    // 7 count words: n_master_gen=0, n_master_midi=17, n_master_fx=0, n_reserved=0, n_non_channel=0, n_channels=1, n_per_channel=9
+    for word in [0u16, 17, 0, 0, 0, 1, 9] {
+        setup_1c.push((word & 0x7F) as u8);
+        setup_1c.push(((word >> 7) & 0x7F) as u8);
+    }
+    // 16-byte ASCII setup title
+    setup_1c.extend_from_slice(b"WaveB Multi 01  ");
+    // 17 master_midi words where index 16 is sysex_packet_delay_ms = 140
+    for i in 0..17u16 {
+        let word = if i == 16 { 140 } else { 0 };
+        setup_1c.push((word & 0x7F) as u8);
+        setup_1c.push(((word >> 7) & 0x7F) as u8);
+    }
+    // 1 channel entry (9 words): preset_id=25, vol=100, pan=0, mix=0, rsv=0, enable=1, rsv=0, rx_pc=1, rom_id=4
+    for word in [25u16, 100, 0, 0, 0, 1, 0, 1, 4] {
+        setup_1c.push((word & 0x7F) as u8);
+        setup_1c.push(((word >> 7) & 0x7F) as u8);
+    }
+    setup_1c.push(0xF7);
+    srv.state.handle_raw_din_in(&setup_1c, 90_000);
+
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        let xl7_inst = &guard.instruments["xl7"];
+        assert_eq!(xl7_inst.mux.q2_packet_delay_ms(), 140);
+        assert_eq!(xl7_inst.shadow.part_rom_ids.get(&1).copied(), Some(4));
+        assert_eq!(
+            xl7_inst.shadow.part_bank_program.get(&1).copied(),
+            Some((Some(4), Some(0), Some(25)))
+        );
+    }
+    let snap_txt = tokio::time::timeout(Duration::from_secs(2), client_part2.next())
+        .await
+        .expect("0x1C StateSnapshot broadcast timeout")
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let snap_env: WireEnvelope = serde_json::from_str(&snap_txt).unwrap();
+    assert!(matches!(snap_env.message, WireMessage::StateSnapshot { .. }));
+
+    // 5. Security & cross-instrument isolation guards (`__meta.*` panel rejection + patch/config scoping).
+    let (st_meta_put, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/panels/__meta.overlays.xl7",
+            &auth,
+            Some("{}"),
+        )
+        .await;
+    assert_eq!(st_meta_put, 400);
+    let (st_meta_del, _, _) = srv
+        .raw_http_req(
+            "DELETE",
+            "/v1/instruments/xl7/panels/__meta.overlays.xl7",
+            &auth,
+            None,
+        )
+        .await;
+    assert_eq!(st_meta_del, 400);
+
+    // Save patch + config on `xl7`, then verify `ms2000` CANNOT read or delete them!
+    let (st_sp, _, sp_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/patches",
+            &auth,
+            Some(r#"{"name":"XL7 Exclusive","params":{"quick_edit.knob_a":80}}"#),
+        )
+        .await;
+    assert_eq!(st_sp, 200);
+    let sp_id = serde_json::from_str::<serde_json::Value>(&sp_raw).unwrap()["patch"]["preset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (st_cross_get, _, _) = srv
+        .raw_http_req(
+            "GET",
+            &format!("/v1/instruments/ms2000/patches/{sp_id}"),
+            &auth,
+            None,
+        )
+        .await;
+    assert_eq!(st_cross_get, 404);
+    let (st_cross_del, _, _) = srv
+        .raw_http_req(
+            "DELETE",
+            &format!("/v1/instruments/ms2000/patches/{sp_id}"),
+            &auth,
+            None,
+        )
+        .await;
+    assert_eq!(st_cross_del, 404);
+
+    let (st_sc, _, sc_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/configs",
+            &auth,
+            Some(r#"{"name":"XL7 Studio Setup"}"#),
+        )
+        .await;
+    assert_eq!(st_sc, 200);
+    let cfg_id = serde_json::from_str::<serde_json::Value>(&sc_raw).unwrap()["config"]["config_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (st_cross_cfg_del, _, _) = srv
+        .raw_http_req(
+            "DELETE",
+            &format!("/v1/instruments/ms2000/configs/{cfg_id}"),
+            &auth,
+            None,
+        )
+        .await;
+    assert_eq!(st_cross_cfg_del, 404);
 
     srv.handle.abort();
 }

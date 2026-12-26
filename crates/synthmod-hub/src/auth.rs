@@ -7,6 +7,7 @@
 //! - Security response headers (`Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`).
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -32,12 +33,40 @@ pub enum AuthError {
     InvalidToken { path: PathBuf },
 }
 
+/// Resolves the user's home directory across Unix and Windows environments
+/// (`HOME` -> `USERPROFILE` -> `HOMEDRIVE` + `HOMEPATH`).
+pub fn resolve_home_from_vars(
+    home: Option<OsString>,
+    user_profile: Option<OsString>,
+    home_drive: Option<OsString>,
+    home_path: Option<OsString>,
+) -> Option<PathBuf> {
+    if let Some(h) = home.filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(h));
+    }
+    if let Some(up) = user_profile.filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(up));
+    }
+    if let (Some(drive), Some(path)) = (
+        home_drive.filter(|v| !v.is_empty()),
+        home_path.filter(|v| !v.is_empty()),
+    ) {
+        let mut combined = drive;
+        combined.push(path);
+        return Some(PathBuf::from(combined));
+    }
+    None
+}
+
 /// Resolves the default token path (`~/.synthmod/hub.token`).
 pub fn default_token_path() -> PathBuf {
-    if let Ok(home) = std::env::var("HOME")
-        && !home.is_empty()
-    {
-        return PathBuf::from(home).join(DEFAULT_TOKEN_REL_PATH);
+    if let Some(home) = resolve_home_from_vars(
+        std::env::var_os("HOME"),
+        std::env::var_os("USERPROFILE"),
+        std::env::var_os("HOMEDRIVE"),
+        std::env::var_os("HOMEPATH"),
+    ) {
+        return home.join(DEFAULT_TOKEN_REL_PATH);
     }
     PathBuf::from(DEFAULT_TOKEN_REL_PATH)
 }
@@ -381,5 +410,37 @@ mod tests {
         assert!(!hosts.contains(&"::1".to_string()));
         assert!(!hosts.contains(&"[::1]".to_string()));
         assert!(!hosts.contains(&"fd00::1".to_string()));
+    }
+
+    #[test]
+    fn resolve_home_supports_unix_and_windows_fallbacks() {
+        assert_eq!(
+            resolve_home_from_vars(
+                Some(OsString::from("/Users/studio")),
+                Some(OsString::from("C:\\Users\\studio")),
+                None,
+                None,
+            ),
+            Some(PathBuf::from("/Users/studio"))
+        );
+        assert_eq!(
+            resolve_home_from_vars(
+                Some(OsString::new()),
+                Some(OsString::from("C:\\Users\\studio")),
+                None,
+                None,
+            ),
+            Some(PathBuf::from("C:\\Users\\studio"))
+        );
+        assert_eq!(
+            resolve_home_from_vars(
+                None,
+                None,
+                Some(OsString::from("D:")),
+                Some(OsString::from("\\Users\\music")),
+            ),
+            Some(PathBuf::from("D:\\Users\\music"))
+        );
+        assert_eq!(resolve_home_from_vars(None, None, None, None), None);
     }
 }

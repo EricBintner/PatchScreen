@@ -91,9 +91,9 @@ pub struct HubArgs {
     /// Load all *.synth.yaml profiles found in this directory.
     #[arg(long = "profiles-dir")]
     pub profiles_dir: Option<PathBuf>,
-    /// Managed instrument id for a single loaded profile.
-    #[arg(long, default_value = "xl7")]
-    pub inst_id: String,
+    /// Managed instrument id override (auto-derived from profile when omitted; in --profiles-dir mode, promotes this id to slot 0).
+    #[arg(long)]
+    pub inst_id: Option<String>,
     /// Static UI directory containing shell/, components/, stages/.
     #[arg(long = "ui-dir", default_value = "ui")]
     pub ui_dir: PathBuf,
@@ -314,12 +314,13 @@ pub fn derive_inst_id(profile: &Profile, index: usize) -> String {
     match id {
         "emu.xl7_command_station" => "xl7".into(),
         "emu.proteus_2000" => "p2000".into(),
-        "roland.jv1080" => "jv1080".into(),
-        "oberheim.matrix1000" => "m1000".into(),
+        "roland.jv_1080" | "roland.jv1080" => "jv1080".into(),
+        "oberheim.matrix_1000" | "oberheim.matrix1000" => "m1000".into(),
         "waldorf.blofeld" => "blofeld".into(),
         "sequential.prophet_rev2" => "rev2".into(),
         "yamaha.tx81z" => "tx81z".into(),
-        "generic.cc_synth" => "generic-cc".into(),
+        "korg.ms2000" => "ms2000".into(),
+        "generic.cc_synth" => "generic_cc".into(),
         _ => id
             .rsplit('.')
             .next()
@@ -327,6 +328,30 @@ pub fn derive_inst_id(profile: &Profile, index: usize) -> String {
             .map(|s| s.replace('_', "-"))
             .unwrap_or_else(|| format!("synth-{index}")),
     }
+}
+
+/// Orders loaded multi-profile entries so the explicit `preferred_primary` (or `"xl7"` /
+/// `emu.xl7_command_station` by default) occupies index `0` (`inst_slot = 0`), preserving
+/// deterministic relative order of all remaining profiles.
+pub fn order_loaded_profiles(
+    mut loaded: Vec<(String, String, u8, Profile)>,
+    preferred_primary: Option<&str>,
+) -> Vec<(String, String, u8, Profile)> {
+    if loaded.len() <= 1 {
+        return loaded;
+    }
+    let want = preferred_primary
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("xl7");
+    if let Some(pos) = loaded.iter().position(|(id, _, _, prof)| {
+        id == want || prof.meta.id == want || (want == "xl7" && prof.meta.id == "emu.xl7_command_station")
+    }) && pos > 0
+    {
+        let primary = loaded.remove(pos);
+        loaded.insert(0, primary);
+    }
+    loaded
 }
 
 pub fn run_profile_test(path: &Path) -> Result<(), String> {
@@ -1232,13 +1257,22 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
             ));
         }
         let inst_id = if single {
-            args.inst_id.clone()
+            args.inst_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| derive_inst_id(&profile, idx))
         } else {
             derive_inst_id(&profile, idx)
         };
         let display_name = format!("{} {}", profile.meta.manufacturer, profile.meta.model);
         let device_id = profile.capabilities.sysex_device_id.default.min(126);
         loaded_profiles.push((inst_id, display_name, device_id, profile));
+    }
+
+    if !single {
+        loaded_profiles = order_loaded_profiles(loaded_profiles, args.inst_id.as_deref());
     }
 
     let primary_inst_id = loaded_profiles[0].0.clone();
@@ -1339,7 +1373,7 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
     let (listener, local_addr, state) =
         bind_and_prepare(bind_addr, state).await.map_err(|e| e.to_string())?;
 
-    let _mdns = if args.no_mdns {
+    let _mdns = if args.no_mdns || local_addr.ip().is_loopback() {
         MdnsAdvertiser::disabled()
     } else {
         MdnsAdvertiser::start("studio-hub-01", "synthmod.local", local_addr.port())
@@ -1417,11 +1451,31 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
     }
 
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(wait_for_shutdown_signal())
         .await
         .map_err(|e| e.to_string())?;
 
     Ok(())
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut sigterm) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = sigterm.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }

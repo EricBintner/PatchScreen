@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path as AxumPath, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Redirect, Response};
@@ -18,33 +19,31 @@ use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use synthmod_core::controller::{
-    AccelCurve as CoreAccelCurve, BankButtonAction as CoreBankButtonAction,
-    ControlEncoding as CoreControlEncoding, ControllerMapSpec, ControllerSpec,
-    FeedbackKind as CoreFeedbackKind, PartTarget as CorePartTarget,
-    TakeoverMode as CoreTakeoverMode,
+    ControllerMapSpec, ControllerSpec, validate_controller_and_map,
 };
 use synthmod_core::overlay::HardwareOverlay;
 use synthmod_core::panel::{PanelSpec, validate_panel};
 use synthmod_core::profile::{BinaryEncoding, CompiledSchema, Profile, ProfileReadiness};
-use synthmod_core::storage::{StorageMedium, StorageTier, VerificationTier};
+use synthmod_core::storage::{
+    PostWriteAction, StorageBank, StorageMedium, StorageTier, TransferKind, VerificationTier,
+};
 use synthmod_core::wire::{
     ActivePresetInfo, BinaryFrame, BinaryFrameType, ClaimMode, ClientKind, DawOwnerInfo,
-    ErrorCode, HwActivityKind, HwSlotDto, InstrumentSummary, PresetHit, RecallPartState,
-    RecallStatus, RecallTier, SettingsDto, TransportSource, WIRE_VERSION, WireEnvelope,
-    WireMessage,
+    ErrorCode, HwActivityKind, HwLinkDto, HwSlotDto, HwSyncState, InstrumentSummary,
+    LiveWriteResult, PresetHit, RecallPartState, RecallStatus, RecallTier, SettingsDto,
+    SubscribeParts, TransportSource, WIRE_VERSION, WireEnvelope, WireMessage,
 };
 use synthmod_engine::controller_router::{
-    AccelCurve as RouterAccelCurve, BankAction as RouterBankAction, ControllerBankButton,
-    ControllerBindingSpec, ControllerControlSpec as RouterControlSpec, ControllerDeviceConfig,
-    ControllerEncoding as RouterEncoding, ControllerPageSpec as RouterPageSpec, ControllerRouter,
-    FeedbackRule as RouterFeedbackRule, LedFeedbackPacket, PartTarget as RouterPartTarget,
-    TakeoverMode as RouterTakeoverMode,
+    ControllerDeviceConfig, ControllerGestureEvent, ControllerRouteOutcome, ControllerRouter,
+    LedFeedbackPacket, TakeoverMode as RouterTakeoverMode,
 };
 use synthmod_engine::vault::{VaultBankCaptureResult, VaultEngine, VaultEntryRecord, VaultStats};
 use synthmod_engine::{
-    BackupBundle, DinRouteResult, EngineDb, EngineError, HwUpdateOutcome, HwWriteRequest,
-    LibrarianEngine, PresetRecord, PriorityMux, Q2EditItem, RecallEngine, RecallRequest,
-    SavedConfigRecord, ShadowState, UpsertPatchInput, VirtualSynthSim, sha256_hex,
+    AbSlot, BackupBundle, CurrentSetupDump, DinRouteResult, EngineDb, EngineError, HistoryEngine,
+    HwSlotBackupRecord, HwSlotRecord, HwTransport, HwUpdateOutcome, HwWriteRequest,
+    LibrarianEngine, ParamDiffEntry, PatchDiffSummary, PresetRecord, PriorityMux, Q2EditItem,
+    RecallEngine, RecallRequest, RestoreBackupResult, SavedConfigRecord, ShadowState,
+    SlotLeaseRecord, SoftThruMode, UpsertPatchInput, VirtualSynthSim, sha256_hex,
 };
 use tokio::sync::mpsc;
 use tower_http::services::ServeDir;
@@ -60,6 +59,23 @@ use crate::midi_io::{
 
 pub const DEFAULT_PORT: u16 = 48100;
 pub const HUB_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const WS_CLIENT_QUEUE_CAP: usize = 512;
+pub const WS_MAX_MESSAGE_BYTES: usize = 256 * 1024;
+pub const WS_MAX_FRAME_BYTES: usize = 64 * 1024;
+pub const DEFAULT_HTTP_BODY_LIMIT_BYTES: usize = 512 * 1024;
+pub const IMPORT_HTTP_BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+
+fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn parse_soft_thru_mode(raw: &str) -> SoftThruMode {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "on" => SoftThruMode::On,
+        "off" => SoftThruMode::Off,
+        _ => SoftThruMode::Auto,
+    }
+}
 
 /// Public response for `GET /v1/hub`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -124,13 +140,109 @@ pub struct UiPackageDto {
     pub bundle_hash: String,
 }
 
+#[derive(Debug, Clone)]
+struct TaggedTxPacket {
+    inst_id: String,
+    port: MidiCablePort,
+    bytes: Vec<u8>,
+}
+
+struct DinTxExclusiveGuard<'a> {
+    _lock: tokio::sync::MutexGuard<'a, ()>,
+    busy_flag: Arc<AtomicBool>,
+}
+
+impl Drop for DinTxExclusiveGuard<'_> {
+    fn drop(&mut self) {
+        self.busy_flag.store(false, Ordering::Release);
+    }
+}
+
+/// Zero-I/O replay transport feeding pre-captured live DIN SysEx responses into
+/// `LibrarianEngine` / `VaultEngine` during `< 1 ms` `HubInner` DB commit critical sections.
+#[derive(Default)]
+struct PreCapturedTransport {
+    names: VecDeque<String>,
+    dumps: VecDeque<Vec<Vec<u8>>>,
+}
+
+impl HwTransport for PreCapturedTransport {
+    fn query_name(
+        &mut self,
+        _profile: &Profile,
+        _device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+    ) -> Result<String, EngineError> {
+        self.names.pop_front().ok_or_else(|| {
+            EngineError::TransferFailed(format!(
+                "missing pre-captured name for bank '{}' slot {}",
+                bank.id, slot
+            ))
+        })
+    }
+
+    fn request_dump(
+        &mut self,
+        _profile: &Profile,
+        _device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+    ) -> Result<Vec<Vec<u8>>, EngineError> {
+        self.dumps.pop_front().ok_or_else(|| {
+            EngineError::TransferFailed(format!(
+                "missing pre-captured dump for bank '{}' slot {}",
+                bank.id, slot
+            ))
+        })
+    }
+
+    fn write_dump(
+        &mut self,
+        _profile: &Profile,
+        _device_id: u8,
+        _bank: &StorageBank,
+        _slot: u16,
+        _frames: &[Vec<u8>],
+    ) -> Result<Vec<u8>, EngineError> {
+        Ok(Vec::new())
+    }
+
+    fn post_write(
+        &mut self,
+        _profile: &Profile,
+        _device_id: u8,
+        _bank: &StorageBank,
+        _slot: u16,
+        _action: PostWriteAction,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+}
+
 /// Metadata tracking an in-flight cancelable `Q3` recall upload job group.
 #[derive(Debug, Clone)]
 pub struct ActiveRecallMeta {
+    pub seq: Option<u64>,
+    pub origin_client_id: String,
+    pub origin_tx: mpsc::Sender<Message>,
+    pub started_at: std::time::Instant,
     pub project_key: String,
     pub tier: RecallTier,
     pub q3_job_ids: Vec<u64>,
+    /// Per-`q3_job_id` `(packets_sent, packets_total)` tracking.
+    pub q3_job_packets: BTreeMap<u64, (usize, usize)>,
+    pub q3_bytes_sent: u64,
+    pub non_q3_bytes_planned: u64,
+    pub dirty_progress: bool,
+    pub pending_leases: Vec<SlotLeaseRecord>,
+    pub requested_parts: Vec<RecallPartState>,
     pub parts_total: u32,
+    pub flash_writes_count: u32,
+    pub cache_hits: u32,
+    pub skipped_parts: Vec<u8>,
+    pub warnings: Vec<String>,
+    pub pause_ms: u32,
 }
 
 /// Managed runtime state for one instrument.
@@ -147,18 +259,21 @@ pub struct ManagedInstrument {
     pub shadow: ShadowState,
     pub mux: PriorityMux,
     pub sim: VirtualSynthSim,
+    pub history: HistoryEngine,
     pub controller_router: ControllerRouter,
     pub registered_controller_ids: Vec<String>,
+    pub active_controller_maps: BTreeMap<String, String>,
     pub active_recall_seq: Option<u64>,
     pub active_recall_jobs: BTreeMap<u64, ActiveRecallMeta>,
+    pub next_synthetic_recall_key: u64,
     pub mixer_volumes: BTreeMap<u8, u8>,
     pub last_mux_status: Option<u8>,
 }
 
 struct ConnectedClient {
     kind: ClientKind,
-    tx: mpsc::UnboundedSender<Message>,
-    subscribed_insts: BTreeSet<String>,
+    tx: mpsc::Sender<Message>,
+    subscribed_parts: BTreeMap<String, SubscribeParts>,
     follow_hw_touch: bool,
 }
 
@@ -171,6 +286,8 @@ pub struct HubInner {
     slot_to_inst: BTreeMap<u8, String>,
     clients: BTreeMap<String, ConnectedClient>,
     next_client_num: u64,
+    pub loaded_controllers: Vec<ControllerSpec>,
+    controller_parsers: BTreeMap<String, MidiStreamParser>,
 }
 
 type DeferredDinBatch = (Vec<(Vec<u8>, DinRouteResult)>, u64);
@@ -186,6 +303,8 @@ pub struct HubState {
     pub port_pool: MidiPortPool,
     pub live_din_timeout_ms: u64,
     deferred_din_rx: Arc<Mutex<VecDeque<DeferredDinBatch>>>,
+    din_tx_gate: Arc<tokio::sync::Mutex<()>>,
+    din_tx_busy: Arc<AtomicBool>,
 }
 
 impl HubState {
@@ -206,10 +325,11 @@ impl HubState {
             port_pool.register_controller_port(&ctrl.id, first_pat, first_pat);
         }
 
+        let persisted_views = db.list_ui_views().unwrap_or_default();
         let mut instruments = BTreeMap::new();
         let mut slot_to_inst = BTreeMap::new();
 
-        for (slot_idx, (inst_id, display_name, device_id, base_profile)) in
+        for (slot_idx, (inst_id, init_display_name, init_device_id, base_profile)) in
             profiles.into_iter().enumerate()
         {
             let inst_slot = slot_idx as u8;
@@ -232,22 +352,92 @@ impl HubState {
                 }
             }
 
+            let saved_settings = db
+                .get_settings(
+                    &inst_id,
+                    &effective_profile.meta.id,
+                    &init_display_name,
+                    init_device_id,
+                    effective_profile.capabilities.packet_delay_ms.default,
+                )
+                .ok();
+            let display_name = saved_settings
+                .as_ref()
+                .map(|s| s.display_name.clone())
+                .unwrap_or(init_display_name);
+            let device_id = saved_settings
+                .as_ref()
+                .map(|s| s.sysex_device_id)
+                .unwrap_or(init_device_id);
+
+            if let Some(ref s) = saved_settings {
+                port_pool.configure_instrument_ports(
+                    &inst_id,
+                    s.midi_in_port.as_deref(),
+                    s.midi_out_port.as_deref(),
+                    s.midi_out_port_b.as_deref(),
+                );
+                if inst_slot == 0 {
+                    midi.set_soft_thru_mode(parse_soft_thru_mode(&s.soft_thru));
+                }
+            } else {
+                port_pool.configure_instrument_ports(&inst_id, None, None, None);
+            }
+
             let compiled_schema = effective_profile.to_compiled_schema();
             let shadow = ShadowState::new(effective_profile.capabilities.two_way);
             let mut mux = PriorityMux::new(effective_profile.capabilities.supports_running_status);
             let init_delay = if overlay_overrode_delay {
                 effective_profile.capabilities.packet_delay_ms.default
             } else {
-                db.get_instrument_prefs(&inst_id)
-                    .ok()
-                    .flatten()
-                    .map(|p| p.packet_delay_ms)
+                saved_settings
+                    .as_ref()
+                    .map(|s| s.packet_delay_ms)
                     .unwrap_or(effective_profile.capabilities.packet_delay_ms.default)
             };
             mux.set_q2_packet_delay_ms(init_delay);
             let sim = VirtualSynthSim::from_profile(&effective_profile);
-            let (controller_router, registered_controller_ids) =
-                build_controller_router_for_profile(&effective_profile, &loaded_controllers, &loaded_maps);
+            let (mut controller_router, mut registered_controller_ids, mut active_controller_maps) =
+                build_controller_router_for_profile(
+                    &effective_profile,
+                    &loaded_controllers,
+                    &loaded_maps,
+                );
+
+            // Reload any persisted custom controller maps (`__meta.controller_map.<inst_id>.*`).
+            let meta_prefix = format!("__meta.controller_map.{inst_id}.");
+            for view in &persisted_views {
+                if !view.view_id.starts_with(&meta_prefix) {
+                    continue;
+                }
+                let yaml_opt = serde_json::from_str::<serde_json::Value>(&view.view_json)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("yaml")
+                            .and_then(|s| s.as_str())
+                            .map(str::to_string)
+                    })
+                    .or_else(|| Some(view.view_json.clone()));
+                if let Some(yaml) = yaml_opt
+                    && let Ok(map_spec) = ControllerMapSpec::load_from_str(&yaml, &view.view_id)
+                    && map_spec.profile_id == effective_profile.meta.id
+                    && let Some(ctrl_spec) = loaded_controllers
+                        .iter()
+                        .find(|c| c.id == map_spec.controller_id)
+                    && validate_controller_and_map(ctrl_spec, &map_spec, &effective_profile)
+                        .is_ok()
+                {
+                    controller_router.register_controller_from_specs(ctrl_spec, Some(&map_spec));
+                    if !registered_controller_ids
+                        .iter()
+                        .any(|cid| cid == &ctrl_spec.id)
+                    {
+                        registered_controller_ids.push(ctrl_spec.id.clone());
+                    }
+                    active_controller_maps
+                        .insert(map_spec.controller_id.clone(), map_spec.id.clone());
+                }
+            }
 
             slot_to_inst.insert(inst_slot, inst_id.clone());
             instruments.insert(
@@ -265,10 +455,13 @@ impl HubState {
                     shadow,
                     mux,
                     sim,
+                    history: HistoryEngine::new(),
                     controller_router,
                     registered_controller_ids,
+                    active_controller_maps,
                     active_recall_seq: None,
                     active_recall_jobs: BTreeMap::new(),
+                    next_synthetic_recall_key: 1_000_000,
                     mixer_volumes: BTreeMap::new(),
                     last_mux_status: None,
                 },
@@ -296,6 +489,8 @@ impl HubState {
                 slot_to_inst,
                 clients: BTreeMap::new(),
                 next_client_num: 1,
+                loaded_controllers,
+                controller_parsers: BTreeMap::new(),
             })),
             token,
             allowlist: Arc::new(allowlist),
@@ -304,6 +499,8 @@ impl HubState {
             port_pool,
             live_din_timeout_ms: DEFAULT_LIVE_DIN_TIMEOUT_MS,
             deferred_din_rx: Arc::new(Mutex::new(VecDeque::new())),
+            din_tx_gate: Arc::new(tokio::sync::Mutex::new(())),
+            din_tx_busy: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -318,6 +515,8 @@ impl HubState {
             port_pool: self.port_pool.clone(),
             live_din_timeout_ms: self.live_din_timeout_ms,
             deferred_din_rx: self.deferred_din_rx.clone(),
+            din_tx_gate: self.din_tx_gate.clone(),
+            din_tx_busy: self.din_tx_busy.clone(),
         }
     }
 
@@ -332,6 +531,48 @@ impl HubState {
             port_pool: self.port_pool.clone(),
             live_din_timeout_ms: timeout_ms.max(10),
             deferred_din_rx: self.deferred_din_rx.clone(),
+            din_tx_gate: self.din_tx_gate.clone(),
+            din_tx_busy: self.din_tx_busy.clone(),
+        }
+    }
+
+    async fn acquire_din_tx_exclusive(&self) -> DinTxExclusiveGuard<'_> {
+        let lock = self.din_tx_gate.lock().await;
+        self.din_tx_busy.store(true, Ordering::Release);
+        DinTxExclusiveGuard {
+            _lock: lock,
+            busy_flag: Arc::clone(&self.din_tx_busy),
+        }
+    }
+
+    fn send_tagged_packets(&self, packets: Vec<TaggedTxPacket>) {
+        for pkt in packets {
+            let _ = self
+                .port_pool
+                .send_instrument_port(&pkt.inst_id, pkt.port, &pkt.bytes);
+        }
+    }
+
+    fn send_led_feedback_packets(&self, led_packets: &[LedFeedbackPacket]) {
+        if led_packets.is_empty() {
+            return;
+        }
+        let known_ids: BTreeSet<String> = self
+            .port_pool
+            .list_controller_ports()
+            .into_iter()
+            .map(|c| c.controller_id)
+            .collect();
+        for led in led_packets {
+            if !known_ids.contains(&led.controller_id) {
+                self.port_pool.register_controller_port(
+                    &led.controller_id,
+                    Some(&led.controller_id),
+                    Some(&led.controller_id),
+                );
+            }
+            self.port_pool
+                .send_controller_feedback(&led.controller_id, &led.bytes);
         }
     }
 
@@ -344,25 +585,32 @@ impl HubState {
         value: i32,
         now_ms: u64,
     ) {
-        if let Ok(mut guard) = self.inner.lock() {
+        let led_packets = {
+            let mut guard = lock_unpoisoned(&self.inner);
             let (outgoing_bin, outgoing_json) =
                 apply_hw_param_locked(&mut guard, inst_id, part, param_index, value, now_ms);
+            let leds = guard
+                .instruments
+                .get_mut(inst_id)
+                .map(|inst| poll_all_controllers_led_feedback_locked(inst, now_ms))
+                .unwrap_or_default();
             for (iid, raw) in outgoing_bin {
                 broadcast_binary_locked(&guard, &iid, raw, None);
             }
             for text in outgoing_json {
                 broadcast_hw_activity_locked(&guard, text);
             }
-        }
+            leds
+        };
+        self.send_led_feedback_packets(&led_packets);
     }
 
     /// Processes a raw incoming physical DIN message through `MidiBridge`, `ShadowState`,
     /// and broadcasts resulting `0x02`/`0x03` / `hw_activity` events to WS clients.
     ///
-    /// Never blocks when a single-in-flight `LiveDinTransport` operation is holding `self.inner`:
+    /// Never blocks when a single-in-flight `LiveDinTransport` operation or handler is active:
     /// `process_din_in_for_mux` delivers assembled SysEx frames immediately to `LiveDinTransport`'s
-    /// tap channel, while any `ShadowState` updates are deferred and drained as soon as the
-    /// blocking transport operation completes.
+    /// tap channel, while any `ShadowState` updates are deferred if `self.inner` is busy.
     pub fn handle_raw_din_in(&self, raw_bytes: &[u8], now_ms: u64) {
         let routed = self.midi.process_din_in_for_mux(raw_bytes, now_ms);
         if routed.is_empty() {
@@ -370,43 +618,46 @@ impl HubState {
         }
         match self.inner.try_lock() {
             Ok(mut guard) => {
-                self.drain_deferred_din_locked(&mut guard);
-                process_routed_din_locked(&mut guard, routed, now_ms);
+                let mut leds = self.drain_deferred_din_locked(&mut guard);
+                leds.extend(process_routed_din_locked(&mut guard, routed, now_ms));
                 drop(guard);
+                self.send_led_feedback_packets(&leds);
                 self.flush_mux_tx(now_ms);
             }
             Err(std::sync::TryLockError::WouldBlock) => {
-                if let Ok(mut q) = self.deferred_din_rx.lock() {
-                    q.push_back((routed, now_ms));
-                }
+                lock_unpoisoned(&self.deferred_din_rx).push_back((routed, now_ms));
             }
-            Err(std::sync::TryLockError::Poisoned(_)) => {}
+            Err(std::sync::TryLockError::Poisoned(e)) => {
+                let mut guard = e.into_inner();
+                let mut leds = self.drain_deferred_din_locked(&mut guard);
+                leds.extend(process_routed_din_locked(&mut guard, routed, now_ms));
+                drop(guard);
+                self.send_led_feedback_packets(&leds);
+                self.flush_mux_tx(now_ms);
+            }
         }
     }
 
-    fn drain_deferred_din_locked(&self, guard: &mut HubInner) {
-        let pending: Vec<DeferredDinBatch> = self
-            .deferred_din_rx
-            .lock()
-            .map(|mut q| q.drain(..).collect())
-            .unwrap_or_default();
+    fn drain_deferred_din_locked(&self, guard: &mut HubInner) -> Vec<LedFeedbackPacket> {
+        let pending: Vec<DeferredDinBatch> =
+            lock_unpoisoned(&self.deferred_din_rx).drain(..).collect();
+        let mut leds = Vec::new();
         for (batch, ts) in pending {
-            process_routed_din_locked(guard, batch, ts);
+            leds.extend(process_routed_din_locked(guard, batch, ts));
         }
+        leds
     }
 
     fn flush_deferred_din_rx(&self) {
-        let has_pending = self
-            .deferred_din_rx
-            .lock()
-            .map(|q| !q.is_empty())
-            .unwrap_or(false);
+        let has_pending = !lock_unpoisoned(&self.deferred_din_rx).is_empty();
         if !has_pending {
             return;
         }
-        if let Ok(mut guard) = self.inner.lock() {
-            self.drain_deferred_din_locked(&mut guard);
-        }
+        let leds = {
+            let mut guard = lock_unpoisoned(&self.inner);
+            self.drain_deferred_din_locked(&mut guard)
+        };
+        self.send_led_feedback_packets(&leds);
         self.flush_mux_tx(now_epoch_ms());
     }
 
@@ -430,8 +681,10 @@ impl HubState {
         if msgs.is_empty() {
             return;
         }
+        let din_busy = self.din_tx_busy.load(Ordering::Acquire);
         let mut tx_packets = Vec::new();
-        if let Ok(mut guard) = self.inner.lock() {
+        {
+            let mut guard = lock_unpoisoned(&self.inner);
             let resolved_id = match target_inst_id {
                 Some(id) => Some(id.to_string()),
                 None => guard.slot_to_inst.get(&0).cloned().or_else(|| {
@@ -457,30 +710,86 @@ impl HubState {
                     }
                     // Ignore SysEx (0xF0, including broadcast 0x7F): never pass raw unvalidated SysEx.
                 }
-                drain_mux_locked(inst, now_ms, &mut tx_packets);
+                drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
             }
         }
-        for pkt in tx_packets {
-            self.midi.send_din_out(&pkt);
-        }
+        self.send_tagged_packets(tx_packets);
     }
 
-    /// Drains ready TX packets from every instrument's `PriorityMux` to `MidiBridge`.
+    /// Drains ready TX packets from every instrument's `PriorityMux` through `MidiPortPool`,
+    /// advances in-flight `Q3` recall progress / deferred `slot_leases` completion, and ticks
+    /// every `ControllerRouter` (`flush_pending_14bit`, `expire_leases`, `poll_led_feedback`).
     pub fn flush_mux_tx(&self, now_ms: u64) {
+        let din_busy = self.din_tx_busy.load(Ordering::Acquire);
         let mut packets = Vec::new();
-        if let Ok(mut guard) = self.inner.lock() {
-            for inst in guard.instruments.values_mut() {
-                drain_mux_locked(inst, now_ms, &mut packets);
+        let mut led_packets = Vec::new();
+        let mut direct_ws_msgs: Vec<(mpsc::Sender<Message>, Message)> = Vec::new();
+
+        {
+            let mut guard = lock_unpoisoned(&self.inner);
+            let mut bin_broadcasts: Vec<(String, Vec<u8>)> = Vec::new();
+            let mut json_broadcasts: Vec<(String, String, Option<String>)> = Vec::new();
+
+            {
+                let HubInner {
+                    instruments, db, ..
+                } = &mut *guard;
+
+                for inst in instruments.values_mut() {
+                    let inst_id = inst.inst_id.clone();
+                    let inst_slot = inst.inst_slot;
+
+                    // 1. Periodic ControllerRouter maintenance (14-bit MSB flush, 250ms lease expiry, LED ring flush).
+                    let (tick_outcomes, tick_leds) = inst.controller_router.tick_all(
+                        &inst.profile,
+                        &mut inst.shadow,
+                        inst.device_id,
+                        now_ms,
+                    );
+                    led_packets.extend(tick_leds);
+                    for (_cid, outcome) in tick_outcomes {
+                        apply_controller_outcome_locked(
+                            inst,
+                            &inst_id,
+                            inst_slot,
+                            outcome,
+                            now_ms,
+                            &mut bin_broadcasts,
+                            &mut json_broadcasts,
+                        );
+                    }
+
+                    // 2. Drain ready Q0..Q3 packets if the DIN wire is not owned by LiveDinTransport.
+                    drain_mux_tagged_locked(inst, din_busy, now_ms, &mut packets);
+
+                    // 3. Emit incremental `RecallProgress` or finalize completed `Q3` recalls.
+                    advance_active_recalls_locked(
+                        inst,
+                        db,
+                        &mut direct_ws_msgs,
+                        &mut json_broadcasts,
+                    );
+                }
+            }
+
+            for (iid, raw) in bin_broadcasts {
+                broadcast_binary_locked(&guard, &iid, raw, None);
+            }
+            for (iid, txt, excl) in json_broadcasts {
+                broadcast_json_locked(&guard, &iid, txt, excl.as_deref());
             }
         }
-        for pkt in packets {
-            self.midi.send_din_out(&pkt);
+
+        self.send_tagged_packets(packets);
+        self.send_led_feedback_packets(&led_packets);
+        for (tx, msg) in direct_ws_msgs {
+            let _ = tx.try_send(msg);
         }
     }
 
-    /// Routes raw MIDI controller bytes through `ControllerRouter` -> `ShadowState` + `Q2` MUX +
-    /// `poll_led_feedback`, broadcasting `0x02`/`0x03` binary frames and `controller_activity` JSON
-    /// over WebSocket for 1-second physical MIDI Learn.
+    /// Routes raw MIDI controller bytes through a persistent per-controller `MidiStreamParser` ->
+    /// `ControllerRouter` -> `ShadowState` + `HistoryEngine` + `Q2` MUX + `poll_led_feedback`,
+    /// broadcasting `0x02`/`0x03` binary frames, `controller_activity` JSON, and `GestureBegin`/`GestureEnd`.
     pub fn handle_controller_midi(
         &self,
         controller_id: &str,
@@ -488,9 +797,7 @@ impl HubState {
         raw_bytes: &[u8],
         now_ms: u64,
     ) -> Result<ControllerEventResponse, (StatusCode, ErrorCode, String)> {
-        let mut parser = MidiStreamParser::new();
-        let messages = parser.feed(raw_bytes);
-
+        let din_busy = self.din_tx_busy.load(Ordering::Acquire);
         let mut synth_tx_packets = Vec::new();
         let led_packets: Vec<LedFeedbackPacket>;
         let mut q2_edit_count = 0usize;
@@ -498,30 +805,32 @@ impl HubState {
         let mut last_activity_json: Option<serde_json::Value> = None;
 
         let target_inst_id = {
-            let Ok(mut guard) = self.inner.lock() else {
-                return Err((
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    ErrorCode::InternalError,
-                    "state lock poisoned".to_string(),
-                ));
+            let mut guard = lock_unpoisoned(&self.inner);
+            let messages = if raw_bytes.is_empty() {
+                Vec::new()
+            } else {
+                guard
+                    .controller_parsers
+                    .entry(controller_id.to_string())
+                    .or_default()
+                    .feed(raw_bytes)
             };
+
             let resolved_inst_id = match inst_id_opt {
                 Some(explicit) => explicit.to_string(),
-                None => guard
-                    .slot_to_inst
-                    .get(&0)
-                    .cloned()
-                    .or_else(|| guard.instruments.keys().next().cloned())
-                    .ok_or_else(|| {
+                None => resolve_controller_target_inst_locked(&guard, controller_id).ok_or_else(
+                    || {
                         (
                             StatusCode::NOT_FOUND,
                             ErrorCode::UnknownInstrument,
                             "no instruments loaded in Hub".to_string(),
                         )
-                    })?,
+                    },
+                )?,
             };
             let mut outgoing_bin: Vec<Vec<u8>> = Vec::new();
             let mut outgoing_activity: Vec<String> = Vec::new();
+            let mut outgoing_gestures: Vec<String> = Vec::new();
             let active_page_after = {
                 let Some(inst) = guard.instruments.get_mut(&resolved_inst_id) else {
                     return Err((
@@ -554,6 +863,11 @@ impl HubState {
 
                 let inst_slot = inst.inst_slot;
                 for msg in &messages {
+                    let active_part_pre = inst.controller_router.active_part(controller_id);
+                    let pre_active_vals =
+                        HistoryEngine::extract_part_values(&inst.shadow, active_part_pre);
+                    let pre_global_vals = HistoryEngine::extract_part_values(&inst.shadow, 0);
+
                     let outcome = inst.controller_router.route_midi_message(
                         controller_id,
                         msg,
@@ -562,6 +876,58 @@ impl HubState {
                         inst.device_id,
                         now_ms,
                     );
+
+                    for ge in &outcome.gestures {
+                        match ge {
+                            ControllerGestureEvent::Begin {
+                                part, param_id, ..
+                            } => {
+                                let pre = if *part == active_part_pre {
+                                    pre_active_vals.clone()
+                                } else if *part == 0 {
+                                    pre_global_vals.clone()
+                                } else {
+                                    HistoryEngine::extract_part_values(&inst.shadow, *part)
+                                };
+                                inst.history
+                                    .begin_gesture_coalesce(&resolved_inst_id, *part, &pre);
+                                let env = WireEnvelope::new(
+                                    None,
+                                    WireMessage::GestureBegin {
+                                        inst_id: resolved_inst_id.clone(),
+                                        part: *part,
+                                        param_id: param_id.clone(),
+                                    },
+                                );
+                                if let Ok(txt) = serde_json::to_string(&env) {
+                                    outgoing_gestures.push(txt);
+                                }
+                            }
+                            ControllerGestureEvent::End {
+                                part,
+                                param_id,
+                                final_value,
+                                ..
+                            } => {
+                                let post = HistoryEngine::extract_part_values(&inst.shadow, *part);
+                                inst.history
+                                    .commit_gesture_coalesce(&resolved_inst_id, *part, &post);
+                                let env = WireEnvelope::new(
+                                    None,
+                                    WireMessage::GestureEnd {
+                                        inst_id: resolved_inst_id.clone(),
+                                        part: *part,
+                                        param_id: param_id.clone(),
+                                        final_value: serde_json::json!(final_value),
+                                    },
+                                );
+                                if let Ok(txt) = serde_json::to_string(&env) {
+                                    outgoing_gestures.push(txt);
+                                }
+                            }
+                        }
+                    }
+
                     for (g_part, g_param_idx, g_val) in outcome.ghost_updates {
                         ghost_count += 1;
                         if let Some(pdef) = inst.profile.param_by_index(g_param_idx)
@@ -586,7 +952,11 @@ impl HubState {
                         let _ = inst.mux.enqueue_q2(edit, now_ms);
                         if let Some(pdef) = inst.profile.param_by_index(param_index)
                             && let Ok(frame) = (BinaryFrame {
-                                frame_type: BinaryFrameType::ParamDelta,
+                                frame_type: if inst.profile.capabilities.two_way {
+                                    BinaryFrameType::ParamDelta
+                                } else {
+                                    BinaryFrameType::ParamUnconfirmed
+                                },
                                 inst_slot,
                                 part,
                                 param_index,
@@ -624,7 +994,7 @@ impl HubState {
                     }
                 }
 
-                drain_mux_locked(inst, now_ms, &mut synth_tx_packets);
+                drain_mux_tagged_locked(inst, din_busy, now_ms, &mut synth_tx_packets);
                 led_packets = inst.controller_router.poll_led_feedback(
                     controller_id,
                     &inst.profile,
@@ -642,28 +1012,14 @@ impl HubState {
             for txt in outgoing_activity {
                 broadcast_controller_activity_locked(&guard, &resolved_inst_id, txt);
             }
+            for gtxt in outgoing_gestures {
+                broadcast_json_locked(&guard, &resolved_inst_id, gtxt, None);
+            }
             (resolved_inst_id, active_page_after)
         };
 
-        for pkt in synth_tx_packets {
-            self.midi.send_din_out(&pkt);
-        }
-
-        if !led_packets.is_empty() {
-            let known = self
-                .port_pool
-                .list_controller_ports()
-                .iter()
-                .any(|c| c.controller_id == controller_id);
-            if !known {
-                self.port_pool
-                    .register_controller_port(controller_id, Some(controller_id), Some(controller_id));
-            }
-            for led in &led_packets {
-                self.port_pool
-                    .send_controller_feedback(&led.controller_id, &led.bytes);
-            }
-        }
+        self.send_tagged_packets(synth_tx_packets);
+        self.send_led_feedback_packets(&led_packets);
 
         Ok(ControllerEventResponse {
             ok: true,
@@ -678,11 +1034,159 @@ impl HubState {
     }
 }
 
+fn resolve_controller_target_inst_locked(guard: &HubInner, controller_id: &str) -> Option<String> {
+    let screen_subscribed: BTreeSet<String> = guard
+        .clients
+        .values()
+        .filter(|c| c.kind == ClientKind::Screen)
+        .flat_map(|c| c.subscribed_parts.keys().cloned())
+        .collect();
+
+    // 1. Instrument with an active map for `controller_id` AND an active Screen subscriber.
+    if let Some(inst) = guard.instruments.values().find(|i| {
+        i.active_controller_maps.contains_key(controller_id)
+            && screen_subscribed.contains(&i.inst_id)
+    }) {
+        return Some(inst.inst_id.clone());
+    }
+    // 2. Instrument with an active map for `controller_id` (preferring lowest inst_slot).
+    if let Some(inst) = guard
+        .instruments
+        .values()
+        .filter(|i| i.active_controller_maps.contains_key(controller_id))
+        .min_by_key(|i| i.inst_slot)
+    {
+        return Some(inst.inst_id.clone());
+    }
+    // 3. Instrument actively viewed by a Screen client.
+    if let Some(inst) = guard
+        .instruments
+        .values()
+        .filter(|i| screen_subscribed.contains(&i.inst_id))
+        .min_by_key(|i| i.inst_slot)
+    {
+        return Some(inst.inst_id.clone());
+    }
+    // 4. Primary slot-0 instrument.
+    guard
+        .slot_to_inst
+        .get(&0)
+        .cloned()
+        .or_else(|| guard.instruments.keys().next().cloned())
+}
+
+fn poll_all_controllers_led_feedback_locked(
+    inst: &mut ManagedInstrument,
+    now_ms: u64,
+) -> Vec<LedFeedbackPacket> {
+    let cids = inst.registered_controller_ids.clone();
+    let mut out = Vec::new();
+    for cid in cids {
+        out.extend(
+            inst.controller_router
+                .poll_led_feedback(&cid, &inst.profile, &inst.shadow, now_ms),
+        );
+    }
+    out
+}
+
+fn apply_controller_outcome_locked(
+    inst: &mut ManagedInstrument,
+    inst_id: &str,
+    inst_slot: u8,
+    outcome: ControllerRouteOutcome,
+    now_ms: u64,
+    bin_broadcasts: &mut Vec<(String, Vec<u8>)>,
+    json_broadcasts: &mut Vec<(String, String, Option<String>)>,
+) {
+    for (g_part, g_param_idx, g_val) in outcome.ghost_updates {
+        if let Some(pdef) = inst.profile.param_by_index(g_param_idx)
+            && let Ok(frame) = (BinaryFrame {
+                frame_type: BinaryFrameType::HwKnobGhost,
+                inst_slot,
+                part: g_part,
+                param_index: g_param_idx,
+                raw_value: g_val,
+                rev: inst.shadow.rev,
+            })
+            .encode(pdef.binary_encoding())
+        {
+            bin_broadcasts.push((inst_id.to_string(), frame.to_vec()));
+        }
+    }
+    for edit in outcome.q2_edits {
+        let part = edit.part;
+        let param_index = edit.param_index;
+        let raw_val = edit.value;
+        let _ = inst.mux.enqueue_q2(edit, now_ms);
+        if let Some(pdef) = inst.profile.param_by_index(param_index)
+            && let Ok(frame) = (BinaryFrame {
+                frame_type: if inst.profile.capabilities.two_way {
+                    BinaryFrameType::ParamDelta
+                } else {
+                    BinaryFrameType::ParamUnconfirmed
+                },
+                inst_slot,
+                part,
+                param_index,
+                raw_value: raw_val,
+                rev: inst.shadow.rev,
+            })
+            .encode(pdef.binary_encoding())
+        {
+            bin_broadcasts.push((inst_id.to_string(), frame.to_vec()));
+        }
+    }
+    for ge in outcome.gestures {
+        match ge {
+            ControllerGestureEvent::Begin {
+                part, param_id, ..
+            } => {
+                let pre = HistoryEngine::extract_part_values(&inst.shadow, part);
+                inst.history.begin_gesture_coalesce(inst_id, part, &pre);
+                let env = WireEnvelope::new(
+                    None,
+                    WireMessage::GestureBegin {
+                        inst_id: inst_id.to_string(),
+                        part,
+                        param_id,
+                    },
+                );
+                if let Ok(txt) = serde_json::to_string(&env) {
+                    json_broadcasts.push((inst_id.to_string(), txt, None));
+                }
+            }
+            ControllerGestureEvent::End {
+                part,
+                param_id,
+                final_value,
+                ..
+            } => {
+                let post = HistoryEngine::extract_part_values(&inst.shadow, part);
+                inst.history.commit_gesture_coalesce(inst_id, part, &post);
+                let env = WireEnvelope::new(
+                    None,
+                    WireMessage::GestureEnd {
+                        inst_id: inst_id.to_string(),
+                        part,
+                        param_id,
+                        final_value: serde_json::json!(final_value),
+                    },
+                );
+                if let Ok(txt) = serde_json::to_string(&env) {
+                    json_broadcasts.push((inst_id.to_string(), txt, None));
+                }
+            }
+        }
+    }
+}
+
 fn process_routed_din_locked(
     guard: &mut HubInner,
     routed: Vec<(Vec<u8>, DinRouteResult)>,
     now_ms: u64,
-) {
+) -> Vec<LedFeedbackPacket> {
+    let mut led_packets = Vec::new();
     for (msg, route) in routed {
         if msg.is_empty() {
             continue;
@@ -696,16 +1200,57 @@ fn process_routed_din_locked(
         if status == 0xF0 {
             let mut to_bin: Vec<(String, Vec<u8>)> = Vec::new();
             let mut to_hw: Vec<String> = Vec::new();
+            let mut to_json: Vec<(String, String)> = Vec::new();
             let ids: Vec<String> = guard.instruments.keys().cloned().collect();
             for id in ids {
                 let Some(inst) = guard.instruments.get_mut(&id) else {
                     continue;
                 };
                 let dev = inst.device_id;
+
+                // Check for E-MU 0x1C CurrentSetupDump (`F0 18 0F <dev> 55 1C ... F7`).
+                if let Ok(setup) = CurrentSetupDump::parse(&msg)
+                    && (setup.device_id == (dev & 0x7F) || dev == 0x7F)
+                {
+                    inst.shadow.apply_current_setup_dump(&setup);
+                    for ch in &setup.channels {
+                        let part = ch.midi_channel + 1;
+                        inst.shadow.part_bank_program.insert(
+                            part,
+                            (
+                                Some((ch.rom_id & 0x7F) as u8),
+                                Some(((ch.preset_id >> 7) & 0x7F) as u8),
+                                Some((ch.preset_id & 0x7F) as u8),
+                            ),
+                        );
+                    }
+                    if let Some(delay_ms) = setup.sysex_packet_delay_ms() {
+                        let clamped_delay = (delay_ms as u32).clamp(
+                            inst.profile.capabilities.packet_delay_ms.min,
+                            inst.profile.capabilities.packet_delay_ms.max,
+                        );
+                        inst.mux.set_q2_packet_delay_ms(clamped_delay);
+                    }
+                    inst.mux.reset_tx_context(None);
+                    inst.last_hw_activity_ms = Some(now_ms);
+                    let snap = inst.shadow.to_state_snapshot(
+                        &inst.inst_id,
+                        inst.inst_slot,
+                        &inst.compiled_schema.schema_hash,
+                        inst.mux.transport_playing(),
+                    );
+                    if let Ok(s) = serde_json::to_string(&WireEnvelope::new(None, snap)) {
+                        to_json.push((id.clone(), s));
+                    }
+                    led_packets.extend(poll_all_controllers_led_feedback_locked(inst, now_ms));
+                    continue;
+                }
+
                 if let Ok((outcomes, _warnings)) =
                     inst.shadow.apply_hw_sysex(&inst.profile, dev, &msg, now_ms)
                 {
                     let slot = inst.inst_slot;
+                    let mut any_value_updated = false;
                     for out in outcomes {
                         match out {
                             HwUpdateOutcome::EchoSuppressed { .. } => {}
@@ -738,6 +1283,7 @@ fn process_routed_din_locked(
                                 rev,
                                 emit_hw_activity,
                             } => {
+                                any_value_updated = true;
                                 inst.last_hw_activity_ms = Some(now_ms);
                                 if let Some(p) = inst.profile.param_by_index(param_index)
                                     && let Ok(b) = (BinaryFrame {
@@ -771,10 +1317,16 @@ fn process_routed_din_locked(
                             }
                         }
                     }
+                    if any_value_updated {
+                        led_packets.extend(poll_all_controllers_led_feedback_locked(inst, now_ms));
+                    }
                 }
             }
             for (iid, raw) in to_bin {
                 broadcast_binary_locked(guard, &iid, raw, None);
+            }
+            for (iid, txt) in to_json {
+                broadcast_json_locked(guard, &iid, txt, None);
             }
             for text in to_hw {
                 broadcast_hw_activity_locked(guard, text);
@@ -786,6 +1338,21 @@ fn process_routed_din_locked(
         } else if (0xB0..=0xBF).contains(&status) && msg.len() >= 3 {
             let cc = msg[1] & 0x7F;
             let val = (msg[2] & 0x7F) as i32;
+            if cc == 0 || cc == 32 {
+                for inst in guard.instruments.values_mut().filter(|i| i.online) {
+                    let part = (status & 0x0F) + inst.profile.addressing.part_base_offset;
+                    let entry = inst
+                        .shadow
+                        .part_bank_program
+                        .entry(part)
+                        .or_insert((None, None, None));
+                    if cc == 0 {
+                        entry.0 = Some(val as u8);
+                    } else {
+                        entry.1 = Some(val as u8);
+                    }
+                }
+            }
             let mut to_bin: Vec<(String, Vec<u8>)> = Vec::new();
             let mut to_hw: Vec<String> = Vec::new();
             let targets: Vec<(String, u8, u16)> = guard
@@ -807,6 +1374,9 @@ fn process_routed_din_locked(
                     apply_hw_param_locked(guard, &iid, part, param_index, val, now_ms);
                 to_bin.append(&mut b);
                 to_hw.append(&mut h);
+                if let Some(inst) = guard.instruments.get_mut(&iid) {
+                    led_packets.extend(poll_all_controllers_led_feedback_locked(inst, now_ms));
+                }
             }
             for (iid, raw) in to_bin {
                 broadcast_binary_locked(guard, &iid, raw, None);
@@ -825,6 +1395,7 @@ fn process_routed_din_locked(
                     .entry(part)
                     .or_insert((None, None, None));
                 entry.2 = Some(program);
+                inst.mux.reset_tx_context(None);
                 inst.last_hw_activity_ms = Some(now_ms);
                 let env = WireEnvelope::new(
                     None,
@@ -869,6 +1440,7 @@ fn process_routed_din_locked(
             }
         }
     }
+    led_packets
 }
 
 fn update_last_mux_status(last_status: &mut Option<u8>, bytes: &[u8]) {
@@ -881,46 +1453,164 @@ fn update_last_mux_status(last_status: &mut Option<u8>, bytes: &[u8]) {
     }
 }
 
-fn drain_mux_locked(inst: &mut ManagedInstrument, now_ms: u64, tx_packets: &mut Vec<Vec<u8>>) {
+fn drain_mux_tagged_locked(
+    inst: &mut ManagedInstrument,
+    din_busy: bool,
+    now_ms: u64,
+    tx_packets: &mut Vec<TaggedTxPacket>,
+) {
+    if din_busy {
+        return;
+    }
     while let Some(out) = inst.mux.poll_tx(&inst.profile, now_ms) {
         for e in &out.q2_edits {
             inst.shadow
                 .record_hub_tx(e.part, e.param_index, e.value, now_ms);
         }
+
+        if let (Some(jid), Some(idx), Some(total)) =
+            (out.q3_job_id, out.q3_packet_index, out.q3_packets_total)
+        {
+            for meta in inst.active_recall_jobs.values_mut() {
+                if let Some((sent, tot)) = meta.q3_job_packets.get_mut(&jid) {
+                    *tot = total;
+                    *sent = (idx + 1).min(total);
+                    meta.q3_bytes_sent = meta.q3_bytes_sent.saturating_add(out.bytes.len() as u64);
+                    meta.dirty_progress = true;
+                }
+            }
+        }
+
+        let is_port_b = out.bytes.first() != Some(&0xF0)
+            && out.q2_edits.first().is_some_and(|e| e.part > 16);
+        let prev_status = inst.last_mux_status;
         update_last_mux_status(&mut inst.last_mux_status, &out.bytes);
-        tx_packets.push(out.bytes);
-    }
-    if inst.mux.q3_packets_remaining() == 0 {
-        inst.active_recall_seq = None;
-        inst.active_recall_jobs.clear();
+
+        if is_port_b {
+            let bytes = if out.bytes.first().is_some_and(|&b| b < 0x80)
+                && let Some(st) = prev_status
+            {
+                let mut full = Vec::with_capacity(1 + out.bytes.len());
+                full.push(st);
+                full.extend_from_slice(&out.bytes);
+                full
+            } else {
+                out.bytes
+            };
+            inst.mux.reset_running_status();
+            inst.last_mux_status = None;
+            tx_packets.push(TaggedTxPacket {
+                inst_id: inst.inst_id.clone(),
+                port: MidiCablePort::B,
+                bytes,
+            });
+        } else {
+            tx_packets.push(TaggedTxPacket {
+                inst_id: inst.inst_id.clone(),
+                port: MidiCablePort::A,
+                bytes: out.bytes,
+            });
+        }
     }
 }
 
-fn drain_mux_full_status_locked(
+fn advance_active_recalls_locked(
     inst: &mut ManagedInstrument,
-    now_ms: u64,
-    tx_packets: &mut Vec<Vec<u8>>,
+    db: &EngineDb,
+    direct_ws_msgs: &mut Vec<(mpsc::Sender<Message>, Message)>,
+    json_broadcasts: &mut Vec<(String, String, Option<String>)>,
 ) {
-    while let Some(out) = inst.mux.poll_tx(&inst.profile, now_ms) {
-        for e in &out.q2_edits {
-            inst.shadow
-                .record_hub_tx(e.part, e.param_index, e.value, now_ms);
-        }
-        update_last_mux_status(&mut inst.last_mux_status, &out.bytes);
-        if out.bytes.first().is_some_and(|&b| b < 0x80)
-            && let Some(st) = inst.last_mux_status
-        {
-            let mut full = Vec::with_capacity(1 + out.bytes.len());
-            full.push(st);
-            full.extend_from_slice(&out.bytes);
-            tx_packets.push(full);
-        } else {
-            tx_packets.push(out.bytes);
-        }
+    if inst.active_recall_jobs.is_empty() {
+        return;
     }
-    if inst.mux.q3_packets_remaining() == 0 {
-        inst.active_recall_seq = None;
-        inst.active_recall_jobs.clear();
+
+    let keys: Vec<u64> = inst.active_recall_jobs.keys().copied().collect();
+    for key in keys {
+        let is_done = inst.active_recall_jobs.get(&key).is_some_and(|meta| {
+            meta.q3_job_packets
+                .values()
+                .all(|(sent, total)| *sent >= *total)
+        });
+
+        if is_done {
+            let Some(meta) = inst.active_recall_jobs.remove(&key) else {
+                continue;
+            };
+            if inst.active_recall_seq == meta.seq || inst.active_recall_jobs.is_empty() {
+                inst.active_recall_seq = None;
+            }
+            let _ = RecallEngine::commit_pending_leases(db, &mut inst.shadow, &meta.pending_leases);
+            for ps in &meta.requested_parts {
+                if ps.bank_cc0.is_some() || ps.bank_cc32.is_some() || ps.program.is_some() {
+                    inst.shadow
+                        .part_bank_program
+                        .insert(ps.part, (ps.bank_cc0, ps.bank_cc32, ps.program));
+                }
+            }
+            inst.mux.reset_running_status();
+            inst.mux.reset_tx_context(None);
+
+            let status = if meta.skipped_parts.is_empty() {
+                RecallStatus::Ok
+            } else {
+                RecallStatus::Partial
+            };
+            let result_msg = WireMessage::RecallResult {
+                inst_id: inst.inst_id.clone(),
+                project_key: meta.project_key,
+                tier: meta.tier,
+                status,
+                bytes_sent: meta.non_q3_bytes_planned + meta.q3_bytes_sent,
+                elapsed_ms: meta.started_at.elapsed().as_millis() as u64,
+                flash_writes_count: meta.flash_writes_count,
+                cache_hits: meta.cache_hits,
+                skipped_parts: meta.skipped_parts,
+                warnings: meta.warnings,
+            };
+            if let Ok(rjson) = serde_json::to_string(&WireEnvelope::new(meta.seq, result_msg)) {
+                direct_ws_msgs.push((meta.origin_tx, Message::Text(rjson.clone().into())));
+                json_broadcasts.push((
+                    inst.inst_id.clone(),
+                    rjson,
+                    Some(meta.origin_client_id),
+                ));
+            }
+        } else if let Some(meta) = inst.active_recall_jobs.get_mut(&key)
+            && meta.dirty_progress
+        {
+            meta.dirty_progress = false;
+            let jobs_done = meta
+                .q3_job_packets
+                .values()
+                .filter(|(sent, total)| *sent >= *total)
+                .count() as u32;
+            let pkts_remaining: usize = meta
+                .q3_job_packets
+                .values()
+                .map(|(sent, total)| total.saturating_sub(*sent))
+                .sum();
+            let eta_ms = (pkts_remaining as u64) * (meta.pause_ms as u64);
+            let progress_msg = WireMessage::RecallProgress {
+                inst_id: inst.inst_id.clone(),
+                tier: meta.tier,
+                parts_done: jobs_done.min(meta.parts_total),
+                parts_total: meta.parts_total,
+                bytes_sent: meta.non_q3_bytes_planned + meta.q3_bytes_sent,
+                eta_ms,
+                cancelable: true,
+            };
+            if let Ok(pjson) = serde_json::to_string(&WireEnvelope::new(meta.seq, progress_msg)) {
+                direct_ws_msgs.push((
+                    meta.origin_tx.clone(),
+                    Message::Text(pjson.clone().into()),
+                ));
+                json_broadcasts.push((
+                    inst.inst_id.clone(),
+                    pjson,
+                    Some(meta.origin_client_id.clone()),
+                ));
+            }
+        }
     }
 }
 
@@ -1112,7 +1802,10 @@ pub fn build_router(state: HubState) -> Router {
             delete(delete_config_handler),
         )
         .route("/v1/export", get(export_handler))
-        .route("/v1/import", post(import_handler))
+        .route(
+            "/v1/import",
+            post(import_handler).layer(DefaultBodyLimit::max(IMPORT_HTTP_BODY_LIMIT_BYTES)),
+        )
         .route("/v1/instruments/{inst_id}/ping", post(ping_instrument_handler))
         .route(
             "/v1/instruments/{inst_id}/audition",
@@ -1130,6 +1823,22 @@ pub fn build_router(state: HubState) -> Router {
             "/v1/instruments/{inst_id}/overlays",
             get(get_overlays_handler).put(put_overlays_handler),
         )
+        .route(
+            "/v1/instruments/{inst_id}/controller-maps/{map_id}",
+            put(put_instrument_controller_map_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/history",
+            get(get_instrument_history_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/history/undo",
+            post(post_instrument_history_undo_handler),
+        )
+        .route(
+            "/v1/instruments/{inst_id}/history/redo",
+            post(post_instrument_history_redo_handler),
+        )
         .route("/v1/instruments/{inst_id}/vault", get(get_vault_handler))
         .route(
             "/v1/instruments/{inst_id}/vault/capture",
@@ -1139,6 +1848,7 @@ pub fn build_router(state: HubState) -> Router {
             "/v1/instruments/{inst_id}/vault/export/{bank_id}",
             get(export_vault_bank_handler),
         )
+        .route("/v1/controllers", get(get_controllers_handler))
         .route("/v1/controllers/event", post(post_controller_event_handler))
         .route("/v1/instruments/{inst_id}/hw/slots", get(hw_slots_handler))
         .route("/v1/instruments/{inst_id}/hw/scan", post(hw_scan_handler))
@@ -1160,6 +1870,7 @@ pub fn build_router(state: HubState) -> Router {
         .nest_service("/ui/components", ServeDir::new(&components_dir))
         .nest_service("/ui/stages", ServeDir::new(&stages_dir))
         .nest_service("/ui/showcase", ServeDir::new(&showcase_dir))
+        .layer(DefaultBodyLimit::max(DEFAULT_HTTP_BODY_LIMIT_BYTES))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             security_middleware,
@@ -1464,19 +2175,16 @@ async fn get_hub_pairing_handler(State(state): State<HubState>, headers: HeaderM
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let (hub_id, bind_host, primary_inst) = state
-        .inner
-        .lock()
-        .map(|g| {
-            let inst = g
-                .instruments
-                .keys()
-                .next()
-                .cloned()
-                .unwrap_or_else(|| "xl7".to_string());
-            (g.hub_id.clone(), g.bind_host.clone(), inst)
-        })
-        .unwrap_or_else(|_| ("synthmod-hub".to_string(), "127.0.0.1".to_string(), "xl7".to_string()));
+    let (hub_id, bind_host, primary_inst) = {
+        let g = lock_unpoisoned(&state.inner);
+        let inst = g
+            .slot_to_inst
+            .get(&0)
+            .cloned()
+            .or_else(|| g.instruments.keys().next().cloned())
+            .unwrap_or_else(|| "xl7".to_string());
+        (g.hub_id.clone(), g.bind_host.clone(), inst)
+    };
     let port = state.allowlist.port();
     let lan_hosts = state.allowlist.lan_hosts();
     let lan_enabled = bind_host == "0.0.0.0"
@@ -1607,25 +2315,17 @@ async fn get_instrument_panels(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let (profile_id, profile_opt, ui_views) = match state.inner.lock() {
-        Ok(guard) => {
-            let Some(inst) = guard.instruments.get(&inst_id) else {
-                return json_error_response(
-                    StatusCode::NOT_FOUND,
-                    ErrorCode::UnknownInstrument,
-                    format!("unknown instrument '{inst_id}'"),
-                );
-            };
-            let views = guard.db.list_ui_views().unwrap_or_default();
-            (inst.profile.meta.id.clone(), inst.profile.clone(), views)
-        }
-        Err(_) => {
+    let (profile_id, profile_opt, ui_views) = {
+        let guard = lock_unpoisoned(&state.inner);
+        let Some(inst) = guard.instruments.get(&inst_id) else {
             return json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                "state lock poisoned",
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
             );
-        }
+        };
+        let views = guard.db.list_ui_views().unwrap_or_default();
+        (inst.profile.meta.id.clone(), inst.profile.clone(), views)
     };
 
     let mut ordered_ids: Vec<String> = Vec::new();
@@ -1687,34 +2387,36 @@ async fn get_instrument_panels(
         if !matches {
             continue;
         }
-        let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&view.view_json) else {
+        let Ok(mut spec) = serde_json::from_str::<PanelSpec>(&view.view_json) else {
             continue;
         };
-        let panel_id = val
-            .get("id")
-            .and_then(|v| v.as_str())
-            .unwrap_or(&view.view_id)
-            .to_string();
+        if spec.id.is_empty() {
+            spec.id = view.view_id.clone();
+        }
+        if spec.id.starts_with("__meta.") {
+            continue;
+        }
+        if spec.name.is_empty() {
+            spec.name = view.name.clone();
+        }
+        if spec.profile_id.is_empty() {
+            spec.profile_id = profile_id.clone();
+        }
+        let panel_id = spec.id.clone();
         let has_official = official_ids.contains(&panel_id);
         // Only override an official file when the ui_view is a non-builtin user panel.
         if has_official && view.is_builtin {
             continue;
         }
-        let validation_json = serde_json::from_value::<PanelSpec>(val.clone())
-            .ok()
-            .map(|spec| validate_panel(&spec, Some(&profile_opt)))
-            .and_then(|rep| serde_json::to_value(&rep).ok());
+        let report = validate_panel(&spec, Some(&profile_opt));
+        let Ok(mut val) = serde_json::to_value(&spec) else {
+            continue;
+        };
         if let Some(obj) = val.as_object_mut() {
-            obj.entry("id".to_string())
-                .or_insert_with(|| serde_json::json!(view.view_id));
-            obj.entry("name".to_string())
-                .or_insert_with(|| serde_json::json!(view.name));
-            obj.entry("profile_id".to_string())
-                .or_insert_with(|| serde_json::json!(profile_id));
             obj.insert("_source".into(), serde_json::json!("ui_view"));
             obj.insert("has_official_base".into(), serde_json::json!(has_official));
             obj.insert("is_builtin".into(), serde_json::json!(view.is_builtin));
-            if let Some(vjson) = validation_json {
+            if let Ok(vjson) = serde_json::to_value(&report) {
                 obj.insert("_validation".into(), vjson);
             }
         }
@@ -1746,6 +2448,13 @@ async fn put_instrument_panel(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
+    if panel_id.trim().starts_with("__meta.") {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "reserved __meta.* view IDs cannot be modified via /panels",
+        );
+    }
 
     // Accept either raw PanelSpec JSON OR `{ "panel": PanelSpec, "set_default"?: bool }`.
     let (panel_raw, set_default) = match body.get("panel") {
@@ -1770,13 +2479,7 @@ async fn put_instrument_panel(
         }
     };
 
-    let Ok(guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
+    let guard = lock_unpoisoned(&state.inner);
     let Some(inst) = guard.instruments.get(&inst_id) else {
         return json_error_response(
             StatusCode::NOT_FOUND,
@@ -1785,6 +2488,14 @@ async fn put_instrument_panel(
         );
     };
     let profile_id = inst.profile.meta.id.clone();
+
+    if spec.id.starts_with("__meta.") {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "reserved __meta.* view IDs cannot be modified via /panels",
+        );
+    }
 
     if spec.id != panel_id {
         return (
@@ -1888,18 +2599,42 @@ async fn delete_instrument_panel(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let Ok(guard) = state.inner.lock() else {
+    if panel_id.trim().starts_with("__meta.") {
         return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "reserved __meta.* view IDs cannot be deleted via /panels",
         );
-    };
-    if !guard.instruments.contains_key(&inst_id) {
+    }
+    let guard = lock_unpoisoned(&state.inner);
+    let Some(inst) = guard.instruments.get(&inst_id) else {
         return json_error_response(
             StatusCode::NOT_FOUND,
             ErrorCode::UnknownInstrument,
             format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    let profile_id = &inst.profile.meta.id;
+    let existing = match guard.db.get_ui_view(&panel_id) {
+        Ok(Some(v)) => v,
+        Ok(None) => {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::InvalidSchema,
+                format!("user panel '{panel_id}' not found"),
+            );
+        }
+        Err(e) => return engine_err_response(e),
+    };
+    let targets: Vec<String> = serde_json::from_str(&existing.targets_json).unwrap_or_default();
+    let belongs = targets
+        .iter()
+        .any(|t| t == "*" || t == &inst_id || t == profile_id);
+    if !belongs {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidSchema,
+            format!("user panel '{panel_id}' does not belong to instrument '{inst_id}'"),
         );
     }
     match guard.db.delete_ui_view(&panel_id) {
@@ -2052,21 +2787,18 @@ async fn get_patch_handler(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let Ok(guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
-    if !guard.instruments.contains_key(&inst_id) {
+    let guard = lock_unpoisoned(&state.inner);
+    let Some(inst) = guard.instruments.get(&inst_id) else {
         return json_error_response(
             StatusCode::NOT_FOUND,
             ErrorCode::UnknownInstrument,
             format!("unknown instrument '{inst_id}'"),
         );
-    }
-    match guard.db.get_patch(&inst_id, &preset_id) {
+    };
+    match guard
+        .db
+        .get_patch_for_profile(&inst_id, &inst.profile.meta.id, &preset_id)
+    {
         Ok(Some(patch)) => Json(serde_json::json!({ "patch": patch })).into_response(),
         Ok(None) => json_error_response(
             StatusCode::NOT_FOUND,
@@ -2085,21 +2817,18 @@ async fn delete_patch_handler(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let Ok(guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
-    if !guard.instruments.contains_key(&inst_id) {
+    let guard = lock_unpoisoned(&state.inner);
+    let Some(inst) = guard.instruments.get(&inst_id) else {
         return json_error_response(
             StatusCode::NOT_FOUND,
             ErrorCode::UnknownInstrument,
             format!("unknown instrument '{inst_id}'"),
         );
-    }
-    match guard.db.delete_preset(&preset_id) {
+    };
+    match guard
+        .db
+        .delete_patch_for_profile(&inst.profile.meta.id, &preset_id)
+    {
         Ok(true) => Json(serde_json::json!({ "deleted": true })).into_response(),
         Ok(false) => json_error_response(
             StatusCode::NOT_FOUND,
@@ -2153,86 +2882,106 @@ async fn put_settings_handler(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let Ok(mut guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
-    let Some((prof_id, display_name, dev_id, default_delay)) = guard.instruments.get(&inst_id).map(|i| {
-        (
-            i.profile.meta.id.clone(),
-            i.display_name.clone(),
-            i.device_id,
-            i.profile.capabilities.packet_delay_ms.default,
-        )
-    }) else {
-        return json_error_response(
-            StatusCode::NOT_FOUND,
-            ErrorCode::UnknownInstrument,
-            format!("unknown instrument '{inst_id}'"),
-        );
-    };
+    let ports_a_changed =
+        body.get("midi_in_port").is_some() || body.get("midi_out_port").is_some();
+    let ports_changed = ports_a_changed || body.get("midi_out_port_b").is_some();
 
-    let current = match guard
-        .db
-        .get_settings(&inst_id, &prof_id, &display_name, dev_id, default_delay)
-    {
-        Ok(s) => s,
-        Err(e) => return engine_err_response(e),
-    };
-
-    let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| serde_json::json!({}));
-    if let (Some(dst), Some(src)) = (merged.as_object_mut(), body.as_object()) {
-        for (k, v) in src {
-            dst.insert(k.clone(), v.clone());
-        }
-        dst.insert("inst_id".into(), serde_json::json!(inst_id));
-    }
-    let next: SettingsDto = match serde_json::from_value(merged) {
-        Ok(s) => s,
-        Err(e) => {
+    let (saved, is_primary) = {
+        let mut guard = lock_unpoisoned(&state.inner);
+        let Some((prof_id, display_name, dev_id, default_delay, inst_slot)) =
+            guard.instruments.get(&inst_id).map(|i| {
+                (
+                    i.profile.meta.id.clone(),
+                    i.display_name.clone(),
+                    i.device_id,
+                    i.profile.capabilities.packet_delay_ms.default,
+                    i.inst_slot,
+                )
+            })
+        else {
             return json_error_response(
-                StatusCode::BAD_REQUEST,
-                ErrorCode::ValueOutOfRange,
-                format!("invalid settings payload: {e}"),
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+
+        let current = match guard
+            .db
+            .get_settings(&inst_id, &prof_id, &display_name, dev_id, default_delay)
+        {
+            Ok(s) => s,
+            Err(e) => return engine_err_response(e),
+        };
+
+        let mut merged = serde_json::to_value(&current).unwrap_or_else(|_| serde_json::json!({}));
+        if let (Some(dst), Some(src)) = (merged.as_object_mut(), body.as_object()) {
+            for (k, v) in src {
+                dst.insert(k.clone(), v.clone());
+            }
+            dst.insert("inst_id".into(), serde_json::json!(inst_id));
+        }
+        let next: SettingsDto = match serde_json::from_value(merged) {
+            Ok(s) => s,
+            Err(e) => {
+                return json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::ValueOutOfRange,
+                    format!("invalid settings payload: {e}"),
+                );
+            }
+        };
+
+        let saved = match guard.db.put_settings(&prof_id, &next) {
+            Ok(saved) => {
+                if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+                    let dev_changed = inst.device_id != saved.sysex_device_id;
+                    inst.device_id = saved.sysex_device_id;
+                    inst.display_name = saved.display_name.clone();
+                    inst.mux.set_q2_packet_delay_ms(saved.packet_delay_ms);
+                    if dev_changed || ports_changed {
+                        inst.mux.reset_running_status();
+                        inst.mux.reset_tx_context(None);
+                        inst.shadow
+                            .reset_contexts_on_reconnect(inst.profile.capabilities.two_way);
+                        inst.last_mux_status = None;
+                    }
+                }
+                saved
+            }
+            Err(e) => return engine_err_response(e),
+        };
+        (saved, inst_slot == 0)
+    };
+
+    if is_primary {
+        state
+            .midi
+            .set_soft_thru_mode(parse_soft_thru_mode(&saved.soft_thru));
+    }
+
+    if ports_changed {
+        if is_primary && ports_a_changed {
+            state.midi.rebind_hardware_ports(
+                saved.midi_in_port.as_deref(),
+                saved.midi_out_port.as_deref(),
             );
         }
-    };
-
-    let saved = match guard.db.put_settings(&prof_id, &next) {
-        Ok(saved) => {
-            if let Some(inst) = guard.instruments.get_mut(&inst_id) {
-                inst.device_id = saved.sysex_device_id;
-                inst.display_name = saved.display_name.clone();
-                inst.mux.set_q2_packet_delay_ms(saved.packet_delay_ms);
-            }
-            saved
-        }
-        Err(e) => return engine_err_response(e),
-    };
-    drop(guard);
-
-    let ports_changed = body.get("midi_in_port").is_some() || body.get("midi_out_port").is_some();
-    if ports_changed {
-        let pref_in = saved
-            .midi_in_port
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let pref_out = saved
-            .midi_out_port
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        state.midi.rebind_hardware_ports(pref_in, pref_out);
+        state.port_pool.configure_instrument_ports(
+            &inst_id,
+            saved.midi_in_port.as_deref(),
+            saved.midi_out_port.as_deref(),
+            saved.midi_out_port_b.as_deref(),
+        );
     }
 
+    let port_snap = state.port_pool.instrument_ports(&inst_id);
     Json(serde_json::json!({
         "settings": saved,
         "active_midi_in": state.midi.hardware_in_port(),
         "active_midi_out": state.midi.hardware_out_port(),
+        "active_midi_out_b": port_snap.midi_out_port_b,
+        "port_b_live": port_snap.port_b_live,
         "midi_mock_mode": state.midi.is_mock_mode(),
     }))
     .into_response()
@@ -2364,19 +3113,31 @@ async fn delete_config_handler(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let Ok(guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
+    let guard = lock_unpoisoned(&state.inner);
     if !guard.instruments.contains_key(&inst_id) {
         return json_error_response(
             StatusCode::NOT_FOUND,
             ErrorCode::UnknownInstrument,
             format!("unknown instrument '{inst_id}'"),
         );
+    }
+    match guard.db.get_config(&config_id) {
+        Ok(Some(existing)) if existing.inst_id != inst_id => {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::InvalidSchema,
+                format!("config '{config_id}' not found for instrument '{inst_id}'"),
+            );
+        }
+        Ok(None) => {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::InvalidSchema,
+                format!("config '{config_id}' not found"),
+            );
+        }
+        Err(e) => return engine_err_response(e),
+        Ok(Some(_)) => {}
     }
     match guard.db.delete_config(&config_id) {
         Ok(true) => Json(serde_json::json!({ "deleted": true })).into_response(),
@@ -2431,27 +3192,76 @@ async fn import_handler(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let Ok(guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
+    let (res, synced_ports, primary_soft_thru) = {
+        let mut guard = lock_unpoisoned(&state.inner);
+        let inst_profiles: BTreeMap<String, String> = guard
+            .instruments
+            .iter()
+            .map(|(id, inst)| (id.clone(), inst.profile.meta.id.clone()))
+            .collect();
+        let res = match guard.db.import_bundle(&bundle, |inst_id| {
+            inst_profiles
+                .get(inst_id)
+                .cloned()
+                .unwrap_or_else(|| inst_id.to_string())
+        }) {
+            Ok(r) => r,
+            Err(e) => return engine_err_response(e),
+        };
+
+        let mut synced = Vec::new();
+        let mut soft_thru_opt = None;
+        let HubInner {
+            instruments, db, ..
+        } = &mut *guard;
+        for inst in instruments.values_mut() {
+            if let Ok(s) = db.get_settings(
+                &inst.inst_id,
+                &inst.profile.meta.id,
+                &inst.display_name,
+                inst.device_id,
+                inst.profile.capabilities.packet_delay_ms.default,
+            ) {
+                inst.device_id = s.sysex_device_id;
+                inst.display_name = s.display_name.clone();
+                inst.mux.set_q2_packet_delay_ms(s.packet_delay_ms);
+                inst.mux.reset_running_status();
+                inst.mux.reset_tx_context(None);
+                inst.shadow
+                    .reset_contexts_on_reconnect(inst.profile.capabilities.two_way);
+                if inst.inst_slot == 0 {
+                    soft_thru_opt = Some(parse_soft_thru_mode(&s.soft_thru));
+                }
+                synced.push((
+                    inst.inst_id.clone(),
+                    inst.inst_slot == 0,
+                    s.midi_in_port,
+                    s.midi_out_port,
+                    s.midi_out_port_b,
+                ));
+            }
+        }
+        (res, synced, soft_thru_opt)
     };
-    let inst_profiles: BTreeMap<String, String> = guard
-        .instruments
-        .iter()
-        .map(|(id, inst)| (id.clone(), inst.profile.meta.id.clone()))
-        .collect();
-    match guard.db.import_bundle(&bundle, |inst_id| {
-        inst_profiles
-            .get(inst_id)
-            .cloned()
-            .unwrap_or_else(|| inst_id.to_string())
-    }) {
-        Ok(res) => Json(res).into_response(),
-        Err(e) => engine_err_response(e),
+
+    if let Some(mode) = primary_soft_thru {
+        state.midi.set_soft_thru_mode(mode);
     }
+    for (iid, is_primary, in_p, out_a, out_b) in synced_ports {
+        if is_primary && (in_p.is_some() || out_a.is_some()) {
+            state
+                .midi
+                .rebind_hardware_ports(in_p.as_deref(), out_a.as_deref());
+        }
+        state.port_pool.configure_instrument_ports(
+            &iid,
+            in_p.as_deref(),
+            out_a.as_deref(),
+            out_b.as_deref(),
+        );
+    }
+
+    Json(res).into_response()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -2554,12 +3364,93 @@ async fn hw_slots_handler(
     .into_response()
 }
 
+fn reset_instrument_after_sysex_locked(inst: &mut ManagedInstrument) {
+    inst.mux.reset_running_status();
+    inst.mux.reset_tx_context(None);
+    inst.last_mux_status = None;
+}
+
+fn extract_storage_field_params(
+    storage: &synthmod_core::storage::StorageSpec,
+    patch: &synthmod_core::wire::PatchDto,
+) -> BTreeMap<String, i32> {
+    let mut out = BTreeMap::new();
+    for field in &storage.field_map {
+        if let Some(jv) = patch.params.get(&field.param_id) {
+            if let Some(n) = jv.as_i64() {
+                out.insert(field.param_id.clone(), n as i32);
+            } else if let Some(b) = jv.as_bool() {
+                out.insert(field.param_id.clone(), if b { 1 } else { 0 });
+            }
+        }
+    }
+    out
+}
+
+fn extract_bank_container_slot(
+    storage: &synthmod_core::storage::StorageSpec,
+    bc: &synthmod_core::storage::BankContainerDef,
+    bank_unpacked: &[u8],
+    slot: u16,
+) -> Result<Vec<u8>, EngineError> {
+    let payload_only_len = bc.slots_per_bank * bc.slot_stride_bytes;
+    if bank_unpacked.len() == payload_only_len {
+        let idx = slot as usize;
+        if idx >= bc.slots_per_bank {
+            return Err(EngineError::Storage(
+                synthmod_core::storage::StorageError::SlotOutOfRange {
+                    bank_id: "bank_container".into(),
+                    slot,
+                },
+            ));
+        }
+        let start = idx * bc.slot_stride_bytes;
+        return Ok(bank_unpacked[start..start + bc.slot_stride_bytes].to_vec());
+    }
+    Ok(storage.extract_bank_slot(bank_unpacked, slot)?)
+}
+
+fn splice_bank_container_slot(
+    storage: &synthmod_core::storage::StorageSpec,
+    bc: &synthmod_core::storage::BankContainerDef,
+    bank_unpacked: &[u8],
+    slot: u16,
+    slot_unpacked: &[u8],
+) -> Result<Vec<u8>, EngineError> {
+    let payload_only_len = bc.slots_per_bank * bc.slot_stride_bytes;
+    if bank_unpacked.len() == payload_only_len {
+        let idx = slot as usize;
+        if idx >= bc.slots_per_bank {
+            return Err(EngineError::Storage(
+                synthmod_core::storage::StorageError::SlotOutOfRange {
+                    bank_id: "bank_container".into(),
+                    slot,
+                },
+            ));
+        }
+        if slot_unpacked.len() != bc.slot_stride_bytes {
+            return Err(EngineError::InvalidDump(format!(
+                "slot buffer length {} != slot_stride_bytes {}",
+                slot_unpacked.len(),
+                bc.slot_stride_bytes
+            )));
+        }
+        let mut out = bank_unpacked.to_vec();
+        let start = idx * bc.slot_stride_bytes;
+        out[start..start + bc.slot_stride_bytes].copy_from_slice(slot_unpacked);
+        return Ok(out);
+    }
+    Ok(storage.splice_bank_container(bank_unpacked, slot, slot_unpacked)?)
+}
+
+fn now_iso_utc_approx() -> String {
+    format!("unix_ms:{}", now_epoch_ms())
+}
+
 fn require_live_din_or_mock_mode(state: &HubState, inst_id: &str) -> Result<bool, Response> {
-    let exists = state
-        .inner
-        .lock()
-        .map(|g| g.instruments.contains_key(inst_id))
-        .unwrap_or(false);
+    let exists = lock_unpoisoned(&state.inner)
+        .instruments
+        .contains_key(inst_id);
     if !exists {
         return Err(json_error_response(
             StatusCode::NOT_FOUND,
@@ -2605,58 +3496,146 @@ async fn hw_scan_handler(
     };
 
     if use_live_din {
-        let timeout = Duration::from_millis(state.live_din_timeout_ms);
-        let st = state.clone();
-        let join = tokio::task::spawn_blocking(move || {
-            let mut transport = LiveDinTransport::with_timeout(st.midi.clone(), timeout, 1);
-            let res = {
-                let Ok(mut guard) = st.inner.lock() else {
-                    return Err(EngineError::InvalidMessage("state lock poisoned".into()));
-                };
-                let inner = &mut *guard;
-                let Some(inst) = inner.instruments.get_mut(&inst_id) else {
-                    return Err(EngineError::NotFound(format!("instrument '{inst_id}'")));
-                };
-                let mode = body.mode.as_deref().unwrap_or("names");
-                LibrarianEngine::scan_bank(
-                    &inst.profile,
-                    &inner.db,
-                    &mut transport,
-                    &inst_id,
-                    inst.device_id,
-                    body.bank_id.as_deref(),
-                    mode,
-                    body.max_slots,
-                )
+        let mode_str = body.mode.clone().unwrap_or_else(|| "names".to_string());
+        let prep = {
+            let guard = lock_unpoisoned(&state.inner);
+            let Some(inst) = guard.instruments.get(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
             };
-            st.flush_deferred_din_rx();
-            res
+            let Some(storage) = inst
+                .profile
+                .storage
+                .as_ref()
+                .filter(|s| s.tier != StorageTier::None)
+            else {
+                return engine_err_response(EngineError::StorageUnsupported(
+                    inst.profile.meta.id.clone(),
+                ));
+            };
+            let bank = match body.bank_id.as_deref().filter(|s| !s.is_empty()) {
+                Some(bid) => match storage.bank_by_id(bid) {
+                    Some(b) => b.clone(),
+                    None => return engine_err_response(EngineError::UnknownBank(bid.to_string())),
+                },
+                None => match storage.banks.first() {
+                    Some(b) => b.clone(),
+                    None => return engine_err_response(EngineError::UnknownBank("none".into())),
+                },
+            };
+            let use_fast_names = mode_str != "full"
+                && storage
+                    .name_query
+                    .as_ref()
+                    .is_some_and(|nq| !nq.request_frame.is_empty());
+            let is_bank_container =
+                !use_fast_names && storage.transfer.kind == TransferKind::BankContainer;
+            let cap_end = match body.max_slots {
+                Some(n) if n > 0 => bank.slot_start.saturating_add(n - 1).min(bank.slot_end),
+                _ => bank.slot_end,
+            };
+            (
+                inst.profile.clone(),
+                inst.device_id,
+                bank,
+                use_fast_names,
+                is_bank_container,
+                cap_end,
+            )
+        };
+
+        let _din_guard = state.acquire_din_tx_exclusive().await;
+        let timeout = Duration::from_millis(state.live_din_timeout_ms);
+        let midi = state.midi.clone();
+        let (profile_cl, device_id, bank_cl, use_fast_names, is_bank_container, cap_end) = prep;
+        let bank_id_selected = bank_cl.id.clone();
+
+        let captured_join = tokio::task::spawn_blocking(move || -> Result<PreCapturedTransport, EngineError> {
+            let mut transport = LiveDinTransport::with_timeout(midi, timeout, 1);
+            let mut pre = PreCapturedTransport::default();
+            transport.select_bank(&profile_cl, device_id, &bank_cl)?;
+            if is_bank_container {
+                let frames =
+                    transport.request_dump(&profile_cl, device_id, &bank_cl, bank_cl.slot_start)?;
+                pre.dumps.push_back(frames);
+            } else if use_fast_names {
+                for slot in bank_cl.slot_start..=cap_end {
+                    let name = transport.query_name(&profile_cl, device_id, &bank_cl, slot)?;
+                    pre.names.push_back(name);
+                }
+            } else {
+                for slot in bank_cl.slot_start..=cap_end {
+                    transport.select_bank(&profile_cl, device_id, &bank_cl)?;
+                    let frames = transport.request_dump(&profile_cl, device_id, &bank_cl, slot)?;
+                    pre.dumps.push_back(frames);
+                }
+            }
+            Ok(pre)
         })
         .await;
-        return match join {
-            Ok(Ok(res)) => Json(serde_json::json!({
+
+        let mut pre = match captured_join {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => {
+                drop(_din_guard);
+                state.flush_deferred_din_rx();
+                state.flush_mux_tx(now_epoch_ms());
+                return engine_err_response(e);
+            }
+            Err(e) => {
+                drop(_din_guard);
+                state.flush_deferred_din_rx();
+                state.flush_mux_tx(now_epoch_ms());
+                return json_error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::InternalError,
+                    format!("live DIN scan task failed: {e}"),
+                );
+            }
+        };
+
+        let commit_res = {
+            let mut guard = lock_unpoisoned(&state.inner);
+            let inner = &mut *guard;
+            let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
+            };
+            reset_instrument_after_sysex_locked(inst);
+            LibrarianEngine::scan_bank(
+                &inst.profile,
+                &inner.db,
+                &mut pre,
+                &inst_id,
+                inst.device_id,
+                Some(&bank_id_selected),
+                &mode_str,
+                body.max_slots,
+            )
+        };
+        drop(_din_guard);
+        state.flush_deferred_din_rx();
+        state.flush_mux_tx(now_epoch_ms());
+
+        return match commit_res {
+            Ok(res) => Json(serde_json::json!({
                 "scanned": res.scanned,
                 "bank_id": res.bank_id,
                 "elapsed_ms": res.elapsed_ms,
                 "slots": res.slots,
             }))
             .into_response(),
-            Ok(Err(e)) => engine_err_response(e),
-            Err(e) => json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                format!("live DIN scan task failed: {e}"),
-            ),
+            Err(e) => engine_err_response(e),
         };
     }
 
-    let Ok(mut guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
+    let mut guard = lock_unpoisoned(&state.inner);
     let inner = &mut *guard;
     let Some(inst) = inner.instruments.get_mut(&inst_id) else {
         return json_error_response(
@@ -2714,56 +3693,114 @@ async fn hw_pull_handler(
     };
 
     if use_live_din {
-        let timeout = Duration::from_millis(state.live_din_timeout_ms);
-        let st = state.clone();
-        let join = tokio::task::spawn_blocking(move || {
-            let mut transport = LiveDinTransport::with_timeout(st.midi.clone(), timeout, 1);
-            let res = {
-                let Ok(mut guard) = st.inner.lock() else {
-                    return Err(EngineError::InvalidMessage("state lock poisoned".into()));
-                };
-                let inner = &mut *guard;
-                let Some(inst) = inner.instruments.get_mut(&inst_id) else {
-                    return Err(EngineError::NotFound(format!("instrument '{inst_id}'")));
-                };
-                LibrarianEngine::pull_slot(
-                    &inst.profile,
-                    &inner.db,
-                    &mut transport,
-                    &inst_id,
-                    inst.device_id,
-                    &body.bank_id,
-                    body.slot,
-                    body.save_to_library,
-                )
+        let prep = {
+            let guard = lock_unpoisoned(&state.inner);
+            let Some(inst) = guard.instruments.get(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
             };
-            st.flush_deferred_din_rx();
-            res
-        })
-        .await;
-        return match join {
-            Ok(Ok(res)) => Json(serde_json::json!({
+            let Some(storage) = inst
+                .profile
+                .storage
+                .as_ref()
+                .filter(|s| s.tier != StorageTier::None)
+            else {
+                return engine_err_response(EngineError::StorageUnsupported(
+                    inst.profile.meta.id.clone(),
+                ));
+            };
+            let Some(bank) = storage.bank_by_id(&body.bank_id) else {
+                return engine_err_response(EngineError::UnknownBank(body.bank_id.clone()));
+            };
+            if !bank.is_slot_in_range(body.slot) {
+                return engine_err_response(EngineError::Storage(
+                    synthmod_core::storage::StorageError::SlotOutOfRange {
+                        bank_id: bank.id.clone(),
+                        slot: body.slot,
+                    },
+                ));
+            }
+            (inst.profile.clone(), inst.device_id, bank.clone())
+        };
+
+        let _din_guard = state.acquire_din_tx_exclusive().await;
+        let timeout = Duration::from_millis(state.live_din_timeout_ms);
+        let midi = state.midi.clone();
+        let slot = body.slot;
+        let (profile_cl, device_id, bank_cl) = prep;
+
+        let captured_join =
+            tokio::task::spawn_blocking(move || -> Result<PreCapturedTransport, EngineError> {
+                let mut transport = LiveDinTransport::with_timeout(midi, timeout, 1);
+                transport.select_bank(&profile_cl, device_id, &bank_cl)?;
+                let frames = transport.request_dump(&profile_cl, device_id, &bank_cl, slot)?;
+                let mut pre = PreCapturedTransport::default();
+                pre.dumps.push_back(frames);
+                Ok(pre)
+            })
+            .await;
+
+        let mut pre = match captured_join {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => {
+                drop(_din_guard);
+                state.flush_deferred_din_rx();
+                state.flush_mux_tx(now_epoch_ms());
+                return engine_err_response(e);
+            }
+            Err(e) => {
+                drop(_din_guard);
+                state.flush_deferred_din_rx();
+                state.flush_mux_tx(now_epoch_ms());
+                return json_error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::InternalError,
+                    format!("live DIN pull task failed: {e}"),
+                );
+            }
+        };
+
+        let commit_res = {
+            let mut guard = lock_unpoisoned(&state.inner);
+            let inner = &mut *guard;
+            let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
+            };
+            reset_instrument_after_sysex_locked(inst);
+            LibrarianEngine::pull_slot(
+                &inst.profile,
+                &inner.db,
+                &mut pre,
+                &inst_id,
+                inst.device_id,
+                &body.bank_id,
+                body.slot,
+                body.save_to_library,
+            )
+        };
+        drop(_din_guard);
+        state.flush_deferred_din_rx();
+        state.flush_mux_tx(now_epoch_ms());
+
+        return match commit_res {
+            Ok(res) => Json(serde_json::json!({
                 "patch": res.patch,
                 "backup_id": res.backup_id,
                 "bytes_received": res.bytes_received,
             }))
             .into_response(),
-            Ok(Err(e)) => engine_err_response(e),
-            Err(e) => json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                format!("live DIN pull task failed: {e}"),
-            ),
+            Err(e) => engine_err_response(e),
         };
     }
 
-    let Ok(mut guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
+    let mut guard = lock_unpoisoned(&state.inner);
     let inner = &mut *guard;
     let Some(inst) = inner.instruments.get_mut(&inst_id) else {
         return json_error_response(
@@ -2816,13 +3853,7 @@ async fn hw_write_handler(
     }
 
     if body.dry_run {
-        let Ok(guard) = state.inner.lock() else {
-            return json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                "state lock poisoned",
-            );
-        };
+        let guard = lock_unpoisoned(&state.inner);
         let Some(inst) = guard.instruments.get(&inst_id) else {
             return json_error_response(
                 StatusCode::NOT_FOUND,
@@ -2864,64 +3895,296 @@ async fn hw_write_handler(
     };
 
     if use_live_din {
-        let timeout = Duration::from_millis(state.live_din_timeout_ms);
-        let st = state.clone();
-        let join = tokio::task::spawn_blocking(move || {
-            let mut transport = LiveDinTransport::with_timeout(st.midi.clone(), timeout, 1);
-            let res = {
-                let Ok(mut guard) = st.inner.lock() else {
-                    return Err(EngineError::InvalidMessage("state lock poisoned".into()));
-                };
-                let inner = &mut *guard;
-                let Some(inst) = inner.instruments.get_mut(&inst_id) else {
-                    return Err(EngineError::NotFound(format!("instrument '{inst_id}'")));
-                };
-                let experimental_hw_write = inner
-                    .db
-                    .get_settings(
-                        &inst_id,
-                        &inst.profile.meta.id,
-                        &inst.display_name,
-                        inst.device_id,
-                        inst.profile.capabilities.packet_delay_ms.default,
-                    )
-                    .map(|s| s.experimental_hw_write)
-                    .unwrap_or(false);
-                let req = HwWriteRequest {
-                    inst_id: inst_id.clone(),
-                    preset_id: body.preset_id,
-                    bank_id: body.bank_id,
-                    slot: body.slot,
-                    device_id: inst.device_id,
-                    allow_hw_write: body.allow_hw_write,
-                    experimental_hw_write,
-                    params_override: None,
-                    name_override: body.name,
-                };
-                LibrarianEngine::live_write(&inst.profile, &inner.db, &mut transport, &req)
+        let start = std::time::Instant::now();
+        let prep = {
+            let guard = lock_unpoisoned(&state.inner);
+            let Some(inst) = guard.instruments.get(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
             };
-            st.flush_deferred_din_rx();
-            res
+            let experimental_hw_write = guard
+                .db
+                .get_settings(
+                    &inst_id,
+                    &inst.profile.meta.id,
+                    &inst.display_name,
+                    inst.device_id,
+                    inst.profile.capabilities.packet_delay_ms.default,
+                )
+                .map(|s| s.experimental_hw_write)
+                .unwrap_or(false);
+            if !body.allow_hw_write || !experimental_hw_write {
+                return engine_err_response(EngineError::HardwareWriteDisabled);
+            }
+            if inst.device_id == 0x7F {
+                return engine_err_response(EngineError::BroadcastIdRefused);
+            }
+            let Some(storage) = inst
+                .profile
+                .storage
+                .as_ref()
+                .filter(|s| s.tier != StorageTier::None)
+            else {
+                return engine_err_response(EngineError::StorageUnsupported(
+                    inst.profile.meta.id.clone(),
+                ));
+            };
+            let bank = match storage.check_slot_writable(&body.bank_id, body.slot) {
+                Ok(b) => b.clone(),
+                Err(e) => return engine_err_response(EngineError::Storage(e)),
+            };
+            let patch = match guard
+                .db
+                .get_patch_for_profile(&inst_id, &inst.profile.meta.id, &body.preset_id)
+            {
+                Ok(Some(p)) => p,
+                Ok(None) => {
+                    return engine_err_response(EngineError::NotFound(format!(
+                        "patch '{}'",
+                        body.preset_id
+                    )));
+                }
+                Err(e) => return engine_err_response(e),
+            };
+            (inst.profile.clone(), inst.device_id, bank, patch)
+        };
+
+        let _din_guard = state.acquire_din_tx_exclusive().await;
+        let timeout = Duration::from_millis(state.live_din_timeout_ms);
+        let midi_pull = state.midi.clone();
+        let slot = body.slot;
+        let name_override = body.name.clone();
+        let (profile_cl, device_id, bank_cl, patch) = prep;
+        let profile_for_pull = profile_cl.clone();
+        let bank_for_pull = bank_cl.clone();
+
+        // Step 1 (unlocked DIN I/O): select bank & pull untouched pre-overwrite backup.
+        let pre_pull_join = tokio::task::spawn_blocking(move || -> Result<Vec<Vec<u8>>, EngineError> {
+            let mut transport = LiveDinTransport::with_timeout(midi_pull, timeout, 1);
+            transport.select_bank(&profile_for_pull, device_id, &bank_for_pull)?;
+            transport.request_dump(&profile_for_pull, device_id, &bank_for_pull, slot)
         })
         .await;
-        return match join {
-            Ok(Ok(res)) => Json(res).into_response(),
-            Ok(Err(e)) => engine_err_response(e),
-            Err(e) => json_error_response(
+
+        let orig_frames = match pre_pull_join {
+            Ok(Ok(f)) => f,
+            Ok(Err(e)) => {
+                drop(_din_guard);
+                state.flush_deferred_din_rx();
+                state.flush_mux_tx(now_epoch_ms());
+                return engine_err_response(e);
+            }
+            Err(e) => {
+                drop(_din_guard);
+                state.flush_deferred_din_rx();
+                state.flush_mux_tx(now_epoch_ms());
+                return json_error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::InternalError,
+                    format!("live DIN pre-write backup pull failed: {e}"),
+                );
+            }
+        };
+
+        let Some(storage) = profile_cl.storage.as_ref() else {
+            return engine_err_response(EngineError::StorageUnsupported(
+                profile_cl.meta.id.clone(),
+            ));
+        };
+        let orig_full_unpacked = match storage.unpack_dump(&orig_frames) {
+            Ok(u) => u,
+            Err(e) => return engine_err_response(EngineError::Storage(e)),
+        };
+        let (orig_slot_unpacked, bank_container_base) =
+            if storage.transfer.kind == TransferKind::BankContainer {
+                let Some(bc) = storage.transfer.bank_container.as_ref() else {
+                    return engine_err_response(EngineError::StorageUnsupported(
+                        "missing bank_container".into(),
+                    ));
+                };
+                match extract_bank_container_slot(storage, bc, &orig_full_unpacked, slot) {
+                    Ok(sb) => (sb, Some(orig_full_unpacked.clone())),
+                    Err(e) => return engine_err_response(e),
+                }
+            } else {
+                (orig_full_unpacked.clone(), None)
+            };
+
+        let (orig_name, _) = storage
+            .decode_params(&orig_slot_unpacked)
+            .unwrap_or_else(|_| (String::new(), BTreeMap::new()));
+        let desired_params = extract_storage_field_params(storage, &patch);
+        let target_name = name_override.as_deref().unwrap_or(&patch.name);
+        let patched_slot = match storage.apply_params_to_base(
+            &orig_slot_unpacked,
+            Some(target_name),
+            &desired_params,
+        ) {
+            Ok(p) => p,
+            Err(e) => return engine_err_response(EngineError::Storage(e)),
+        };
+        let payload_to_send = if let Some(ref bank_base) = bank_container_base {
+            let Some(bc) = storage.transfer.bank_container.as_ref() else {
+                return engine_err_response(EngineError::StorageUnsupported(
+                    "missing bank_container".into(),
+                ));
+            };
+            match splice_bank_container_slot(storage, bc, bank_base, slot, &patched_slot) {
+                Ok(s) => s,
+                Err(e) => return engine_err_response(e),
+            }
+        } else {
+            patched_slot.clone()
+        };
+        let wire_frames = match storage.encode_dump(device_id, &bank_cl, slot, &payload_to_send) {
+            Ok(wf) => wf,
+            Err(e) => return engine_err_response(EngineError::Storage(e)),
+        };
+        let bytes_sent: usize = wire_frames.iter().map(|f| f.len()).sum();
+
+        // Step 2 (< 1 ms lock): Durably persist pre-overwrite backup to SQLite BEFORE sending any write byte!
+        let backup_id = format!("bk-{inst_id}-{}-{slot}-{}", bank_cl.id, now_epoch_ms());
+        let now_str = now_iso_utc_approx();
+        {
+            let guard = lock_unpoisoned(&state.inner);
+            if let Err(e) = guard.db.insert_hw_backup(&HwSlotBackupRecord {
+                backup_id: backup_id.clone(),
+                inst_id: inst_id.clone(),
+                bank_id: bank_cl.id.clone(),
+                slot,
+                rom_id: bank_cl.rom_id,
+                name: (!orig_name.is_empty()).then_some(orig_name),
+                raw_blob: orig_full_unpacked,
+                sha256: sha256_hex(&orig_slot_unpacked),
+                reason: format!("pre-write {}", patch.preset_id),
+                created_at: now_str.clone(),
+            }) {
+                return engine_err_response(e);
+            }
+        }
+
+        // Step 3 (unlocked DIN I/O): Transmit write frames + post-write action over DIN.
+        let post_write_action = storage.quirks.post_write_action;
+        let requires_mem_prot = storage.quirks.requires_memory_protect_off;
+        let (hw_name, _) = storage
+            .decode_params(&patched_slot)
+            .unwrap_or_else(|_| (target_name.to_string(), BTreeMap::new()));
+        let midi_write = state.midi.clone();
+        let profile_for_write = profile_cl.clone();
+        let bank_for_write = bank_cl.clone();
+
+        let write_join = tokio::task::spawn_blocking(move || -> Result<(), EngineError> {
+            let mut transport = LiveDinTransport::with_timeout(midi_write, timeout, 1);
+            transport.write_dump(
+                &profile_for_write,
+                device_id,
+                &bank_for_write,
+                slot,
+                &wire_frames,
+            )?;
+            transport.post_write_for_part(
+                &profile_for_write,
+                device_id,
+                &bank_for_write,
+                slot,
+                Some(1),
+                post_write_action,
+            )?;
+            Ok(())
+        })
+        .await;
+
+        if let Err(resp) = match write_join {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(engine_err_response(e)),
+            Err(e) => Err(json_error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 ErrorCode::InternalError,
                 format!("live DIN write task failed: {e}"),
-            ),
+            )),
+        } {
+            {
+                let mut guard = lock_unpoisoned(&state.inner);
+                if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+                    reset_instrument_after_sysex_locked(inst);
+                }
+            }
+            drop(_din_guard);
+            state.flush_deferred_din_rx();
+            state.flush_mux_tx(now_epoch_ms());
+            return resp;
+        }
+
+        // Step 4 (< 1 ms lock): Update `hw_slots`, `patch_hw_link`, and reset context.
+        let new_sha = sha256_hex(&patched_slot);
+        let commit_res: Result<(), EngineError> = {
+            let mut guard = lock_unpoisoned(&state.inner);
+            let inner = &mut *guard;
+            if let Some(inst) = inner.instruments.get_mut(&inst_id) {
+                reset_instrument_after_sysex_locked(inst);
+            }
+            inner
+                .db
+                .upsert_hw_slot(&HwSlotRecord {
+                    inst_id: inst_id.clone(),
+                    bank_id: bank_cl.id.clone(),
+                    slot,
+                    rom_id: bank_cl.rom_id,
+                    name: Some(hw_name.clone()),
+                    category: patch.category.clone(),
+                    writable: true,
+                    reserved: false,
+                    raw_blob: Some(patched_slot.clone()),
+                    sha256: Some(new_sha.clone()),
+                    scanned_at: now_str.clone(),
+                })
+                .and_then(|()| {
+                    let link = HwLinkDto {
+                        bank_id: bank_cl.id.clone(),
+                        slot,
+                        rom_id: bank_cl.rom_id,
+                        hw_name: Some(hw_name.clone()),
+                        last_synced_at: Some(now_str),
+                        raw_sha256: Some(new_sha),
+                        sync_state: HwSyncState::Synced,
+                    };
+                    inner
+                        .db
+                        .update_patch_hw_link(&patch.preset_id, &link, Some(&patched_slot))
+                })
         };
+        drop(_din_guard);
+        state.flush_deferred_din_rx();
+        state.flush_mux_tx(now_epoch_ms());
+
+        if let Err(e) = commit_res {
+            return engine_err_response(e);
+        }
+
+        let mut warnings = Vec::new();
+        if requires_mem_prot {
+            warnings.push(
+                "Ensure Memory Protect remains Off while verifying on hardware.".to_string(),
+            );
+        }
+        return Json(LiveWriteResult {
+            written: true,
+            backup_id,
+            bank_id: bank_cl.id,
+            slot,
+            hw_name,
+            bytes_sent,
+            elapsed_ms: start.elapsed().as_millis() as u64,
+            verified: true,
+            warnings,
+        })
+        .into_response();
     }
 
-    let Ok(mut guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
+    let mut guard = lock_unpoisoned(&state.inner);
     let inner = &mut *guard;
     let Some(inst) = inner.instruments.get_mut(&inst_id) else {
         return json_error_response(
@@ -2982,46 +4245,120 @@ async fn hw_restore_backup_handler(
     };
 
     if use_live_din {
-        let timeout = Duration::from_millis(state.live_din_timeout_ms);
-        let st = state.clone();
-        let join = tokio::task::spawn_blocking(move || {
-            let mut transport = LiveDinTransport::with_timeout(st.midi.clone(), timeout, 1);
-            let res = {
-                let Ok(mut guard) = st.inner.lock() else {
-                    return Err(EngineError::InvalidMessage("state lock poisoned".into()));
-                };
-                let inner = &mut *guard;
-                let Some(inst) = inner.instruments.get_mut(&inst_id) else {
-                    return Err(EngineError::NotFound(format!("instrument '{inst_id}'")));
-                };
-                let experimental_hw_write = inner
-                    .db
-                    .get_settings(
-                        &inst_id,
-                        &inst.profile.meta.id,
-                        &inst.display_name,
-                        inst.device_id,
-                        inst.profile.capabilities.packet_delay_ms.default,
-                    )
-                    .map(|s| s.experimental_hw_write)
-                    .unwrap_or(false);
-                LibrarianEngine::restore_backup(
-                    &inst.profile,
-                    &inner.db,
-                    &mut transport,
-                    &inst_id,
-                    inst.device_id,
-                    &body.backup_id,
-                    body.allow_hw_write,
-                    experimental_hw_write,
-                )
+        let start = std::time::Instant::now();
+        let prep = {
+            let guard = lock_unpoisoned(&state.inner);
+            let Some(inst) = guard.instruments.get(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
             };
-            st.flush_deferred_din_rx();
-            res
+            let experimental_hw_write = guard
+                .db
+                .get_settings(
+                    &inst_id,
+                    &inst.profile.meta.id,
+                    &inst.display_name,
+                    inst.device_id,
+                    inst.profile.capabilities.packet_delay_ms.default,
+                )
+                .map(|s| s.experimental_hw_write)
+                .unwrap_or(false);
+            if !body.allow_hw_write || !experimental_hw_write {
+                return engine_err_response(EngineError::HardwareWriteDisabled);
+            }
+            if inst.device_id == 0x7F {
+                return engine_err_response(EngineError::BroadcastIdRefused);
+            }
+            let Some(storage) = inst
+                .profile
+                .storage
+                .as_ref()
+                .filter(|s| s.tier != StorageTier::None)
+            else {
+                return engine_err_response(EngineError::StorageUnsupported(
+                    inst.profile.meta.id.clone(),
+                ));
+            };
+            let backup = match guard.db.get_hw_backup(&body.backup_id) {
+                Ok(Some(b)) if b.inst_id == inst_id => b,
+                Ok(_) => {
+                    return engine_err_response(EngineError::NotFound(format!(
+                        "backup '{}'",
+                        body.backup_id
+                    )));
+                }
+                Err(e) => return engine_err_response(e),
+            };
+            let bank = match storage.check_slot_writable(&backup.bank_id, backup.slot) {
+                Ok(b) => b.clone(),
+                Err(e) => return engine_err_response(EngineError::Storage(e)),
+            };
+            let frames = match storage.encode_dump(
+                inst.device_id,
+                &bank,
+                backup.slot,
+                &backup.raw_blob,
+            ) {
+                Ok(f) => f,
+                Err(e) => return engine_err_response(EngineError::Storage(e)),
+            };
+            (
+                inst.profile.clone(),
+                inst.device_id,
+                bank,
+                backup,
+                frames,
+                storage.quirks.post_write_action,
+            )
+        };
+
+        let _din_guard = state.acquire_din_tx_exclusive().await;
+        let timeout = Duration::from_millis(state.live_din_timeout_ms);
+        let midi = state.midi.clone();
+        let (profile_cl, device_id, bank_cl, backup, frames, post_write_action) = prep;
+        let bytes_sent: usize = frames.iter().map(|f| f.len()).sum();
+        let bank_for_tx = bank_cl.clone();
+        let slot = backup.slot;
+
+        let join = tokio::task::spawn_blocking(move || -> Result<(), EngineError> {
+            let mut transport = LiveDinTransport::with_timeout(midi, timeout, 1);
+            transport.select_bank(&profile_cl, device_id, &bank_for_tx)?;
+            transport.write_dump(&profile_cl, device_id, &bank_for_tx, slot, &frames)?;
+            transport.post_write_for_part(
+                &profile_cl,
+                device_id,
+                &bank_for_tx,
+                slot,
+                Some(1),
+                post_write_action,
+            )?;
+            Ok(())
         })
         .await;
+
+        {
+            let mut guard = lock_unpoisoned(&state.inner);
+            if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+                reset_instrument_after_sysex_locked(inst);
+            }
+        }
+        drop(_din_guard);
+        state.flush_deferred_din_rx();
+        state.flush_mux_tx(now_epoch_ms());
+
         return match join {
-            Ok(Ok(res)) => Json(res).into_response(),
+            Ok(Ok(())) => Json(RestoreBackupResult {
+                restored: true,
+                backup_id: backup.backup_id,
+                bank_id: bank_cl.id,
+                slot: backup.slot,
+                bytes_sent,
+                elapsed_ms: start.elapsed().as_millis() as u64,
+            })
+            .into_response(),
             Ok(Err(e)) => engine_err_response(e),
             Err(e) => json_error_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -3031,13 +4368,7 @@ async fn hw_restore_backup_handler(
         };
     }
 
-    let Ok(mut guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
+    let mut guard = lock_unpoisoned(&state.inner);
     let inner = &mut *guard;
     let Some(inst) = inner.instruments.get_mut(&inst_id) else {
         return json_error_response(
@@ -3118,36 +4449,28 @@ async fn ping_instrument_handler(
         }
     }
 
-    let (device_id, display_name) = match state.inner.lock() {
-        Ok(guard) => {
-            let Some(inst) = guard.instruments.get(&inst_id) else {
-                return json_error_response(
-                    StatusCode::NOT_FOUND,
-                    ErrorCode::UnknownInstrument,
-                    format!("unknown instrument '{inst_id}'"),
-                );
-            };
-            (inst.device_id, inst.display_name.clone())
-        }
-        Err(_) => {
+    let (device_id, display_name) = {
+        let guard = lock_unpoisoned(&state.inner);
+        let Some(inst) = guard.instruments.get(&inst_id) else {
             return json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                "state lock poisoned",
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
             );
-        }
+        };
+        (inst.device_id, inst.display_name.clone())
     };
 
     if state.midi.has_bidirectional_din() {
+        let _din_guard = state.acquire_din_tx_exclusive().await;
         let timeout = Duration::from_millis(state.live_din_timeout_ms);
-        let st = state.clone();
+        let midi = state.midi.clone();
         let iid = inst_id.clone();
         let join = tokio::task::spawn_blocking(move || {
-            let mut transport = LiveDinTransport::with_timeout(st.midi.clone(), timeout, 1);
+            let mut transport = LiveDinTransport::with_timeout(midi, timeout, 1);
             let start = std::time::Instant::now();
             let res = transport.ping_device_inquiry(device_id);
             let latency_ms = start.elapsed().as_millis() as u64;
-            st.flush_deferred_din_rx();
             match res {
                 Ok(reply) => InstrumentPingResponse {
                     ok: true,
@@ -3174,6 +4497,20 @@ async fn ping_instrument_handler(
             }
         })
         .await;
+
+        {
+            let mut guard = lock_unpoisoned(&state.inner);
+            if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+                reset_instrument_after_sysex_locked(inst);
+                if join.as_ref().is_ok_and(|r| r.ok) {
+                    inst.last_hw_activity_ms = Some(now_epoch_ms());
+                }
+            }
+        }
+        drop(_din_guard);
+        state.flush_deferred_din_rx();
+        state.flush_mux_tx(now_epoch_ms());
+
         return match join {
             Ok(resp) => Json(resp).into_response(),
             Err(e) => json_error_response(
@@ -3199,7 +4536,15 @@ async fn ping_instrument_handler(
     // Mock / `--no-midi` mode: record Universal Device Inquiry TX and return simulated identity reply.
     let start = std::time::Instant::now();
     let inquiry = [0xF0, 0x7E, device_id & 0x7F, 0x06, 0x01, 0xF7];
-    state.midi.send_din_out(&inquiry);
+    let _ = state
+        .port_pool
+        .send_instrument_port(&inst_id, MidiCablePort::A, &inquiry);
+    {
+        let mut guard = lock_unpoisoned(&state.inner);
+        if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+            reset_instrument_after_sysex_locked(inst);
+        }
+    }
     let sim_reply_len = 15usize;
     let latency_ms = start.elapsed().as_millis() as u64;
     Json(InstrumentPingResponse {
@@ -3257,23 +4602,46 @@ async fn audition_instrument_handler(
         );
     }
 
+    let part = body.part.unwrap_or(1);
+    if part > 32 {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!("audition part {part} is out of range (expected 0..=32)"),
+        );
+    }
+
     let notes: Vec<u8> = match body.notes {
         Some(v) if !v.is_empty() => v,
         _ => vec![60],
     };
     let vel = body.velocity.unwrap_or(100).clamp(1, 127);
-    let part = body.part.unwrap_or(1);
     let now_ms = now_epoch_ms();
+    let din_busy = state.din_tx_busy.load(Ordering::Acquire);
+
+    if part > 16 && !state.port_pool.has_output_for(&inst_id, MidiCablePort::B) {
+        let exists = lock_unpoisoned(&state.inner)
+            .instruments
+            .contains_key(&inst_id);
+        if !exists {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        }
+        return json_error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::HardwareOffline,
+            format!(
+                "Port B (Parts 17..=32) MIDI output is not connected for '{inst_id}'; configure midi_out_port_b in Synth Settings"
+            ),
+        );
+    }
 
     let mut tx_packets = Vec::new();
     let queued_messages = {
-        let Ok(mut guard) = state.inner.lock() else {
-            return json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                "state lock poisoned",
-            );
-        };
+        let mut guard = lock_unpoisoned(&state.inner);
         let Some(inst) = guard.instruments.get_mut(&inst_id) else {
             return json_error_response(
                 StatusCode::NOT_FOUND,
@@ -3281,53 +4649,104 @@ async fn audition_instrument_handler(
                 format!("unknown instrument '{inst_id}'"),
             );
         };
-        let wire_ch = part
-            .saturating_sub(inst.profile.addressing.part_base_offset)
-            & 0x0F;
         let mut count = 0usize;
 
-        match action.as_str() {
-            "note_on" | "chord" => {
-                for note in notes {
-                    inst.mux
-                        .enqueue_q1(vec![0x90 | wire_ch, note & 0x7F, vel], now_ms);
-                    count += 1;
+        if part > 16 {
+            let (_, wire_ch) = MidiCablePort::for_part(part);
+            match action.as_str() {
+                "note_on" | "chord" => {
+                    for note in notes {
+                        tx_packets.push(TaggedTxPacket {
+                            inst_id: inst_id.clone(),
+                            port: MidiCablePort::B,
+                            bytes: vec![0x90 | wire_ch, note & 0x7F, vel],
+                        });
+                        count += 1;
+                    }
                 }
-            }
-            "note_off" => {
-                for note in notes {
-                    inst.mux
-                        .enqueue_q1(vec![0x80 | wire_ch, note & 0x7F, 0], now_ms);
-                    count += 1;
+                "note_off" => {
+                    for note in notes {
+                        tx_packets.push(TaggedTxPacket {
+                            inst_id: inst_id.clone(),
+                            port: MidiCablePort::B,
+                            bytes: vec![0x80 | wire_ch, note & 0x7F, 0],
+                        });
+                        count += 1;
+                    }
                 }
+                "panic" => {
+                    for cc in [64u8, 120, 123] {
+                        tx_packets.push(TaggedTxPacket {
+                            inst_id: inst_id.clone(),
+                            port: MidiCablePort::B,
+                            bytes: vec![0xB0 | wire_ch, cc, 0],
+                        });
+                        count += 1;
+                    }
+                }
+                _ => unreachable!(),
             }
-            "panic" => {
-                if part == 0 {
-                    let max_ch = inst.profile.capabilities.multitimbral_parts.clamp(1, 16);
-                    for ch in 0..max_ch {
-                        let c = ch & 0x0F;
-                        inst.mux.enqueue_q1(vec![0xB0 | c, 64, 0], now_ms);
-                        inst.mux.enqueue_q1(vec![0xB0 | c, 120, 0], now_ms);
-                        inst.mux.enqueue_q1(vec![0xB0 | c, 123, 0], now_ms);
+        } else {
+            let wire_ch = part
+                .saturating_sub(inst.profile.addressing.part_base_offset)
+                & 0x0F;
+            match action.as_str() {
+                "note_on" | "chord" => {
+                    for note in notes {
+                        inst.mux
+                            .enqueue_q1(vec![0x90 | wire_ch, note & 0x7F, vel], now_ms);
+                        count += 1;
+                    }
+                }
+                "note_off" => {
+                    for note in notes {
+                        inst.mux
+                            .enqueue_q1(vec![0x80 | wire_ch, note & 0x7F, 0], now_ms);
+                        count += 1;
+                    }
+                }
+                "panic" => {
+                    if part == 0 {
+                        let max_ch = inst.profile.capabilities.multitimbral_parts.clamp(1, 16);
+                        for ch in 0..max_ch {
+                            let c = ch & 0x0F;
+                            inst.mux.enqueue_q1(vec![0xB0 | c, 64, 0], now_ms);
+                            inst.mux.enqueue_q1(vec![0xB0 | c, 120, 0], now_ms);
+                            inst.mux.enqueue_q1(vec![0xB0 | c, 123, 0], now_ms);
+                            count += 3;
+                        }
+                        if state.port_pool.has_output_for(&inst_id, MidiCablePort::B)
+                            && inst.profile.capabilities.multitimbral_parts > 16
+                        {
+                            let b_parts =
+                                (inst.profile.capabilities.multitimbral_parts - 16).min(16);
+                            for ch in 0..b_parts {
+                                let c = ch & 0x0F;
+                                for cc in [64u8, 120, 123] {
+                                    tx_packets.push(TaggedTxPacket {
+                                        inst_id: inst_id.clone(),
+                                        port: MidiCablePort::B,
+                                        bytes: vec![0xB0 | c, cc, 0],
+                                    });
+                                    count += 1;
+                                }
+                            }
+                        }
+                    } else {
+                        inst.mux.enqueue_q1(vec![0xB0 | wire_ch, 64, 0], now_ms);
+                        inst.mux.enqueue_q1(vec![0xB0 | wire_ch, 120, 0], now_ms);
+                        inst.mux.enqueue_q1(vec![0xB0 | wire_ch, 123, 0], now_ms);
                         count += 3;
                     }
-                } else {
-                    inst.mux.enqueue_q1(vec![0xB0 | wire_ch, 64, 0], now_ms);
-                    inst.mux.enqueue_q1(vec![0xB0 | wire_ch, 120, 0], now_ms);
-                    inst.mux.enqueue_q1(vec![0xB0 | wire_ch, 123, 0], now_ms);
-                    count += 3;
                 }
+                _ => unreachable!(),
             }
-            _ => unreachable!(),
+            drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
         }
-
-        drain_mux_locked(inst, now_ms, &mut tx_packets);
         count
     };
 
-    for pkt in tx_packets {
-        state.midi.send_din_out(&pkt);
-    }
+    state.send_tagged_packets(tx_packets);
 
     Json(InstrumentAuditionResponse {
         ok: true,
@@ -3387,18 +4806,32 @@ async fn mixer_instrument_handler(
     }
 
     let (cable_port, wire_ch) = MidiCablePort::for_part(body.part);
-    let now_ms = now_epoch_ms();
-
-    let mut pre_tx_packets = Vec::new();
-    let mut mixer_tx_packets = Vec::new();
-    let queued_messages = {
-        let Ok(mut guard) = state.inner.lock() else {
+    if cable_port == MidiCablePort::B && !state.port_pool.has_output_for(&inst_id, MidiCablePort::B)
+    {
+        let exists = lock_unpoisoned(&state.inner)
+            .instruments
+            .contains_key(&inst_id);
+        if !exists {
             return json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                "state lock poisoned",
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
             );
-        };
+        }
+        return json_error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::HardwareOffline,
+            format!(
+                "Port B (Parts 17..=32) MIDI output is not connected for '{inst_id}'; configure midi_out_port_b in Synth Settings"
+            ),
+        );
+    }
+
+    let now_ms = now_epoch_ms();
+    let din_busy = state.din_tx_busy.load(Ordering::Acquire);
+    let mut tx_packets = Vec::new();
+    let queued_messages = {
+        let mut guard = lock_unpoisoned(&state.inner);
         let Some(inst) = guard.instruments.get_mut(&inst_id) else {
             return json_error_response(
                 StatusCode::NOT_FOUND,
@@ -3407,20 +4840,15 @@ async fn mixer_instrument_handler(
             );
         };
 
-        drain_mux_locked(inst, now_ms, &mut pre_tx_packets);
-
-        let mut count = 0usize;
         if let Some(vol) = body.volume {
             inst.mixer_volumes.insert(body.part, vol.min(127));
         }
 
+        let mut msgs: Vec<Vec<u8>> = Vec::new();
         if body.mute == Some(true) {
-            inst.mux.enqueue_q1(vec![0xB0 | wire_ch, 7, 0], now_ms);
-            count += 1;
+            msgs.push(vec![0xB0 | wire_ch, 7, 0]);
         } else if let Some(vol) = body.volume {
-            inst.mux
-                .enqueue_q1(vec![0xB0 | wire_ch, 7, vol.min(127)], now_ms);
-            count += 1;
+            msgs.push(vec![0xB0 | wire_ch, 7, vol.min(127)]);
         } else if body.mute == Some(false) {
             let restored = inst
                 .mixer_volumes
@@ -3428,46 +4856,62 @@ async fn mixer_instrument_handler(
                 .copied()
                 .unwrap_or(100)
                 .min(127);
-            inst.mux
-                .enqueue_q1(vec![0xB0 | wire_ch, 7, restored], now_ms);
-            count += 1;
+            msgs.push(vec![0xB0 | wire_ch, 7, restored]);
         }
 
         if let Some(pan) = body.pan {
-            inst.mux
-                .enqueue_q1(vec![0xB0 | wire_ch, 10, pan.min(127)], now_ms);
-            count += 1;
+            msgs.push(vec![0xB0 | wire_ch, 10, pan.min(127)]);
         }
         if let Some(msb) = body.bank_msb {
-            inst.mux
-                .enqueue_q1(vec![0xB0 | wire_ch, 0, msb.min(127)], now_ms);
-            count += 1;
+            let v = msb.min(127);
+            msgs.push(vec![0xB0 | wire_ch, 0, v]);
+            inst.shadow
+                .part_bank_program
+                .entry(body.part)
+                .or_insert((None, None, None))
+                .0 = Some(v);
         }
         if let Some(lsb) = body.bank_lsb {
-            inst.mux
-                .enqueue_q1(vec![0xB0 | wire_ch, 32, lsb.min(127)], now_ms);
-            count += 1;
+            let v = lsb.min(127);
+            msgs.push(vec![0xB0 | wire_ch, 32, v]);
+            inst.shadow
+                .part_bank_program
+                .entry(body.part)
+                .or_insert((None, None, None))
+                .1 = Some(v);
         }
         if let Some(pc) = body.program {
-            inst.mux
-                .enqueue_q1(vec![0xC0 | wire_ch, pc.min(127)], now_ms);
-            count += 1;
+            let v = pc.min(127);
+            msgs.push(vec![0xC0 | wire_ch, v]);
+            inst.shadow
+                .part_bank_program
+                .entry(body.part)
+                .or_insert((None, None, None))
+                .2 = Some(v);
+            if cable_port == MidiCablePort::A {
+                inst.mux.reset_tx_context(None);
+            }
         }
 
-        drain_mux_full_status_locked(inst, now_ms, &mut mixer_tx_packets);
+        let count = msgs.len();
+        if cable_port == MidiCablePort::B {
+            for bytes in msgs {
+                tx_packets.push(TaggedTxPacket {
+                    inst_id: inst_id.clone(),
+                    port: MidiCablePort::B,
+                    bytes,
+                });
+            }
+        } else {
+            for bytes in msgs {
+                inst.mux.enqueue_q1(bytes, now_ms);
+            }
+            drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
+        }
         count
     };
 
-    for pkt in pre_tx_packets {
-        state
-            .port_pool
-            .send_instrument_port(&inst_id, MidiCablePort::A, &pkt);
-    }
-    for pkt in mixer_tx_packets {
-        state
-            .port_pool
-            .send_instrument_port(&inst_id, cable_port, &pkt);
-    }
+    state.send_tagged_packets(tx_packets);
 
     Json(InstrumentMixerResponse {
         ok: true,
@@ -3773,178 +5217,25 @@ fn load_controllers_and_maps(ui_dir: &Path) -> (Vec<ControllerSpec>, Vec<Control
     (controllers, maps)
 }
 
-fn map_core_encoding(enc: CoreControlEncoding) -> RouterEncoding {
-    match enc {
-        CoreControlEncoding::Absolute7Bit => RouterEncoding::Absolute7Bit,
-        CoreControlEncoding::Absolute14Bit => RouterEncoding::Absolute14Bit,
-        CoreControlEncoding::Nrpn => RouterEncoding::Nrpn,
-        CoreControlEncoding::RelTwosComplement => RouterEncoding::RelTwosComplement,
-        CoreControlEncoding::RelBinaryOffset => RouterEncoding::RelBinaryOffset,
-        CoreControlEncoding::RelSignMagnitude => RouterEncoding::RelSignMagnitude,
-    }
-}
-
-fn map_core_takeover(mode: CoreTakeoverMode) -> RouterTakeoverMode {
-    match mode {
-        CoreTakeoverMode::Pickup => RouterTakeoverMode::Pickup,
-        CoreTakeoverMode::Scaled => RouterTakeoverMode::Scaled,
-        CoreTakeoverMode::Jump => RouterTakeoverMode::Jump,
-    }
-}
-
-fn map_core_accel(curve: CoreAccelCurve) -> RouterAccelCurve {
-    match curve {
-        CoreAccelCurve::Off => RouterAccelCurve::Off,
-        CoreAccelCurve::Linear => RouterAccelCurve::Linear,
-        CoreAccelCurve::Expo => RouterAccelCurve::Expo,
-    }
-}
-
-fn map_core_part_target(pt: CorePartTarget) -> RouterPartTarget {
-    match pt {
-        CorePartTarget::Active => RouterPartTarget::Active,
-        CorePartTarget::Global => RouterPartTarget::Global,
-        CorePartTarget::Fixed(p) => RouterPartTarget::Fixed(p),
-    }
-}
-
-fn build_controller_device_config(
-    ctrl: &ControllerSpec,
-    map_opt: Option<&ControllerMapSpec>,
-) -> ControllerDeviceConfig {
-    let mut suppress_ms = 150u64;
-    let controls: Vec<RouterControlSpec> = ctrl
-        .controls
-        .iter()
-        .map(|c| {
-            let feedback = c.feedback.as_ref().and_then(|fb| {
-                suppress_ms = fb.suppress_ms as u64;
-                match fb.kind {
-                    CoreFeedbackKind::None => None,
-                    CoreFeedbackKind::Cc
-                    | CoreFeedbackKind::LedRing
-                    | CoreFeedbackKind::Motorized
-                    | CoreFeedbackKind::RgbCc => {
-                        if c.encoding == CoreControlEncoding::Nrpn
-                            && let Some(nrpn) = c.nrpn
-                        {
-                            Some(RouterFeedbackRule::Nrpn {
-                                channel: fb.channel.unwrap_or(c.channel),
-                                nrpn,
-                                is_14bit: true,
-                            })
-                        } else {
-                            fb.cc.or(c.cc).map(|cc_num| RouterFeedbackRule::Cc {
-                                channel: fb.channel.unwrap_or(c.channel),
-                                cc: cc_num,
-                                rgb_color_cc: fb.rgb_channel.map(|rch| (rch, cc_num, 65)),
-                            })
-                        }
-                    }
-                }
-            });
-            RouterControlSpec {
-                id: c.id.clone(),
-                channel: c.channel,
-                cc: c.cc,
-                cc_lsb: c.cc_lsb,
-                nrpn: c.nrpn,
-                encoding: map_core_encoding(c.encoding),
-                feedback,
-            }
-        })
-        .collect();
-
-    let bank_buttons: Vec<ControllerBankButton> = ctrl
-        .bank_buttons
-        .iter()
-        .filter_map(|b| {
-            let action = match b.action {
-                CoreBankButtonAction::PagePrev => RouterBankAction::PagePrev,
-                CoreBankButtonAction::PageNext => RouterBankAction::PageNext,
-                CoreBankButtonAction::PageSelect => {
-                    RouterBankAction::SelectPage(b.target_page.clone()?)
-                }
-                CoreBankButtonAction::PartPrev => RouterBankAction::PartPrev,
-                CoreBankButtonAction::PartNext => RouterBankAction::PartNext,
-            };
-            Some(ControllerBankButton {
-                id: b.id.clone(),
-                channel: b.channel,
-                cc: b.cc,
-                note: b.note,
-                action,
-            })
-        })
-        .collect();
-
-    let (default_takeover, pages) = match map_opt {
-        Some(m) => {
-            let default_pt = map_core_part_target(m.default_part_target);
-            let mapped_pages = m
-                .pages
-                .iter()
-                .map(|page| {
-                    let mut bindings = BTreeMap::new();
-                    for b in &page.bindings {
-                        bindings.insert(
-                            b.control.clone(),
-                            ControllerBindingSpec {
-                                control_id: b.control.clone(),
-                                param_id: b.param.clone(),
-                                part_target: b
-                                    .part_target
-                                    .map(map_core_part_target)
-                                    .unwrap_or(default_pt),
-                                takeover: b.takeover.map(map_core_takeover),
-                                accel_curve: b
-                                    .accel_curve
-                                    .map(map_core_accel)
-                                    .unwrap_or(RouterAccelCurve::Expo),
-                                center_snap: b.center_snap.unwrap_or(false),
-                                ticks_per_step: b.ticks_per_step.unwrap_or(6),
-                            },
-                        );
-                    }
-                    RouterPageSpec {
-                        id: page.id.clone(),
-                        label: page.label.clone(),
-                        bindings,
-                    }
-                })
-                .collect();
-            (map_core_takeover(m.default_takeover), mapped_pages)
-        }
-        None => (RouterTakeoverMode::Pickup, Vec::new()),
-    };
-
-    ControllerDeviceConfig {
-        controller_id: ctrl.id.clone(),
-        name: ctrl.name.clone(),
-        default_takeover,
-        gesture_lease_ms: 250,
-        feedback_suppress_ms: suppress_ms,
-        controls,
-        bank_buttons,
-        pages,
-    }
-}
-
 fn build_controller_router_for_profile(
     profile: &Profile,
     controllers: &[ControllerSpec],
     maps: &[ControllerMapSpec],
-) -> (ControllerRouter, Vec<String>) {
+) -> (ControllerRouter, Vec<String>, BTreeMap<String, String>) {
     let mut router = ControllerRouter::new();
     let mut ids = Vec::with_capacity(controllers.len());
+    let mut active_maps = BTreeMap::new();
     for ctrl in controllers {
         let matching_map = maps
             .iter()
             .find(|m| m.controller_id == ctrl.id && m.profile_id == profile.meta.id);
-        router.register_controller(build_controller_device_config(ctrl, matching_map));
+        if let Some(m) = matching_map {
+            active_maps.insert(ctrl.id.clone(), m.id.clone());
+        }
+        router.register_controller_from_specs(ctrl, matching_map);
         ids.push(ctrl.id.clone());
     }
-    (router, ids)
+    (router, ids, active_maps)
 }
 
 fn load_matching_hardware_overlays(ui_dir: &Path, base_profile: &Profile) -> Vec<HardwareOverlay> {
@@ -4059,6 +5350,8 @@ fn reapply_instrument_overlays_locked(
             .unwrap_or(next_profile.capabilities.packet_delay_ms.default)
     };
     inst.mux.set_q2_packet_delay_ms(next_delay);
+    inst.sim.sync_profile(&next_profile);
+    inst.shadow.seed_missing_defaults(&next_profile, 1);
     inst.compiled_schema = next_schema;
     inst.profile = next_profile;
     Ok(())
@@ -4073,13 +5366,7 @@ async fn get_overlays_handler(
         return resp;
     }
     let (base_profile, enabled_overlays) = {
-        let Ok(guard) = state.inner.lock() else {
-            return json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                "state lock poisoned",
-            );
-        };
+        let guard = lock_unpoisoned(&state.inner);
         let Some(inst) = guard.instruments.get(&inst_id) else {
             return json_error_response(
                 StatusCode::NOT_FOUND,
@@ -4134,49 +5421,63 @@ async fn put_overlays_handler(
     }
 
     let base_profile = {
-        let Ok(mut guard) = state.inner.lock() else {
-            return json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                "state lock poisoned",
-            );
-        };
-        let inner = &mut *guard;
-        let Some(inst) = inner.instruments.get_mut(&inst_id) else {
-            return json_error_response(
-                StatusCode::NOT_FOUND,
-                ErrorCode::UnknownInstrument,
-                format!("unknown instrument '{inst_id}'"),
-            );
-        };
-        if let Err(err_msg) =
-            reapply_instrument_overlays_locked(&state.ui_dir, &inner.db, inst, &clean_ids)
-        {
-            return json_error_response(StatusCode::BAD_REQUEST, ErrorCode::InvalidSchema, err_msg);
-        }
-
-        let view_json = match serde_json::to_string(&clean_ids) {
-            Ok(s) => s,
-            Err(e) => {
+        let mut guard = lock_unpoisoned(&state.inner);
+        let snapshot_json = {
+            let inner = &mut *guard;
+            let Some(inst) = inner.instruments.get_mut(&inst_id) else {
                 return json_error_response(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    ErrorCode::InternalError,
-                    e.to_string(),
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
+            };
+            if let Err(err_msg) =
+                reapply_instrument_overlays_locked(&state.ui_dir, &inner.db, inst, &clean_ids)
+            {
+                return json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::InvalidSchema,
+                    err_msg,
                 );
             }
+
+            let view_json = match serde_json::to_string(&clean_ids) {
+                Ok(s) => s,
+                Err(e) => {
+                    return json_error_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        ErrorCode::InternalError,
+                        e.to_string(),
+                    );
+                }
+            };
+            let rec = synthmod_engine::UiViewRecord {
+                view_id: overlays_meta_view_id(&inst_id),
+                name: format!("Enabled Overlays ({inst_id})"),
+                targets_json: "[\"__meta:overlays\"]".to_string(),
+                view_json,
+                is_builtin: false,
+                updated_at: now_epoch_ms() as i64,
+            };
+            if let Err(e) = inner.db.upsert_ui_view(&rec) {
+                return engine_err_response(e);
+            }
+
+            let snap = inst.shadow.to_state_snapshot(
+                &inst.inst_id,
+                inst.inst_slot,
+                &inst.compiled_schema.schema_hash,
+                inst.mux.transport_playing(),
+            );
+            (
+                inst.base_profile.clone(),
+                serde_json::to_string(&WireEnvelope::new(None, snap)).ok(),
+            )
         };
-        let rec = synthmod_engine::UiViewRecord {
-            view_id: overlays_meta_view_id(&inst_id),
-            name: format!("Enabled Overlays ({inst_id})"),
-            targets_json: "[\"__meta:overlays\"]".to_string(),
-            view_json,
-            is_builtin: false,
-            updated_at: now_epoch_ms() as i64,
-        };
-        if let Err(e) = inner.db.upsert_ui_view(&rec) {
-            return engine_err_response(e);
+        if let Some(txt) = snapshot_json.1 {
+            broadcast_json_locked(&guard, &inst_id, txt, None);
         }
-        inst.base_profile.clone()
+        snapshot_json.0
     };
 
     let available_overlays = discover_available_overlays(&state.ui_dir, &base_profile);
@@ -4300,54 +5601,134 @@ async fn capture_vault_handler(
     let now_ms = now_epoch_ms() as i64;
 
     if use_live_din {
+        let prep = {
+            let guard = lock_unpoisoned(&state.inner);
+            let Some(inst) = guard.instruments.get(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
+            };
+            let bank_id =
+                match resolve_default_vault_bank_id(&inst.profile, body.bank_id.as_deref()) {
+                    Ok(b) => b,
+                    Err(e) => return engine_err_response(e),
+                };
+            let Some(storage) = inst
+                .profile
+                .storage
+                .as_ref()
+                .filter(|s| s.tier != StorageTier::None)
+            else {
+                return engine_err_response(EngineError::StorageUnsupported(
+                    inst.profile.meta.id.clone(),
+                ));
+            };
+            let Some(bank) = storage.bank_by_id(&bank_id) else {
+                return engine_err_response(EngineError::UnknownBank(bank_id));
+            };
+            let is_bank_container = storage.transfer.kind == TransferKind::BankContainer;
+            let cap_end = match body.max_slots {
+                Some(n) if n > 0 => bank.slot_start.saturating_add(n - 1).min(bank.slot_end),
+                _ => bank.slot_end,
+            };
+            (
+                inst.profile.clone(),
+                inst.device_id,
+                bank_id,
+                bank.clone(),
+                is_bank_container,
+                cap_end,
+            )
+        };
+
+        let _din_guard = state.acquire_din_tx_exclusive().await;
         let timeout = Duration::from_millis(state.live_din_timeout_ms);
-        let st = state.clone();
-        let join = tokio::task::spawn_blocking(move || {
-            let mut transport = LiveDinTransport::with_timeout(st.midi.clone(), timeout, 1);
-            let res = {
-                let Ok(mut guard) = st.inner.lock() else {
-                    return Err(EngineError::InvalidMessage("state lock poisoned".into()));
-                };
-                let inner = &mut *guard;
-                let Some(inst) = inner.instruments.get_mut(&inst_id) else {
-                    return Err(EngineError::NotFound(format!("instrument '{inst_id}'")));
-                };
-                let bank_id = resolve_default_vault_bank_id(&inst.profile, body.bank_id.as_deref())?;
-                let capture = VaultEngine::capture_bank(
-                    &inst.profile,
-                    &inner.db,
-                    &mut transport,
-                    &inst_id,
-                    inst.device_id,
-                    &bank_id,
-                    body.max_slots,
-                    now_ms,
-                )?;
+        let midi = state.midi.clone();
+        let (profile_cl, device_id, bank_id, bank_cl, is_bank_container, cap_end) = prep;
+
+        let captured_join =
+            tokio::task::spawn_blocking(move || -> Result<PreCapturedTransport, EngineError> {
+                let mut transport = LiveDinTransport::with_timeout(midi, timeout, 1);
+                let mut pre = PreCapturedTransport::default();
+                transport.select_bank(&profile_cl, device_id, &bank_cl)?;
+                if is_bank_container {
+                    let frames = transport.request_dump(
+                        &profile_cl,
+                        device_id,
+                        &bank_cl,
+                        bank_cl.slot_start,
+                    )?;
+                    pre.dumps.push_back(frames);
+                } else {
+                    for slot in bank_cl.slot_start..=cap_end {
+                        let frames =
+                            transport.request_dump(&profile_cl, device_id, &bank_cl, slot)?;
+                        pre.dumps.push_back(frames);
+                    }
+                }
+                Ok(pre)
+            })
+            .await;
+
+        let mut pre = match captured_join {
+            Ok(Ok(p)) => p,
+            Ok(Err(e)) => {
+                drop(_din_guard);
+                state.flush_deferred_din_rx();
+                state.flush_mux_tx(now_epoch_ms());
+                return engine_err_response(e);
+            }
+            Err(e) => {
+                drop(_din_guard);
+                state.flush_deferred_din_rx();
+                state.flush_mux_tx(now_epoch_ms());
+                return json_error_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::InternalError,
+                    format!("live DIN vault capture task failed: {e}"),
+                );
+            }
+        };
+
+        let commit_res = {
+            let mut guard = lock_unpoisoned(&state.inner);
+            let inner = &mut *guard;
+            let Some(inst) = inner.instruments.get_mut(&inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
+            };
+            reset_instrument_after_sysex_locked(inst);
+            VaultEngine::capture_bank(
+                &inst.profile,
+                &inner.db,
+                &mut pre,
+                &inst_id,
+                inst.device_id,
+                &bank_id,
+                body.max_slots,
+                now_ms,
+            )
+            .and_then(|capture| {
                 let stats = VaultEngine::stats(&inner.db, Some(&inst_id))?;
                 Ok(VaultCaptureResponse { capture, stats })
-            };
-            st.flush_deferred_din_rx();
-            res
-        })
-        .await;
-        return match join {
-            Ok(Ok(resp)) => Json(resp).into_response(),
-            Ok(Err(e)) => engine_err_response(e),
-            Err(e) => json_error_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ErrorCode::InternalError,
-                format!("live DIN vault capture task failed: {e}"),
-            ),
+            })
+        };
+        drop(_din_guard);
+        state.flush_deferred_din_rx();
+        state.flush_mux_tx(now_epoch_ms());
+
+        return match commit_res {
+            Ok(resp) => Json(resp).into_response(),
+            Err(e) => engine_err_response(e),
         };
     }
 
-    let Ok(mut guard) = state.inner.lock() else {
-        return json_error_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            ErrorCode::InternalError,
-            "state lock poisoned",
-        );
-    };
+    let mut guard = lock_unpoisoned(&state.inner);
     let inner = &mut *guard;
     let Some(inst) = inner.instruments.get_mut(&inst_id) else {
         return json_error_response(
@@ -4484,6 +5865,502 @@ pub struct ControllerEventResponse {
     pub activity: Option<serde_json::Value>,
 }
 
+async fn get_controllers_handler(State(state): State<HubState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let port_snaps = state.port_pool.list_controller_ports();
+    let guard = lock_unpoisoned(&state.inner);
+    let mut controllers = Vec::with_capacity(guard.loaded_controllers.len());
+    for ctrl in &guard.loaded_controllers {
+        let port_info = port_snaps.iter().find(|p| p.controller_id == ctrl.id);
+        let mut active_maps = BTreeMap::new();
+        for (iid, inst) in &guard.instruments {
+            if let Some(mid) = inst.active_controller_maps.get(&ctrl.id) {
+                active_maps.insert(iid.clone(), mid.clone());
+            }
+        }
+        controllers.push(serde_json::json!({
+            "id": ctrl.id,
+            "name": ctrl.name,
+            "manufacturer": ctrl.manufacturer,
+            "control_count": ctrl.controls.len(),
+            "midi_in_port": port_info.and_then(|p| p.midi_in_port.clone()),
+            "midi_out_port": port_info.and_then(|p| p.midi_out_port.clone()),
+            "online": port_info.is_some_and(|p| p.online),
+            "active_maps": active_maps,
+        }));
+    }
+    Json(serde_json::json!({ "controllers": controllers })).into_response()
+}
+
+async fn put_instrument_controller_map_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath((inst_id, map_id)): AxumPath<(String, String)>,
+    body_bytes: Bytes,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    if map_id.trim().is_empty()
+        || map_id.starts_with("__meta.")
+        || map_id.contains("..")
+        || map_id.contains('/')
+        || map_id.contains('\\')
+        || map_id.contains('\0')
+    {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            format!("invalid map_id '{map_id}'"),
+        );
+    }
+
+    let raw_str = match std::str::from_utf8(&body_bytes) {
+        Ok(s) => s.trim(),
+        Err(_) => {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                "controller map body must be valid UTF-8",
+            );
+        }
+    };
+    if raw_str.is_empty() {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "controller map body must not be empty",
+        );
+    }
+
+    // Support both JSON `{ "yaml": "..." }` (sent by PatchScreen UI) and raw `.map.yaml` text.
+    let yaml_text: String = if raw_str.starts_with('{') {
+        match serde_json::from_str::<serde_json::Value>(raw_str) {
+            Ok(val) => match val
+                .get("yaml")
+                .or_else(|| val.get("map_yaml"))
+                .and_then(|v| v.as_str())
+            {
+                Some(y) if !y.trim().is_empty() => y.to_string(),
+                _ => {
+                    return json_error_response(
+                        StatusCode::BAD_REQUEST,
+                        ErrorCode::InvalidSchema,
+                        "expected JSON object containing non-empty 'yaml' string",
+                    );
+                }
+            },
+            Err(e) => {
+                return json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::InvalidSchema,
+                    format!("invalid JSON body: {e}"),
+                );
+            }
+        }
+    } else {
+        raw_str.to_string()
+    };
+
+    let map_spec = match ControllerMapSpec::load_from_str(&yaml_text, &map_id) {
+        Ok(m) => m,
+        Err(e) => {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!("invalid synthmod.controller_map/v1 YAML: {e}"),
+            );
+        }
+    };
+    if map_spec.id != map_id {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            format!(
+                "path map_id '{map_id}' does not match map YAML id '{}'",
+                map_spec.id
+            ),
+        );
+    }
+
+    let now_ms = now_epoch_ms();
+    let (pages_count, bindings_count, controller_id, led_packets) = {
+        let mut guard = lock_unpoisoned(&state.inner);
+        let HubInner {
+            instruments,
+            db,
+            loaded_controllers,
+            ..
+        } = &mut *guard;
+
+        let Some(inst) = instruments.get_mut(&inst_id) else {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+        if map_spec.profile_id != inst.profile.meta.id {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!(
+                    "controller map profile_id '{}' does not match instrument '{inst_id}' profile '{}'",
+                    map_spec.profile_id, inst.profile.meta.id
+                ),
+            );
+        }
+        let Some(ctrl_spec) = loaded_controllers
+            .iter()
+            .find(|c| c.id == map_spec.controller_id)
+        else {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!(
+                    "unknown controller_id '{}' (not loaded in Hub)",
+                    map_spec.controller_id
+                ),
+            );
+        };
+
+        let report = validate_controller_and_map(ctrl_spec, &map_spec, &inst.profile);
+        if !report.is_ok() {
+            let errs: Vec<String> = report
+                .errors
+                .iter()
+                .map(|d| format!("[{}] {}: {}", d.code, d.path, d.message))
+                .collect();
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!("controller map rejected: {}", errs.join("; ")),
+            );
+        }
+
+        let rec = synthmod_engine::UiViewRecord {
+            view_id: format!("__meta.controller_map.{inst_id}.{}", map_spec.id),
+            name: map_spec
+                .name
+                .clone()
+                .unwrap_or_else(|| map_spec.id.clone()),
+            targets_json: serde_json::json!([format!("__meta:controller_map:{inst_id}")])
+                .to_string(),
+            view_json: serde_json::json!({
+                "inst_id": inst_id,
+                "map_id": map_spec.id,
+                "controller_id": map_spec.controller_id,
+                "profile_id": map_spec.profile_id,
+                "yaml": yaml_text,
+            })
+            .to_string(),
+            is_builtin: false,
+            updated_at: now_ms as i64,
+        };
+        if let Err(e) = db.upsert_ui_view(&rec) {
+            return engine_err_response(e);
+        }
+
+        inst.controller_router
+            .register_controller_from_specs(ctrl_spec, Some(&map_spec));
+        if !inst
+            .registered_controller_ids
+            .iter()
+            .any(|c| c == &ctrl_spec.id)
+        {
+            inst.registered_controller_ids.push(ctrl_spec.id.clone());
+        }
+        inst.active_controller_maps
+            .insert(map_spec.controller_id.clone(), map_spec.id.clone());
+
+        let leds = inst.controller_router.poll_led_feedback(
+            &map_spec.controller_id,
+            &inst.profile,
+            &inst.shadow,
+            now_ms,
+        );
+        let total_bindings: usize = map_spec.pages.iter().map(|p| p.bindings.len()).sum();
+        (
+            map_spec.pages.len(),
+            total_bindings,
+            map_spec.controller_id.clone(),
+            leds,
+        )
+    };
+
+    state.send_led_feedback_packets(&led_packets);
+
+    Json(serde_json::json!({
+        "ok": true,
+        "activated": true,
+        "inst_id": inst_id,
+        "map_id": map_id,
+        "controller_id": controller_id,
+        "pages": pages_count,
+        "bindings": bindings_count,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HistoryPartQuery {
+    #[serde(default)]
+    part: Option<u8>,
+}
+
+fn parse_optional_history_part(query_part: Option<u8>, body_bytes: &Bytes) -> Result<u8, Response> {
+    if let Ok(raw) = std::str::from_utf8(body_bytes) {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            match serde_json::from_str::<serde_json::Value>(trimmed) {
+                Ok(v) if v.is_object() || v.is_null() => {
+                    if let Some(p) = v.get("part").and_then(|n| n.as_u64()) {
+                        let part = u8::try_from(p).unwrap_or(255);
+                        if part > 32 {
+                            return Err(json_error_response(
+                                StatusCode::BAD_REQUEST,
+                                ErrorCode::ValueOutOfRange,
+                                format!("history part {p} out of range (0..=32)"),
+                            ));
+                        }
+                        return Ok(part);
+                    }
+                }
+                _ => {
+                    return Err(json_error_response(
+                        StatusCode::BAD_REQUEST,
+                        ErrorCode::InvalidSchema,
+                        "history request body must be empty or a JSON object",
+                    ));
+                }
+            }
+        }
+    }
+    let part = query_part.unwrap_or(1);
+    if part > 32 {
+        return Err(json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!("history part {part} out of range (0..=32)"),
+        ));
+    }
+    Ok(part)
+}
+
+/// Summary DTO returned by `GET /v1/instruments/{inst_id}/history`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstrumentHistoryResponse {
+    pub inst_id: String,
+    pub part: u8,
+    pub active_slot: AbSlot,
+    pub undo_depth: usize,
+    pub redo_depth: usize,
+    pub max_steps: usize,
+    pub diff_vs_saved: PatchDiffSummary,
+    pub diff_ab: PatchDiffSummary,
+}
+
+async fn get_instrument_history_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Query(query): Query<HistoryPartQuery>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let part = query.part.unwrap_or(1);
+    if part > 32 {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!("history part {part} out of range (0..=32)"),
+        );
+    }
+
+    let guard = lock_unpoisoned(&state.inner);
+    let Some(inst) = guard.instruments.get(&inst_id) else {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::UnknownInstrument,
+            format!("unknown instrument '{inst_id}'"),
+        );
+    };
+    let current = HistoryEngine::extract_part_values(&inst.shadow, part);
+    Json(InstrumentHistoryResponse {
+        inst_id: inst_id.clone(),
+        part,
+        active_slot: inst.history.active_slot(&inst_id, part),
+        undo_depth: inst.history.undo_depth(&inst_id, part),
+        redo_depth: inst.history.redo_depth(&inst_id, part),
+        max_steps: inst.history.max_steps(),
+        diff_vs_saved: inst
+            .history
+            .diff_vs_saved(&inst_id, part, &current, Some(&inst.profile)),
+        diff_ab: inst
+            .history
+            .diff_ab(&inst_id, part, &current, Some(&inst.profile)),
+    })
+    .into_response()
+}
+
+/// Response DTO returned by `POST /v1/instruments/{inst_id}/history/{undo,redo}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstrumentHistoryStepResponse {
+    pub ok: bool,
+    pub applied: bool,
+    pub inst_id: String,
+    pub part: u8,
+    pub active_slot: AbSlot,
+    pub undo_depth: usize,
+    pub redo_depth: usize,
+    pub changed_count: usize,
+    pub diffs: Vec<ParamDiffEntry>,
+}
+
+fn apply_history_step(state: &HubState, inst_id: &str, part: u8, is_undo: bool) -> Response {
+    let now_ms = now_epoch_ms();
+    let din_busy = state.din_tx_busy.load(Ordering::Acquire);
+    let mut tx_packets = Vec::new();
+    let mut led_packets = Vec::new();
+
+    let resp = {
+        let mut guard = lock_unpoisoned(&state.inner);
+        let mut bin_broadcasts = Vec::new();
+        let step_resp = {
+            let Some(inst) = guard.instruments.get_mut(inst_id) else {
+                return json_error_response(
+                    StatusCode::NOT_FOUND,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                );
+            };
+            let current = HistoryEngine::extract_part_values(&inst.shadow, part);
+            let trans_opt = if is_undo {
+                inst.history
+                    .undo(inst_id, part, &current, Some(&inst.profile))
+            } else {
+                inst.history
+                    .redo(inst_id, part, &current, Some(&inst.profile))
+            };
+
+            match trans_opt {
+                Some(trans) => {
+                    for diff in &trans.diffs {
+                        match diff.to_value {
+                            Some(val) => {
+                                inst.shadow.values.insert((part, diff.param_index), val);
+                                inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+                                let _ = inst.mux.enqueue_q2(
+                                    Q2EditItem {
+                                        device_id: inst.device_id,
+                                        part,
+                                        param_index: diff.param_index,
+                                        value: val,
+                                        preset_context: None,
+                                    },
+                                    now_ms,
+                                );
+                                if let Some(pdef) = inst.profile.param_by_index(diff.param_index)
+                                    && pdef.binary_encoding() != BinaryEncoding::JsonOnly
+                                    && let Ok(encoded) = (BinaryFrame {
+                                        frame_type: if inst.profile.capabilities.two_way {
+                                            BinaryFrameType::ParamDelta
+                                        } else {
+                                            BinaryFrameType::ParamUnconfirmed
+                                        },
+                                        inst_slot: inst.inst_slot,
+                                        part,
+                                        param_index: diff.param_index,
+                                        raw_value: val,
+                                        rev: inst.shadow.rev,
+                                    })
+                                    .encode(pdef.binary_encoding())
+                                {
+                                    bin_broadcasts.push(encoded.to_vec());
+                                }
+                            }
+                            None => {
+                                inst.shadow.values.remove(&(part, diff.param_index));
+                                inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+                            }
+                        }
+                    }
+                    drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
+                    led_packets = poll_all_controllers_led_feedback_locked(inst, now_ms);
+                    InstrumentHistoryStepResponse {
+                        ok: true,
+                        applied: true,
+                        inst_id: inst_id.to_string(),
+                        part,
+                        active_slot: trans.active_slot,
+                        undo_depth: trans.undo_depth,
+                        redo_depth: trans.redo_depth,
+                        changed_count: trans.diffs.len(),
+                        diffs: trans.diffs,
+                    }
+                }
+                None => InstrumentHistoryStepResponse {
+                    ok: true,
+                    applied: false,
+                    inst_id: inst_id.to_string(),
+                    part,
+                    active_slot: inst.history.active_slot(inst_id, part),
+                    undo_depth: inst.history.undo_depth(inst_id, part),
+                    redo_depth: inst.history.redo_depth(inst_id, part),
+                    changed_count: 0,
+                    diffs: Vec::new(),
+                },
+            }
+        };
+
+        for raw in bin_broadcasts {
+            broadcast_binary_locked(&guard, inst_id, raw, None);
+        }
+        step_resp
+    };
+
+    state.send_tagged_packets(tx_packets);
+    state.send_led_feedback_packets(&led_packets);
+    Json(resp).into_response()
+}
+
+async fn post_instrument_history_undo_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Query(query): Query<HistoryPartQuery>,
+    body_bytes: Bytes,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let part = match parse_optional_history_part(query.part, &body_bytes) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    apply_history_step(&state, &inst_id, part, true)
+}
+
+async fn post_instrument_history_redo_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+    Query(query): Query<HistoryPartQuery>,
+    body_bytes: Bytes,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let part = match parse_optional_history_part(query.part, &body_bytes) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    apply_history_step(&state, &inst_id, part, false)
+}
+
 async fn post_controller_event_handler(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -4508,12 +6385,12 @@ async fn post_controller_event_handler(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        && let Ok(mut guard) = state.inner.lock()
     {
+        let mut guard = lock_unpoisoned(&state.inner);
         let target_id = body
             .inst_id
             .clone()
-            .or_else(|| guard.slot_to_inst.get(&0).cloned());
+            .or_else(|| resolve_controller_target_inst_locked(&guard, controller_id));
         if let Some(iid) = target_id
             && let Some(inst) = guard.instruments.get_mut(&iid)
         {
@@ -4598,7 +6475,9 @@ async fn ws_upgrade(
         }
     }
 
-    ws.on_upgrade(move |socket| handle_ws_client(state, socket))
+    ws.max_message_size(WS_MAX_MESSAGE_BYTES)
+        .max_frame_size(WS_MAX_FRAME_BYTES)
+        .on_upgrade(move |socket| handle_ws_client(state, socket))
 }
 
 async fn handle_ws_client(state: HubState, socket: WebSocket) {
@@ -4643,12 +6522,10 @@ async fn handle_ws_client(state: HubState, socket: WebSocket) {
         }
     };
 
-    // 2. Register client & send `welcome`.
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
+    // 2. Register client with bounded queue & send `welcome`.
+    let (out_tx, mut out_rx) = mpsc::channel::<Message>(WS_CLIENT_QUEUE_CAP);
     let (client_id, welcome_env, any_bridge) = {
-        let Ok(mut guard) = state.inner.lock() else {
-            return;
-        };
+        let mut guard = lock_unpoisoned(&state.inner);
         let num = guard.next_client_num;
         guard.next_client_num += 1;
         let client_id = format!("c-{num:04x}");
@@ -4681,17 +6558,20 @@ async fn handle_ws_client(state: HubState, socket: WebSocket) {
             ConnectedClient {
                 kind: client_kind,
                 tx: out_tx.clone(),
-                subscribed_insts: BTreeSet::new(),
+                subscribed_parts: BTreeMap::new(),
                 follow_hw_touch: false,
             },
         );
-        let any_bridge = guard.clients.values().any(|c| c.kind == ClientKind::DawBridge);
+        let any_bridge = guard
+            .clients
+            .values()
+            .any(|c| c.kind == ClientKind::DawBridge);
         (client_id, welcome, any_bridge)
     };
     state.midi.set_daw_bridge_connected(any_bridge);
 
     if let Ok(json) = serde_json::to_string(&welcome_env) {
-        let _ = out_tx.send(Message::Text(json.into()));
+        let _ = out_tx.try_send(Message::Text(json.into()));
     }
 
     // Spawn writer task forwarding queued messages to the WebSocket sink.
@@ -4717,15 +6597,21 @@ async fn handle_ws_client(state: HubState, socket: WebSocket) {
         }
     }
 
-    // 4. Cleanup on disconnect: remove client, release locks & ownership, update soft_thru.
-    let any_bridge_left = if let Ok(mut guard) = state.inner.lock() {
+    // 4. Cleanup on disconnect: remove client, release locks & ownership, clear stale DAW transport, update soft_thru.
+    let any_bridge_left = {
+        let mut guard = lock_unpoisoned(&state.inner);
         guard.clients.remove(&client_id);
+        let any_left = guard
+            .clients
+            .values()
+            .any(|c| c.kind == ClientKind::DawBridge);
         for inst in guard.instruments.values_mut() {
             inst.shadow.release_client(&client_id);
+            if client_kind == ClientKind::DawBridge && !any_left {
+                inst.mux.clear_daw_transport();
+            }
         }
-        guard.clients.values().any(|c| c.kind == ClientKind::DawBridge)
-    } else {
-        false
+        any_left
     };
     state.midi.set_daw_bridge_connected(any_bridge_left);
     drop(out_tx);
@@ -4733,7 +6619,7 @@ async fn handle_ws_client(state: HubState, socket: WebSocket) {
 }
 
 fn send_error(
-    tx: &mpsc::UnboundedSender<Message>,
+    tx: &mpsc::Sender<Message>,
     seq: Option<u64>,
     code: ErrorCode,
     message: impl Into<String>,
@@ -4748,14 +6634,25 @@ fn send_error(
         },
     );
     if let Ok(s) = serde_json::to_string(&env) {
-        let _ = tx.send(Message::Text(s.into()));
+        let _ = tx.try_send(Message::Text(s.into()));
     }
 }
 
-fn send_json(tx: &mpsc::UnboundedSender<Message>, seq: Option<u64>, message: WireMessage) {
+fn send_json(tx: &mpsc::Sender<Message>, seq: Option<u64>, message: WireMessage) {
     let env = WireEnvelope::new(seq, message);
     if let Ok(s) = serde_json::to_string(&env) {
-        let _ = tx.send(Message::Text(s.into()));
+        let _ = tx.try_send(Message::Text(s.into()));
+    }
+}
+
+fn client_matches_part(client: &ConnectedClient, inst_id: &str, part_opt: Option<u8>) -> bool {
+    match client.subscribed_parts.get(inst_id) {
+        None => false,
+        Some(SubscribeParts::All(_)) => true,
+        Some(SubscribeParts::List(list)) => match part_opt {
+            None | Some(0) => true,
+            Some(p) => list.contains(&p),
+        },
     }
 }
 
@@ -4765,13 +6662,14 @@ fn broadcast_binary_locked(
     frame: Vec<u8>,
     exclude_client: Option<&str>,
 ) {
+    let part_opt = frame.get(3).copied();
     let bytes = axum::body::Bytes::from(frame);
     for (cid, client) in &guard.clients {
         if exclude_client == Some(cid.as_str()) {
             continue;
         }
-        if client.subscribed_insts.contains(inst_id) {
-            let _ = client.tx.send(Message::Binary(bytes.clone()));
+        if client_matches_part(client, inst_id, part_opt) {
+            let _ = client.tx.try_send(Message::Binary(bytes.clone()));
         }
     }
 }
@@ -4782,20 +6680,30 @@ fn broadcast_json_locked(
     json: String,
     exclude_client: Option<&str>,
 ) {
+    broadcast_json_part_locked(guard, inst_id, None, json, exclude_client);
+}
+
+fn broadcast_json_part_locked(
+    guard: &HubInner,
+    inst_id: &str,
+    part_opt: Option<u8>,
+    json: String,
+    exclude_client: Option<&str>,
+) {
     for (cid, client) in &guard.clients {
         if exclude_client == Some(cid.as_str()) {
             continue;
         }
-        if client.subscribed_insts.contains(inst_id) {
-            let _ = client.tx.send(Message::Text(json.clone().into()));
+        if client_matches_part(client, inst_id, part_opt) {
+            let _ = client.tx.try_send(Message::Text(json.clone().into()));
         }
     }
 }
 
 fn broadcast_hw_activity_locked(guard: &HubInner, json: String) {
     for client in guard.clients.values() {
-        if client.follow_hw_touch || !client.subscribed_insts.is_empty() {
-            let _ = client.tx.send(Message::Text(json.clone().into()));
+        if client.follow_hw_touch || !client.subscribed_parts.is_empty() {
+            let _ = client.tx.try_send(Message::Text(json.clone().into()));
         }
     }
 }
@@ -4804,9 +6712,9 @@ fn broadcast_controller_activity_locked(guard: &HubInner, inst_id: &str, json: S
     for client in guard.clients.values() {
         if client.kind == ClientKind::Screen
             || client.follow_hw_touch
-            || client.subscribed_insts.contains(inst_id)
+            || client.subscribed_parts.contains_key(inst_id)
         {
-            let _ = client.tx.send(Message::Text(json.clone().into()));
+            let _ = client.tx.try_send(Message::Text(json.clone().into()));
         }
     }
 }
@@ -4816,7 +6724,7 @@ fn handle_binary_frame(
     client_id: &str,
     client_kind: ClientKind,
     raw: &[u8],
-    out_tx: &mpsc::UnboundedSender<Message>,
+    out_tx: &mpsc::Sender<Message>,
 ) {
     let (frame_type, inst_slot, part, param_index, _rev) = match BinaryFrame::peek_header(raw) {
         Ok(h) => h,
@@ -4837,11 +6745,11 @@ fn handle_binary_frame(
     }
 
     let now_ms = now_epoch_ms();
-    let mut tx_packets: Vec<Vec<u8>> = Vec::new();
+    let din_busy = state.din_tx_busy.load(Ordering::Acquire);
+    let mut tx_packets: Vec<TaggedTxPacket> = Vec::new();
+    let led_packets: Vec<LedFeedbackPacket>;
     {
-        let Ok(mut guard) = state.inner.lock() else {
-            return;
-        };
+        let mut guard = lock_unpoisoned(&state.inner);
         let Some(inst_id) = guard.slot_to_inst.get(&inst_slot).cloned() else {
             send_error(
                 out_tx,
@@ -4852,116 +6760,130 @@ fn handle_binary_frame(
             );
             return;
         };
-        let Some(inst) = guard.instruments.get_mut(&inst_id) else {
-            return;
-        };
-        let Some(param) = inst.profile.param_by_index(param_index).cloned() else {
-            send_error(
-                out_tx,
-                None,
-                ErrorCode::UnknownParam,
-                format!("unknown param_index {param_index}"),
-                true,
-            );
-            return;
-        };
-        let enc = param.binary_encoding();
-        if enc == BinaryEncoding::JsonOnly {
-            send_error(
-                out_tx,
-                None,
-                ErrorCode::BinaryUnsupportedType,
-                format!(
-                    "parameter '{}' requires JSON param_set (not 12-byte binary)",
-                    param.id
-                ),
-                true,
-            );
-            return;
-        }
-        let decoded = match BinaryFrame::decode(raw, enc) {
-            Ok(d) => d,
-            Err(err) => {
-                send_error(out_tx, None, err.error_code(), err.to_string(), true);
+        let encoded_opt = {
+            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
                 return;
-            }
-        };
-        let [min, max] = param.range;
-        if decoded.raw_value < min || decoded.raw_value > max {
-            send_error(
-                out_tx,
-                None,
-                ErrorCode::ValueOutOfRange,
-                format!(
-                    "value {} out of range [{min}, {max}] for '{}'",
-                    decoded.raw_value, param.id
-                ),
-                true,
-            );
-            return;
-        }
-
-        let outcome = match inst.shadow.apply_client_write(
-            client_id,
-            client_kind,
-            part,
-            param_index,
-            decoded.raw_value,
-            now_ms,
-        ) {
-            Ok(o) => o,
-            Err(code) => {
+            };
+            let Some(param) = inst.profile.param_by_index(param_index).cloned() else {
                 send_error(
                     out_tx,
                     None,
-                    code,
-                    format!("parameter '{}' is locked by another client", param.id),
+                    ErrorCode::UnknownParam,
+                    format!("unknown param_index {param_index}"),
+                    true,
+                );
+                return;
+            };
+            let enc = param.binary_encoding();
+            if enc == BinaryEncoding::JsonOnly {
+                send_error(
+                    out_tx,
+                    None,
+                    ErrorCode::BinaryUnsupportedType,
+                    format!(
+                        "parameter '{}' requires JSON param_set (not 12-byte binary)",
+                        param.id
+                    ),
                     true,
                 );
                 return;
             }
-        };
+            let decoded = match BinaryFrame::decode(raw, enc) {
+                Ok(d) => d,
+                Err(err) => {
+                    send_error(out_tx, None, err.error_code(), err.to_string(), true);
+                    return;
+                }
+            };
+            let [min, max] = param.range;
+            if decoded.raw_value < min || decoded.raw_value > max {
+                send_error(
+                    out_tx,
+                    None,
+                    ErrorCode::ValueOutOfRange,
+                    format!(
+                        "value {} out of range [{min}, {max}] for '{}'",
+                        decoded.raw_value, param.id
+                    ),
+                    true,
+                );
+                return;
+            }
 
-        if outcome.suppressed_by_lock {
-            return;
-        }
+            let in_gesture = inst.shadow.gesture_owner(part, param_index, now_ms) == Some(client_id);
+            let pre_vals = (!in_gesture && client_kind != ClientKind::DawBridge)
+                .then(|| HistoryEngine::extract_part_values(&inst.shadow, part));
 
-        if let Err(err) = inst.mux.enqueue_q2(
-            Q2EditItem {
-                device_id: inst.device_id,
+            let outcome = match inst.shadow.apply_client_write(
+                client_id,
+                client_kind,
                 part,
                 param_index,
-                value: outcome.value,
-                preset_context: None,
-            },
-            now_ms,
-        ) {
-            send_error(out_tx, None, err.error_code(), err.to_string(), true);
-            return;
-        }
-        drain_mux_locked(inst, now_ms, &mut tx_packets);
+                decoded.raw_value,
+                now_ms,
+            ) {
+                Ok(o) => o,
+                Err(code) => {
+                    send_error(
+                        out_tx,
+                        None,
+                        code,
+                        format!("parameter '{}' is locked by another client", param.id),
+                        true,
+                    );
+                    return;
+                }
+            };
 
-        let out_type = if inst.profile.capabilities.two_way {
-            BinaryFrameType::ParamDelta
-        } else {
-            BinaryFrameType::ParamUnconfirmed
+            if outcome.suppressed_by_lock {
+                return;
+            }
+
+            if let Some(pre) = pre_vals
+                && pre.get(&param_index).copied() != Some(outcome.value)
+            {
+                inst.history.record_snapshot(&inst_id, part, pre);
+            }
+
+            if let Err(err) = inst.mux.enqueue_q2(
+                Q2EditItem {
+                    device_id: inst.device_id,
+                    part,
+                    param_index,
+                    value: outcome.value,
+                    preset_context: None,
+                },
+                now_ms,
+            ) {
+                send_error(out_tx, None, err.error_code(), err.to_string(), true);
+                return;
+            }
+            drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
+            led_packets = poll_all_controllers_led_feedback_locked(inst, now_ms);
+
+            let out_type = if inst.profile.capabilities.two_way {
+                BinaryFrameType::ParamDelta
+            } else {
+                BinaryFrameType::ParamUnconfirmed
+            };
+            let delta_frame = BinaryFrame {
+                frame_type: out_type,
+                inst_slot,
+                part,
+                param_index,
+                raw_value: outcome.value,
+                rev: outcome.rev,
+            };
+            delta_frame.encode(enc).ok().map(|b| b.to_vec())
         };
-        let delta_frame = BinaryFrame {
-            frame_type: out_type,
-            inst_slot,
-            part,
-            param_index,
-            raw_value: outcome.value,
-            rev: outcome.rev,
-        };
-        if let Ok(encoded) = delta_frame.encode(enc) {
-            broadcast_binary_locked(&guard, &inst_id, encoded.to_vec(), None);
+
+        if let Some(encoded) = encoded_opt {
+            broadcast_binary_locked(&guard, &inst_id, encoded, None);
         }
     }
 
-    for pkt in tx_packets {
-        state.midi.send_din_out(&pkt);
-    }
+    state.send_tagged_packets(tx_packets);
+    state.send_led_feedback_packets(&led_packets);
 }
 
 fn handle_text_message(
@@ -4969,7 +6891,7 @@ fn handle_text_message(
     client_id: &str,
     client_kind: ClientKind,
     text: &str,
-    out_tx: &mpsc::UnboundedSender<Message>,
+    out_tx: &mpsc::Sender<Message>,
 ) {
     let env: WireEnvelope = match serde_json::from_str(text) {
         Ok(e) => e,
@@ -4986,7 +6908,9 @@ fn handle_text_message(
     };
     let seq = env.seq;
     let now_ms = now_epoch_ms();
-    let mut tx_packets: Vec<Vec<u8>> = Vec::new();
+    let din_busy = state.din_tx_busy.load(Ordering::Acquire);
+    let mut tx_packets: Vec<TaggedTxPacket> = Vec::new();
+    let mut led_packets: Vec<LedFeedbackPacket> = Vec::new();
 
     match env.message {
         WireMessage::Hello { .. } => {
@@ -4994,17 +6918,11 @@ fn handle_text_message(
         }
         WireMessage::Subscribe {
             inst_id,
+            parts,
             follow_hw_touch,
-            ..
         } => {
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
-            if let Some(client) = guard.clients.get_mut(client_id) {
-                client.subscribed_insts.insert(inst_id.clone());
-                client.follow_hw_touch = follow_hw_touch;
-            }
-            let Some(inst) = guard.instruments.get(&inst_id) else {
+            let mut guard = lock_unpoisoned(&state.inner);
+            if !guard.instruments.contains_key(&inst_id) {
                 send_error(
                     out_tx,
                     seq,
@@ -5013,51 +6931,75 @@ fn handle_text_message(
                     true,
                 );
                 return;
-            };
-            let snap = inst.shadow.to_state_snapshot(
-                &inst.inst_id,
-                inst.inst_slot,
-                &inst.compiled_schema.schema_hash,
-                inst.mux.transport_playing(),
-            );
-            send_json(out_tx, seq, snap);
+            }
+            if let Some(client) = guard.clients.get_mut(client_id) {
+                client.subscribed_parts.insert(inst_id.clone(), parts);
+                client.follow_hw_touch = follow_hw_touch;
+            }
+            if let Some(inst) = guard.instruments.get(&inst_id) {
+                let snap = inst.shadow.to_state_snapshot(
+                    &inst.inst_id,
+                    inst.inst_slot,
+                    &inst.compiled_schema.schema_hash,
+                    inst.mux.transport_playing(),
+                );
+                send_json(out_tx, seq, snap);
+            }
         }
         WireMessage::GestureBegin {
             inst_id,
             part,
             param_id,
         } => {
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
-            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
-                send_error(
-                    out_tx,
+            let mut guard = lock_unpoisoned(&state.inner);
+            let gesture_json = {
+                let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::UnknownInstrument,
+                        format!("unknown instrument '{inst_id}'"),
+                        true,
+                    );
+                    return;
+                };
+                let Some(param) = inst.profile.param_by_id(&param_id).cloned() else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::UnknownParam,
+                        format!("unknown param '{param_id}'"),
+                        true,
+                    );
+                    return;
+                };
+                let pre = HistoryEngine::extract_part_values(&inst.shadow, part);
+                if let Err(code) = inst
+                    .shadow
+                    .begin_gesture(client_id, part, param.index, now_ms)
+                {
+                    send_error(
+                        out_tx,
+                        seq,
+                        code,
+                        format!("param '{param_id}' is gesture-locked by another client"),
+                        true,
+                    );
+                    return;
+                }
+                inst.history.begin_gesture_coalesce(&inst_id, part, &pre);
+                serde_json::to_string(&WireEnvelope::new(
                     seq,
-                    ErrorCode::UnknownInstrument,
-                    format!("unknown instrument '{inst_id}'"),
-                    true,
-                );
-                return;
+                    WireMessage::GestureBegin {
+                        inst_id: inst_id.clone(),
+                        part,
+                        param_id,
+                    },
+                ))
+                .ok()
             };
-            let Some(param) = inst.profile.param_by_id(&param_id).cloned() else {
-                send_error(
-                    out_tx,
-                    seq,
-                    ErrorCode::UnknownParam,
-                    format!("unknown param '{param_id}'"),
-                    true,
-                );
-                return;
-            };
-            if let Err(code) = inst.shadow.begin_gesture(client_id, part, param.index, now_ms) {
-                send_error(
-                    out_tx,
-                    seq,
-                    code,
-                    format!("param '{param_id}' is gesture-locked by another client"),
-                    true,
-                );
+            if let Some(txt) = gesture_json {
+                broadcast_json_part_locked(&guard, &inst_id, Some(part), txt, Some(client_id));
             }
         }
         WireMessage::GestureEnd {
@@ -5066,153 +7008,47 @@ fn handle_text_message(
             param_id,
             final_value,
         } => {
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
-            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
-                send_error(
-                    out_tx,
-                    seq,
-                    ErrorCode::UnknownInstrument,
-                    format!("unknown instrument '{inst_id}'"),
-                    true,
-                );
-                return;
-            };
-            let Some(param) = inst.profile.param_by_id(&param_id).cloned() else {
-                send_error(
-                    out_tx,
-                    seq,
-                    ErrorCode::UnknownParam,
-                    format!("unknown param '{param_id}'"),
-                    true,
-                );
-                return;
-            };
-            let Some(val) = json_to_i32(&final_value) else {
-                send_error(
-                    out_tx,
-                    seq,
-                    ErrorCode::ValueOutOfRange,
-                    format!("non-integer final_value for '{param_id}'"),
-                    true,
-                );
-                return;
-            };
-            let [min, max] = param.range;
-            let clamped = val.clamp(min, max);
-            match inst
-                .shadow
-                .end_gesture(client_id, part, param.index, clamped, now_ms)
-            {
-                Ok(out) => {
-                    let _ = inst.mux.enqueue_q2(
-                        Q2EditItem {
-                            device_id: inst.device_id,
-                            part,
-                            param_index: param.index,
-                            value: out.value,
-                            preset_context: None,
-                        },
-                        now_ms,
+            let mut guard = lock_unpoisoned(&state.inner);
+            let (bin_opt, gesture_json_opt) = {
+                let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::UnknownInstrument,
+                        format!("unknown instrument '{inst_id}'"),
+                        true,
                     );
-                    drain_mux_locked(inst, now_ms, &mut tx_packets);
-                    let enc = param.binary_encoding();
-                    if enc != BinaryEncoding::JsonOnly
-                        && let Ok(encoded) = (BinaryFrame {
-                            frame_type: if inst.profile.capabilities.two_way {
-                                BinaryFrameType::ParamDelta
-                            } else {
-                                BinaryFrameType::ParamUnconfirmed
-                            },
-                            inst_slot: inst.inst_slot,
-                            part,
-                            param_index: param.index,
-                            raw_value: out.value,
-                            rev: out.rev,
-                        })
-                        .encode(enc)
-                    {
-                        broadcast_binary_locked(&guard, &inst_id, encoded.to_vec(), None);
-                    }
-                }
-                Err(code) => {
-                    send_error(out_tx, seq, code, "gesture locked by another client", true);
-                }
-            }
-        }
-        WireMessage::ParamSet {
-            inst_id,
-            part,
-            changes,
-        } => {
-            let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
-            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
-                send_error(
-                    out_tx,
-                    seq,
-                    ErrorCode::UnknownInstrument,
-                    format!("unknown instrument '{inst_id}'"),
-                    true,
-                );
-                return;
-            };
-            for (key, val_json) in changes {
-                let param = inst
-                    .profile
-                    .param_by_id(&key)
-                    .cloned()
-                    .or_else(|| key.parse::<u16>().ok().and_then(|i| inst.profile.param_by_index(i).cloned()));
-                let Some(param) = param else {
+                    return;
+                };
+                let Some(param) = inst.profile.param_by_id(&param_id).cloned() else {
                     send_error(
                         out_tx,
                         seq,
                         ErrorCode::UnknownParam,
-                        format!("unknown param '{key}'"),
+                        format!("unknown param '{param_id}'"),
                         true,
                     );
-                    continue;
+                    return;
                 };
-                if let Some(s) = val_json.as_str() {
-                    inst.shadow
-                        .string_values
-                        .insert((part, param.index), s.to_string());
-                    inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
-                    continue;
-                }
-                let Some(val) = json_to_i32(&val_json) else {
+                let Some(val) = json_to_i32(&final_value) else {
                     send_error(
                         out_tx,
                         seq,
                         ErrorCode::ValueOutOfRange,
-                        format!("unsupported value type for '{key}'"),
+                        format!("non-integer final_value for '{param_id}'"),
                         true,
                     );
-                    continue;
+                    return;
                 };
                 let [min, max] = param.range;
-                if val < min || val > max {
-                    send_error(
-                        out_tx,
-                        seq,
-                        ErrorCode::ValueOutOfRange,
-                        format!("value {val} out of range [{min}, {max}] for '{}'", param.id),
-                        true,
-                    );
-                    continue;
-                }
-                match inst.shadow.apply_client_write(
-                    client_id,
-                    client_kind,
-                    part,
-                    param.index,
-                    val,
-                    now_ms,
-                ) {
-                    Ok(out) if !out.suppressed_by_lock => {
+                let clamped = val.clamp(min, max);
+                match inst
+                    .shadow
+                    .end_gesture(client_id, part, param.index, clamped, now_ms)
+                {
+                    Ok(out) => {
+                        let post = HistoryEngine::extract_part_values(&inst.shadow, part);
+                        inst.history.commit_gesture_coalesce(&inst_id, part, &post);
                         let _ = inst.mux.enqueue_q2(
                             Q2EditItem {
                                 device_id: inst.device_id,
@@ -5223,9 +7059,12 @@ fn handle_text_message(
                             },
                             now_ms,
                         );
+                        drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
+                        led_packets = poll_all_controllers_led_feedback_locked(inst, now_ms);
+
                         let enc = param.binary_encoding();
-                        if enc != BinaryEncoding::JsonOnly
-                            && let Ok(encoded) = (BinaryFrame {
+                        let bin_opt = if enc != BinaryEncoding::JsonOnly {
+                            (BinaryFrame {
                                 frame_type: if inst.profile.capabilities.two_way {
                                     BinaryFrameType::ParamDelta
                                 } else {
@@ -5238,17 +7077,168 @@ fn handle_text_message(
                                 rev: out.rev,
                             })
                             .encode(enc)
-                        {
-                            bin_broadcasts.push(encoded.to_vec());
-                        }
+                            .ok()
+                            .map(|b| b.to_vec())
+                        } else {
+                            None
+                        };
+                        let gjson = serde_json::to_string(&WireEnvelope::new(
+                            seq,
+                            WireMessage::GestureEnd {
+                                inst_id: inst_id.clone(),
+                                part,
+                                param_id,
+                                final_value: serde_json::json!(out.value),
+                            },
+                        ))
+                        .ok();
+                        (bin_opt, gjson)
                     }
-                    Ok(_) => {}
                     Err(code) => {
                         send_error(out_tx, seq, code, "gesture locked by another client", true);
+                        return;
                     }
                 }
+            };
+
+            if let Some(bin) = bin_opt {
+                broadcast_binary_locked(&guard, &inst_id, bin, None);
             }
-            drain_mux_locked(inst, now_ms, &mut tx_packets);
+            if let Some(gtxt) = gesture_json_opt {
+                broadcast_json_part_locked(&guard, &inst_id, Some(part), gtxt, Some(client_id));
+            }
+        }
+        WireMessage::ParamSet {
+            inst_id,
+            part,
+            changes,
+        } => {
+            let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
+            let mut guard = lock_unpoisoned(&state.inner);
+            {
+                let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::UnknownInstrument,
+                        format!("unknown instrument '{inst_id}'"),
+                        true,
+                    );
+                    return;
+                };
+                let pre_vals = (client_kind != ClientKind::DawBridge)
+                    .then(|| HistoryEngine::extract_part_values(&inst.shadow, part));
+                let mut record_history = false;
+
+                for (key, val_json) in changes {
+                    let param = inst.profile.param_by_id(&key).cloned().or_else(|| {
+                        key.parse::<u16>()
+                            .ok()
+                            .and_then(|i| inst.profile.param_by_index(i).cloned())
+                    });
+                    let Some(param) = param else {
+                        send_error(
+                            out_tx,
+                            seq,
+                            ErrorCode::UnknownParam,
+                            format!("unknown param '{key}'"),
+                            true,
+                        );
+                        continue;
+                    };
+                    if let Some(s) = val_json.as_str() {
+                        inst.shadow
+                            .string_values
+                            .insert((part, param.index), s.to_string());
+                        inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+                        continue;
+                    }
+                    let Some(val) = json_to_i32(&val_json) else {
+                        send_error(
+                            out_tx,
+                            seq,
+                            ErrorCode::ValueOutOfRange,
+                            format!("unsupported value type for '{key}'"),
+                            true,
+                        );
+                        continue;
+                    };
+                    let [min, max] = param.range;
+                    if val < min || val > max {
+                        send_error(
+                            out_tx,
+                            seq,
+                            ErrorCode::ValueOutOfRange,
+                            format!("value {val} out of range [{min}, {max}] for '{}'", param.id),
+                            true,
+                        );
+                        continue;
+                    }
+                    let in_gesture =
+                        inst.shadow.gesture_owner(part, param.index, now_ms) == Some(client_id);
+                    match inst.shadow.apply_client_write(
+                        client_id,
+                        client_kind,
+                        part,
+                        param.index,
+                        val,
+                        now_ms,
+                    ) {
+                        Ok(out) if !out.suppressed_by_lock => {
+                            if !in_gesture
+                                && pre_vals
+                                    .as_ref()
+                                    .is_some_and(|m| m.get(&param.index).copied() != Some(out.value))
+                            {
+                                record_history = true;
+                            }
+                            let _ = inst.mux.enqueue_q2(
+                                Q2EditItem {
+                                    device_id: inst.device_id,
+                                    part,
+                                    param_index: param.index,
+                                    value: out.value,
+                                    preset_context: None,
+                                },
+                                now_ms,
+                            );
+                            let enc = param.binary_encoding();
+                            if enc != BinaryEncoding::JsonOnly
+                                && let Ok(encoded) = (BinaryFrame {
+                                    frame_type: if inst.profile.capabilities.two_way {
+                                        BinaryFrameType::ParamDelta
+                                    } else {
+                                        BinaryFrameType::ParamUnconfirmed
+                                    },
+                                    inst_slot: inst.inst_slot,
+                                    part,
+                                    param_index: param.index,
+                                    raw_value: out.value,
+                                    rev: out.rev,
+                                })
+                                .encode(enc)
+                            {
+                                bin_broadcasts.push(encoded.to_vec());
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(code) => {
+                            send_error(
+                                out_tx,
+                                seq,
+                                code,
+                                "gesture locked by another client",
+                                true,
+                            );
+                        }
+                    }
+                }
+                if record_history && let Some(pre) = pre_vals {
+                    inst.history.record_snapshot(&inst_id, part, pre);
+                }
+                drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
+                led_packets = poll_all_controllers_led_feedback_locked(inst, now_ms);
+            }
             for b in bin_broadcasts {
                 broadcast_binary_locked(&guard, &inst_id, b, None);
             }
@@ -5259,32 +7249,30 @@ fn handle_text_message(
             category,
             limit,
         } => {
-            let hits: Vec<PresetHit> = match state.inner.lock() {
-                Ok(guard) => {
-                    let Some(inst) = guard.instruments.get(&inst_id) else {
-                        send_error(
-                            out_tx,
-                            seq,
-                            ErrorCode::UnknownInstrument,
-                            format!("unknown instrument '{inst_id}'"),
-                            true,
-                        );
+            let hits: Vec<PresetHit> = {
+                let guard = lock_unpoisoned(&state.inner);
+                let Some(inst) = guard.instruments.get(&inst_id) else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::UnknownInstrument,
+                        format!("unknown instrument '{inst_id}'"),
+                        true,
+                    );
+                    return;
+                };
+                match guard.db.search_presets(
+                    &inst.profile.meta.id,
+                    &query,
+                    category.as_deref(),
+                    limit.unwrap_or(50),
+                ) {
+                    Ok(h) => h,
+                    Err(err) => {
+                        send_error(out_tx, seq, err.error_code(), err.to_string(), true);
                         return;
-                    };
-                    match guard.db.search_presets(
-                        &inst.profile.meta.id,
-                        &query,
-                        category.as_deref(),
-                        limit.unwrap_or(50),
-                    ) {
-                        Ok(h) => h,
-                        Err(err) => {
-                            send_error(out_tx, seq, err.error_code(), err.to_string(), true);
-                            return;
-                        }
                     }
                 }
-                Err(_) => return,
             };
             send_json(out_tx, seq, WireMessage::PresetResults { hits });
         }
@@ -5294,115 +7282,127 @@ fn handle_text_message(
             preset_id,
         } => {
             // RAM-only audition: never auto-write User Flash!
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
-            let preset = guard.db.get_preset(&preset_id).ok().flatten();
-            let params_json: Option<String> = guard
-                .db
-                .conn()
-                .query_row(
-                    "SELECT params_json FROM presets WHERE preset_id = ?1",
-                    [preset_id.as_str()],
-                    |row| row.get(0),
-                )
-                .ok();
-            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
-                send_error(
-                    out_tx,
-                    seq,
-                    ErrorCode::UnknownInstrument,
-                    format!("unknown instrument '{inst_id}'"),
-                    true,
-                );
-                return;
-            };
+            let mut guard = lock_unpoisoned(&state.inner);
             let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
-            if let Some(p) = preset {
-                inst.shadow.active_presets.insert(
-                    part,
-                    ActivePresetInfo {
-                        name: p.name.clone(),
-                        category: if p.category.is_empty() {
-                            None
-                        } else {
-                            Some(p.category.clone())
-                        },
-                    },
-                );
-                inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+            {
+                let HubInner {
+                    instruments, db, ..
+                } = &mut *guard;
+                let Some(inst) = instruments.get_mut(&inst_id) else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::UnknownInstrument,
+                        format!("unknown instrument '{inst_id}'"),
+                        true,
+                    );
+                    return;
+                };
+                let preset = db
+                    .get_preset(&preset_id)
+                    .ok()
+                    .flatten()
+                    .filter(|p| p.inst_profile_id == inst.profile.meta.id);
+                let params_json: Option<String> = db
+                    .conn()
+                    .query_row(
+                        "SELECT params_json FROM presets WHERE preset_id = ?1 AND inst_profile_id = ?2",
+                        [preset_id.as_str(), inst.profile.meta.id.as_str()],
+                        |row| row.get(0),
+                    )
+                    .ok();
 
-                // Parse params_json (object mapping param_id or numeric index -> i32) and enqueue Q2 RAM edits.
-                if let Some(raw_json) = params_json
-                    && let Ok(serde_json::Value::Object(map)) =
-                        serde_json::from_str::<serde_json::Value>(&raw_json)
-                {
-                    for (key, val_json) in map {
-                        let param = inst.profile.param_by_id(&key).cloned().or_else(|| {
-                            key.parse::<u16>()
-                                .ok()
-                                .and_then(|i| inst.profile.param_by_index(i).cloned())
-                        });
-                        let Some(param) = param else {
-                            continue;
-                        };
-                        let Some(val) = json_to_i32(&val_json) else {
-                            continue;
-                        };
-                        let [min, max] = param.range;
-                        let clamped = val.clamp(min, max);
-                        inst.shadow.values.insert((part, param.index), clamped);
-                        inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
-                        let _ = inst.mux.enqueue_q2(
-                            Q2EditItem {
-                                device_id: inst.device_id,
-                                part,
-                                param_index: param.index,
-                                value: clamped,
-                                preset_context: None,
+                if let Some(p) = preset {
+                    let pre_vals = HistoryEngine::extract_part_values(&inst.shadow, part);
+                    inst.shadow.active_presets.insert(
+                        part,
+                        ActivePresetInfo {
+                            name: p.name.clone(),
+                            category: if p.category.is_empty() {
+                                None
+                            } else {
+                                Some(p.category.clone())
                             },
-                            now_ms,
-                        );
-                        let enc = param.binary_encoding();
-                        if enc != BinaryEncoding::JsonOnly
-                            && let Ok(encoded) = (BinaryFrame {
-                                frame_type: if inst.profile.capabilities.two_way {
-                                    BinaryFrameType::ParamDelta
-                                } else {
-                                    BinaryFrameType::ParamUnconfirmed
+                        },
+                    );
+                    inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+
+                    // Parse params_json (object mapping param_id or numeric index -> i32) and enqueue Q2 RAM edits.
+                    if let Some(raw_json) = params_json
+                        && let Ok(serde_json::Value::Object(map)) =
+                            serde_json::from_str::<serde_json::Value>(&raw_json)
+                    {
+                        for (key, val_json) in map {
+                            let param = inst.profile.param_by_id(&key).cloned().or_else(|| {
+                                key.parse::<u16>()
+                                    .ok()
+                                    .and_then(|i| inst.profile.param_by_index(i).cloned())
+                            });
+                            let Some(param) = param else {
+                                continue;
+                            };
+                            let Some(val) = json_to_i32(&val_json) else {
+                                continue;
+                            };
+                            let [min, max] = param.range;
+                            let clamped = val.clamp(min, max);
+                            inst.shadow.values.insert((part, param.index), clamped);
+                            inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+                            let _ = inst.mux.enqueue_q2(
+                                Q2EditItem {
+                                    device_id: inst.device_id,
+                                    part,
+                                    param_index: param.index,
+                                    value: clamped,
+                                    preset_context: None,
                                 },
-                                inst_slot: inst.inst_slot,
-                                part,
-                                param_index: param.index,
-                                raw_value: clamped,
-                                rev: inst.shadow.rev,
-                            })
-                            .encode(enc)
-                        {
-                            bin_broadcasts.push(encoded.to_vec());
+                                now_ms,
+                            );
+                            let enc = param.binary_encoding();
+                            if enc != BinaryEncoding::JsonOnly
+                                && let Ok(encoded) = (BinaryFrame {
+                                    frame_type: if inst.profile.capabilities.two_way {
+                                        BinaryFrameType::ParamDelta
+                                    } else {
+                                        BinaryFrameType::ParamUnconfirmed
+                                    },
+                                    inst_slot: inst.inst_slot,
+                                    part,
+                                    param_index: param.index,
+                                    raw_value: clamped,
+                                    rev: inst.shadow.rev,
+                                })
+                                .encode(enc)
+                            {
+                                bin_broadcasts.push(encoded.to_vec());
+                            }
                         }
                     }
+                    let post_vals = HistoryEngine::extract_part_values(&inst.shadow, part);
+                    if post_vals != pre_vals {
+                        inst.history.record_snapshot(&inst_id, part, pre_vals);
+                    }
+                    inst.history.seed_baseline(&inst_id, part, post_vals);
+                    drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
+                    led_packets = poll_all_controllers_led_feedback_locked(inst, now_ms);
+                } else {
+                    // Browser-local or unknown preset fallback: update display label without error toast.
+                    inst.shadow.active_presets.insert(
+                        part,
+                        ActivePresetInfo {
+                            name: preset_id,
+                            category: None,
+                        },
+                    );
+                    inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
                 }
-                drain_mux_locked(inst, now_ms, &mut tx_packets);
-                for b in bin_broadcasts {
-                    broadcast_binary_locked(&guard, &inst_id, b, None);
-                }
-            } else {
-                // Browser-local or unknown preset fallback: update display label without error toast.
-                inst.shadow.active_presets.insert(
-                    part,
-                    ActivePresetInfo {
-                        name: preset_id,
-                        category: None,
-                    },
-                );
-                inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+            }
+            for b in bin_broadcasts {
+                broadcast_binary_locked(&guard, &inst_id, b, None);
             }
         }
         WireMessage::SnapshotPush { inst_id, part } => {
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
+            let mut guard = lock_unpoisoned(&state.inner);
             let Some(inst) = guard.instruments.get_mut(&inst_id) else {
                 send_error(
                     out_tx,
@@ -5429,7 +7429,8 @@ fn handle_text_message(
             for item in items {
                 let _ = inst.mux.enqueue_q2(item, now_ms);
             }
-            drain_mux_locked(inst, now_ms, &mut tx_packets);
+            drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
+            led_packets = poll_all_controllers_led_feedback_locked(inst, now_ms);
         }
         WireMessage::ControlRename {
             inst_id,
@@ -5437,9 +7438,7 @@ fn handle_text_message(
             param_id,
             label,
         } => {
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
+            let mut guard = lock_unpoisoned(&state.inner);
             if let Some(inst) = guard.instruments.get_mut(&inst_id)
                 && let Some(param) = inst.profile.param_by_id(&param_id)
             {
@@ -5457,7 +7456,7 @@ fn handle_text_message(
                 },
             );
             if let Ok(json) = serde_json::to_string(&broadcast) {
-                broadcast_json_locked(&guard, &inst_id, json, None);
+                broadcast_json_part_locked(&guard, &inst_id, part, json, None);
             }
         }
         WireMessage::PartClaim {
@@ -5468,9 +7467,7 @@ fn handle_text_message(
             bridge_label,
             force,
         } => {
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
+            let mut guard = lock_unpoisoned(&state.inner);
             let Some(inst) = guard.instruments.get_mut(&inst_id) else {
                 send_error(
                     out_tx,
@@ -5546,6 +7543,7 @@ fn handle_text_message(
         } => {
             handle_recall_snapshot(
                 state,
+                client_id,
                 seq,
                 inst_id,
                 project_key,
@@ -5556,56 +7554,104 @@ fn handle_text_message(
                 now_ms,
                 out_tx,
                 &mut tx_packets,
+                &mut led_packets,
             );
         }
         WireMessage::RecallCancel {
             inst_id,
             target_seq,
         } => {
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
-            let Some(inst) = guard.instruments.get_mut(&inst_id) else {
-                send_error(
-                    out_tx,
-                    seq,
-                    ErrorCode::UnknownInstrument,
-                    format!("unknown instrument '{inst_id}'"),
-                    true,
-                );
-                return;
-            };
-            let meta_opt = inst.active_recall_jobs.remove(&target_seq);
-            let mut canceled = false;
-            if let Some(ref meta) = meta_opt {
-                for &jid in &meta.q3_job_ids {
-                    if inst.mux.cancel_q3_dump(Some(jid)) {
-                        canceled = true;
+            let mut guard = lock_unpoisoned(&state.inner);
+            let cancel_outcome = {
+                let Some(inst) = guard.instruments.get_mut(&inst_id) else {
+                    send_error(
+                        out_tx,
+                        seq,
+                        ErrorCode::UnknownInstrument,
+                        format!("unknown instrument '{inst_id}'"),
+                        true,
+                    );
+                    return;
+                };
+                let meta_opt = if target_seq == 0 {
+                    inst.active_recall_jobs
+                        .keys()
+                        .next()
+                        .copied()
+                        .and_then(|k| inst.active_recall_jobs.remove(&k))
+                } else {
+                    inst.active_recall_jobs.remove(&target_seq)
+                };
+                let mut canceled = false;
+                if let Some(ref meta) = meta_opt {
+                    for &jid in &meta.q3_job_ids {
+                        if inst.mux.cancel_q3_dump(Some(jid)) {
+                            canceled = true;
+                        }
                     }
                 }
-            }
-            if inst.mux.cancel_q3_dump(Some(target_seq)) {
-                canceled = true;
-            }
-            if !canceled && (target_seq == 0 || inst.active_recall_seq == Some(target_seq)) {
-                canceled = inst.mux.cancel_q3_dump(None);
-            }
-            if canceled || meta_opt.is_some() || inst.active_recall_seq == Some(target_seq) {
-                if inst.active_recall_seq == Some(target_seq)
-                    || inst.mux.q3_packets_remaining() == 0
-                {
-                    inst.active_recall_seq = None;
+                if inst.mux.cancel_q3_dump(Some(target_seq)) {
+                    canceled = true;
                 }
-                let (project_key, tier, parts_total) = match meta_opt {
-                    Some(m) => (m.project_key, m.tier, m.parts_total),
-                    None => (String::new(), RecallTier::Tier2bScratchSlots, 0),
+                if !canceled && (target_seq == 0 || inst.active_recall_seq == Some(target_seq)) {
+                    canceled = inst.mux.cancel_q3_dump(None);
+                }
+
+                // Drain immediately so any open partial SysEx closing `[0xF7]` transmits cleanly
+                // and `q3_packets_remaining()` drops to `0` (`pending_leases` are discarded!).
+                drain_mux_tagged_locked(inst, din_busy, now_ms, &mut tx_packets);
+                reset_instrument_after_sysex_locked(inst);
+
+                if canceled || meta_opt.is_some() || inst.active_recall_seq == Some(target_seq) {
+                    if inst.active_recall_seq == Some(target_seq)
+                        || inst.mux.q3_packets_remaining() == 0
+                    {
+                        inst.active_recall_seq = None;
+                    }
+                    Some(meta_opt)
+                } else {
+                    None
+                }
+            };
+
+            if let Some(meta_opt) = cancel_outcome {
+                let (
+                    resp_seq,
+                    project_key,
+                    tier,
+                    parts_total,
+                    bytes_sent,
+                    elapsed_ms,
+                    origin_cid,
+                    origin_tx_opt,
+                ) = match meta_opt {
+                    Some(m) => (
+                        m.seq.or(Some(target_seq)),
+                        m.project_key,
+                        m.tier,
+                        m.parts_total,
+                        m.non_q3_bytes_planned + m.q3_bytes_sent,
+                        m.started_at.elapsed().as_millis() as u64,
+                        Some(m.origin_client_id),
+                        Some(m.origin_tx),
+                    ),
+                    None => (
+                        Some(target_seq),
+                        String::new(),
+                        RecallTier::Tier2bScratchSlots,
+                        0,
+                        0,
+                        0,
+                        None,
+                        None,
+                    ),
                 };
                 let progress_msg = WireMessage::RecallProgress {
                     inst_id: inst_id.clone(),
                     tier,
                     parts_done: 0,
                     parts_total,
-                    bytes_sent: 0,
+                    bytes_sent,
                     eta_ms: 0,
                     cancelable: false,
                 };
@@ -5614,23 +7660,33 @@ fn handle_text_message(
                     project_key,
                     tier,
                     status: RecallStatus::Canceled,
-                    bytes_sent: 0,
-                    elapsed_ms: 0,
+                    bytes_sent,
+                    elapsed_ms,
                     flash_writes_count: 0,
                     cache_hits: 0,
                     skipped_parts: Vec::new(),
                     warnings: vec!["canceled by client".to_string()],
                 };
-                send_json(out_tx, Some(target_seq), result_msg.clone());
-                if let Ok(pjson) =
-                    serde_json::to_string(&WireEnvelope::new(Some(target_seq), progress_msg))
+                send_json(out_tx, resp_seq, result_msg.clone());
+                if let Some(ref o_cid) = origin_cid
+                    && o_cid != client_id
+                    && let Some(ref o_tx) = origin_tx_opt
+                {
+                    send_json(o_tx, resp_seq, result_msg.clone());
+                }
+                if let Ok(pjson) = serde_json::to_string(&WireEnvelope::new(resp_seq, progress_msg))
                 {
                     broadcast_json_locked(&guard, &inst_id, pjson, Some(client_id));
                 }
-                if let Ok(rjson) =
-                    serde_json::to_string(&WireEnvelope::new(Some(target_seq), result_msg))
-                {
-                    broadcast_json_locked(&guard, &inst_id, rjson, Some(client_id));
+                if let Ok(rjson) = serde_json::to_string(&WireEnvelope::new(resp_seq, result_msg)) {
+                    for (cid, client) in &guard.clients {
+                        if cid == client_id || origin_cid.as_deref() == Some(cid.as_str()) {
+                            continue;
+                        }
+                        if client_matches_part(client, &inst_id, None) {
+                            let _ = client.tx.try_send(Message::Text(rjson.clone().into()));
+                        }
+                    }
                 }
             }
         }
@@ -5640,14 +7696,12 @@ fn handle_text_message(
             bpm,
             source,
         } => {
-            let Ok(mut guard) = state.inner.lock() else {
-                return;
-            };
-            if let Some(inst) = guard.instruments.get_mut(&inst_id) {
+            let mut guard = lock_unpoisoned(&state.inner);
+            let json_opt = if let Some(inst) = guard.instruments.get_mut(&inst_id) {
                 if source == TransportSource::DawBridge {
                     inst.mux.set_daw_transport(playing, bpm);
                 }
-                let env = WireEnvelope::new(
+                serde_json::to_string(&WireEnvelope::new(
                     seq,
                     WireMessage::TransportState {
                         inst_id: inst_id.clone(),
@@ -5655,10 +7709,13 @@ fn handle_text_message(
                         bpm,
                         source,
                     },
-                );
-                if let Ok(json) = serde_json::to_string(&env) {
-                    broadcast_json_locked(&guard, &inst_id, json, None);
-                }
+                ))
+                .ok()
+            } else {
+                None
+            };
+            if let Some(json) = json_opt {
+                broadcast_json_locked(&guard, &inst_id, json, None);
             }
         }
         WireMessage::AutomationMapUpdate {
@@ -5668,9 +7725,7 @@ fn handle_text_message(
             part,
             slots,
         } => {
-            let Ok(guard) = state.inner.lock() else {
-                return;
-            };
+            let guard = lock_unpoisoned(&state.inner);
             let env = WireEnvelope::new(
                 seq,
                 WireMessage::AutomationMapUpdate {
@@ -5682,20 +7737,20 @@ fn handle_text_message(
                 },
             );
             if let Ok(json) = serde_json::to_string(&env) {
-                broadcast_json_locked(&guard, &inst_id, json, None);
+                broadcast_json_part_locked(&guard, &inst_id, part, json, None);
             }
         }
         _ => {}
     }
 
-    for pkt in tx_packets {
-        state.midi.send_din_out(&pkt);
-    }
+    state.send_tagged_packets(tx_packets);
+    state.send_led_feedback_packets(&led_packets);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn handle_recall_snapshot(
     state: &HubState,
+    client_id: &str,
     seq: Option<u64>,
     inst_id: String,
     project_key: String,
@@ -5704,202 +7759,247 @@ fn handle_recall_snapshot(
     focused_edit_part: Option<u8>,
     allow_flash_writes: bool,
     now_ms: u64,
-    out_tx: &mpsc::UnboundedSender<Message>,
-    tx_packets: &mut Vec<Vec<u8>>,
+    out_tx: &mpsc::Sender<Message>,
+    tx_packets: &mut Vec<TaggedTxPacket>,
+    led_packets: &mut Vec<LedFeedbackPacket>,
 ) {
     let start = std::time::Instant::now();
+    let din_busy = state.din_tx_busy.load(Ordering::Acquire);
     let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
-    let mut progress_jsons: Vec<String> = Vec::new();
 
-    let result_msg = {
-        let Ok(mut guard) = state.inner.lock() else {
-            return;
-        };
-        let HubInner {
-            instruments, db, ..
-        } = &mut *guard;
-        let Some(inst) = instruments.get_mut(&inst_id) else {
-            send_error(
-                out_tx,
-                seq,
-                ErrorCode::UnknownInstrument,
-                format!("unknown instrument '{inst_id}'"),
-                true,
-            );
-            return;
-        };
-        let effective_pkt_delay_ms = inst.mux.q2_packet_delay_ms();
-        let dump_blobs = load_recall_dump_blobs(db, inst, &parts);
-        let req = RecallRequest {
-            seq,
-            inst_id: inst_id.clone(),
-            device_id: inst.device_id,
-            project_key: project_key.clone(),
-            tier,
-            parts: parts.clone(),
-            focused_edit_part,
-            allow_flash_writes,
-            pkt_delay_ms: effective_pkt_delay_ms,
-            dump_blobs,
-        };
-        let plan = match RecallEngine::plan_recall(&inst.profile, &mut inst.shadow, db, &req, now_ms)
-        {
-            Ok(p) => p,
-            Err(err) => {
-                send_error(out_tx, seq, err.error_code(), err.to_string(), true);
+    let immediate_result_opt = {
+        let mut guard = lock_unpoisoned(&state.inner);
+        let (imm_res, progress_json_opt) = {
+            let HubInner {
+                instruments, db, ..
+            } = &mut *guard;
+            let Some(inst) = instruments.get_mut(&inst_id) else {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::UnknownInstrument,
+                    format!("unknown instrument '{inst_id}'"),
+                    true,
+                );
                 return;
-            }
-        };
+            };
+            let effective_pkt_delay_ms = inst.mux.q2_packet_delay_ms();
+            let dump_blobs = load_recall_dump_blobs(db, inst, &parts);
+            let req = RecallRequest {
+                seq,
+                inst_id: inst_id.clone(),
+                device_id: inst.device_id,
+                project_key: project_key.clone(),
+                tier,
+                parts: parts.clone(),
+                focused_edit_part,
+                allow_flash_writes,
+                pkt_delay_ms: effective_pkt_delay_ms,
+                dump_blobs,
+            };
+            let plan = match RecallEngine::plan_recall_deferred(
+                &inst.profile,
+                &mut inst.shadow,
+                db,
+                &req,
+                now_ms,
+            ) {
+                Ok(p) => p,
+                Err(err) => {
+                    send_error(out_tx, seq, err.error_code(), err.to_string(), true);
+                    return;
+                }
+            };
 
-        inst.active_recall_seq = seq;
-        for msg in plan.q1_messages {
-            inst.mux.enqueue_q1(msg, now_ms);
-        }
-        for edit in plan.q2_edits {
-            // Update authoritative Shadow State and broadcast 0x02 deltas to subscribed screens.
-            inst.shadow.values.insert((edit.part, edit.param_index), edit.value);
-            inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
-            if let Some(p) = inst.profile.param_by_index(edit.param_index)
-                && p.binary_encoding() != BinaryEncoding::JsonOnly
-                && let Ok(encoded) = (BinaryFrame {
-                    frame_type: if inst.profile.capabilities.two_way {
-                        BinaryFrameType::ParamDelta
-                    } else {
-                        BinaryFrameType::ParamUnconfirmed
-                    },
-                    inst_slot: inst.inst_slot,
-                    part: edit.part,
-                    param_index: edit.param_index,
-                    raw_value: edit.value,
-                    rev: inst.shadow.rev,
-                })
-                .encode(p.binary_encoding())
-            {
-                bin_broadcasts.push(encoded.to_vec());
+            for msg in plan.q1_messages {
+                inst.mux.enqueue_q1(msg, now_ms);
             }
-            let _ = inst.mux.enqueue_q2(edit, now_ms);
-        }
-        for ps in &parts {
-            if ps.bank_cc0.is_some() || ps.bank_cc32.is_some() || ps.program.is_some() {
+            for edit in plan.q2_edits {
                 inst.shadow
-                    .part_bank_program
-                    .insert(ps.part, (ps.bank_cc0, ps.bank_cc32, ps.program));
+                    .values
+                    .insert((edit.part, edit.param_index), edit.value);
+                inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
+                if let Some(p) = inst.profile.param_by_index(edit.param_index)
+                    && p.binary_encoding() != BinaryEncoding::JsonOnly
+                    && let Ok(encoded) = (BinaryFrame {
+                        frame_type: if inst.profile.capabilities.two_way {
+                            BinaryFrameType::ParamDelta
+                        } else {
+                            BinaryFrameType::ParamUnconfirmed
+                        },
+                        inst_slot: inst.inst_slot,
+                        part: edit.part,
+                        param_index: edit.param_index,
+                        raw_value: edit.value,
+                        rev: inst.shadow.rev,
+                    })
+                    .encode(p.binary_encoding())
+                {
+                    bin_broadcasts.push(encoded.to_vec());
+                }
+                let _ = inst.mux.enqueue_q2(edit, now_ms);
             }
-        }
-        let dump_min_ms = inst
-            .profile
-            .capabilities
-            .packet_delay_ms
-            .dump_upload_min_ms
-            .unwrap_or(synthmod_engine::DEFAULT_DUMP_UPLOAD_MIN_MS);
-        let pkt_delay_ms = effective_pkt_delay_ms;
-        let mut assigned_q3_ids = Vec::new();
-        for job in plan.q3_jobs {
-            if let Ok(jid) = inst.mux.enqueue_q3_dump(job, dump_min_ms, pkt_delay_ms, now_ms) {
-                assigned_q3_ids.push(jid);
+
+            let dump_min_ms = inst
+                .profile
+                .capabilities
+                .packet_delay_ms
+                .dump_upload_min_ms
+                .unwrap_or(synthmod_engine::DEFAULT_DUMP_UPLOAD_MIN_MS);
+            let pause_ms = dump_min_ms.max(effective_pkt_delay_ms);
+
+            let mut total_q3_bytes: usize = 0;
+            let mut assigned_q3_ids = Vec::new();
+            let mut q3_job_packets = BTreeMap::new();
+            for job in plan.q3_jobs {
+                let pkt_count = job.packets.len();
+                let job_bytes: usize = job.packets.iter().map(|p| p.len()).sum();
+                total_q3_bytes += job_bytes;
+                if let Ok(jid) =
+                    inst.mux
+                        .enqueue_q3_dump(job, dump_min_ms, effective_pkt_delay_ms, now_ms)
+                {
+                    assigned_q3_ids.push(jid);
+                    q3_job_packets.insert(jid, (0usize, pkt_count));
+                }
             }
-        }
-        for ev in plan.progress_events {
-            let env = WireEnvelope::new(seq, ev);
-            if let Ok(json) = serde_json::to_string(&env) {
-                progress_jsons.push(json);
-            }
-        }
-        drain_mux_locked(inst, now_ms, tx_packets);
-        if inst.mux.q3_packets_remaining() > 0 {
-            inst.active_recall_seq = seq;
-            if let Some(s) = seq {
+            let non_q3_bytes_planned = plan.bytes_planned.saturating_sub(total_q3_bytes) as u64;
+            let recall_key = seq.unwrap_or_else(|| {
+                let k = inst.next_synthetic_recall_key;
+                inst.next_synthetic_recall_key += 1;
+                k
+            });
+
+            if !q3_job_packets.is_empty() {
+                inst.active_recall_seq = seq;
                 inst.active_recall_jobs.insert(
-                    s,
+                    recall_key,
                     ActiveRecallMeta {
+                        seq,
+                        origin_client_id: client_id.to_string(),
+                        origin_tx: out_tx.clone(),
+                        started_at: start,
                         project_key: project_key.clone(),
                         tier,
                         q3_job_ids: assigned_q3_ids,
+                        q3_job_packets,
+                        q3_bytes_sent: 0,
+                        non_q3_bytes_planned,
+                        dirty_progress: false,
+                        pending_leases: plan.pending_leases.clone(),
+                        requested_parts: parts.clone(),
                         parts_total: parts.len() as u32,
+                        flash_writes_count: plan.flash_writes_count,
+                        cache_hits: plan.cache_hits,
+                        skipped_parts: plan.skipped_parts.clone(),
+                        warnings: plan.warnings.clone(),
+                        pause_ms,
                     },
                 );
             }
-        } else {
-            inst.active_recall_seq = None;
-        }
 
-        for pjson in progress_jsons {
-            broadcast_json_locked(&guard, &inst_id, pjson, None);
+            // Drain immediately ready packets (Q1/Q2 + packet 0 of Q3).
+            drain_mux_tagged_locked(inst, din_busy, now_ms, tx_packets);
+            *led_packets = poll_all_controllers_led_feedback_locked(inst, now_ms);
+
+            let still_pending_q3 = inst.active_recall_jobs.get(&recall_key).is_some_and(|meta| {
+                meta.q3_job_packets
+                    .values()
+                    .any(|(sent, total)| *sent < *total)
+            });
+
+            if still_pending_q3 {
+                // `Q3` is still draining over paced 5-pin DIN: emit initial `RecallProgress` now
+                // and defer BOTH `slot_leases` DB commit and `RecallResult` until `Q3` finishes!
+                let pjson = inst.active_recall_jobs.get_mut(&recall_key).and_then(|meta| {
+                    meta.dirty_progress = false;
+                    let jobs_done = meta
+                        .q3_job_packets
+                        .values()
+                        .filter(|(sent, total)| *sent >= *total)
+                        .count() as u32;
+                    let pkts_remaining: usize = meta
+                        .q3_job_packets
+                        .values()
+                        .map(|(sent, total)| total.saturating_sub(*sent))
+                        .sum();
+                    let eta_ms = (pkts_remaining as u64) * (meta.pause_ms as u64);
+                    let progress_msg = WireMessage::RecallProgress {
+                        inst_id: inst_id.clone(),
+                        tier,
+                        parts_done: jobs_done.min(meta.parts_total),
+                        parts_total: meta.parts_total,
+                        bytes_sent: meta.non_q3_bytes_planned + meta.q3_bytes_sent,
+                        eta_ms,
+                        cancelable: true,
+                    };
+                    send_json(out_tx, seq, progress_msg.clone());
+                    serde_json::to_string(&WireEnvelope::new(seq, progress_msg)).ok()
+                });
+                (None, pjson)
+            } else {
+                inst.active_recall_jobs.remove(&recall_key);
+                inst.active_recall_seq = None;
+                let _ = RecallEngine::commit_pending_leases(
+                    db,
+                    &mut inst.shadow,
+                    &plan.pending_leases,
+                );
+                for ps in &parts {
+                    if ps.bank_cc0.is_some() || ps.bank_cc32.is_some() || ps.program.is_some() {
+                        inst.shadow
+                            .part_bank_program
+                            .insert(ps.part, (ps.bank_cc0, ps.bank_cc32, ps.program));
+                    }
+                }
+                let status = if plan.skipped_parts.is_empty() {
+                    RecallStatus::Ok
+                } else {
+                    RecallStatus::Partial
+                };
+                let res_msg = WireMessage::RecallResult {
+                    inst_id: inst_id.clone(),
+                    project_key,
+                    tier,
+                    status,
+                    bytes_sent: plan.bytes_planned as u64,
+                    elapsed_ms: start.elapsed().as_millis() as u64,
+                    flash_writes_count: plan.flash_writes_count,
+                    cache_hits: plan.cache_hits,
+                    skipped_parts: plan.skipped_parts,
+                    warnings: plan.warnings,
+                };
+                (Some(res_msg), None)
+            }
+        };
+
+        if let Some(pjson) = progress_json_opt {
+            broadcast_json_locked(&guard, &inst_id, pjson, Some(client_id));
         }
         for b in bin_broadcasts {
             broadcast_binary_locked(&guard, &inst_id, b, None);
         }
-
-        let status = if plan.skipped_parts.is_empty() {
-            RecallStatus::Ok
-        } else {
-            RecallStatus::Partial
-        };
-        WireMessage::RecallResult {
-            inst_id,
-            project_key,
-            tier,
-            status,
-            bytes_sent: plan.bytes_planned as u64,
-            elapsed_ms: start.elapsed().as_millis() as u64,
-            flash_writes_count: plan.flash_writes_count,
-            cache_hits: plan.cache_hits,
-            skipped_parts: plan.skipped_parts,
-            warnings: plan.warnings,
-        }
+        imm_res
     };
 
-    send_json(out_tx, seq, result_msg);
-}
-
-fn normalize_recall_dump_blob(inst: &ManagedInstrument, raw_blob: Vec<u8>) -> Vec<u8> {
-    if raw_blob.is_empty() || raw_blob.first() == Some(&0xF0) {
-        return raw_blob;
+    if let Some(result_msg) = immediate_result_opt {
+        send_json(out_tx, seq, result_msg);
     }
-    if let Some(storage) = &inst.profile.storage {
-        let scratch_cc32 = inst
-            .profile
-            .capabilities
-            .scratch_user_slots
-            .as_ref()
-            .and_then(|s| s.bank_cc32);
-        let bank_opt = storage
-            .banks
-            .iter()
-            .find(|b| b.writable && (scratch_cc32.is_none() || b.select_cc32 == scratch_cc32))
-            .or_else(|| storage.banks.iter().find(|b| b.writable))
-            .or_else(|| storage.banks.first());
-        if let Some(bank) = bank_opt {
-            let slot = inst
-                .profile
-                .capabilities
-                .scratch_user_slots
-                .as_ref()
-                .map(|s| s.slot_start)
-                .unwrap_or(bank.slot_start);
-            if let Ok(frames) = storage.encode_dump(inst.device_id, bank, slot, &raw_blob) {
-                let flat: Vec<u8> = frames.into_iter().flatten().collect();
-                if !flat.is_empty() {
-                    return flat;
-                }
-            }
-        }
-    }
-    raw_blob
 }
 
 fn find_raw_blob_in_db(db: &EngineDb, inst: &ManagedInstrument, key: &str) -> Option<Vec<u8>> {
     let conn = db.conn();
-    // 1. Check `presets` by sha256, hw_synced_sha256, or preset_id.
+    // 1. Check `presets` by sha256, hw_synced_sha256, or preset_id (scoped to profile).
     if let Ok(blob) = conn.query_row(
         "SELECT raw_blob FROM presets
-         WHERE (sha256 = ?1 OR hw_synced_sha256 = ?1 OR preset_id = ?1)
+         WHERE inst_profile_id = ?1
+           AND (sha256 = ?2 OR hw_synced_sha256 = ?2 OR preset_id = ?2)
            AND length(raw_blob) > 0
          ORDER BY updated_at DESC LIMIT 1",
-        [key],
+        [inst.profile.meta.id.as_str(), key],
         |r| r.get::<_, Vec<u8>>(0),
     ) {
-        return Some(normalize_recall_dump_blob(inst, blob));
+        return Some(blob);
     }
 
     // 2. Fallback scan of `presets` for this profile where `sha256_hex(&raw_blob) == key`
@@ -5911,7 +8011,7 @@ fn find_raw_blob_in_db(db: &EngineDb, inst: &ManagedInstrument, key: &str) -> Op
     {
         for blob in rows.flatten() {
             if sha256_hex(&blob) == key {
-                return Some(normalize_recall_dump_blob(inst, blob));
+                return Some(blob);
             }
         }
     }
@@ -5924,7 +8024,7 @@ fn find_raw_blob_in_db(db: &EngineDb, inst: &ManagedInstrument, key: &str) -> Op
         [inst.inst_id.as_str(), key],
         |r| r.get::<_, Vec<u8>>(0),
     ) {
-        return Some(normalize_recall_dump_blob(inst, blob));
+        return Some(blob);
     }
 
     // 4. Check `hw_slot_backups` for `(inst_id, sha256)`.
@@ -5935,7 +8035,18 @@ fn find_raw_blob_in_db(db: &EngineDb, inst: &ManagedInstrument, key: &str) -> Op
         [inst.inst_id.as_str(), key],
         |r| r.get::<_, Vec<u8>>(0),
     ) {
-        return Some(normalize_recall_dump_blob(inst, blob));
+        return Some(blob);
+    }
+
+    // 5. Check content-addressed `.syx` `vault_blobs` by SHA-256.
+    if let Ok(blob) = conn.query_row(
+        "SELECT raw_syx FROM vault_blobs
+         WHERE sha256 = ?1 AND length(raw_syx) > 0
+         LIMIT 1",
+        [key],
+        |r| r.get::<_, Vec<u8>>(0),
+    ) {
+        return Some(blob);
     }
 
     None
