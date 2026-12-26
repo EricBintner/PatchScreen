@@ -1,7 +1,7 @@
 # Clean-room Clavia Nord Lead 2 / Nord Lead 2X / Nord Rack 2X profile (synthmod.profile/v0.2)
-# Bootstrapped from CC0-1.0 endlesscoil/hapax-instruments clavia/nord_lead_2x.txt (fd4d9df),
-# CC0-1.0 pencilresearch/midi (midi.guide Nord Lead/Rack 2X CC map), and the official Clavia
-# Nord Lead 2X User Manual MIDI Controller List & 139-byte Patch Dump Format specification.
+# Bootstrapped from CC0-1.0 endlesscoil/hapax-instruments clavia/nord_lead_2x.txt (fd4d9df) and
+# functional facts from the official Clavia Nord Lead 2 / 2X User Manual (MIDI Controller List &
+# 139-byte Patch Dump Format specification).
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
 schema: synthmod.profile/v0.2
 meta:
@@ -80,21 +80,26 @@ parameters:
   - { id: lfo1.amount,        index: 11, block: lfo1,    role: mod_amt,       label: "LFO 1 Amount",         short_label: "L1 Amt", value_type: int,  range: [0, 127],   default: 18,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 22, cc_wire_mode: direct,           automatable_priority: 1 }
 
   - { id: lfo2.rate,          index: 12, block: lfo2,    role: rate,          label: "LFO 2 / Arp Rate",     short_label: "L2 Rt",  value_type: int,  range: [0, 127],   default: 60,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 23, cc_wire_mode: direct,           automatable_priority: 1 }
-  - { id: lfo2.mode,          index: 13, block: lfo2,    role: mode,          label: "LFO 2 / Arp Mode",     short_label: "L2 Mod", value_type: enum, range: [0, 7],     default: 0,   enum_values: ["Osc1+2", "Filter", "Amp", "Arp Up", "Arp Dn", "Arp U/D", "Rnd Arp", "Echo"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 24, cc_wire_mode: direct, automatable_priority: 2 }
+  # UNVERIFIED on physical unit: NL2X manual lists LFO2/Arp Mode (offset 65) as 0..8 where 8 = Off; confirm exact CC 24 step order on hardware.
+  - { id: lfo2.mode,          index: 13, block: lfo2,    role: mode,          label: "LFO 2 / Arp Mode",     short_label: "L2 Mod", value_type: enum, range: [0, 8],     default: 0,   enum_values: ["Osc1+2", "Filter", "Amp", "Arp Up", "Arp Dn", "Arp U/D", "Rnd Arp", "Echo", "Off"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 24, cc_wire_mode: direct, automatable_priority: 2 }
   - { id: lfo2.amount,        index: 14, block: lfo2,    role: mod_amt,       label: "LFO 2 Amount / Range", short_label: "L2 Amt", value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 25, cc_wire_mode: direct,           automatable_priority: 1 }
 
   # ── Modulation Envelope (Attack / Decay / Bipolar Amount) ──────────────────
   - { id: mod_env.attack,     index: 15, block: mod_env, role: attack,        label: "Mod Env Attack",       short_label: "M Atk",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 26, cc_wire_mode: direct,           automatable_priority: 2 }
   - { id: mod_env.decay,      index: 16, block: mod_env, role: decay,         label: "Mod Env Decay",        short_label: "M Dec",  value_type: int,  range: [0, 127],   default: 40,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 27, cc_wire_mode: direct,           automatable_priority: 2 }
+  # UNVERIFIED: official Patch Dump Format table lists modenvdest 0..3, while NL2X front panel exposes 3 LEDs (Osc 2 / FM / PW).
   - { id: mod_env.dest,       index: 17, block: mod_env, role: mod_dst,       label: "Mod Env Destination",  short_label: "M Dst",  value_type: enum, range: [0, 2],     default: 0,   enum_values: ["Osc 2", "FM", "PW"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 28, cc_wire_mode: direct, automatable_priority: 2 }
   - { id: mod_env.amount,     index: 18, block: mod_env, role: mod_amt,       label: "Mod Env Amount",       short_label: "M Amt",  value_type: int,  range: [-64, 63],  default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 29, cc_wire_mode: offset_64,        automatable_priority: 1 }
 
   # ── Oscillators 1 & 2 ──────────────────────────────────────────────────────
+  # UNVERIFIED on physical unit: Patch Dump Format table states 3=sine (appended to NL1 Tri/Saw/Pulse), whereas panel LEDs order Sine/Tri/Saw/Pulse top-to-bottom.
   - { id: osc1.wave,          index: 19, block: osc1,    role: wave,          label: "Osc 1 Waveform",       short_label: "O1 Wav", value_type: enum, range: [0, 3],     default: 1,   enum_values: ["Triangle", "Saw", "Pulse", "Sine"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 30, cc_wire_mode: direct, automatable_priority: 2 }
   - { id: osc1.pw,            index: 20, block: osc1,    role: pw,            label: "Osc Pulsewidth",       short_label: "PW",     value_type: int,  range: [0, 127],   default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 79, cc_wire_mode: direct,           automatable_priority: 1 }
 
+  # Patch Dump Format table states 3=noise (appended to NL1 Tri/Saw/Pulse).
   - { id: osc2.wave,          index: 21, block: osc2,    role: wave,          label: "Osc 2 Waveform",       short_label: "O2 Wav", value_type: enum, range: [0, 3],     default: 1,   enum_values: ["Triangle", "Saw", "Pulse", "Noise"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 31, cc_wire_mode: direct, automatable_priority: 2 }
-  - { id: osc2.semitone,      index: 22, block: osc2,    role: pitch,         label: "Osc 2 Semitones",      short_label: "Semi",   value_type: int,  range: [-64, 63],  default: 0,   unit: "st", codec_ref: cc_fast, layer_context: -1, fast_path_cc: 78, cc_wire_mode: offset_64, automatable_priority: 1 }
+  # Patch Dump offset 0 (osc2pitch): Min=0, Max=120, middle=60 (unison = 0x3C). CC 78 linear_127 scaling UNVERIFIED on hardware (0 -> CC 64).
+  - { id: osc2.semitone,      index: 22, block: osc2,    role: pitch,         label: "Osc 2 Semitones",      short_label: "Semi",   value_type: int,  range: [-60, 60],  default: 0,   unit: "st", codec_ref: cc_fast, layer_context: -1, fast_path_cc: 78, cc_wire_mode: linear_127, automatable_priority: 1 }
   - { id: osc2.fine,          index: 23, block: osc2,    role: detune,        label: "Osc 2 Fine Tune",      short_label: "Fine",   value_type: int,  range: [-64, 63],  default: 4,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 33, cc_wire_mode: offset_64,        automatable_priority: 1 }
   - { id: osc2.kbd_track,     index: 24, block: osc2,    role: keytrack,      label: "Osc 2 Kbd Track",      short_label: "O2 Kbd", value_type: bool, range: [0, 1],     default: 1,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 34, cc_wire_mode: bool_threshold64, automatable_priority: 2 }
   - { id: osc2.sync,          index: 25, block: osc2,    role: sync,          label: "Osc Hard Sync",        short_label: "Sync",   value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 35, cc_wire_mode: bool_threshold64, automatable_priority: 2 }
@@ -122,19 +127,26 @@ parameters:
   - { id: aenv.release,       index: 42, block: aenv,    role: release,       label: "Amp Release",          short_label: "A Rel",  value_type: int,  range: [0, 127],   default: 42,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 72, cc_wire_mode: direct,           automatable_priority: 1 }
 
 storage:
-  # Clavia Nord Lead 2 / 2X Single Patch Dump (139 wire bytes, no checksum):
-  #   Request: F0 33 <dev> 04 <10 + bank> <slot> F7 (7 bytes; 0x0A = Edit Slots A-D, 0x0B..0x14 = Banks 0..9)
-  #   Dump:    F0 33 <dev> 04 <bank> <slot> <132 nibblized bytes = 66 unpacked bytes> F7
-  #   Unpacked 0..24:  25 continuous knobs
-  #   Unpacked 25..49: 25 signed 2's-complement Wheel/Velocity Morph deltas (preserved bit-for-bit!)
-  #   Unpacked 50..65: 16 discrete / bitpacked engine flags
+  # Clavia Nord Lead 2 / 2X Single Patch Dump (139 wire bytes, low-nibble-first, no checksum):
+  #   Dump:    F0 33 <dev> 04 <type> <spec> <132 nibblized bytes = 66 unpacked bytes> F7
+  #   HEADER OPCODE AMBIGUITY (# UNVERIFIED on physical NL2X hardware):
+  #     - NL2 (4 banks): Dump type 0 (Slots A-D, spec 0..3), 1..4 (Banks 1..4, spec 0..98);
+  #       Request type 0x0A (Edit Buf), 0x0B..0x0E (Banks 1..4).
+  #     - NL2X (10 banks 0..9): official manual documents Message Type 0 with Message Spec
+  #       16..19 (0x10..0x13) for Edit Buffer Slots A-D, and Message Type 0x1C (28) / 0x14 (20)
+  #       with spec 0..3 for All Controllers Request (Performances use 0x1E..0x22).
+  #     - Until verified with a physical NL2X SysEx capture, verification MUST stay 'draft'.
+  #   Unpacked 0..24:  25 continuous knobs (offset 0 osc2pitch = 0..120, middle=60; offset 20 modenvlevel = 0..127, middle=64)
+  #   Unpacked 25..49: 25 signed 8-bit 2's-complement Wheel/Velocity Morph deltas (1:1 mirror of 0..24, preserved bit-for-bit!)
+  #   Unpacked 50..65: 16 discrete / bitpacked engine flags (offset 52 bit 0=Sync, bit 1=RingMod [unmapped/preserved], bit 4=Dist)
   tier: slot_read_write
-  verification: community_beta
+  verification: draft
   preserve_unknown_bytes: true
   edit_buffer:
     bank_wire_id: 0x00
     slot_wire_id: 0x00
     rom_id: 0x0A
+    # UNVERIFIED on NL2X hardware (NL2 used 0x0A 0x00; NL2X manual also documents Message Type 0x00, Spec 0x10..0x13 for Slots A-D)
     request: [0xF0, 0x33, "$device_id", 0x04, 0x0A, 0x00, 0xF7]
     write:   [0xF0, 0x33, "$device_id", 0x04, 0x00, 0x00, "$data", 0xF7]
   banks:
@@ -166,8 +178,9 @@ storage:
     length: 0
     encoding: ascii_fixed
   field_map:
-    # Offsets 0..24: Continuous patch parameters (Nord Lead 2X Patch Dump Format)
-    - { param_id: osc2.semitone,     offset: 0,  encoding: i7_offset64 }
+    # Offsets 0..24: Continuous patch parameters (Nord Lead 2 / 2X Patch Dump Format)
+    #   offset 0: osc2pitch 0..120 (middle=60) -> u7 with value_offset: -60 gives logical -60..+60 (0 <-> 60 = 0x3C)
+    - { param_id: osc2.semitone,     offset: 0,  encoding: u7, value_offset: -60 }
     - { param_id: osc2.fine,         offset: 1,  encoding: i7_offset64 }
     - { param_id: osc2.mix,          offset: 2,  encoding: i7_offset64 }
     - { param_id: filter.cutoff,     offset: 3,  encoding: u7 }
@@ -192,25 +205,27 @@ storage:
     - { param_id: lfo1.amount,       offset: 22, encoding: u7 }
     - { param_id: lfo2.rate,         offset: 23, encoding: u7 }
     - { param_id: lfo2.amount,       offset: 24, encoding: u7 }
-    # Offsets 25..49: 25 signed Wheel/Velocity Morph delta bytes preserved untouched via preserve_unknown_bytes
+    # Offsets 25..49: 25 signed 8-bit 2's-complement Wheel/Velocity Morph sensitivity deltas (1:1 mirror of 0..24),
+    # preserved bit-for-bit via preserve_unknown_bytes: true.
     # Offsets 50..65: Discrete & bitpacked synthesis parameters
-    - { param_id: osc1.wave,         offset: 50, encoding: u7 }
-    - { param_id: osc2.wave,         offset: 51, encoding: u7 }
+    - { param_id: osc1.wave,         offset: 50, encoding: u7 } # 0..3 (manual table: 3=sine)
+    - { param_id: osc2.wave,         offset: 51, encoding: u7 } # 0..3 (manual table: 3=noise)
+    # Offset 52 bitflags: bit 0 = Sync, bit 1 = Ring Mod (unmapped; no verified standalone CC, preserved!), bit 4 = Distortion
     - { param_id: osc2.sync,         offset: 52, encoding: bitfield, bit_offset: 0, bit_width: 1 }
     - { param_id: filter.distortion, offset: 52, encoding: bitfield, bit_offset: 4, bit_width: 1 }
-    - { param_id: filter.mode,       offset: 53, encoding: u7 }
-    - { param_id: osc2.kbd_track,    offset: 54, encoding: u7 }
-    - { param_id: filter.kbd_track,  offset: 55, encoding: u7 }
-    - { param_id: lfo1.wave,         offset: 56, encoding: u7 }
-    - { param_id: lfo1.dest,         offset: 57, encoding: u7 }
-    - { param_id: global.polymode,   offset: 58, encoding: u7 }
-    - { param_id: global.mw_dest,    offset: 59, encoding: u7 }
-    - { param_id: global.unison,     offset: 60, encoding: u7 }
-    - { param_id: mod_env.dest,      offset: 61, encoding: u7 }
-    - { param_id: global.porta_auto, offset: 62, encoding: u7 }
-    - { param_id: filter.velocity,   offset: 63, encoding: u7 }
-    - { param_id: global.oct_shift,  offset: 64, encoding: u7 }
-    - { param_id: lfo2.mode,         offset: 65, encoding: u7 }
+    - { param_id: filter.mode,       offset: 53, encoding: u7 } # 0..4
+    - { param_id: osc2.kbd_track,    offset: 54, encoding: u7 } # 0..1
+    - { param_id: filter.kbd_track,  offset: 55, encoding: u7 } # 0..3
+    - { param_id: lfo1.wave,         offset: 56, encoding: u7 } # 0..4
+    - { param_id: lfo1.dest,         offset: 57, encoding: u7 } # 0..4
+    - { param_id: global.polymode,   offset: 58, encoding: u7 } # 0=Poly, 1=Legato, 2=Mono
+    - { param_id: global.mw_dest,    offset: 59, encoding: u7 } # 0..4
+    - { param_id: global.unison,     offset: 60, encoding: u7 } # 0..1
+    - { param_id: mod_env.dest,      offset: 61, encoding: u7 } # manual table: 0..3 (panel exposes 0..2)
+    - { param_id: global.porta_auto, offset: 62, encoding: u7 } # 0..1
+    - { param_id: filter.velocity,   offset: 63, encoding: u7 } # 0..1
+    - { param_id: global.oct_shift,  offset: 64, encoding: u7 } # 0..4 (-2..+2 Oct)
+    - { param_id: lfo2.mode,         offset: 65, encoding: u7 } # 0..8 (8=Off)
   quirks:
     pause_after_write_ms: 40
     inter_packet_pause_ms: 0
@@ -226,12 +241,12 @@ golden_tests:
     expected_hex: "00"
 
 storage_golden_tests:
-  - name: "Nord Lead 2X 139B NibblizeLe single-patch round-trip preserving signed Morph deltas (25..49) & RingMod bit"
+  - name: "Nord Lead 2X 139B NibblizeLe single-patch round-trip (osc2pitch middle=60, signed Morph deltas 25..49 & RingMod bit 1)"
     bank_id: ram_0
     slot: 0
     # 6B header (F0 33 00 04 01 00) + 132B low-then-high nibbles (66 unpacked bytes) + F7 = 139B.
-    # Unpacked Morph deltas: [25]=0xF4 (-12), [28]=0x30 (+48), [29]=0xE8 (-24), [37]=0x20 (+32); [52]=0x02 (RingMod bit 1).
-    dump_hex: "F0 33 00 04 01 00 00 04 04 04 00 04 02 05 02 02 0C 04 00 04 00 00 06 00 04 03 00 04 06 02 02 00 0A 03 0C 06 0A 02 00 00 0C 06 00 00 08 02 00 04 0C 02 02 01 0C 03 00 00 04 0F 00 00 00 00 00 03 08 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 01 00 02 00 01 00 01 00 02 00 00 00 02 00 00 00 04 00 00 00 00 00 00 00 00 00 02 00 00 00 F7"
+    # [0]=0x3C (60 -> osc2.semitone=0); Morph deltas: [25]=0xF4 (-12), [28]=0x30 (+48), [29]=0xE8 (-24), [37]=0x20 (+32); [52]=0x02 (RingMod bit 1).
+    dump_hex: "F0 33 00 04 01 00 0C 03 04 04 00 04 02 05 02 02 0C 04 00 04 00 00 06 00 04 03 00 04 06 02 02 00 0A 03 0C 06 0A 02 00 00 0C 06 00 00 08 02 00 04 0C 02 02 01 0C 03 00 00 04 0F 00 00 00 00 00 03 08 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 01 00 02 00 01 00 01 00 02 00 00 00 02 00 00 00 04 00 00 00 00 00 00 00 00 00 02 00 00 00 F7"
     expected_name: ""
     expected_params:
       osc2.semitone: 0
@@ -246,10 +261,19 @@ storage_golden_tests:
       filter.distortion: 0
       global.polymode: 0
       global.oct_shift: 2
+      lfo2.mode: 0
     mutate_params:
       osc2.semitone: 7
       filter.cutoff: 114
       filter.resonance: 76
       filter.distortion: 1
       global.polymode: 1
-    expected_mutated_hex: "F0 33 00 04 01 00 07 04 04 04 00 04 02 07 0C 04 0C 04 00 04 00 00 06 00 04 03 00 04 06 02 02 00 0A 03 0C 06 0A 02 00 00 0C 06 00 00 08 02 00 04 0C 02 02 01 0C 03 00 00 04 0F 00 00 00 00 00 03 08 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 01 00 02 01 01 00 01 00 02 00 00 00 02 00 01 00 04 00 00 00 00 00 00 00 00 00 02 00 00 00 F7"
+    expected_mutated_hex: "F0 33 00 04 01 00 03 04 04 04 00 04 02 07 0C 04 0C 04 00 04 00 00 06 00 04 03 00 04 06 02 02 00 0A 03 0C 06 0A 02 00 00 0C 06 00 00 08 02 00 04 0C 02 02 01 0C 03 00 00 04 0F 00 00 00 00 00 03 08 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 01 00 02 01 01 00 01 00 02 00 00 00 02 00 01 00 04 00 00 00 00 00 00 00 00 00 02 00 00 00 F7"
+  - name: "Nord Lead 2X negative osc2.semitone (-12 -> 0x30) and lfo2.mode=8 (Off)"
+    bank_id: ram_0
+    slot: 0
+    dump_hex: "F0 33 00 04 01 00 00 03 04 04 00 04 02 05 02 02 0C 04 00 04 00 00 06 00 04 03 00 04 06 02 02 00 0A 03 0C 06 0A 02 00 00 0C 06 00 00 08 02 00 04 0C 02 02 01 0C 03 00 00 04 0F 00 00 00 00 00 03 08 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 01 00 02 00 01 00 01 00 02 00 00 00 02 00 00 00 04 00 00 00 00 00 00 00 00 00 02 00 08 00 F7"
+    expected_name: ""
+    expected_params:
+      osc2.semitone: -12
+      lfo2.mode: 8

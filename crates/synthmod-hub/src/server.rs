@@ -837,8 +837,11 @@ impl HubState {
                 let val_opt = guard
                     .instruments
                     .get(&iid)
-                    .and_then(|inst| inst.profile.param_by_index(pidx))
-                    .map(|p| decode_nrpn_msb_only(p, msb));
+                    .and_then(|inst| {
+                        inst.profile
+                            .param_by_index(pidx)
+                            .map(|p| decode_nrpn_msb_only(&inst.profile, p, msb))
+                    });
                 if let Some(val) = val_opt {
                     let (mut b, mut h) = apply_hw_param_locked(&mut guard, &iid, part, pidx, val, now_ms);
                     bin_broadcasts.append(&mut b);
@@ -1303,34 +1306,47 @@ fn apply_controller_outcome_locked(
     }
 }
 
-fn param_needs_14bit_nrpn(param: &synthmod_core::profile::ParameterDef) -> bool {
-    param.range[1] > 127 || param.range[0] < -64 || (param.range[1] - param.range[0]) > 127
+fn param_needs_14bit_nrpn(
+    profile: &Profile,
+    param: &synthmod_core::profile::ParameterDef,
+) -> bool {
+    profile.param_uses_14bit_nrpn(param)
 }
 
 fn decode_nrpn_7bit(param: &synthmod_core::profile::ParameterDef, data_msb: u8) -> i32 {
-    let raw = (data_msb & 0x7F) as i32;
-    if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63 {
-        (raw - 64).clamp(param.range[0], param.range[1])
-    } else {
-        raw.clamp(param.range[0], param.range[1])
-    }
+    param.decode_cc_wire(data_msb)
 }
 
 fn decode_nrpn_14bit(
+    profile: &Profile,
     param: &synthmod_core::profile::ParameterDef,
     data_msb: u8,
     data_lsb: u8,
 ) -> i32 {
     let raw_14 = (((data_msb & 0x7F) as i32) << 7) | ((data_lsb & 0x7F) as i32);
-    if param.range[0] < 0 {
+    let is_signed_14 = param.range[0] < 0
+        || profile
+            .codecs
+            .get(&param.codec_ref)
+            .and_then(|c| c.val_encoding.as_deref())
+            == Some("i14_offset8192");
+    if is_signed_14 {
         (raw_14 - 8_192).clamp(param.range[0], param.range[1])
     } else {
         raw_14.clamp(param.range[0], param.range[1])
     }
 }
 
-fn decode_nrpn_msb_only(param: &synthmod_core::profile::ParameterDef, data_msb: u8) -> i32 {
-    decode_nrpn_14bit(param, data_msb, 0)
+fn decode_nrpn_msb_only(
+    profile: &Profile,
+    param: &synthmod_core::profile::ParameterDef,
+    data_msb: u8,
+) -> i32 {
+    if param_needs_14bit_nrpn(profile, param) {
+        decode_nrpn_14bit(profile, param, data_msb, 0)
+    } else {
+        decode_nrpn_7bit(param, data_msb)
+    }
 }
 
 fn resolve_rx_part_for_channel(inst: &ManagedInstrument, wire_ch: u8) -> Option<u8> {
@@ -1639,8 +1655,11 @@ fn process_routed_din_locked(
                     let val_opt = guard
                         .instruments
                         .get(&iid)
-                        .and_then(|inst| inst.profile.param_by_index(pidx))
-                        .map(|p| decode_nrpn_msb_only(p, msb));
+                        .and_then(|inst| {
+                            inst.profile
+                                .param_by_index(pidx)
+                                .map(|p| decode_nrpn_msb_only(&inst.profile, p, msb))
+                        });
                     if let Some(val) = val_opt {
                         let (mut b, mut h) =
                             apply_hw_param_locked(guard, &iid, part, pidx, val, now_ms);
@@ -1717,7 +1736,7 @@ fn process_routed_din_locked(
                                     && nrpn_addr_for_param(p) == Some(nrpn_addr)
                             }) {
                                 nrpn_consumed = true;
-                                if param_needs_14bit_nrpn(param) {
+                                if param_needs_14bit_nrpn(&inst.profile, param) {
                                     pending_14.push((
                                         iid.clone(),
                                         part,
@@ -1787,12 +1806,12 @@ fn process_routed_din_locked(
                                     && nrpn_addr_for_param(p) == Some(nrpn_addr)
                             }) {
                                 nrpn_consumed = true;
-                                if param_needs_14bit_nrpn(param) {
+                                if param_needs_14bit_nrpn(&inst.profile, param) {
                                     matched_14bit.push((
                                         iid.clone(),
                                         part,
                                         param.index,
-                                        decode_nrpn_14bit(param, data_msb, val_u7),
+                                        decode_nrpn_14bit(&inst.profile, param, data_msb, val_u7),
                                     ));
                                 }
                             }
@@ -7398,7 +7417,11 @@ fn handle_binary_frame(
                 .profile
                 .codecs
                 .get(&param.codec_ref)
-                .is_some_and(|c| c.kind == CodecKind::MidiCc)
+                .is_some_and(|c| {
+                    c.kind == CodecKind::MidiCc
+                        || (c.kind == CodecKind::MidiNrpn
+                            && !inst.profile.param_uses_14bit_nrpn(&param))
+                })
             {
                 let rt = decode_cc_wire_value(&param, encode_cc_wire_value(&param, outcome.value));
                 if rt != outcome.value {
@@ -7757,7 +7780,11 @@ fn handle_text_message(
                                 .profile
                                 .codecs
                                 .get(&param.codec_ref)
-                                .is_some_and(|c| c.kind == CodecKind::MidiCc)
+                                .is_some_and(|c| {
+                                    c.kind == CodecKind::MidiCc
+                                        || (c.kind == CodecKind::MidiNrpn
+                                            && !inst.profile.param_uses_14bit_nrpn(&param))
+                                })
                             {
                                 let rt = decode_cc_wire_value(
                                     &param,

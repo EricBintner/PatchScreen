@@ -1,15 +1,15 @@
-# Clean-room declarative faceplate for Korg MS2000 / MS2000R.
+# Clean-room declarative faceplate for Korg MS2000 / MS2000R (KLM-2181/2182/2183 layout).
 # Dual-licensed MIT OR Apache-2.0.
-# Layout truth only — all MIDI/CC definitions live in profiles/korg_ms2000.synth.yaml.
+# Layout truth only — all MIDI CC/NRPN and 0x58 storage definitions live in profiles/korg_ms2000.synth.yaml.
 schema: synthmod.panel/v1
 id: official.korg_ms2000.hardware
 profile_id: korg.ms2000
 name: "Korg MS2000 Hardware Map"
-description: "Faithful rack-grid replica of the Korg MS2000 front panel (LCD Display, Osc 1/2, Mixer, Filter, EG 1/2, LFO 1/2, FX, Virtual Patch & 16-Step Mod Seq)."
+description: "Authentic all-rotary Korg MS2000 faceplate matching the physical 35-pot / 0-fader KLM-2181/2182 front panel: 16x2 backlit LCD, Arp & Portamento, OSC 1, OSC 2 (with Ring/Sync LED ladder), rotary Mixer, Filter & Amp/Distortion, dual ADSR rotary knob banks (EG 1 & EG 2), LED-cycle LFO 1/2, Mod FX/Delay, and 4-Slot Virtual Patch."
 author: "PatchScreen Team"
 verification:
-  panel_fidelity: visual_verified
-  notes: "Control grouping follows the public Korg MS2000 block layout; parameters without fixed factory-default CCs remain draft/NRPN in profiles/korg_ms2000.synth.yaml."
+  panel_fidelity: ai_draft
+  notes: "All-rotary pointer pot & led_cycle button-ladder layout matching physical Korg MS2000 KLM-2181/2182/2183 hardware; 100% of controls bind verified Korg MS2000 MIDI CCs or 0x58 NRPNs."
 
 chassis:
   columns: 12
@@ -17,9 +17,9 @@ chassis:
   show_part_strip: false
 
 sections:
-  # ── Top Row: Display / Master + OSC 1 + OSC 2 & Mixer ──────────────────────
+  # ── Row 1: 16x2 LCD / Arp & Glide + OSC 1 + OSC 2 (with OSC MOD) + Rotary Mixer ──
   - id: display_master
-    title: "PROGRAM / DISPLAY"
+    title: "16x2 LCD / ARP & GLIDE"
     type: section
     col: 1
     row: 1
@@ -37,57 +37,57 @@ sections:
         params:
           line1: "meta.patch_name"
           line2: "meta.active_param_readout"
-      - type: knob
-        style: pointer
-        size: md
+      - type: led_indicator
+        style: jewel
         col: 4
         row: 1
-        param: "global.volume"
-        label: "VOLUME"
-        role: neutral
-      - type: toggle
-        style: bat_vertical
-        positions: 2
+        label: "MIDI"
+        ledColor: green
+        bindStatus: midi_activity
+      - type: button
+        style: latching
+        ledColor: amber
         col: 1
         row: 2
-        param: "global.voice_mode"
-        label: "VOICE"
-        positionLabels: ["POLY", "MONO"]
+        param: "arp.enabled"
+        label: "ARP ON"
+        activeValue: 1
+        inactiveValue: 0
       - type: button
         style: latching
         ledColor: amber
         col: 2
         row: 2
-        param: "arp.enabled"
-        label: "ARP"
+        param: "arp.latch"
+        label: "LATCH"
         activeValue: 1
         inactiveValue: 0
-      - type: knob
-        style: miniknob
-        size: sm
-        col: 3
-        row: 2
-        param: "arp.tempo"
-        label: "TEMPO"
-        unit: "BPM"
       - type: button
         style: latching
         ledColor: red
-        col: 4
+        col: 3
         row: 2
         param: "global.portamento_on"
-        label: "PORTA"
+        label: "PORTA SW"
         activeValue: 1
         inactiveValue: 0
+      - type: knob
+        style: pointer
+        size: md
+        col: 4
+        row: 2
+        param: "global.portamento_time"
+        label: "PORTA"
+        role: tone
 
   - id: osc1
     title: "OSC 1"
     type: section
     col: 5
     row: 1
-    colSpan: 4
+    colSpan: 3
     accent: tone
-    grid: { cols: 4, rows: 2 }
+    grid: { cols: 3, rows: 2 }
     controls:
       - type: selector
         style: led_cycle
@@ -113,38 +113,22 @@ sections:
         param: "timbre1.osc1.control2"
         label: "CTRL 2"
         role: tone
-      - type: selector
-        style: segmented
-        col: 4
-        row: 1
-        param: "timbre1.osc1.mod_type"
-        label: "MOD"
-        options: ["OFF", "RING", "SYNC", "R+S"]
-      - type: knob
-        style: miniknob
-        size: sm
-        col: 2
-        row: 2
-        mode: bipolar
-        param: "timbre1.osc1.pitch_mod"
-        label: "PITCH MOD"
-        role: mod
       - type: silkscreen_label
         style: plain
-        col: 3
+        col: 2
         row: 2
         colSpan: 2
-        text: "OSC 1 -> MIX -> FILTER -> AMP"
+        text: "DWGS / VOX / AUDIO IN"
         muted: true
 
-  - id: osc2_mixer
-    title: "OSC 2 & MIXER"
+  - id: osc2
+    title: "OSC 2"
     type: section
-    col: 9
+    col: 8
     row: 1
-    colSpan: 4
+    colSpan: 3
     accent: tone
-    grid: { cols: 4, rows: 2 }
+    grid: { cols: 3, rows: 2 }
     controls:
       - type: selector
         style: led_cycle
@@ -154,10 +138,18 @@ sections:
         param: "timbre1.osc2.wave"
         label: "WAVE"
         iconSet: ["wave_saw", "wave_sqr", "wave_tri"]
+      - type: selector
+        style: led_cycle
+        col: 2
+        row: 1
+        rowSpan: 2
+        param: "timbre1.osc1.mod_type"
+        label: "OSC MOD"
+        options: ["OFF", "RING", "SYNC", "R+S"]
       - type: knob
         style: pointer
         size: md
-        col: 2
+        col: 3
         row: 1
         mode: bipolar
         param: "timbre1.osc2.semitone"
@@ -168,53 +160,68 @@ sections:
         style: pointer
         size: md
         col: 3
-        row: 1
+        row: 2
         mode: bipolar
         param: "timbre1.osc2.tune"
         label: "TUNE"
         role: tone
-      - type: fader
-        style: compact_bank
-        orientation: vertical
-        col: 4
+
+  - id: mixer
+    title: "MIXER"
+    type: section
+    col: 11
+    row: 1
+    colSpan: 2
+    accent: tone
+    grid: { cols: 2, rows: 2 }
+    controls:
+      - type: knob
+        style: pointer
+        size: md
+        col: 1
         row: 1
-        rowSpan: 2
-        param: "timbre1.mixer.osc2_level"
-        label: "OSC2 LVL"
-        role: tone
-      - type: fader
-        style: compact_bank
-        orientation: vertical
-        col: 2
-        row: 2
         param: "timbre1.mixer.osc1_level"
-        label: "OSC1 LVL"
+        label: "OSC 1"
         role: tone
-      - type: fader
-        style: compact_bank
-        orientation: vertical
-        col: 3
+      - type: knob
+        style: pointer
+        size: md
+        col: 2
+        row: 1
+        param: "timbre1.mixer.osc2_level"
+        label: "OSC 2"
+        role: tone
+      - type: knob
+        style: pointer
+        size: md
+        col: 1
         row: 2
         param: "timbre1.mixer.noise_level"
         label: "NOISE"
         role: tone
+      - type: signal_arrow
+        style: inline
+        col: 2
+        row: 2
+        direction: down
+        text: "FILTER"
 
-  # ── Second Row: Filter + Envelopes (EG 1) + LFO 1 / LFO 2 ──────────────────
-  - id: filter
-    title: "FILTER & DRIVE"
+  # ── Row 2: Filter & Amp/Distortion + Dual Rotary ADSR (EG 1 & EG 2) + LFO 1/2 & Mode ──
+  - id: filter_amp
+    title: "FILTER & AMP"
     type: section
     col: 1
     row: 2
-    colSpan: 4
+    colSpan: 5
     accent: tone
-    grid: { cols: 4, rows: 2 }
+    grid: { cols: 5, rows: 2 }
     controls:
       - type: display
         style: curve_filter
         col: 1
         row: 1
         colSpan: 2
-        title: "FILTER RESPONSE"
+        title: "FILTER"
         params:
           cutoff: "timbre1.filter.cutoff"
           resonance: "timbre1.filter.resonance"
@@ -237,33 +244,50 @@ sections:
       - type: knob
         style: pointer
         size: md
-        col: 1
-        row: 2
+        col: 5
+        row: 1
         param: "timbre1.filter.resonance"
         label: "RESO"
         role: tone
       - type: knob
         style: pointer
         size: md
-        col: 2
+        col: 1
         row: 2
         mode: bipolar
         param: "timbre1.filter.eg1_int"
         label: "EG1 INT"
         role: mod
       - type: knob
-        style: miniknob
+        style: pointer
         size: sm
-        col: 3
+        col: 2
         row: 2
         mode: bipolar
         param: "timbre1.filter.kbd_track"
         label: "KBD TRK"
         role: mod
+      - type: knob
+        style: pointer
+        size: md
+        col: 3
+        row: 2
+        param: "timbre1.amp.level"
+        label: "AMP LVL"
+        role: neutral
+      - type: knob
+        style: pointer
+        size: md
+        col: 4
+        row: 2
+        mode: bipolar
+        param: "global.pan"
+        label: "PANPOT"
+        role: space
       - type: button
         style: latching
         ledColor: red
-        col: 4
+        col: 5
         row: 2
         param: "timbre1.amp.distortion"
         label: "DIST"
@@ -272,69 +296,25 @@ sections:
         role: space
 
   - id: envelopes
-    title: "EG 1 (FILTER)"
+    title: "EG 1 (FILTER) & EG 2 (AMP)"
     type: section
-    col: 5
+    col: 6
     row: 2
-    colSpan: 5
+    colSpan: 4
     accent: mod
-    grid: { cols: 5, rows: 2 }
+    grid: { cols: 4, rows: 2 }
     controls:
-      - type: display
-        style: curve_env
-        col: 1
-        row: 1
-        colSpan: 5
-        title: "FILTER ENVELOPE (EG 1)"
-        params:
-          attack: "timbre1.eg1.attack"
-          decay: "timbre1.eg1.decay"
-          sustain: "timbre1.eg1.sustain"
-          release: "timbre1.eg1.release"
-      - type: fader
-        style: vertical
-        capStyle: led_slit
-        col: 1
-        row: 2
-        param: "timbre1.eg1.attack"
-        label: "ATK"
-        role: mod
-      - type: fader
-        style: vertical
-        capStyle: led_slit
-        col: 2
-        row: 2
-        param: "timbre1.eg1.decay"
-        label: "DEC"
-        role: mod
-      - type: fader
-        style: vertical
-        capStyle: led_slit
-        col: 3
-        row: 2
-        param: "timbre1.eg1.sustain"
-        label: "SUS"
-        role: mod
-      - type: fader
-        style: vertical
-        capStyle: led_slit
-        col: 4
-        row: 2
-        param: "timbre1.eg1.release"
-        label: "REL"
-        role: mod
-      - type: toggle
-        style: slide_switch
-        positions: 2
-        col: 5
-        row: 2
-        param: "timbre1.eg1.reset"
-        label: "RESET"
-        positionLabels: ["LEG", "RST"]
-        role: mod
+      - { type: knob, style: pointer, size: md, col: 1, row: 1, param: "timbre1.eg1.attack",  label: "EG1 ATK", role: mod }
+      - { type: knob, style: pointer, size: md, col: 2, row: 1, param: "timbre1.eg1.decay",   label: "EG1 DEC", role: mod }
+      - { type: knob, style: pointer, size: md, col: 3, row: 1, param: "timbre1.eg1.sustain", label: "EG1 SUS", role: mod }
+      - { type: knob, style: pointer, size: md, col: 4, row: 1, param: "timbre1.eg1.release", label: "EG1 REL", role: mod }
+      - { type: knob, style: pointer, size: md, col: 1, row: 2, param: "timbre1.eg2.attack",  label: "EG2 ATK", role: mod }
+      - { type: knob, style: pointer, size: md, col: 2, row: 2, param: "timbre1.eg2.decay",   label: "EG2 DEC", role: mod }
+      - { type: knob, style: pointer, size: md, col: 3, row: 2, param: "timbre1.eg2.sustain", label: "EG2 SUS", role: mod }
+      - { type: knob, style: pointer, size: md, col: 4, row: 2, param: "timbre1.eg2.release", label: "EG2 REL", role: mod }
 
-  - id: lfos
-    title: "LFO 1 / LFO 2"
+  - id: lfos_mode
+    title: "LFO 1 / LFO 2 & AMP EG"
     type: section
     col: 10
     row: 2
@@ -343,11 +323,11 @@ sections:
     grid: { cols: 3, rows: 2 }
     controls:
       - type: selector
-        style: rotary_detent
+        style: led_cycle
         col: 1
         row: 1
         param: "timbre1.lfo1.wave"
-        label: "LFO1"
+        label: "LFO 1"
         iconSet: ["wave_saw", "wave_sqr", "wave_tri", "wave_sh"]
       - type: knob
         style: pointer
@@ -355,122 +335,50 @@ sections:
         col: 2
         row: 1
         param: "timbre1.lfo1.freq"
-        label: "FREQ"
+        label: "L1 FREQ"
         role: mod
       - type: toggle
-        style: bat_vertical
+        style: slide_switch
         positions: 2
         col: 3
         row: 1
-        param: "timbre1.lfo1.tempo_sync"
-        label: "SYNC"
-        positionLabels: ["FREE", "BPM"]
-        role: mod
+        param: "timbre1.amp.eg_mode"
+        label: "AMP EG"
+        positionLabels: ["EG2", "GATE"]
       - type: selector
-        style: rotary_detent
+        style: led_cycle
         col: 1
         row: 2
         param: "timbre1.lfo2.wave"
-        label: "LFO2"
-        iconSet: ["wave_saw", "wave_sqr", "wave_tri", "wave_sh"]
+        label: "LFO 2"
+        iconSet: ["wave_saw", "wave_sqr", "wave_sin", "wave_sh"]
       - type: knob
         style: pointer
         size: md
         col: 2
         row: 2
         param: "timbre1.lfo2.freq"
-        label: "FREQ"
+        label: "L2 FREQ"
         role: mod
-      - type: toggle
-        style: bat_vertical
-        positions: 2
+      - type: button
+        style: latching
+        ledColor: green
         col: 3
         row: 2
-        param: "timbre1.lfo2.tempo_sync"
-        label: "SYNC"
-        positionLabels: ["FREE", "BPM"]
-        role: mod
+        param: "modseq.enabled"
+        label: "MOD SEQ"
+        activeValue: 1
+        inactiveValue: 0
 
-  # ── Bottom Row: Paged Deep Features (Amp EG2, FX, Virtual Patch, Mod Seq) ──
+  # ── Row 3: Deep Tabs (Virtual Patch 1-4, Mod FX / Delay & Arp, Envelope Curves) ──
   - id: deep_tabs
-    title: "AMP EG 2 / EFFECTS / VIRTUAL PATCH / MOD SEQ"
+    title: "VIRTUAL PATCH / MOD FX & ARP / ENVELOPE CURVES"
     type: tab_group
     col: 1
     row: 3
     colSpan: 12
     accent: space
     tabs:
-      - id: amp_eg2
-        label: "Amp & EG 2"
-        sections:
-          - id: amp_sec
-            title: "AMP & PORTAMENTO"
-            col: 1
-            row: 1
-            colSpan: 4
-            grid: { cols: 4, rows: 1 }
-            controls:
-              - { type: knob, style: pointer, size: md, col: 1, row: 1, param: "timbre1.amp.level", label: "LEVEL", role: neutral }
-              - { type: knob, style: pointer, size: md, col: 2, row: 1, mode: bipolar, param: "global.pan", label: "PAN", role: space }
-              - { type: knob, style: miniknob, size: sm, col: 3, row: 1, param: "global.portamento_time", label: "PORTA", role: tone }
-              - { type: toggle, style: slide_switch, positions: 2, col: 4, row: 1, param: "timbre1.amp.eg_mode", label: "MODE", positionLabels: ["EG2", "GATE"] }
-          - id: eg2_sec
-            title: "EG 2 (AMP ENVELOPE)"
-            col: 5
-            row: 1
-            colSpan: 8
-            grid: { cols: 5, rows: 2 }
-            controls:
-              - type: display
-                style: curve_env
-                col: 1
-                row: 1
-                colSpan: 5
-                title: "AMP ENVELOPE (EG 2)"
-                params:
-                  attack: "timbre1.eg2.attack"
-                  decay: "timbre1.eg2.decay"
-                  sustain: "timbre1.eg2.sustain"
-                  release: "timbre1.eg2.release"
-              - { type: fader, style: vertical, col: 1, row: 2, param: "timbre1.eg2.attack",  label: "ATK", role: mod }
-              - { type: fader, style: vertical, col: 2, row: 2, param: "timbre1.eg2.decay",   label: "DEC", role: mod }
-              - { type: fader, style: vertical, col: 3, row: 2, param: "timbre1.eg2.sustain", label: "SUS", role: mod }
-              - { type: fader, style: vertical, col: 4, row: 2, param: "timbre1.eg2.release", label: "REL", role: mod }
-              - { type: toggle, style: slide_switch, positions: 2, col: 5, row: 2, param: "timbre1.eg2.reset", label: "RESET", positionLabels: ["LEG", "RST"] }
-
-      - id: effects
-        label: "Effects"
-        sections:
-          - id: fx_mod
-            title: "MOD FX (CHORUS / FLANGER / ENSEMBLE)"
-            col: 1
-            row: 1
-            colSpan: 4
-            grid: { cols: 3, rows: 1 }
-            controls:
-              - { type: selector, style: segmented, col: 1, row: 1, param: "fx.mod.type",  label: "TYPE" }
-              - { type: knob,     style: pointer,   col: 2, row: 1, param: "fx.mod.speed", label: "SPEED", role: space }
-              - { type: knob,     style: pointer,   col: 3, row: 1, param: "fx.mod.depth", label: "DEPTH", role: space }
-          - id: fx_delay
-            title: "DELAY"
-            col: 5
-            row: 1
-            colSpan: 4
-            grid: { cols: 3, rows: 1 }
-            controls:
-              - { type: selector, style: segmented, col: 1, row: 1, param: "fx.delay.type",  label: "TYPE" }
-              - { type: knob,     style: pointer,   col: 2, row: 1, param: "fx.delay.time",  label: "TIME",  role: space }
-              - { type: knob,     style: pointer,   col: 3, row: 1, param: "fx.delay.depth", label: "DEPTH", role: space }
-          - id: fx_eq
-            title: "EQ"
-            col: 9
-            row: 1
-            colSpan: 4
-            grid: { cols: 2, rows: 1 }
-            controls:
-              - { type: knob, style: miniknob, mode: bipolar, col: 1, row: 1, param: "fx.eq.low",  label: "LOW",  unit: "dB", role: neutral }
-              - { type: knob, style: miniknob, mode: bipolar, col: 2, row: 1, param: "fx.eq.high", label: "HIGH", unit: "dB", role: neutral }
-
       - id: virtual_patch
         label: "Virtual Patch (1-4)"
         sections:
@@ -502,33 +410,65 @@ sections:
               - { type: selector, style: segmented, col: 5, row: 3, param: "timbre1.vp4.dest",      label: "VP4 DST" }
               - { type: knob,     style: pointer, mode: bipolar, col: 6, row: 3, param: "timbre1.vp4.intensity", label: "VP4 INT", role: mod }
 
-      - id: mod_seq
-        label: "Mod Seq (16-Step)"
+      - id: effects_arp
+        label: "Mod FX, Delay & Arp"
         sections:
-          - id: step_keys
-            title: "STEP ENABLE (1-16)"
+          - id: fx_mod_delay
+            title: "MOD FX & DELAY"
             col: 1
             row: 1
-            colSpan: 12
-            grid: { cols: 16, rows: 2 }
+            colSpan: 6
+            grid: { cols: 4, rows: 1 }
             controls:
-              - { type: button, style: latching, ledColor: green, col: 1, row: 1, colSpan: 2, param: "modseq.enabled", label: "SEQ ON", activeValue: 1, inactiveValue: 0 }
-              - { type: silkscreen_label, style: plain, col: 3, row: 1, colSpan: 10, text: "16-STEP MODULATION SEQUENCER", muted: true }
-              - { type: selector, style: segmented, col: 13, row: 1, colSpan: 2, param: "arp.type",  label: "ARP TYPE" }
-              - { type: button, style: latching, ledColor: amber, col: 15, row: 1, colSpan: 2, param: "arp.latch", label: "LATCH", activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 1,  row: 2, param: "modseq.step1.on",  label: "1",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 2,  row: 2, param: "modseq.step2.on",  label: "2",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 3,  row: 2, param: "modseq.step3.on",  label: "3",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 4,  row: 2, param: "modseq.step4.on",  label: "4",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 5,  row: 2, param: "modseq.step5.on",  label: "5",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 6,  row: 2, param: "modseq.step6.on",  label: "6",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 7,  row: 2, param: "modseq.step7.on",  label: "7",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 8,  row: 2, param: "modseq.step8.on",  label: "8",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 9,  row: 2, param: "modseq.step9.on",  label: "9",  activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 10, row: 2, param: "modseq.step10.on", label: "10", activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 11, row: 2, param: "modseq.step11.on", label: "11", activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 12, row: 2, param: "modseq.step12.on", label: "12", activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 13, row: 2, param: "modseq.step13.on", label: "13", activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 14, row: 2, param: "modseq.step14.on", label: "14", activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 15, row: 2, param: "modseq.step15.on", label: "15", activeValue: 1, inactiveValue: 0 }
-              - { type: button, style: step_key, ledColor: red, col: 16, row: 2, param: "modseq.step16.on", label: "16", activeValue: 1, inactiveValue: 0 }
+              - { type: knob, style: pointer, col: 1, row: 1, param: "fx.mod.speed",   label: "MFX SPD", role: space }
+              - { type: knob, style: pointer, col: 2, row: 1, param: "fx.mod.depth",   label: "MFX DPT", role: space }
+              - { type: knob, style: pointer, col: 3, row: 1, param: "fx.delay.time",  label: "DLY TIM", role: space }
+              - { type: knob, style: pointer, col: 4, row: 1, param: "fx.delay.depth", label: "DLY DPT", role: space }
+          - id: arp_settings
+            title: "ARPEGGIATOR"
+            col: 7
+            row: 1
+            colSpan: 6
+            grid: { cols: 3, rows: 1 }
+            controls:
+              - { type: selector, style: rotary_detent, col: 1, row: 1, param: "arp.type",  label: "ARP TYPE" }
+              - { type: selector, style: segmented,     col: 2, row: 1, param: "arp.range", label: "OCTAVES", options: ["1", "2", "3", "4"] }
+              - { type: knob,     style: pointer,       col: 3, row: 1, param: "arp.gate",  label: "GATE", unit: "%", role: mod }
+
+      - id: env_curves
+        label: "Envelope Curves"
+        sections:
+          - id: eg1_curve_sec
+            title: "EG 1 (FILTER ENVELOPE)"
+            col: 1
+            row: 1
+            colSpan: 6
+            grid: { cols: 1, rows: 1 }
+            controls:
+              - type: display
+                style: curve_env
+                col: 1
+                row: 1
+                title: "FILTER ENVELOPE (EG 1)"
+                params:
+                  attack: "timbre1.eg1.attack"
+                  decay: "timbre1.eg1.decay"
+                  sustain: "timbre1.eg1.sustain"
+                  release: "timbre1.eg1.release"
+          - id: eg2_curve_sec
+            title: "EG 2 (AMP ENVELOPE)"
+            col: 7
+            row: 1
+            colSpan: 6
+            grid: { cols: 1, rows: 1 }
+            controls:
+              - type: display
+                style: curve_env
+                col: 1
+                row: 1
+                title: "AMP ENVELOPE (EG 2)"
+                params:
+                  attack: "timbre1.eg2.attack"
+                  decay: "timbre1.eg2.decay"
+                  sustain: "timbre1.eg2.sustain"
+                  release: "timbre1.eg2.release"

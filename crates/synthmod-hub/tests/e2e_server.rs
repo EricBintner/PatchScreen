@@ -4427,6 +4427,7 @@ addressing:
 codecs:
   cc_fast: { kind: midi_cc }
   nrpn_fast: { kind: midi_nrpn }
+  nrpn_14bit: { kind: midi_nrpn, val_encoding: u14_be }
 semantic_blocks:
   - { id: main, type: global, label: "Main" }
 parameters:
@@ -4434,7 +4435,25 @@ parameters:
   - { id: osc2.semi, index: 1, block: main, label: "Semi", value_type: int, range: [-64, 63], default: 0, codec_ref: cc_fast, fast_path_cc: 78, cc_wire_mode: offset_64, automatable_priority: 1 }
   - { id: mod.nrpn7, index: 2, block: main, label: "NRPN7", value_type: int, range: [-63, 63], default: 0, codec_ref: nrpn_fast, param_id_wire: [0x00, 0x12], automatable_priority: 1 }
   - { id: mod.nrpn14, index: 3, block: main, label: "NRPN14", value_type: int, range: [0, 500], default: 100, codec_ref: nrpn_fast, fast_path_nrpn: 9, automatable_priority: 1 }
-golden_tests: []
+  - { id: mixer.osc1_on, index: 4, block: main, label: "Osc 1 On", value_type: bool, range: [0, 1], default: 0, codec_ref: nrpn_14bit, param_id_wire: [3, 106], automatable_priority: 1 }
+  - { id: arp.enabled, index: 5, block: main, label: "Arp On", value_type: bool, range: [0, 1], default: 0, codec_ref: nrpn_fast, param_id_wire: [0x00, 0x02], cc_wire_mode: bool_threshold64, automatable_priority: 1 }
+  - { id: vp1.source, index: 6, block: main, label: "VP1 Src", value_type: enum, range: [0, 7], default: 0, codec_ref: nrpn_fast, param_id_wire: [0x04, 0x00], cc_wire_mode: bucket_128, automatable_priority: 1 }
+golden_tests:
+  - name: moog_14bit_nrpn_bool_switch_encode
+    direction: encode
+    inputs:
+      codec: nrpn_14bit
+      pairs:
+        - { param_id_wire: [3, 106], value: 1 }
+    expected_hex: "B0 63 03 B0 62 6A B0 06 00 B0 26 01"
+  - name: korg_7bit_nrpn_bool_and_bucket_encode
+    direction: encode
+    inputs:
+      codec: nrpn_fast
+      pairs:
+        - { param_id_wire: [0x00, 0x02], value: 1 }
+        - { param_id_wire: [0x04, 0x00], value: 5 }
+    expected_hex: "B0 63 00 B0 62 02 B0 06 7F B0 63 04 B0 62 00 B0 06 58"
 storage:
   tier: slot_read_write
   verification: draft
@@ -4510,24 +4529,54 @@ storage:
         WireMessage::ParamSet {
             inst_id: "fourslot".into(),
             part: 2,
-            changes: BTreeMap::from([("global.unison".into(), serde_json::json!(1))]),
+            changes: BTreeMap::from([
+                ("global.unison".into(), serde_json::json!(1)),
+                ("mixer.osc1_on".into(), serde_json::json!(1)),
+                ("arp.enabled".into(), serde_json::json!(1)),
+                ("vp1.source".into(), serde_json::json!(5)),
+            ]),
         },
     );
     ws.send(WsMessage::Text(serde_json::to_string(&pset).unwrap().into()))
         .await
         .unwrap();
-    let _delta = ws.next().await.unwrap().unwrap();
+    for _ in 0..4 {
+        let _delta = ws.next().await.unwrap().unwrap();
+    }
+    // Flush GCRA-paced Q2 queue across discrete ticks so all 4 queued frames drain cleanly.
+    let base_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for step in 1..=4 {
+        srv.state.flush_mux_tx(base_ts + step * 25);
+    }
+    let tx_log_initial = srv
+        .state
+        .port_pool
+        .mock_instrument_out_log("fourslot", synthmod_hub::midi_io::MidiCablePort::A);
+    assert!(tx_log_initial.contains(&vec![0xB1, 16, 127]));
+    // Moog-style `nrpn_14bit` (`val_encoding: u14_be`, `range: [0, 1]`, `3:106` on Part 2 -> Ch 2 `0xB1`)
+    // MUST emit 12-byte `CC 99=3, CC 98=106, CC 6=0, CC 38=1`!
     assert!(
-        srv.state
-            .port_pool
-            .mock_instrument_out_log("fourslot", synthmod_hub::midi_io::MidiCablePort::A)
-            .contains(&vec![0xB1, 16, 127])
+        tx_log_initial.contains(&vec![0xB1, 99, 3, 0xB1, 98, 106, 0xB1, 6, 0, 0xB1, 38, 1]),
+        "expected 12-byte 14-bit NRPN switch TX, got {tx_log_initial:02X?}"
+    );
+    // Korg MS2000-style 7-bit NRPN `bool_threshold64` (`00:02` -> `CC 6 = 0x7F`) & `bucket_128` (`04:00` `5/8` -> `CC 6 = 0x58`).
+    assert!(
+        tx_log_initial.contains(&vec![0xB1, 99, 0x00, 0xB1, 98, 0x02, 0xB1, 6, 0x7F]),
+        "expected 9-byte 7-bit NRPN bool_threshold64 TX, got {tx_log_initial:02X?}"
+    );
+    assert!(
+        tx_log_initial.contains(&vec![0xB1, 99, 0x04, 0xB1, 98, 0x00, 0xB1, 6, 0x58]),
+        "expected 9-byte 7-bit NRPN bucket_128 TX, got {tx_log_initial:02X?}"
     );
 
     // Hardware sends OFF (`CC 16 = 32` < 64) on Ch 2 (`part 2`), centered bipolar `CC 78 = 64` (`0`),
     // negative bipolar `CC 78 = 40` (`-24`), plus dead Ch 6 (`0xB5`, out of 4-part bounds -> ignored!),
     // 7-bit signed NRPN (`0x00, 0x12`, data `44` -> `-20`), RPN Pitch Bend (`101/100` -> ignored by NRPN),
-    // and 14-bit NRPN (`9`, MSB `3`, LSB `20` -> `(3<<7)|20 = 404`)!
+    // 14-bit NRPN (`9`, MSB `3`, LSB `20` -> `(3<<7)|20 = 404`), 14-bit bool NRPN,
+    // and Korg 7-bit NRPN `bool_threshold64` (`CC 6 = 64 -> 1`) + `bucket_128` (`CC 6 = 120 -> 7`)!
     srv.state.handle_raw_din_in(
         &[
             0xB1, 16, 32, // bool_threshold64: 32 < 64 -> 0 (OFF) on Part 2
@@ -4536,6 +4585,9 @@ storage:
             0xB0, 99, 0x00, 0xB0, 98, 0x12, 0xB0, 6, 44, // 7-bit NRPN -> -20 on Part 1
             0xB0, 101, 0, 0xB0, 100, 0, 0xB0, 6, 2, // RPN Pitch Bend Range -> must NOT corrupt NRPN!
             0xB0, 99, 0x00, 0xB0, 98, 9, 0xB0, 6, 3, 0xB0, 38, 20, // 14-bit NRPN -> 404 on Part 1
+            0xB0, 99, 3, 0xB0, 98, 106, 0xB0, 6, 0, 0xB0, 38, 1, // 14-bit bool NRPN `CC 6=0, CC 38=1` -> 1 (ON) on Part 1!
+            0xB0, 99, 0x00, 0xB0, 98, 0x02, 0xB0, 6, 64, // 7-bit bool_threshold64 NRPN `CC 6=64` -> 1 on Part 1!
+            0xB0, 99, 0x04, 0xB0, 98, 0x00, 0xB0, 6, 120, // 7-bit bucket_128 NRPN `CC 6=120` -> 7 on Part 1!
         ],
         60_000,
     );
@@ -4547,6 +4599,9 @@ storage:
         assert!(!inst.shadow.values.contains_key(&(6, 0)));
         assert_eq!(inst.shadow.values.get(&(1, 2)), Some(&-20));
         assert_eq!(inst.shadow.values.get(&(1, 3)), Some(&404));
+        assert_eq!(inst.shadow.values.get(&(1, 4)), Some(&1));
+        assert_eq!(inst.shadow.values.get(&(1, 5)), Some(&1));
+        assert_eq!(inst.shadow.values.get(&(1, 6)), Some(&7));
     }
 
     // 5. Save a software preset & `PresetAudition` on Slot C (`part = 3`) -> emits single-patch RAM Edit Buffer SysEx (`F0 7D 00 00 02 ... F7`)!

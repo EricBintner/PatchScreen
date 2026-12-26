@@ -959,6 +959,27 @@ impl Profile {
         self.parameters.iter().find(|p| p.index == index)
     }
 
+    /// Returns `true` when `param` uses 14-bit NRPN Data Entry (`CC 6` MSB + `CC 38` LSB),
+    /// either because its `MidiNrpn` codec explicitly sets a 14-bit `val_encoding`
+    /// (`u14_be`, `u14_le`, `i14_offset8192`, `i14_twos_comp_le`, e.g. Moog Subsequent 37 `[0, 1]`
+    /// switches expecting `CC 6=0, CC 38=0|1`) or because `param.range` exceeds 7-bit bounds.
+    pub fn param_uses_14bit_nrpn(&self, param: &ParameterDef) -> bool {
+        let codec_forces_14 = self
+            .codecs
+            .get(&param.codec_ref)
+            .and_then(|c| c.val_encoding.as_deref())
+            .is_some_and(|enc| {
+                matches!(
+                    enc,
+                    "u14_be" | "u14_le" | "i14_offset8192" | "i14_twos_comp_le"
+                )
+            });
+        codec_forces_14
+            || param.range[1] > 127
+            || param.range[0] < -64
+            || (param.range[1] - param.range[0]) > 127
+    }
+
     fn check_unicast_device_id(&self, device_id: u8) -> Result<(), ProfileError> {
         if device_id == 0x7F
             || self.capabilities.sysex_device_id.broadcast == Some(device_id)
@@ -1101,6 +1122,78 @@ impl Profile {
                 .map(|p| p.encode_cc_wire(pairs[0].1))
                 .unwrap_or_else(|| pairs[0].1.clamp(0, 127) as u8);
             return Ok(vec![0xB0 | wire_ch, cc, val]);
+        }
+
+        if codec.kind == CodecKind::MidiNrpn && codec.frame.is_empty() {
+            if pairs.is_empty() || pairs.iter().any(|p| p.0.is_empty()) {
+                return Err(ProfileError::InvalidFrame(format!(
+                    "MIDI NRPN codec '{codec_name}' requires >= 1 ([msb, lsb] or [lsb], value) pair(s)"
+                )));
+            }
+            let codec_14 = codec.val_encoding.as_deref().is_some_and(|enc| {
+                matches!(
+                    enc,
+                    "u14_be" | "u14_le" | "i14_offset8192" | "i14_twos_comp_le"
+                )
+            });
+            let status = 0xB0 | wire_ch;
+            let mut out = Vec::with_capacity(pairs.len() * 12);
+            for (wire_id, raw_val) in pairs {
+                let (nrpn_msb, nrpn_lsb) = match wire_id.as_slice() {
+                    [b] => (0u8, *b & 0x7F),
+                    [m, l, ..] => (*m & 0x7F, *l & 0x7F),
+                    [] => unreachable!(),
+                };
+                let nrpn_addr = ((nrpn_msb as u16) << 7) | (nrpn_lsb as u16);
+                let matched_param = self.parameters.iter().find(|p| {
+                    p.codec_ref == codec_name
+                        && (p.fast_path_nrpn == Some(nrpn_addr)
+                            || p.param_id_wire.as_deref() == Some(wire_id.as_slice()))
+                });
+                let val = matched_param
+                    .map(|p| (*raw_val).clamp(p.range[0], p.range[1]))
+                    .unwrap_or(*raw_val);
+                let is_14bit = codec_14
+                    || matched_param.is_some_and(|p| self.param_uses_14bit_nrpn(p))
+                    || val > 127
+                    || val < -64;
+                if is_14bit {
+                    let signed = codec.val_encoding.as_deref() == Some("i14_offset8192")
+                        || matched_param.is_some_and(|p| p.range[0] < 0)
+                        || val < 0;
+                    let raw_14 = if signed {
+                        (val + 8_192).clamp(0, 16_383) as u16
+                    } else {
+                        val.clamp(0, 16_383) as u16
+                    };
+                    out.extend_from_slice(&[
+                        status,
+                        99,
+                        nrpn_msb,
+                        status,
+                        98,
+                        nrpn_lsb,
+                        status,
+                        6,
+                        ((raw_14 >> 7) & 0x7F) as u8,
+                        status,
+                        38,
+                        (raw_14 & 0x7F) as u8,
+                    ]);
+                } else {
+                    let data_msb = if let Some(p) = matched_param {
+                        p.encode_cc_wire(val)
+                    } else if val < 0 {
+                        (val + 64).clamp(0, 127) as u8
+                    } else {
+                        val.clamp(0, 127) as u8
+                    };
+                    out.extend_from_slice(&[
+                        status, 99, nrpn_msb, status, 98, nrpn_lsb, status, 6, data_msb,
+                    ]);
+                }
+            }
+            return Ok(out);
         }
 
         let is_single_param = codec.frame.iter().any(|t| {

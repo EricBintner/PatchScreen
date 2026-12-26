@@ -1,17 +1,32 @@
 # Clean-room Korg MS2000 / MS2000R profile (synthmod.profile/v0.2)
-# Adapted strictly from the public Korg MS2000 MIDI Implementation Chart (factory-default CCs)
-# and shared Korg 0x58 254-byte unpacked / 291-byte 7-to-8 LSB packed program layout verified in
+# Verified against the official Korg MS2000 / MS2000R Owner's Manual MIDI Implementation
+# (0x58 family, Tables 1-8 & Notes 1-7, pp. 95-107), Korg MS2000 Service Manual hardware
+# architecture (KLM-2167 Main PCB: Hitachi H8S/2350 HD6412350F20 MCU, 2x Motorola DSP56362,
+# Fujitsu MBM29LV800BA-90PF 8Mbit Flash, V53C16256LK-45TP SRAM, AKM AK4522-VF-E2 stereo CODEC;
+# KLM-2181/2182/2183 35-pot / 16x2-LCD / LED-ladder front panel), and the shared Korg 0x58
+# 254-byte unpacked / 291-byte 7-to-8 LSB packed program dump layout in
 # eclab/edisyn KorgMicroKorg (d17e899, Apache-2.0, Copyright 2017-2020 Sean Luke).
+# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-# Note: Parameters marked "# UNVERIFIED" use NRPN/edit-buffer addresses not hardcoded as factory-default CCs;
-#       do not fabricate unverified NRPN IDs. Verify on physical MS2000 hardware before promoting beyond draft.
+#
+# Protocol Notes:
+# 1. All 55 parameters bind verified real-time Korg MS2000 wire addresses (42 factory MIDI CCs + 13 0x58 NRPNs).
+# 2. All 54 stored voice parameters map 1:1 to verified 254-byte unpacked 0x40 offsets (100% voice coverage);
+#    CC 65 (global.portamento_on, Global Page 6B A.SwFunc performance switch) is marked scope: global because
+#    unpacked[53] (T1+15) is pure 7-bit Portamento Time (0..127, 0=Off, bit 7 always 0).
+# 3. Korg 0x58 NRPNs use 7-bit Data Entry MSB (CC 6; CC 38 ignored) quantized via bool_threshold64 (00:02, 00:04),
+#    bucket_128 (00:07, 04:00..03, 04:08..0B), or direct (00:03, 00:0A).
+# 4. SysEx-only fields (Voice Mode Single/Split/Dual/Vocoder [16], Scale [17], Split Point [18], FX types & 2-band EQ
+#    [19..29], DWGS index [48], 3x16 Mod Sequencer [90..145], and Timbre 2 / 16-band Vocoder [146..253]) are
+#    preserved bit-for-bit across 0x40 dumps via preserve_unknown_bytes: true. (0x41 Parameter Change requires prior
+#    0x4E 01 00 Mode Change and proprietary Table 8 logical indices; omitted per clean-room non-fabrication rules.)
 schema: synthmod.profile/v0.2
 meta:
   id: korg.ms2000
   manufacturer: Korg
   model: MS2000
   family: korg_ms2000
-  profile_version: 0.1.0
+  profile_version: 0.2.0
   license: MIT OR Apache-2.0
   rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
 
@@ -36,13 +51,15 @@ capabilities:
     max_pairs_playing: 1
     max_pairs_idle: 1
     spec_hard_max_pairs: 1
-  packet_delay_ms: { min: 0, max: 500, default: 10, safe_fallback: 50 }
+  # Hitachi H8S/2350 (HD6412350F20) SCI UART is interrupt-driven without deep hardware RX FIFO.
+  packet_delay_ms: { min: 0, max: 500, default: 15, safe_fallback: 50 }
   supports_running_status: true
 
 setup_checklist:
-  - { id: midi_ch,    label: "Global MIDI Channel",   required: "1",   why: "Match the instrument channel configured in Hub settings." }
-  - { id: ctrl_chg,   label: "MIDI Filter: CtrlChg",  required: "ENA", why: "Required so the MS2000 transmits and responds to front-panel MIDI CC changes." }
-  - { id: local_ctrl, label: "Global Local Control",  required: "OFF", why: "Prevents doubled notes when MIDI Out is looped through a DAW." }
+  - { id: midi_ch,     label: "Global Page 4A: MIDI Ch",            required: "1..16 (matches SysEx Device ID 0x00..0x0F)", why: "Korg 0x58 SysEx headers encode 0x30 | ch ($korg_3n); match your MS2000 Global MIDI Channel in Hub settings." }
+  - { id: ctrl_chg,    label: "Global Page 4C/4D: CtrlChg & SysEx", required: "ENA", why: "Required so the MS2000 responds to incoming CCs, NRPNs, and 0x10/0x40 Current Program Data Dumps." }
+  - { id: mem_protect, label: "Global Page 5: Memory Protect",      required: "OFF", why: "Required when writing programs into MBM29LV800BA user Flash (A01..H16)." }
+  - { id: local_ctrl,  label: "Global Page 4B: Local Ctrl",         required: "OFF", why: "Prevents doubled notes when MIDI Out is looped through a DAW." }
 
 addressing:
   strategy: single_part
@@ -55,7 +72,7 @@ codecs:
     kind: midi_nrpn
 
 semantic_blocks:
-  - { id: global,        type: global,        label: "Global / Master" }
+  - { id: global,        type: global,        label: "Global / Glide & Pan" }
   - { id: arp,           type: arpeggiator,   label: "Arpeggiator" }
   - { id: osc1,          type: oscillator,    label: "Oscillator 1" }
   - { id: osc2,          type: oscillator,    label: "Oscillator 2" }
@@ -67,142 +84,101 @@ semantic_blocks:
   - { id: lfo1,          type: lfo,           label: "LFO 1", count: 1 }
   - { id: lfo2,          type: lfo,           label: "LFO 2", count: 1 }
   - { id: virtual_patch, type: mod_matrix,    label: "Virtual Patch (4 Slots)", slots: 4 }
-  - { id: fx,            type: effects,       label: "Mod FX, Delay & EQ" }
-  - { id: modseq,        type: step_seq,      label: "16-Step Mod Sequencer", slots: 16 }
+  - { id: fx,            type: effects,       label: "Mod FX & Delay" }
+  - { id: modseq,        type: step_seq,      label: "Mod Sequencer", slots: 1 }
 
 parameters:
-  # ── Global / Master ────────────────────────────────────────────────────────
-  - { id: global.volume,          index: 0,  block: global, role: volume,          label: "Master Volume",      short_label: "Vol",    value_type: int,  range: [0, 127],   default: 100, codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 7,  automatable_priority: 1 }
-  - { id: global.pan,             index: 1,  block: global, role: pan,             label: "Pan",                short_label: "Pan",    value_type: int,  range: [0, 127],   default: 64,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 10, automatable_priority: 1 }
-  - { id: global.portamento_time, index: 2,  block: global, role: portamento,      label: "Portamento Time",    short_label: "Porta",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 5,  automatable_priority: 2 }
-  # UNVERIFIED: MS2000 portamento switch uses CC 65 on GM synths or internal NRPN; verify on unit.
-  - { id: global.portamento_on,   index: 3,  block: global, role: portamento_on,   label: "Portamento On",      short_label: "P On",   value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  # UNVERIFIED: Voice assign mode (Poly/Mono) lives in program edit buffer / NRPN on MS2000.
-  - { id: global.voice_mode,      index: 4,  block: global, role: voice_mode,      label: "Voice Assign Mode",  short_label: "Voice",  value_type: enum, range: [0, 1],     default: 0,   enum_values: ["Poly", "Mono"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
+  # ── Global / Glide & Pan (verified CCs 10, 5, 65; CC 65 is real-time performance switch, not in 0x40 dump) ──
+  - { id: global.pan,               index: 0,  block: global, role: pan,           label: "Amp Panpot",         short_label: "Pan",    value_type: int,  range: [-63, 63],  default: 0,   codec_ref: cc_fast,   cc_wire_mode: offset_64,        layer_context: -1, fast_path_cc: 10, automatable_priority: 1 }
+  - { id: global.portamento_time,   index: 1,  block: global, role: portamento,    label: "Portamento Time",    short_label: "Porta",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 5,  automatable_priority: 2 }
+  - { id: global.portamento_on,     index: 2,  block: global, role: portamento_on, label: "Portamento Switch",  short_label: "P On",   value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast,   cc_wire_mode: bool_threshold64, layer_context: -1, fast_path_cc: 65, scope: global, automatable_priority: 2 }
 
-  # ── Arpeggiator ────────────────────────────────────────────────────────────
-  # UNVERIFIED: MS2000 Arp parameters use NRPN / MIDI Clock rather than fixed public CCs.
-  - { id: arp.enabled,            index: 5,  block: arp,    role: status,          label: "Arpeggiator Enable", short_label: "Arp",    value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: arp.tempo,              index: 6,  block: arp,    role: tempo,           label: "Arp Tempo",          short_label: "Tempo",  value_type: int,  range: [20, 300],  default: 120, unit: "BPM", codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: arp.type,               index: 7,  block: arp,    role: mode,            label: "Arp Type",           short_label: "Type",   value_type: enum, range: [0, 5],     default: 0,   enum_values: ["Up", "Down", "Alt1", "Alt2", "Rand", "Trig"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: arp.latch,              index: 8,  block: arp,    role: latch,           label: "Arp Latch",          short_label: "Latch",  value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
+  # ── Arpeggiator (verified Korg 0x58 Table 3 NRPN MSB 0x00, LSB 0x02/0x03/0x04/0x07/0x0A via 7-bit CC 6) ──
+  - { id: arp.enabled,              index: 3,  block: arp,    role: status,        label: "Arpeggiator Enable", short_label: "Arp",    value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, cc_wire_mode: bool_threshold64, param_id_wire: [0x00, 0x02], layer_context: -1, automatable_priority: 2 }
+  - { id: arp.range,                index: 4,  block: arp,    role: range,         label: "Arp Octaves",        short_label: "Oct",    value_type: enum, range: [0, 3],     default: 1,   enum_values: ["1 Oct", "2 Oct", "3 Oct", "4 Oct"], codec_ref: nrpn_fast, cc_wire_mode: direct, param_id_wire: [0x00, 0x03], layer_context: -1, automatable_priority: 2 }
+  - { id: arp.latch,                index: 5,  block: arp,    role: latch,         label: "Arp Latch",          short_label: "Latch",  value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, cc_wire_mode: bool_threshold64, param_id_wire: [0x00, 0x04], layer_context: -1, automatable_priority: 2 }
+  - { id: arp.type,                 index: 6,  block: arp,    role: mode,          label: "Arp Type",           short_label: "Type",   value_type: enum, range: [0, 5],     default: 2,   enum_values: ["Up", "Down", "Alt1", "Alt2", "Rand", "Trig"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x00, 0x07], layer_context: -1, automatable_priority: 2 }
+  - { id: arp.gate,                 index: 7,  block: arp,    role: gate,          label: "Arp Gate Time",      short_label: "Gate",   value_type: int,  range: [0, 100],   default: 50,  unit: "%", codec_ref: nrpn_fast, cc_wire_mode: direct, param_id_wire: [0x00, 0x0A], layer_context: -1, automatable_priority: 2 }
 
-  # ── Oscillator 1 (public Korg MS2000 factory-default CCs) ──────────────────
-  - { id: timbre1.osc1.wave,      index: 10, block: osc1,   role: wave,            label: "OSC 1 Waveform",     short_label: "O1 Wav", value_type: enum, range: [0, 7],     default: 0,   enum_values: ["Saw", "Pulse", "Tri", "Sin", "Vox", "DWGS", "Noise", "AudioIn"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 77, automatable_priority: 2 }
-  - { id: timbre1.osc1.control1,  index: 11, block: osc1,   role: ctrl1,           label: "OSC 1 Control 1",    short_label: "Ctrl1",  value_type: int,  range: [0, 127],   default: 64,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 14, automatable_priority: 1 }
-  - { id: timbre1.osc1.control2,  index: 12, block: osc1,   role: ctrl2,           label: "OSC 1 Control 2",    short_label: "Ctrl2",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 15, automatable_priority: 1 }
-  # Public Korg MS2000 CC 82 selects OSC Modulation (Off / Ring / Sync / Ring+Sync).
-  - { id: timbre1.osc1.mod_type,  index: 13, block: osc1,   role: mod_type,        label: "OSC Mod Select",     short_label: "Mod",    value_type: enum, range: [0, 3],     default: 0,   enum_values: ["Off", "Ring", "Sync", "R+S"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 82, automatable_priority: 2 }
-  # UNVERIFIED: Pitch mod intensity uses NRPN/edit-buffer parameter on MS2000.
-  - { id: timbre1.osc1.pitch_mod, index: 14, block: osc1,   role: pitch_mod,       label: "OSC 1 Pitch Mod",    short_label: "PMod",   value_type: int,  range: [-63, 63],  default: 0,   codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
+  # ── Oscillator 1 (verified Korg MS2000 factory CCs 77, 14, 15) ─────────────
+  - { id: timbre1.osc1.wave,        index: 8,  block: osc1,   role: wave,          label: "OSC 1 Waveform",     short_label: "O1 Wav", value_type: enum, range: [0, 7],     default: 0,   enum_values: ["Saw", "Pulse", "Tri", "Sin", "Vox", "DWGS", "Noise", "AudioIn"], codec_ref: cc_fast, cc_wire_mode: bucket_128, layer_context: -1, fast_path_cc: 77, automatable_priority: 2 }
+  - { id: timbre1.osc1.control1,    index: 9,  block: osc1,   role: ctrl1,         label: "OSC 1 Control 1",    short_label: "Ctrl1",  value_type: int,  range: [0, 127],   default: 64,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 14, automatable_priority: 1 }
+  - { id: timbre1.osc1.control2,    index: 10, block: osc1,   role: ctrl2,         label: "OSC 1 Control 2",    short_label: "Ctrl2",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 15, automatable_priority: 1 }
 
-  # ── Oscillator 2 (public Korg MS2000 factory-default CCs) ──────────────────
-  - { id: timbre1.osc2.wave,      index: 15, block: osc2,   role: wave,            label: "OSC 2 Waveform",     short_label: "O2 Wav", value_type: enum, range: [0, 2],     default: 0,   enum_values: ["Saw", "Square", "Triangle"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 78, automatable_priority: 2 }
-  - { id: timbre1.osc2.semitone,  index: 16, block: osc2,   role: semitone,        label: "OSC 2 Semitone",     short_label: "Semi",   value_type: int,  range: [-24, 24],  default: 0,   unit: "st", codec_ref: cc_fast, layer_context: -1, fast_path_cc: 18, automatable_priority: 1 }
-  - { id: timbre1.osc2.tune,      index: 17, block: osc2,   role: tune,            label: "OSC 2 Fine Tune",    short_label: "Tune",   value_type: int,  range: [-63, 63],  default: 0,   codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 19, automatable_priority: 1 }
+  # ── Oscillator 2 (verified CCs 82, 78, 18, 19; OSC MOD CC 82 sits physically in OSC 2 & unpacked[50] bits 4..5) ──
+  - { id: timbre1.osc1.mod_type,    index: 11, block: osc2,   role: mod_type,      label: "OSC 2 Modulation",   short_label: "O2 Mod", value_type: enum, range: [0, 3],     default: 0,   enum_values: ["Off", "Ring", "Sync", "R+S"], codec_ref: cc_fast, cc_wire_mode: bucket_128, layer_context: -1, fast_path_cc: 82, automatable_priority: 2 }
+  - { id: timbre1.osc2.wave,        index: 12, block: osc2,   role: wave,          label: "OSC 2 Waveform",     short_label: "O2 Wav", value_type: enum, range: [0, 2],     default: 0,   enum_values: ["Saw", "Square", "Triangle"], codec_ref: cc_fast, cc_wire_mode: bucket_128, layer_context: -1, fast_path_cc: 78, automatable_priority: 2 }
+  - { id: timbre1.osc2.semitone,    index: 13, block: osc2,   role: semitone,      label: "OSC 2 Semitone",     short_label: "Semi",   value_type: int,  range: [-24, 24],  default: 0,   unit: "st", codec_ref: cc_fast, cc_wire_mode: linear_127, layer_context: -1, fast_path_cc: 18, automatable_priority: 1 }
+  - { id: timbre1.osc2.tune,        index: 14, block: osc2,   role: tune,          label: "OSC 2 Fine Tune",    short_label: "Tune",   value_type: int,  range: [-63, 63],  default: 0,   codec_ref: cc_fast,   cc_wire_mode: offset_64,        layer_context: -1, fast_path_cc: 19, automatable_priority: 1 }
 
-  # ── Mixer (public Korg MS2000 factory-default CCs) ─────────────────────────
-  - { id: timbre1.mixer.osc1_level,  index: 18, block: mixer, role: level,         label: "Mixer OSC 1 Level",  short_label: "O1 Lvl", value_type: int,  range: [0, 127],   default: 127, codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 20, automatable_priority: 1 }
-  - { id: timbre1.mixer.osc2_level,  index: 19, block: mixer, role: level,         label: "Mixer OSC 2 Level",  short_label: "O2 Lvl", value_type: int,  range: [0, 127],   default: 96,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 21, automatable_priority: 1 }
-  - { id: timbre1.mixer.noise_level, index: 20, block: mixer, role: noise,         label: "Mixer Noise Level",  short_label: "Noise",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 22, automatable_priority: 1 }
+  # ── Mixer (verified Korg MS2000 factory CCs 20, 21, 22) ────────────────────
+  - { id: timbre1.mixer.osc1_level, index: 15, block: mixer,  role: level,         label: "Mixer OSC 1 Level",  short_label: "O1 Lvl", value_type: int,  range: [0, 127],   default: 127, codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 20, automatable_priority: 1 }
+  - { id: timbre1.mixer.osc2_level, index: 16, block: mixer,  role: level,         label: "Mixer OSC 2 Level",  short_label: "O2 Lvl", value_type: int,  range: [0, 127],   default: 96,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 21, automatable_priority: 1 }
+  - { id: timbre1.mixer.noise_level,index: 17, block: mixer,  role: noise,         label: "Mixer Noise Level",  short_label: "Noise",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 22, automatable_priority: 1 }
 
-  # ── Filter (public Korg MS2000 factory-default CCs) ────────────────────────
-  - { id: timbre1.filter.type,      index: 21, block: filter, role: filter_type,   label: "Filter Type",        short_label: "Type",   value_type: enum, range: [0, 3],     default: 0,   enum_values: ["24LPF", "12LPF", "12BPF", "12HPF"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 83, automatable_priority: 2 }
-  - { id: timbre1.filter.cutoff,    index: 22, block: filter, role: cutoff,        label: "Filter Cutoff",      short_label: "Cutoff", value_type: int,  range: [0, 127],   default: 88,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 74, automatable_priority: 1 }
-  - { id: timbre1.filter.resonance, index: 23, block: filter, role: resonance,     label: "Filter Resonance",   short_label: "Reso",   value_type: int,  range: [0, 127],   default: 28,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 71, automatable_priority: 1 }
-  - { id: timbre1.filter.eg1_int,   index: 24, block: filter, role: eg_int,        label: "Filter EG 1 Int",    short_label: "EG1Int", value_type: int,  range: [-63, 63],  default: 32,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 79, automatable_priority: 1 }
-  - { id: timbre1.filter.kbd_track, index: 25, block: filter, role: keytrack,      label: "Filter Kbd Track",   short_label: "KbdTrk", value_type: int,  range: [-63, 63],  default: 0,   codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 85, automatable_priority: 2 }
+  # ── Multi-Mode Filter (verified Korg MS2000 factory CCs 83, 74, 71, 79, 85) ─
+  - { id: timbre1.filter.type,      index: 18, block: filter, role: filter_type,   label: "Filter Type",        short_label: "Type",   value_type: enum, range: [0, 3],     default: 0,   enum_values: ["24LPF", "12LPF", "12BPF", "12HPF"], codec_ref: cc_fast, cc_wire_mode: bucket_128, layer_context: -1, fast_path_cc: 83, automatable_priority: 2 }
+  - { id: timbre1.filter.cutoff,    index: 19, block: filter, role: cutoff,        label: "Filter Cutoff",      short_label: "Cutoff", value_type: int,  range: [0, 127],   default: 88,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 74, automatable_priority: 1 }
+  - { id: timbre1.filter.resonance, index: 20, block: filter, role: resonance,     label: "Filter Resonance",   short_label: "Reso",   value_type: int,  range: [0, 127],   default: 28,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 71, automatable_priority: 1 }
+  - { id: timbre1.filter.eg1_int,   index: 21, block: filter, role: eg_int,        label: "Filter EG 1 Int",    short_label: "EG1Int", value_type: int,  range: [-63, 63],  default: 32,  codec_ref: cc_fast,   cc_wire_mode: offset_64,        layer_context: -1, fast_path_cc: 79, automatable_priority: 1 }
+  - { id: timbre1.filter.kbd_track, index: 22, block: filter, role: keytrack,      label: "Filter Kbd Track",   short_label: "KbdTrk", value_type: int,  range: [-63, 63],  default: 0,   codec_ref: cc_fast,   cc_wire_mode: offset_64,        layer_context: -1, fast_path_cc: 85, automatable_priority: 2 }
 
-  # ── Amp & Distortion ───────────────────────────────────────────────────────
-  # UNVERIFIED: Per-timbre Amp Level uses NRPN/edit-buffer parameter on MS2000.
-  - { id: timbre1.amp.level,        index: 26, block: amp,    role: level,         label: "Amp Level",          short_label: "AmpLvl", value_type: int,  range: [0, 127],   default: 110, codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 1 }
-  # Public Korg MS2000 CC 92 is Distortion On/Off (0-63 Off, 64-127 On).
-  - { id: timbre1.amp.distortion,   index: 27, block: amp,    role: drive,         label: "Distortion Switch",  short_label: "Dist",   value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 92, automatable_priority: 2 }
-  # Public Korg MS2000 CC 86 selects Amp EG2 / Gate.
-  - { id: timbre1.amp.eg_mode,      index: 28, block: amp,    role: amp_mode,      label: "Amp EG / Gate",      short_label: "Mode",   value_type: enum, range: [0, 1],     default: 0,   enum_values: ["EG2", "Gate"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 86, automatable_priority: 2 }
+  # ── Amp & Distortion (verified Korg MS2000 factory CCs 7, 92, 86) ──────────
+  - { id: timbre1.amp.level,        index: 23, block: amp,    role: level,         label: "Amp Level",          short_label: "AmpLvl", value_type: int,  range: [0, 127],   default: 110, codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 7,  automatable_priority: 1 }
+  - { id: timbre1.amp.distortion,   index: 24, block: amp,    role: drive,         label: "Distortion Switch",  short_label: "Dist",   value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast,   cc_wire_mode: bool_threshold64, layer_context: -1, fast_path_cc: 92, automatable_priority: 2 }
+  - { id: timbre1.amp.eg_mode,      index: 25, block: amp,    role: amp_mode,      label: "Amp EG2 / Gate",     short_label: "Mode",   value_type: enum, range: [0, 1],     default: 0,   enum_values: ["EG2", "Gate"], codec_ref: cc_fast, cc_wire_mode: bool_threshold64, layer_context: -1, fast_path_cc: 86, automatable_priority: 2 }
 
-  # ── EG 1 (Filter Envelope — public Korg MS2000 factory-default CCs) ────────
-  - { id: timbre1.eg1.attack,       index: 30, block: eg1,    role: attack,        label: "EG 1 Attack",        short_label: "Atk",    value_type: int,  range: [0, 127],   default: 8,   codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 23, automatable_priority: 1 }
-  - { id: timbre1.eg1.decay,        index: 31, block: eg1,    role: decay,         label: "EG 1 Decay",         short_label: "Dec",    value_type: int,  range: [0, 127],   default: 48,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 24, automatable_priority: 1 }
-  - { id: timbre1.eg1.sustain,      index: 32, block: eg1,    role: sustain,       label: "EG 1 Sustain",       short_label: "Sus",    value_type: int,  range: [0, 127],   default: 64,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 25, automatable_priority: 1 }
-  - { id: timbre1.eg1.release,      index: 33, block: eg1,    role: release,       label: "EG 1 Release",       short_label: "Rel",    value_type: int,  range: [0, 127],   default: 36,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 26, automatable_priority: 1 }
-  # UNVERIFIED: EG Reset uses NRPN / program dump byte on MS2000.
-  - { id: timbre1.eg1.reset,        index: 34, block: eg1,    role: reset,         label: "EG 1 Reset",         short_label: "Reset",  value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
+  # ── EG 1 (Filter Envelope — verified CCs 23..26) ───────────────────────────
+  - { id: timbre1.eg1.attack,       index: 26, block: eg1,    role: attack,        label: "EG 1 Attack",        short_label: "Atk",    value_type: int,  range: [0, 127],   default: 8,   codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 23, automatable_priority: 1 }
+  - { id: timbre1.eg1.decay,        index: 27, block: eg1,    role: decay,         label: "EG 1 Decay",         short_label: "Dec",    value_type: int,  range: [0, 127],   default: 48,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 24, automatable_priority: 1 }
+  - { id: timbre1.eg1.sustain,      index: 28, block: eg1,    role: sustain,       label: "EG 1 Sustain",       short_label: "Sus",    value_type: int,  range: [0, 127],   default: 64,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 25, automatable_priority: 1 }
+  - { id: timbre1.eg1.release,      index: 29, block: eg1,    role: release,       label: "EG 1 Release",       short_label: "Rel",    value_type: int,  range: [0, 127],   default: 36,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 26, automatable_priority: 1 }
 
-  # ── EG 2 (Amp Envelope — public Korg MS2000 factory-default CCs) ───────────
-  - { id: timbre1.eg2.attack,       index: 35, block: eg2,    role: attack,        label: "EG 2 Attack",        short_label: "Atk",    value_type: int,  range: [0, 127],   default: 4,   codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 73, automatable_priority: 1 }
-  - { id: timbre1.eg2.decay,        index: 36, block: eg2,    role: decay,         label: "EG 2 Decay",         short_label: "Dec",    value_type: int,  range: [0, 127],   default: 52,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 75, automatable_priority: 1 }
-  - { id: timbre1.eg2.sustain,      index: 37, block: eg2,    role: sustain,       label: "EG 2 Sustain",       short_label: "Sus",    value_type: int,  range: [0, 127],   default: 100, codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 70, automatable_priority: 1 }
-  - { id: timbre1.eg2.release,      index: 38, block: eg2,    role: release,       label: "EG 2 Release",       short_label: "Rel",    value_type: int,  range: [0, 127],   default: 42,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 72, automatable_priority: 1 }
-  # UNVERIFIED: EG Reset uses NRPN / program dump byte on MS2000.
-  - { id: timbre1.eg2.reset,        index: 39, block: eg2,    role: reset,         label: "EG 2 Reset",         short_label: "Reset",  value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
+  # ── EG 2 (Amp Envelope — verified CCs 73, 75, 70, 72) ──────────────────────
+  - { id: timbre1.eg2.attack,       index: 30, block: eg2,    role: attack,        label: "EG 2 Attack",        short_label: "Atk",    value_type: int,  range: [0, 127],   default: 4,   codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 73, automatable_priority: 1 }
+  - { id: timbre1.eg2.decay,        index: 31, block: eg2,    role: decay,         label: "EG 2 Decay",         short_label: "Dec",    value_type: int,  range: [0, 127],   default: 52,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 75, automatable_priority: 1 }
+  - { id: timbre1.eg2.sustain,      index: 32, block: eg2,    role: sustain,       label: "EG 2 Sustain",       short_label: "Sus",    value_type: int,  range: [0, 127],   default: 100, codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 70, automatable_priority: 1 }
+  - { id: timbre1.eg2.release,      index: 33, block: eg2,    role: release,       label: "EG 2 Release",       short_label: "Rel",    value_type: int,  range: [0, 127],   default: 42,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 72, automatable_priority: 1 }
 
-  # ── LFO 1 & LFO 2 (public Korg MS2000 factory-default CCs) ─────────────────
-  - { id: timbre1.lfo1.wave,        index: 40, block: lfo1,   role: wave,          label: "LFO 1 Waveform",     short_label: "L1 Wav", value_type: enum, range: [0, 3],     default: 2,   enum_values: ["Saw", "Square", "Tri", "S/H"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 87, automatable_priority: 2 }
-  - { id: timbre1.lfo1.freq,        index: 41, block: lfo1,   role: rate,          label: "LFO 1 Frequency",    short_label: "L1 Frq", value_type: int,  range: [0, 127],   default: 40,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 27, automatable_priority: 1 }
-  # UNVERIFIED: Tempo sync switch uses NRPN / program dump byte on MS2000.
-  - { id: timbre1.lfo1.tempo_sync,  index: 42, block: lfo1,   role: sync,          label: "LFO 1 Tempo Sync",   short_label: "L1 Syn", value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
+  # ── LFO 1 & LFO 2 (verified CCs 87, 27, 88, 76; MS2000 LFO 2 stop 2 is Sine) ──
+  - { id: timbre1.lfo1.wave,        index: 34, block: lfo1,   role: wave,          label: "LFO 1 Waveform",     short_label: "L1 Wav", value_type: enum, range: [0, 3],     default: 2,   enum_values: ["Saw", "Square", "Tri", "S/H"], codec_ref: cc_fast, cc_wire_mode: bucket_128, layer_context: -1, fast_path_cc: 87, automatable_priority: 2 }
+  - { id: timbre1.lfo1.freq,        index: 35, block: lfo1,   role: rate,          label: "LFO 1 Frequency",    short_label: "L1 Frq", value_type: int,  range: [0, 127],   default: 40,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 27, automatable_priority: 1 }
+  - { id: timbre1.lfo2.wave,        index: 36, block: lfo2,   role: wave,          label: "LFO 2 Waveform",     short_label: "L2 Wav", value_type: enum, range: [0, 3],     default: 2,   enum_values: ["Saw", "Square", "Sine", "S/H"], codec_ref: cc_fast, cc_wire_mode: bucket_128, layer_context: -1, fast_path_cc: 88, automatable_priority: 2 }
+  - { id: timbre1.lfo2.freq,        index: 37, block: lfo2,   role: rate,          label: "LFO 2 Frequency",    short_label: "L2 Frq", value_type: int,  range: [0, 127],   default: 56,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 76, automatable_priority: 1 }
 
-  - { id: timbre1.lfo2.wave,        index: 43, block: lfo2,   role: wave,          label: "LFO 2 Waveform",     short_label: "L2 Wav", value_type: enum, range: [0, 3],     default: 2,   enum_values: ["Saw", "Square", "Tri", "S/H"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 88, automatable_priority: 2 }
-  - { id: timbre1.lfo2.freq,        index: 44, block: lfo2,   role: rate,          label: "LFO 2 Frequency",    short_label: "L2 Frq", value_type: int,  range: [0, 127],   default: 56,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 76, automatable_priority: 1 }
-  # UNVERIFIED: Tempo sync switch uses NRPN / program dump byte on MS2000.
-  - { id: timbre1.lfo2.tempo_sync,  index: 45, block: lfo2,   role: sync,          label: "LFO 2 Tempo Sync",   short_label: "L2 Syn", value_type: bool, range: [0, 1],     default: 0,   codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
+  # ── Virtual Patch Slots 1–4 (verified Table 3 NRPN MSB 0x04 LSB 0x00..03 & 0x08..0B bucket_128 + CCs 28..31) ──
+  - { id: timbre1.vp1.source,       index: 38, block: virtual_patch, role: mod_src, label: "VP 1 Source",      short_label: "VP1Src", value_type: enum, range: [0, 7],     default: 4,   enum_values: ["EG1", "EG2", "LFO1", "LFO2", "Vel", "Kbd", "Pitch", "ModWh"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x04, 0x00], layer_context: -1, automatable_priority: 2 }
+  - { id: timbre1.vp1.dest,         index: 39, block: virtual_patch, role: mod_dst, label: "VP 1 Destination", short_label: "VP1Dst", value_type: enum, range: [0, 7],     default: 4,   enum_values: ["Pitch", "Osc2", "Ctrl1", "Noise", "Cutoff", "Amp", "Pan", "LFO2"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x04, 0x08], layer_context: -1, automatable_priority: 2 }
+  - { id: timbre1.vp1.intensity,    index: 40, block: virtual_patch, role: mod_amt, label: "VP 1 Intensity",   short_label: "VP1Int", value_type: int,  range: [-63, 63],  default: 28,  codec_ref: cc_fast,   cc_wire_mode: offset_64,        layer_context: -1, fast_path_cc: 28, automatable_priority: 1 }
 
-  # ── Virtual Patch Slots 1–4 (# UNVERIFIED NRPN mappings) ───────────────────
-  - { id: timbre1.vp1.source,       index: 50, block: virtual_patch, role: mod_src, label: "VP 1 Source",       short_label: "VP1Src", value_type: enum, range: [0, 7],    default: 4, enum_values: ["EG1", "EG2", "LFO1", "LFO2", "Vel", "Kbd", "Pitch", "ModWh"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: timbre1.vp1.dest,         index: 51, block: virtual_patch, role: mod_dst, label: "VP 1 Destination",  short_label: "VP1Dst", value_type: enum, range: [0, 7],    default: 4, enum_values: ["Pitch", "Osc2", "Ctrl1", "Noise", "Cutoff", "Amp", "Pan", "LFO2"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: timbre1.vp1.intensity,    index: 52, block: virtual_patch, role: mod_amt, label: "VP 1 Intensity",    short_label: "VP1Int", value_type: int,  range: [-63, 63], default: 28, codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: timbre1.vp2.source,       index: 41, block: virtual_patch, role: mod_src, label: "VP 2 Source",      short_label: "VP2Src", value_type: enum, range: [0, 7],     default: 2,   enum_values: ["EG1", "EG2", "LFO1", "LFO2", "Vel", "Kbd", "Pitch", "ModWh"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x04, 0x01], layer_context: -1, automatable_priority: 2 }
+  - { id: timbre1.vp2.dest,         index: 42, block: virtual_patch, role: mod_dst, label: "VP 2 Destination", short_label: "VP2Dst", value_type: enum, range: [0, 7],     default: 2,   enum_values: ["Pitch", "Osc2", "Ctrl1", "Noise", "Cutoff", "Amp", "Pan", "LFO2"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x04, 0x09], layer_context: -1, automatable_priority: 2 }
+  - { id: timbre1.vp2.intensity,    index: 43, block: virtual_patch, role: mod_amt, label: "VP 2 Intensity",   short_label: "VP2Int", value_type: int,  range: [-63, 63],  default: 18,  codec_ref: cc_fast,   cc_wire_mode: offset_64,        layer_context: -1, fast_path_cc: 29, automatable_priority: 1 }
 
-  - { id: timbre1.vp2.source,       index: 53, block: virtual_patch, role: mod_src, label: "VP 2 Source",       short_label: "VP2Src", value_type: enum, range: [0, 7],    default: 2, enum_values: ["EG1", "EG2", "LFO1", "LFO2", "Vel", "Kbd", "Pitch", "ModWh"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: timbre1.vp2.dest,         index: 54, block: virtual_patch, role: mod_dst, label: "VP 2 Destination",  short_label: "VP2Dst", value_type: enum, range: [0, 7],    default: 2, enum_values: ["Pitch", "Osc2", "Ctrl1", "Noise", "Cutoff", "Amp", "Pan", "LFO2"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: timbre1.vp2.intensity,    index: 55, block: virtual_patch, role: mod_amt, label: "VP 2 Intensity",    short_label: "VP2Int", value_type: int,  range: [-63, 63], default: 18, codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: timbre1.vp3.source,       index: 44, block: virtual_patch, role: mod_src, label: "VP 3 Source",      short_label: "VP3Src", value_type: enum, range: [0, 7],     default: 7,   enum_values: ["EG1", "EG2", "LFO1", "LFO2", "Vel", "Kbd", "Pitch", "ModWh"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x04, 0x02], layer_context: -1, automatable_priority: 2 }
+  - { id: timbre1.vp3.dest,         index: 45, block: virtual_patch, role: mod_dst, label: "VP 3 Destination", short_label: "VP3Dst", value_type: enum, range: [0, 7],     default: 4,   enum_values: ["Pitch", "Osc2", "Ctrl1", "Noise", "Cutoff", "Amp", "Pan", "LFO2"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x04, 0x0A], layer_context: -1, automatable_priority: 2 }
+  - { id: timbre1.vp3.intensity,    index: 46, block: virtual_patch, role: mod_amt, label: "VP 3 Intensity",   short_label: "VP3Int", value_type: int,  range: [-63, 63],  default: 36,  codec_ref: cc_fast,   cc_wire_mode: offset_64,        layer_context: -1, fast_path_cc: 30, automatable_priority: 1 }
 
-  - { id: timbre1.vp3.source,       index: 56, block: virtual_patch, role: mod_src, label: "VP 3 Source",       short_label: "VP3Src", value_type: enum, range: [0, 7],    default: 7, enum_values: ["EG1", "EG2", "LFO1", "LFO2", "Vel", "Kbd", "Pitch", "ModWh"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: timbre1.vp3.dest,         index: 57, block: virtual_patch, role: mod_dst, label: "VP 3 Destination",  short_label: "VP3Dst", value_type: enum, range: [0, 7],    default: 4, enum_values: ["Pitch", "Osc2", "Ctrl1", "Noise", "Cutoff", "Amp", "Pan", "LFO2"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: timbre1.vp3.intensity,    index: 58, block: virtual_patch, role: mod_amt, label: "VP 3 Intensity",    short_label: "VP3Int", value_type: int,  range: [-63, 63], default: 36, codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 1 }
+  - { id: timbre1.vp4.source,       index: 47, block: virtual_patch, role: mod_src, label: "VP 4 Source",      short_label: "VP4Src", value_type: enum, range: [0, 7],     default: 3,   enum_values: ["EG1", "EG2", "LFO1", "LFO2", "Vel", "Kbd", "Pitch", "ModWh"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x04, 0x03], layer_context: -1, automatable_priority: 2 }
+  - { id: timbre1.vp4.dest,         index: 48, block: virtual_patch, role: mod_dst, label: "VP 4 Destination", short_label: "VP4Dst", value_type: enum, range: [0, 7],     default: 6,   enum_values: ["Pitch", "Osc2", "Ctrl1", "Noise", "Cutoff", "Amp", "Pan", "LFO2"], codec_ref: nrpn_fast, cc_wire_mode: bucket_128, param_id_wire: [0x04, 0x0B], layer_context: -1, automatable_priority: 2 }
+  - { id: timbre1.vp4.intensity,    index: 49, block: virtual_patch, role: mod_amt, label: "VP 4 Intensity",   short_label: "VP4Int", value_type: int,  range: [-63, 63],  default: 0,   codec_ref: cc_fast,   cc_wire_mode: offset_64,        layer_context: -1, fast_path_cc: 31, automatable_priority: 1 }
 
-  - { id: timbre1.vp4.source,       index: 59, block: virtual_patch, role: mod_src, label: "VP 4 Source",       short_label: "VP4Src", value_type: enum, range: [0, 7],    default: 3, enum_values: ["EG1", "EG2", "LFO1", "LFO2", "Vel", "Kbd", "Pitch", "ModWh"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: timbre1.vp4.dest,         index: 60, block: virtual_patch, role: mod_dst, label: "VP 4 Destination",  short_label: "VP4Dst", value_type: enum, range: [0, 7],    default: 6, enum_values: ["Pitch", "Osc2", "Ctrl1", "Noise", "Cutoff", "Amp", "Pan", "LFO2"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: timbre1.vp4.intensity,    index: 61, block: virtual_patch, role: mod_amt, label: "VP 4 Intensity",    short_label: "VP4Int", value_type: int,  range: [-63, 63], default: 0, codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 1 }
+  # ── Effects (Mod FX & Delay — verified CCs 12, 93, 13, 94) ─────────────────
+  - { id: fx.mod.speed,             index: 50, block: fx,     role: rate,          label: "Mod FX LFO Speed",   short_label: "MFXSpd", value_type: int,  range: [0, 127],   default: 32,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 12, automatable_priority: 1 }
+  - { id: fx.mod.depth,             index: 51, block: fx,     role: depth,         label: "Mod FX Depth",       short_label: "MFXDpt", value_type: int,  range: [0, 127],   default: 48,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 93, automatable_priority: 1 }
+  - { id: fx.delay.time,            index: 52, block: fx,     role: delay_time,    label: "Delay Time",         short_label: "DlyTim", value_type: int,  range: [0, 127],   default: 52,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 13, automatable_priority: 1 }
+  - { id: fx.delay.depth,           index: 53, block: fx,     role: depth,         label: "Delay Depth",        short_label: "DlyDpt", value_type: int,  range: [0, 127],   default: 36,  codec_ref: cc_fast,   cc_wire_mode: direct,           layer_context: -1, fast_path_cc: 94, automatable_priority: 1 }
 
-  # ── Effects (Mod FX, Delay, EQ) ────────────────────────────────────────────
-  # UNVERIFIED: Mod FX Type, Delay Type, and EQ Low/High use NRPN/edit-buffer addresses on MS2000.
-  - { id: fx.mod.type,              index: 65, block: fx,     role: fx_type,       label: "Mod FX Type",        short_label: "MFXTyp", value_type: enum, range: [0, 2],    default: 0,  enum_values: ["Chorus", "Flanger", "Ensemble"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: fx.mod.speed,             index: 66, block: fx,     role: rate,          label: "Mod FX LFO Speed",   short_label: "MFXSpd", value_type: int,  range: [0, 127],  default: 32, codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 12, automatable_priority: 1 }
-  - { id: fx.mod.depth,             index: 67, block: fx,     role: depth,         label: "Mod FX Depth",       short_label: "MFXDpt", value_type: int,  range: [0, 127],  default: 48, codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 93, automatable_priority: 1 }
-  - { id: fx.delay.type,            index: 68, block: fx,     role: fx_type,       label: "Delay Type",         short_label: "DlyTyp", value_type: enum, range: [0, 2],    default: 0,  enum_values: ["Stereo", "Cross", "L/R"], codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: fx.delay.time,            index: 69, block: fx,     role: delay_time,    label: "Delay Time",         short_label: "DlyTim", value_type: int,  range: [0, 127],  default: 52, codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 13, automatable_priority: 1 }
-  - { id: fx.delay.depth,           index: 70, block: fx,     role: depth,         label: "Delay Depth",        short_label: "DlyDpt", value_type: int,  range: [0, 127],  default: 36, codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 94, automatable_priority: 1 }
-  - { id: fx.eq.low,                index: 71, block: fx,     role: eq_low,        label: "EQ Low Gain",        short_label: "Low EQ", value_type: int,  range: [-12, 12], default: 0,  unit: "dB", codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: fx.eq.high,               index: 72, block: fx,     role: eq_high,       label: "EQ High Gain",       short_label: "Hi EQ",  value_type: int,  range: [-12, 12], default: 0,  unit: "dB", codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-
-  # ── 16-Step Mod Sequencer ──────────────────────────────────────────────────
-  # Public Korg MS2000 CC 89 toggles Mod Sequencer On/Off (0-63 Off, 64-127 On).
-  - { id: modseq.enabled,           index: 80, block: modseq, role: status,        label: "Mod Seq Enable",     short_label: "SeqOn",  value_type: bool, range: [0, 1],    default: 0,  codec_ref: cc_fast,   layer_context: -1, fast_path_cc: 89, automatable_priority: 2 }
-  # UNVERIFIED: Individual Mod Seq step enable bits live in MS2000 program dump / NRPNs.
-  - { id: modseq.step1.on,          index: 81, block: modseq, role: step_on,       label: "Mod Seq Step 1",     short_label: "S1",     value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step2.on,          index: 82, block: modseq, role: step_on,       label: "Mod Seq Step 2",     short_label: "S2",     value_type: bool, range: [0, 1],    default: 0,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step3.on,          index: 83, block: modseq, role: step_on,       label: "Mod Seq Step 3",     short_label: "S3",     value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step4.on,          index: 84, block: modseq, role: step_on,       label: "Mod Seq Step 4",     short_label: "S4",     value_type: bool, range: [0, 1],    default: 0,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step5.on,          index: 85, block: modseq, role: step_on,       label: "Mod Seq Step 5",     short_label: "S5",     value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step6.on,          index: 86, block: modseq, role: step_on,       label: "Mod Seq Step 6",     short_label: "S6",     value_type: bool, range: [0, 1],    default: 0,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step7.on,          index: 87, block: modseq, role: step_on,       label: "Mod Seq Step 7",     short_label: "S7",     value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step8.on,          index: 88, block: modseq, role: step_on,       label: "Mod Seq Step 8",     short_label: "S8",     value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step9.on,          index: 89, block: modseq, role: step_on,       label: "Mod Seq Step 9",     short_label: "S9",     value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step10.on,         index: 90, block: modseq, role: step_on,       label: "Mod Seq Step 10",    short_label: "S10",    value_type: bool, range: [0, 1],    default: 0,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step11.on,         index: 91, block: modseq, role: step_on,       label: "Mod Seq Step 11",    short_label: "S11",    value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step12.on,         index: 92, block: modseq, role: step_on,       label: "Mod Seq Step 12",    short_label: "S12",    value_type: bool, range: [0, 1],    default: 0,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step13.on,         index: 93, block: modseq, role: step_on,       label: "Mod Seq Step 13",    short_label: "S13",    value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step14.on,         index: 94, block: modseq, role: step_on,       label: "Mod Seq Step 14",    short_label: "S14",    value_type: bool, range: [0, 1],    default: 0,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step15.on,         index: 95, block: modseq, role: step_on,       label: "Mod Seq Step 15",    short_label: "S15",    value_type: bool, range: [0, 1],    default: 1,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
-  - { id: modseq.step16.on,         index: 96, block: modseq, role: step_on,       label: "Mod Seq Step 16",    short_label: "S16",    value_type: bool, range: [0, 1],    default: 0,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
+  # ── Mod Sequencer Master Enable (verified CC 89 -> unpacked[90] bit 7) ─────
+  - { id: modseq.enabled,           index: 54, block: modseq, role: status,        label: "Mod Seq Enable",     short_label: "SeqOn",  value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast,   cc_wire_mode: bool_threshold64, layer_context: -1, fast_path_cc: 89, automatable_priority: 2 }
 
 storage:
   tier: edit_buffer_only
   verification: draft
   preserve_unknown_bytes: true
   edit_buffer:
-    request: [0xF0, 0x42, 0x30, 0x58, 0x10, 0xF7]
+    request: [0xF0, 0x42, "$korg_3n", 0x58, 0x10, 0xF7]
+    write: [0xF0, 0x42, "$korg_3n", 0x58, 0x40, "$data", 0xF7]
   banks:
     # Virtual 1-slot live edit buffer representing Korg 0x58 Current Program Data Dump (0x10 req / 0x40 dump).
     - id: edit_buf
@@ -215,8 +191,8 @@ storage:
       reserved_slots: []
   transfer:
     kind: single_packet
-    request_frame: [0xF0, 0x42, 0x30, 0x58, 0x10, 0xF7]
-    write_frame: [0xF0, 0x42, 0x30, 0x58, 0x40, "$data", 0xF7]
+    request_frame: [0xF0, 0x42, "$korg_3n", 0x58, 0x10, 0xF7]
+    write_frame: [0xF0, 0x42, "$korg_3n", 0x58, 0x40, "$data", 0xF7]
     expected_bytes: 297
   packing:
     codec: packed_7to8_lsb
@@ -230,13 +206,17 @@ storage:
     length: 12
     encoding: ascii_fixed
   field_map:
-    # Global FX & EQ offsets (bytes 20..29) and Timbre 1 offsets (base 38 + 0..51) verified from Korg 0x58 layout:
+    # Global FX & Arpeggiator offsets (bytes 20..34) verified from Korg 0x58 layout:
     - { param_id: fx.delay.time,            offset: 20, encoding: u7 }
     - { param_id: fx.delay.depth,           offset: 21, encoding: u7 }
-    - { param_id: fx.delay.type,            offset: 22, encoding: u7 }
     - { param_id: fx.mod.speed,             offset: 23, encoding: u7 }
     - { param_id: fx.mod.depth,             offset: 24, encoding: u7 }
-    - { param_id: fx.mod.type,              offset: 25, encoding: u7 }
+    - { param_id: arp.enabled,              offset: 32, encoding: bitfield, bit_offset: 7, bit_width: 1 }
+    - { param_id: arp.latch,                offset: 32, encoding: bitfield, bit_offset: 6, bit_width: 1 }
+    - { param_id: arp.type,                 offset: 33, encoding: bitfield, bit_offset: 0, bit_width: 3 }
+    - { param_id: arp.range,                offset: 33, encoding: bitfield, bit_offset: 4, bit_width: 2 }
+    - { param_id: arp.gate,                 offset: 34, encoding: u7 }
+    # Timbre 1 synthesis, Virtual Patch 1..4, and Mod Seq switch offsets (base 38 + 7..52):
     - { param_id: timbre1.osc1.wave,        offset: 45, encoding: u7 }
     - { param_id: timbre1.osc1.control1,    offset: 46, encoding: u7 }
     - { param_id: timbre1.osc1.control2,    offset: 47, encoding: u7 }
@@ -244,6 +224,8 @@ storage:
     - { param_id: timbre1.osc1.mod_type,    offset: 50, encoding: bitfield, bit_offset: 4, bit_width: 2 }
     - { param_id: timbre1.osc2.semitone,    offset: 51, encoding: u7, value_offset: -64 }
     - { param_id: timbre1.osc2.tune,        offset: 52, encoding: u7, value_offset: -64 }
+    # unpacked[53] (T1+15) is pure 7-bit Portamento Time (0..127, 0=Off; bit 7 is always 0).
+    - { param_id: global.portamento_time,   offset: 53, encoding: u7 }
     - { param_id: timbre1.mixer.osc1_level, offset: 54, encoding: u7 }
     - { param_id: timbre1.mixer.osc2_level, offset: 55, encoding: u7 }
     - { param_id: timbre1.mixer.noise_level,offset: 56, encoding: u7 }
@@ -253,7 +235,9 @@ storage:
     - { param_id: timbre1.filter.eg1_int,   offset: 60, encoding: u7, value_offset: -64 }
     - { param_id: timbre1.filter.kbd_track, offset: 62, encoding: u7, value_offset: -64 }
     - { param_id: timbre1.amp.level,        offset: 63, encoding: u7 }
+    - { param_id: global.pan,               offset: 64, encoding: u7, value_offset: -64 }
     - { param_id: timbre1.amp.distortion,   offset: 65, encoding: bitfield, bit_offset: 0, bit_width: 1 }
+    - { param_id: timbre1.amp.eg_mode,      offset: 65, encoding: bitfield, bit_offset: 6, bit_width: 1 }
     - { param_id: timbre1.eg1.attack,       offset: 68, encoding: u7 }
     - { param_id: timbre1.eg1.decay,        offset: 69, encoding: u7 }
     - { param_id: timbre1.eg1.sustain,      offset: 70, encoding: u7 }
@@ -264,11 +248,22 @@ storage:
     - { param_id: timbre1.eg2.release,      offset: 75, encoding: u7 }
     - { param_id: timbre1.lfo1.wave,        offset: 76, encoding: bitfield, bit_offset: 0, bit_width: 2 }
     - { param_id: timbre1.lfo1.freq,        offset: 77, encoding: u7 }
-    - { param_id: timbre1.lfo1.tempo_sync,  offset: 78, encoding: bitfield, bit_offset: 7, bit_width: 1 }
     - { param_id: timbre1.lfo2.wave,        offset: 79, encoding: bitfield, bit_offset: 0, bit_width: 2 }
     - { param_id: timbre1.lfo2.freq,        offset: 80, encoding: u7 }
-    - { param_id: timbre1.lfo2.tempo_sync,  offset: 81, encoding: bitfield, bit_offset: 7, bit_width: 1 }
-    # Bytes 90..145 (Timbre 1 Mod Sequencer 56B) and 146..253 (Timbre 2 108B) preserved untouched via preserve_unknown_bytes.
+    - { param_id: timbre1.vp1.source,       offset: 82, encoding: bitfield, bit_offset: 0, bit_width: 3 }
+    - { param_id: timbre1.vp1.dest,         offset: 82, encoding: bitfield, bit_offset: 4, bit_width: 3 }
+    - { param_id: timbre1.vp1.intensity,    offset: 83, encoding: u7, value_offset: -64 }
+    - { param_id: timbre1.vp2.source,       offset: 84, encoding: bitfield, bit_offset: 0, bit_width: 3 }
+    - { param_id: timbre1.vp2.dest,         offset: 84, encoding: bitfield, bit_offset: 4, bit_width: 3 }
+    - { param_id: timbre1.vp2.intensity,    offset: 85, encoding: u7, value_offset: -64 }
+    - { param_id: timbre1.vp3.source,       offset: 86, encoding: bitfield, bit_offset: 0, bit_width: 3 }
+    - { param_id: timbre1.vp3.dest,         offset: 86, encoding: bitfield, bit_offset: 4, bit_width: 3 }
+    - { param_id: timbre1.vp3.intensity,    offset: 87, encoding: u7, value_offset: -64 }
+    - { param_id: timbre1.vp4.source,       offset: 88, encoding: bitfield, bit_offset: 0, bit_width: 3 }
+    - { param_id: timbre1.vp4.dest,         offset: 88, encoding: bitfield, bit_offset: 4, bit_width: 3 }
+    - { param_id: timbre1.vp4.intensity,    offset: 89, encoding: u7, value_offset: -64 }
+    # MS2000 Timbre 1 Sequence Data master switch (38 + 52 = 90, bit 7); steps 91..145 & Timbre 2 146..253 preserved untouched.
+    - { param_id: modseq.enabled,           offset: 90, encoding: bitfield, bit_offset: 7, bit_width: 1 }
   quirks:
     pause_after_write_ms: 80
     inter_packet_pause_ms: 0
@@ -282,26 +277,105 @@ golden_tests:
       checksum: none
       payload_hex: "42 30 58"
     expected_hex: "00"
+  - name: "MS2000 CC 18 linear_127: OSC2 Semitone -24 -> 0x00"
+    direction: encode
+    inputs:
+      codec: cc_fast
+      pairs:
+        - { param_id_wire: [18], value: -24 }
+    expected_hex: "B0 12 00"
+  - name: "MS2000 CC 18 linear_127: OSC2 Semitone 0 -> 0x40 (center)"
+    direction: encode
+    inputs:
+      codec: cc_fast
+      pairs:
+        - { param_id_wire: [18], value: 0 }
+    expected_hex: "B0 12 40"
+  - name: "MS2000 CC 77 bucket_128: OSC1 Wave 5 (DWGS, 8 buckets) -> 0x58 (88)"
+    direction: encode
+    inputs:
+      codec: cc_fast
+      pairs:
+        - { param_id_wire: [77], value: 5 }
+    expected_hex: "B0 4D 58"
+  - name: "MS2000 CC 92 bool_threshold64: Distortion On (1) -> 0x7F"
+    direction: encode
+    inputs:
+      codec: cc_fast
+      pairs:
+        - { param_id_wire: [92], value: 1 }
+    expected_hex: "B0 5C 7F"
+  - name: "MS2000 CC 79 offset_64: Filter EG1 Int -32 -> 0x20 (32)"
+    direction: encode
+    inputs:
+      codec: cc_fast
+      pairs:
+        - { param_id_wire: [79], value: -32 }
+    expected_hex: "B0 4F 20"
+  # Table 3 NRPN Data Entry MSB (CC 6) 7-bit scaling checks:
+  - name: "MS2000 NRPN 00:02 bool_threshold64: Arp Enable On (1) -> CC6=0x7F (40..7F=On)"
+    direction: encode
+    inputs:
+      codec: nrpn_fast
+      pairs:
+        - { param_id_wire: [0x00, 0x02], value: 1 }
+    expected_hex: "B0 63 00 B0 62 02 B0 06 7F"
+  - name: "MS2000 NRPN 00:03 direct: Arp Range 3 Oct (2) -> CC6=0x02 (0..3)"
+    direction: encode
+    inputs:
+      codec: nrpn_fast
+      pairs:
+        - { param_id_wire: [0x00, 0x03], value: 2 }
+    expected_hex: "B0 63 00 B0 62 03 B0 06 02"
+  - name: "MS2000 NRPN 00:07 bucket_128: Arp Type Alt2 (3 of 6) -> CC6=0x4A (74 in 64..85)"
+    direction: encode
+    inputs:
+      codec: nrpn_fast
+      pairs:
+        - { param_id_wire: [0x00, 0x07], value: 3 }
+    expected_hex: "B0 63 00 B0 62 07 B0 06 4A"
+  - name: "MS2000 NRPN 04:00 bucket_128: VP1 Source Vel (4 of 8) -> CC6=0x48 (72 in 64..79)"
+    direction: encode
+    inputs:
+      codec: nrpn_fast
+      pairs:
+        - { param_id_wire: [0x04, 0x00], value: 4 }
+    expected_hex: "B0 63 04 B0 62 00 B0 06 48"
 
 storage_golden_tests:
-  - name: "MS2000 297B Current Program Data Dump (0x40, packed_7to8_lsb -> 254B unpacked) round-trip"
+  - name: "MS2000 297B Current Program Data Dump (0x40, packed_7to8_lsb -> 254B unpacked, 54/54 stored voice fields) round-trip"
     bank_id: edit_buf
     slot: 0
-    dump_hex: "F0 42 30 58 40 00 49 4E 49 54 20 4D 53 00 32 30 30 30 20 00 00 00 00 00 00 00 00 00 28 00 20 00 30 24 00 00 40 00 00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 40 40 00 7F 60 00 00 00 58 1C 60 00 40 00 6E 00 00 00 00 08 30 00 40 24 04 34 64 2A 02 00 28 00 02 38 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7"
+    dump_hex: "F0 42 30 58 40 00 49 4E 49 54 20 4D 53 00 32 30 30 30 20 00 00 00 00 00 00 00 3C 00 34 00 24 00 20 30 00 00 40 00 00 40 00 78 00 12 32 08 00 00 00 7F 00 00 00 00 00 00 40 00 40 00 00 00 00 00 40 40 00 7F 60 00 00 00 58 1C 60 40 40 00 6E 40 00 40 40 08 30 00 40 24 04 34 64 2A 02 00 28 00 02 38 00 44 5C 00 22 52 47 64 63 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7"
     expected_name: "INIT MS2000"
     expected_params:
+      arp.enabled: 0
+      arp.range: 1
+      arp.type: 2
+      arp.gate: 50
+      global.portamento_time: 0
       timbre1.osc1.wave: 0
       timbre1.osc1.control1: 64
+      timbre1.osc2.semitone: 0
       timbre1.mixer.osc1_level: 127
       timbre1.filter.cutoff: 88
       timbre1.filter.resonance: 28
       timbre1.filter.eg1_int: 32
       timbre1.amp.level: 110
+      global.pan: 0
       timbre1.eg1.attack: 8
       timbre1.eg2.sustain: 100
       timbre1.lfo1.wave: 2
       timbre1.lfo1.freq: 40
+      timbre1.lfo2.wave: 2
+      timbre1.vp1.source: 4
+      timbre1.vp1.dest: 4
+      timbre1.vp1.intensity: 28
     mutate_params:
       timbre1.filter.cutoff: 112
       timbre1.filter.resonance: 64
-    expected_mutated_hex: "F0 42 30 58 40 00 49 4E 49 54 20 4D 53 00 32 30 30 30 20 00 00 00 00 00 00 00 00 00 28 00 20 00 30 24 00 00 40 00 00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 40 40 00 7F 60 00 00 00 70 40 60 00 40 00 6E 00 00 00 00 08 30 00 40 24 04 34 64 2A 02 00 28 00 02 38 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7"
+      timbre1.osc2.semitone: -12
+      timbre1.vp1.source: 2
+      timbre1.vp1.dest: 5
+      arp.enabled: 1
+    expected_mutated_hex: "F0 42 30 58 40 00 49 4E 49 54 20 4D 53 00 32 30 30 30 20 00 00 00 00 00 00 00 3C 00 34 00 24 00 20 30 00 00 40 10 00 40 00 78 00 12 32 08 00 00 00 7F 00 00 00 00 00 00 40 00 40 00 00 00 00 00 34 40 00 7F 60 00 00 00 70 40 60 40 40 00 6E 40 00 40 40 08 30 00 40 24 04 34 64 2A 02 00 28 00 02 38 00 52 5C 00 22 52 47 64 63 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7"

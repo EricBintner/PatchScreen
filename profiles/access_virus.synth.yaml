@@ -1,6 +1,7 @@
 # Clean-room Access Virus C (B / C / TI single-patch compatible flagship) profile (synthmod.profile/v0.2)
 # Adapted from CC0-1.0 endlesscoil/hapax-instruments access/virus_TI.txt (fd4d9df)
-# and the public Access Virus C MIDI & SysEx Implementation (Manufacturer ID 00 20 33, Product 01,
+# and the public Access Virus C Reference Manual & MIDI/SysEx Implementation (Manufacturer ID 00 20 33, Product 01,
+# DSP56362 @ 120 MHz, 32-voice dynamic polyphony, 24-bit D/A + 18-bit A/D, 32 knobs / 35 buttons / 69 LEDs,
 # Page A 0x70 / MIDI CC 0..127, Page B 0x71 parameter edits with $virus_part 0x40 Single / 0x00..0x0F Multi,
 # Single Dump Request 0x30 & Single Dump 0x10: 267B wire / 256B raw_7bit Page A + Page B payload,
 # 10-char ASCII name at B112..B121 = offset 240..249, sum_mod128 checksum from Device ID through payload end).
@@ -11,7 +12,7 @@ meta:
   manufacturer: Access
   model: Virus C
   family: access_virus
-  profile_version: 0.3.0
+  profile_version: 0.3.1
   license: MIT OR Apache-2.0
   rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
   readiness: full
@@ -73,14 +74,14 @@ semantic_blocks:
   - { id: osc2,       type: oscillator,    label: "Oscillator 2 (FM / Hard Sync)" }
   - { id: osc3,       type: oscillator,    label: "Oscillator 3 (64-Wave / Slave / VA)" }
   - { id: mixer,      type: mixer,         label: "Osc Balance, Sub, Ring Mod & Colored Noise" }
-  - { id: filter1,    type: filter,        label: "Filter 1 & 14-Curve Saturation" }
-  - { id: filter2,    type: filter,        label: "Filter 2 & Serial/Parallel/Split Routing" }
+  - { id: filter1,    type: filter,        label: "Filter 1, Env Polarity & 15-Curve Saturation" }
+  - { id: filter2,    type: filter,        label: "Filter 2, Env Polarity & Serial/Parallel/Split Routing" }
   - { id: fenv,       type: envelope_adsr, label: "Filter 5-Stage ADSTR Envelope", count: 1 }
   - { id: aenv,       type: envelope_adsr, label: "Amp 5-Stage ADSTR Envelope", count: 1 }
   - { id: lfo1,       type: lfo,           label: "LFO 1 & Clock", count: 1 }
   - { id: lfo2,       type: lfo,           label: "LFO 2 & Clock", count: 1 }
   - { id: lfo3,       type: lfo,           label: "LFO 3 (Poly / Mono) & Clock", count: 1 }
-  - { id: mod_matrix, type: mod_matrix,    label: "Assignable Modulation Matrix (Page B)", slots: 3 }
+  - { id: mod_matrix, type: mod_matrix,    label: "Assign 1-6 Modulation Matrix (Page B)", slots: 6 }
   - { id: arp,        type: arpeggiator,   label: "32-Pattern Arpeggiator" }
   - { id: eq,         type: effects,       label: "3-Band Parametric EQ & Analog Boost" }
   - { id: fx,         type: effects,       label: "Distortion, 6-Stage Phaser, Chorus, Delay & Reverb" }
@@ -131,149 +132,210 @@ parameters:
   - { id: mixer.ringmod_volume,  index: 31,  block: mixer,   role: ring_mod,    label: "Ring Mod Volume",           short_label: "Ring",   value_type: int,  range: [0, 127],  default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 38,  automatable_priority: 2 }
   - { id: mixer.noise_color,     index: 32,  block: mixer,   role: tone,        label: "Noise Color",               short_label: "NColor", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 39,  cc_wire_mode: offset_64, automatable_priority: 2 }
 
-  # ── Dual Multimode Filters & 14-Curve Virus C Saturation ───────────────────
+  # ── Dual Multimode Filters, Env Polarity (B30/B31) & 15-Curve Saturation (CC 49) ──
   - { id: filter1.mode,          index: 33,  block: filter1, role: filter_type, label: "Filter 1 Mode",             short_label: "F1 Mod", value_type: enum, range: [0, 3],    default: 0,   enum_values: ["LowPass", "HighPass", "BandPass", "BandStop"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 51, cc_wire_mode: direct, automatable_priority: 2 }
   - { id: filter1.cutoff,        index: 34,  block: filter1, role: cutoff,      label: "Filter 1 Cutoff",           short_label: "F1 Cut", value_type: int,  range: [0, 127],  default: 84,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 40,  automatable_priority: 1 }
   - { id: filter1.resonance,     index: 35,  block: filter1, role: resonance,   label: "Filter 1 Resonance",        short_label: "F1 Res", value_type: int,  range: [0, 127],  default: 36,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 42,  automatable_priority: 1 }
   - { id: filter1.env_amt,       index: 36,  block: filter1, role: env_amt,     label: "Filter 1 Env Amount",       short_label: "F1 Env", value_type: int,  range: [0, 127],  default: 92,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 44,  automatable_priority: 1 }
   - { id: filter1.keyfollow,     index: 37,  block: filter1, role: keytrack,    label: "Filter 1 Keyfollow",        short_label: "F1 Kbd", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 46,  cc_wire_mode: offset_64, automatable_priority: 2 }
-  - { id: filter1.saturation,    index: 38,  block: filter1, role: drive,       label: "Saturation Curve",          short_label: "SatCrv", value_type: enum, range: [0, 13],   default: 0,   enum_values: ["Off", "Light", "Soft", "Middle", "Hard", "Digital", "Shaper", "Rectifier", "Bit Reducer", "Rate Reducer", "Rate+Flw", "LowPass", "Low+Flw", "HighPass"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 49, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: filter1.saturation,    index: 38,  block: filter1, role: drive,       label: "Saturation Curve",          short_label: "SatCrv", value_type: enum, range: [0, 14],   default: 0,   enum_values: ["Off", "Light", "Soft", "Middle", "Hard", "Digital", "Shaper", "Rectifier", "Bit Reducer", "Rate Reducer", "Rate+Flw", "LowPass", "Low+Flw", "HighPass", "High+Flw"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 49, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: filter1.env_polarity,  index: 39,  block: filter1, role: polarity,    label: "Filter 1 Env Polarity",     short_label: "F1 Pol", value_type: enum, range: [0, 1],    default: 1,   enum_values: ["Negative", "Positive"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [30], automatable_priority: 2 }
 
-  - { id: filter2.mode,          index: 39,  block: filter2, role: filter_type, label: "Filter 2 Mode",             short_label: "F2 Mod", value_type: enum, range: [0, 3],    default: 0,   enum_values: ["LowPass", "HighPass", "BandPass", "BandStop"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 52, cc_wire_mode: direct, automatable_priority: 2 }
-  - { id: filter2.cutoff,        index: 40,  block: filter2, role: cutoff,      label: "Filter 2 Cutoff",           short_label: "F2 Cut", value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 41,  automatable_priority: 1 }
-  - { id: filter2.resonance,     index: 41,  block: filter2, role: resonance,   label: "Filter 2 Resonance",        short_label: "F2 Res", value_type: int,  range: [0, 127],  default: 16,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 43,  automatable_priority: 1 }
-  - { id: filter2.env_amt,       index: 42,  block: filter2, role: env_amt,     label: "Filter 2 Env Amount",       short_label: "F2 Env", value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 45,  automatable_priority: 2 }
-  - { id: filter2.keyfollow,     index: 43,  block: filter2, role: keytrack,    label: "Filter 2 Keyfollow",        short_label: "F2 Kbd", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 47,  cc_wire_mode: offset_64, automatable_priority: 2 }
-  - { id: filter2.balance,       index: 44,  block: filter2, role: mix,         label: "Filter 1/2 Balance",        short_label: "FltBal", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 48,  cc_wire_mode: offset_64, automatable_priority: 1 }
-  - { id: filter2.routing,       index: 45,  block: filter2, role: routing,     label: "Filter Routing",            short_label: "Route",  value_type: enum, range: [0, 3],    default: 0,   enum_values: ["Serial 4", "Serial 6", "Parallel 4", "Split"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 53, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: filter2.mode,          index: 40,  block: filter2, role: filter_type, label: "Filter 2 Mode",             short_label: "F2 Mod", value_type: enum, range: [0, 3],    default: 0,   enum_values: ["LowPass", "HighPass", "BandPass", "BandStop"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 52, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: filter2.cutoff,        index: 41,  block: filter2, role: cutoff,      label: "Filter 2 Cutoff",           short_label: "F2 Cut", value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 41,  automatable_priority: 1 }
+  - { id: filter2.resonance,     index: 42,  block: filter2, role: resonance,   label: "Filter 2 Resonance",        short_label: "F2 Res", value_type: int,  range: [0, 127],  default: 16,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 43,  automatable_priority: 1 }
+  - { id: filter2.env_amt,       index: 43,  block: filter2, role: env_amt,     label: "Filter 2 Env Amount",       short_label: "F2 Env", value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 45,  automatable_priority: 2 }
+  - { id: filter2.keyfollow,     index: 44,  block: filter2, role: keytrack,    label: "Filter 2 Keyfollow",        short_label: "F2 Kbd", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 47,  cc_wire_mode: offset_64, automatable_priority: 2 }
+  - { id: filter2.env_polarity,  index: 45,  block: filter2, role: polarity,    label: "Filter 2 Env Polarity",     short_label: "F2 Pol", value_type: enum, range: [0, 1],    default: 1,   enum_values: ["Negative", "Positive"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [31], automatable_priority: 2 }
+  - { id: filter2.balance,       index: 46,  block: filter2, role: mix,         label: "Filter 1/2 Balance",        short_label: "FltBal", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 48,  cc_wire_mode: offset_64, automatable_priority: 1 }
+  - { id: filter2.routing,       index: 47,  block: filter2, role: routing,     label: "Filter Routing",            short_label: "Route",  value_type: enum, range: [0, 3],    default: 0,   enum_values: ["Serial 4", "Serial 6", "Parallel 4", "Split"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 53, cc_wire_mode: direct, automatable_priority: 2 }
 
   # ── Filter & Amp 5-Stage Envelopes (ADSTR) ─────────────────────────────────
-  - { id: fenv.attack,           index: 46,  block: fenv,    role: attack,      label: "Filter Env Attack",         short_label: "F Atk",  value_type: int,  range: [0, 127],  default: 8,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 54,  automatable_priority: 1 }
-  - { id: fenv.decay,            index: 47,  block: fenv,    role: decay,       label: "Filter Env Decay",          short_label: "F Dec",  value_type: int,  range: [0, 127],  default: 52,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 55,  automatable_priority: 1 }
-  - { id: fenv.sustain,          index: 48,  block: fenv,    role: sustain,     label: "Filter Env Sustain",        short_label: "F Sus",  value_type: int,  range: [0, 127],  default: 70,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 56,  automatable_priority: 1 }
-  - { id: fenv.sustain_time,     index: 49,  block: fenv,    role: slope,       label: "Filter Sustain Time",       short_label: "F Time", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 57,  cc_wire_mode: offset_64, automatable_priority: 2 }
-  - { id: fenv.release,          index: 50,  block: fenv,    role: release,     label: "Filter Env Release",        short_label: "F Rel",  value_type: int,  range: [0, 127],  default: 40,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 58,  automatable_priority: 1 }
+  - { id: fenv.attack,           index: 48,  block: fenv,    role: attack,      label: "Filter Env Attack",         short_label: "F Atk",  value_type: int,  range: [0, 127],  default: 8,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 54,  automatable_priority: 1 }
+  - { id: fenv.decay,            index: 49,  block: fenv,    role: decay,       label: "Filter Env Decay",          short_label: "F Dec",  value_type: int,  range: [0, 127],  default: 52,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 55,  automatable_priority: 1 }
+  - { id: fenv.sustain,          index: 50,  block: fenv,    role: sustain,     label: "Filter Env Sustain",        short_label: "F Sus",  value_type: int,  range: [0, 127],  default: 70,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 56,  automatable_priority: 1 }
+  - { id: fenv.sustain_time,     index: 51,  block: fenv,    role: slope,       label: "Filter Sustain Time",       short_label: "F Time", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 57,  cc_wire_mode: offset_64, automatable_priority: 2 }
+  - { id: fenv.release,          index: 52,  block: fenv,    role: release,     label: "Filter Env Release",        short_label: "F Rel",  value_type: int,  range: [0, 127],  default: 40,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 58,  automatable_priority: 1 }
 
-  - { id: aenv.attack,           index: 51,  block: aenv,    role: attack,      label: "Amp Env Attack",            short_label: "A Atk",  value_type: int,  range: [0, 127],  default: 4,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 59,  automatable_priority: 1 }
-  - { id: aenv.decay,            index: 52,  block: aenv,    role: decay,       label: "Amp Env Decay",             short_label: "A Dec",  value_type: int,  range: [0, 127],  default: 60,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 60,  automatable_priority: 1 }
-  - { id: aenv.sustain,          index: 53,  block: aenv,    role: sustain,     label: "Amp Env Sustain",           short_label: "A Sus",  value_type: int,  range: [0, 127],  default: 100, codec_ref: cc_fast, layer_context: -1, fast_path_cc: 61,  automatable_priority: 1 }
-  - { id: aenv.sustain_time,     index: 54,  block: aenv,    role: slope,       label: "Amp Sustain Time",          short_label: "A Time", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 62,  cc_wire_mode: offset_64, automatable_priority: 2 }
-  - { id: aenv.release,          index: 55,  block: aenv,    role: release,     label: "Amp Env Release",           short_label: "A Rel",  value_type: int,  range: [0, 127],  default: 44,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 63,  automatable_priority: 1 }
+  - { id: aenv.attack,           index: 53,  block: aenv,    role: attack,      label: "Amp Env Attack",            short_label: "A Atk",  value_type: int,  range: [0, 127],  default: 4,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 59,  automatable_priority: 1 }
+  - { id: aenv.decay,            index: 54,  block: aenv,    role: decay,       label: "Amp Env Decay",             short_label: "A Dec",  value_type: int,  range: [0, 127],  default: 60,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 60,  automatable_priority: 1 }
+  - { id: aenv.sustain,          index: 55,  block: aenv,    role: sustain,     label: "Amp Env Sustain",           short_label: "A Sus",  value_type: int,  range: [0, 127],  default: 100, codec_ref: cc_fast, layer_context: -1, fast_path_cc: 61,  automatable_priority: 1 }
+  - { id: aenv.sustain_time,     index: 56,  block: aenv,    role: slope,       label: "Amp Sustain Time",          short_label: "A Time", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 62,  cc_wire_mode: offset_64, automatable_priority: 2 }
+  - { id: aenv.release,          index: 57,  block: aenv,    role: release,     label: "Amp Env Release",           short_label: "A Rel",  value_type: int,  range: [0, 127],  default: 44,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 63,  automatable_priority: 1 }
 
   # ── LFO 1, LFO 2 & LFO 3 + MIDI Clocks (Page A CCs & Page B B7..B9, B18..B21) ──
-  - { id: lfo1.rate,             index: 56,  block: lfo1,    role: rate,        label: "LFO 1 Rate",                short_label: "L1 Rt",  value_type: int,  range: [0, 127],  default: 42,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 67,  automatable_priority: 1 }
-  - { id: lfo1.shape,            index: 57,  block: lfo1,    role: wave,        label: "LFO 1 Shape",               short_label: "L1 Shp", value_type: enum, range: [0, 5],    default: 0,   enum_values: ["Sine", "Triangle", "Saw", "Square", "S&H", "S&G"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 68, cc_wire_mode: direct, automatable_priority: 2 }
-  - { id: lfo1.clock,            index: 58,  block: lfo1,    role: clock,       label: "LFO 1 Clock Sync",          short_label: "L1 Clk", value_type: enum, range: [0, 19],   default: 0,   enum_values: ["Off", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "3/64", "3/32", "3/16", "3/8", "1/24", "1/12", "1/6", "1/3", "2/3", "3/4", "1/1", "2/1", "4/1"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [18], automatable_priority: 2 }
-  - { id: lfo1.osc1_amt,         index: 59,  block: lfo1,    role: pitch_mod,   label: "LFO 1 -> Osc 1 Pitch",      short_label: "L1->O1", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 74,  cc_wire_mode: offset_64, automatable_priority: 2 }
-  - { id: lfo1.pw_amt,           index: 60,  block: lfo1,    role: pwm,         label: "LFO 1 -> Pulsewidth",       short_label: "L1->PW", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 76,  cc_wire_mode: offset_64, automatable_priority: 2 }
+  - { id: lfo1.rate,             index: 58,  block: lfo1,    role: rate,        label: "LFO 1 Rate",                short_label: "L1 Rt",  value_type: int,  range: [0, 127],  default: 42,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 67,  automatable_priority: 1 }
+  - { id: lfo1.shape,            index: 59,  block: lfo1,    role: wave,        label: "LFO 1 Shape",               short_label: "L1 Shp", value_type: enum, range: [0, 5],    default: 0,   enum_values: ["Sine", "Triangle", "Saw", "Square", "S&H", "S&G"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 68, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: lfo1.clock,            index: 60,  block: lfo1,    role: clock,       label: "LFO 1 Clock Sync",          short_label: "L1 Clk", value_type: enum, range: [0, 19],   default: 0,   enum_values: ["Off", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "3/64", "3/32", "3/16", "3/8", "1/24", "1/12", "1/6", "1/3", "2/3", "3/4", "1/1", "2/1", "4/1"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [18], automatable_priority: 2 }
+  - { id: lfo1.osc1_amt,         index: 61,  block: lfo1,    role: pitch_mod,   label: "LFO 1 -> Osc 1 Pitch",      short_label: "L1->O1", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 74,  cc_wire_mode: offset_64, automatable_priority: 2 }
+  - { id: lfo1.pw_amt,           index: 62,  block: lfo1,    role: pwm,         label: "LFO 1 -> Pulsewidth",       short_label: "L1->PW", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 76,  cc_wire_mode: offset_64, automatable_priority: 2 }
 
-  - { id: lfo2.rate,             index: 61,  block: lfo2,    role: rate,        label: "LFO 2 Rate",                short_label: "L2 Rt",  value_type: int,  range: [0, 127],  default: 56,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 79,  automatable_priority: 1 }
-  - { id: lfo2.shape,            index: 62,  block: lfo2,    role: wave,        label: "LFO 2 Shape",               short_label: "L2 Shp", value_type: enum, range: [0, 5],    default: 1,   enum_values: ["Sine", "Triangle", "Saw", "Square", "S&H", "S&G"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 80, cc_wire_mode: direct, automatable_priority: 2 }
-  - { id: lfo2.clock,            index: 63,  block: lfo2,    role: clock,       label: "LFO 2 Clock Sync",          short_label: "L2 Clk", value_type: enum, range: [0, 19],   default: 0,   enum_values: ["Off", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "3/64", "3/32", "3/16", "3/8", "1/24", "1/12", "1/6", "1/3", "2/3", "3/4", "1/1", "2/1", "4/1"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [19], automatable_priority: 2 }
-  - { id: lfo2.filter1_amt,      index: 64,  block: lfo2,    role: filter_mod,  label: "LFO 2 -> Filter 1",         short_label: "L2->F1", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 88,  cc_wire_mode: offset_64, automatable_priority: 1 }
-  - { id: lfo2.filter2_amt,      index: 65,  block: lfo2,    role: filter_mod,  label: "LFO 2 -> Filter 2",         short_label: "L2->F2", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 89,  cc_wire_mode: offset_64, automatable_priority: 2 }
+  - { id: lfo2.rate,             index: 63,  block: lfo2,    role: rate,        label: "LFO 2 Rate",                short_label: "L2 Rt",  value_type: int,  range: [0, 127],  default: 56,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 79,  automatable_priority: 1 }
+  - { id: lfo2.shape,            index: 64,  block: lfo2,    role: wave,        label: "LFO 2 Shape",               short_label: "L2 Shp", value_type: enum, range: [0, 5],    default: 1,   enum_values: ["Sine", "Triangle", "Saw", "Square", "S&H", "S&G"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 80, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: lfo2.clock,            index: 65,  block: lfo2,    role: clock,       label: "LFO 2 Clock Sync",          short_label: "L2 Clk", value_type: enum, range: [0, 19],   default: 0,   enum_values: ["Off", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "3/64", "3/32", "3/16", "3/8", "1/24", "1/12", "1/6", "1/3", "2/3", "3/4", "1/1", "2/1", "4/1"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [19], automatable_priority: 2 }
+  - { id: lfo2.filter1_amt,      index: 66,  block: lfo2,    role: filter_mod,  label: "LFO 2 -> Filter 1",         short_label: "L2->F1", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 88,  cc_wire_mode: offset_64, automatable_priority: 1 }
+  - { id: lfo2.filter2_amt,      index: 67,  block: lfo2,    role: filter_mod,  label: "LFO 2 -> Filter 2",         short_label: "L2->F2", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 89,  cc_wire_mode: offset_64, automatable_priority: 2 }
 
-  - { id: lfo3.rate,             index: 66,  block: lfo3,    role: rate,        label: "LFO 3 Rate",                short_label: "L3 Rt",  value_type: int,  range: [0, 127],  default: 48,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [7],  automatable_priority: 2 }
-  - { id: lfo3.shape,            index: 67,  block: lfo3,    role: wave,        label: "LFO 3 Shape",               short_label: "L3 Shp", value_type: enum, range: [0, 5],    default: 0,   enum_values: ["Sine", "Triangle", "Saw", "Square", "S&H", "S&G"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [8], automatable_priority: 2 }
-  - { id: lfo3.mode,             index: 68,  block: lfo3,    role: mode,        label: "LFO 3 Mode",                short_label: "L3 Mod", value_type: enum, range: [0, 1],    default: 0,   enum_values: ["Poly", "Mono"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [9], automatable_priority: 2 }
-  - { id: lfo3.clock,            index: 69,  block: lfo3,    role: clock,       label: "LFO 3 Clock Sync",          short_label: "L3 Clk", value_type: enum, range: [0, 19],   default: 0,   enum_values: ["Off", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "3/64", "3/32", "3/16", "3/8", "1/24", "1/12", "1/6", "1/3", "2/3", "3/4", "1/1", "2/1", "4/1"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [21], automatable_priority: 2 }
+  - { id: lfo3.rate,             index: 68,  block: lfo3,    role: rate,        label: "LFO 3 Rate",                short_label: "L3 Rt",  value_type: int,  range: [0, 127],  default: 48,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [7],  automatable_priority: 2 }
+  - { id: lfo3.shape,            index: 69,  block: lfo3,    role: wave,        label: "LFO 3 Shape",               short_label: "L3 Shp", value_type: enum, range: [0, 5],    default: 0,   enum_values: ["Sine", "Triangle", "Saw", "Square", "S&H", "S&G"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [8], automatable_priority: 2 }
+  - { id: lfo3.mode,             index: 70,  block: lfo3,    role: mode,        label: "LFO 3 Mode",                short_label: "L3 Mod", value_type: enum, range: [0, 1],    default: 0,   enum_values: ["Poly", "Mono"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [9], automatable_priority: 2 }
+  - { id: lfo3.clock,            index: 71,  block: lfo3,    role: clock,       label: "LFO 3 Clock Sync",          short_label: "L3 Clk", value_type: enum, range: [0, 19],   default: 0,   enum_values: ["Off", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "3/64", "3/32", "3/16", "3/8", "1/24", "1/12", "1/6", "1/3", "2/3", "3/4", "1/1", "2/1", "4/1"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [21], automatable_priority: 2 }
 
-  # ── Assignable Modulation Matrix (Page B B64..B74 = dump offsets 192..202) ──
+  # ── Full Virus C Assign 1-6 Modulation Matrix (Page B B64..B78 & B102..B110) ──
+  # Sources 0..27 verified from official Access Virus C Reference Manual Appendix (added 25:VeloOff, 26:KeyFlw, 27:Random).
   - id: mod1.source
-    index: 70
+    index: 72
     block: mod_matrix
     role: mod_src
-    label: "Mod 1 Source"
-    short_label: "M1 Src"
+    label: "Assign 1 Source"
+    short_label: "A1 Src"
     value_type: enum
-    range: [0, 24]
+    range: [0, 27]
     default: 3
-    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn"]
+    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn", "VeloOff", "KeyFlw", "Random"]
     codec_ref: page_b_sysex
     layer_context: -1
     param_id_wire: [64]
     automatable_priority: 2
-  - { id: mod1.dest,             index: 71,  block: mod_matrix, role: mod_dst,  label: "Mod 1 Destination",         short_label: "M1 Dst", value_type: int,  range: [0, 122],  default: 40,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [65], automatable_priority: 2 }
-  - { id: mod1.amount,           index: 72,  block: mod_matrix, role: mod_amt,  label: "Mod 1 Amount",              short_label: "M1 Amt", value_type: int,  range: [-64, 63], default: 24,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [66], automatable_priority: 2 }
+  - { id: mod1.dest,             index: 73,  block: mod_matrix, role: mod_dst,  label: "Assign 1 Destination",      short_label: "A1 Dst",  value_type: int,  range: [0, 122],  default: 40,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [65],  automatable_priority: 2 }
+  - { id: mod1.amount,           index: 74,  block: mod_matrix, role: mod_amt,  label: "Assign 1 Amount",           short_label: "A1 Amt",  value_type: int,  range: [-64, 63], default: 24,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [66],  automatable_priority: 2 }
 
   - id: mod2.source
-    index: 73
+    index: 75
     block: mod_matrix
     role: mod_src
-    label: "Mod 2 Source"
-    short_label: "M2 Src"
+    label: "Assign 2 Source"
+    short_label: "A2 Src"
     value_type: enum
-    range: [0, 24]
+    range: [0, 27]
     default: 21
-    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn"]
+    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn", "VeloOff", "KeyFlw", "Random"]
     codec_ref: page_b_sysex
     layer_context: -1
     param_id_wire: [67]
     automatable_priority: 2
-  - { id: mod2.dest,             index: 74,  block: mod_matrix, role: mod_dst,  label: "Mod 2 Destination",         short_label: "M2 Dst", value_type: int,  range: [0, 122],  default: 18,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [68], automatable_priority: 2 }
-  - { id: mod2.amount,           index: 75,  block: mod_matrix, role: mod_amt,  label: "Mod 2 Amount",              short_label: "M2 Amt", value_type: int,  range: [-64, 63], default: 16,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [69], automatable_priority: 2 }
+  - { id: mod2.dest,             index: 76,  block: mod_matrix, role: mod_dst,  label: "Assign 2 Destination 1",    short_label: "A2 Dst1", value_type: int,  range: [0, 122],  default: 18,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [68],  automatable_priority: 2 }
+  - { id: mod2.amount,           index: 77,  block: mod_matrix, role: mod_amt,  label: "Assign 2 Amount 1",         short_label: "A2 Amt1", value_type: int,  range: [-64, 63], default: 16,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [69],  automatable_priority: 2 }
+  - { id: mod2.dest2,            index: 78,  block: mod_matrix, role: mod_dst,  label: "Assign 2 Destination 2",    short_label: "A2 Dst2", value_type: int,  range: [0, 122],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [70],  automatable_priority: 2 }
+  - { id: mod2.amount2,          index: 79,  block: mod_matrix, role: mod_amt,  label: "Assign 2 Amount 2",         short_label: "A2 Amt2", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [71],  automatable_priority: 2 }
 
   - id: mod3.source
-    index: 76
+    index: 80
     block: mod_matrix
     role: mod_src
-    label: "Mod 3 Source"
-    short_label: "M3 Src"
+    label: "Assign 3 Source"
+    short_label: "A3 Src"
     value_type: enum
-    range: [0, 24]
+    range: [0, 27]
     default: 2
-    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn"]
+    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn", "VeloOff", "KeyFlw", "Random"]
     codec_ref: page_b_sysex
     layer_context: -1
     param_id_wire: [72]
     automatable_priority: 2
-  - { id: mod3.dest,             index: 77,  block: mod_matrix, role: mod_dst,  label: "Mod 3 Destination",         short_label: "M3 Dst", value_type: int,  range: [0, 122],  default: 42,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [73], automatable_priority: 2 }
-  - { id: mod3.amount,           index: 78,  block: mod_matrix, role: mod_amt,  label: "Mod 3 Amount",              short_label: "M3 Amt", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [74], automatable_priority: 2 }
+  - { id: mod3.dest,             index: 81,  block: mod_matrix, role: mod_dst,  label: "Assign 3 Destination 1",    short_label: "A3 Dst1", value_type: int,  range: [0, 122],  default: 42,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [73],  automatable_priority: 2 }
+  - { id: mod3.amount,           index: 82,  block: mod_matrix, role: mod_amt,  label: "Assign 3 Amount 1",         short_label: "A3 Amt1", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [74],  automatable_priority: 2 }
+  - { id: mod3.dest2,            index: 83,  block: mod_matrix, role: mod_dst,  label: "Assign 3 Destination 2",    short_label: "A3 Dst2", value_type: int,  range: [0, 122],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [75],  automatable_priority: 2 }
+  - { id: mod3.amount2,          index: 84,  block: mod_matrix, role: mod_amt,  label: "Assign 3 Amount 2",         short_label: "A3 Amt2", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [76],  automatable_priority: 2 }
+  - { id: mod3.dest3,            index: 85,  block: mod_matrix, role: mod_dst,  label: "Assign 3 Destination 3",    short_label: "A3 Dst3", value_type: int,  range: [0, 122],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [77],  automatable_priority: 2 }
+  - { id: mod3.amount3,          index: 86,  block: mod_matrix, role: mod_amt,  label: "Assign 3 Amount 3",         short_label: "A3 Amt3", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [78],  automatable_priority: 2 }
+
+  - id: mod4.source
+    index: 87
+    block: mod_matrix
+    role: mod_src
+    label: "Assign 4 Source"
+    short_label: "A4 Src"
+    value_type: enum
+    range: [0, 27]
+    default: 0
+    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn", "VeloOff", "KeyFlw", "Random"]
+    codec_ref: page_b_sysex
+    layer_context: -1
+    param_id_wire: [102]
+    automatable_priority: 2
+  - { id: mod4.dest,             index: 88,  block: mod_matrix, role: mod_dst,  label: "Assign 4 Destination",      short_label: "A4 Dst",  value_type: int,  range: [0, 122],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [103], automatable_priority: 2 }
+  - { id: mod4.amount,           index: 89,  block: mod_matrix, role: mod_amt,  label: "Assign 4 Amount",           short_label: "A4 Amt",  value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [104], automatable_priority: 2 }
+
+  - id: mod5.source
+    index: 90
+    block: mod_matrix
+    role: mod_src
+    label: "Assign 5 Source"
+    short_label: "A5 Src"
+    value_type: enum
+    range: [0, 27]
+    default: 0
+    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn", "VeloOff", "KeyFlw", "Random"]
+    codec_ref: page_b_sysex
+    layer_context: -1
+    param_id_wire: [105]
+    automatable_priority: 2
+  - { id: mod5.dest,             index: 91,  block: mod_matrix, role: mod_dst,  label: "Assign 5 Destination",      short_label: "A5 Dst",  value_type: int,  range: [0, 122],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [106], automatable_priority: 2 }
+  - { id: mod5.amount,           index: 92,  block: mod_matrix, role: mod_amt,  label: "Assign 5 Amount",           short_label: "A5 Amt",  value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [107], automatable_priority: 2 }
+
+  - id: mod6.source
+    index: 93
+    block: mod_matrix
+    role: mod_src
+    label: "Assign 6 Source"
+    short_label: "A6 Src"
+    value_type: enum
+    range: [0, 27]
+    default: 0
+    enum_values: ["Off", "PitchBnd", "ChanPres", "ModWheel", "Breath", "Contr3", "Foot", "Data", "Balance", "Contr9", "Express", "Contr12", "Contr13", "Contr14", "Contr15", "Contr16", "HoldPed", "PortaSw", "SostPed", "AmpEnv", "FiltEnv", "LFO 1", "LFO 2", "LFO 3", "VeloOn", "VeloOff", "KeyFlw", "Random"]
+    codec_ref: page_b_sysex
+    layer_context: -1
+    param_id_wire: [108]
+    automatable_priority: 2
+  - { id: mod6.dest,             index: 94,  block: mod_matrix, role: mod_dst,  label: "Assign 6 Destination",      short_label: "A6 Dst",  value_type: int,  range: [0, 122],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [109], automatable_priority: 2 }
+  - { id: mod6.amount,           index: 95,  block: mod_matrix, role: mod_amt,  label: "Assign 6 Amount",           short_label: "A6 Amt",  value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [110], automatable_priority: 2 }
 
   # ── Arpeggiator (Page B B1..B6 = dump offsets 129..134) ────────────────────
-  - { id: arp.mode,              index: 79,  block: arp,     role: mode,        label: "Arpeggiator Mode",          short_label: "ArpMod", value_type: enum, range: [0, 6],    default: 0,   enum_values: ["Off", "Up", "Down", "Up&Down", "AsPlayed", "Random", "Chord"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [1], automatable_priority: 2 }
-  - { id: arp.pattern,           index: 80,  block: arp,     role: pattern,     label: "Arp Pattern (1-32)",        short_label: "ArpPat", value_type: int,  range: [0, 31],   default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [2],  automatable_priority: 2 }
-  - { id: arp.octaves,           index: 81,  block: arp,     role: range,       label: "Arp Octave Range",          short_label: "ArpOct", value_type: enum, range: [0, 3],    default: 0,   enum_values: ["1 Oct", "2 Oct", "3 Oct", "4 Oct"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [3], automatable_priority: 2 }
-  - { id: arp.hold,              index: 82,  block: arp,     role: hold,        label: "Arp Hold",                  short_label: "Hold",   value_type: bool, range: [0, 1],    default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [4],  automatable_priority: 2 }
-  - { id: arp.note_length,       index: 83,  block: arp,     role: gate,        label: "Arp Note Length",           short_label: "ArpLen", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [5],  automatable_priority: 2 }
-  - { id: arp.swing,             index: 84,  block: arp,     role: swing,       label: "Arp Swing Factor",          short_label: "Swing",  value_type: int,  range: [0, 127],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [6],  automatable_priority: 2 }
+  - { id: arp.mode,              index: 96,  block: arp,     role: mode,        label: "Arpeggiator Mode",          short_label: "ArpMod", value_type: enum, range: [0, 6],    default: 0,   enum_values: ["Off", "Up", "Down", "Up&Down", "AsPlayed", "Random", "Chord"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [1], automatable_priority: 2 }
+  - { id: arp.pattern,           index: 97,  block: arp,     role: pattern,     label: "Arp Pattern (1-32)",        short_label: "ArpPat", value_type: int,  range: [0, 31],   default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [2],  automatable_priority: 2 }
+  - { id: arp.octaves,           index: 98,  block: arp,     role: range,       label: "Arp Octave Range",          short_label: "ArpOct", value_type: enum, range: [0, 3],    default: 0,   enum_values: ["1 Oct", "2 Oct", "3 Oct", "4 Oct"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [3], automatable_priority: 2 }
+  - { id: arp.hold,              index: 99,  block: arp,     role: hold,        label: "Arp Hold",                  short_label: "Hold",   value_type: bool, range: [0, 1],    default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [4],  automatable_priority: 2 }
+  - { id: arp.note_length,       index: 100, block: arp,     role: gate,        label: "Arp Note Length",           short_label: "ArpLen", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [5],  automatable_priority: 2 }
+  - { id: arp.swing,             index: 101, block: arp,     role: swing,       label: "Arp Swing Factor",          short_label: "Swing",  value_type: int,  range: [0, 127],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [6],  automatable_priority: 2 }
 
   # ── 3-Band EQ & Analog Boost (Page B B45..B46, B92..B98) ───────────────────
-  - { id: eq.low_gain,           index: 85,  block: eq,      role: tone,        label: "Low EQ Gain",               short_label: "LoGain", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [95], automatable_priority: 2 }
-  - { id: eq.low_freq,           index: 86,  block: eq,      role: cutoff,      label: "Low EQ Frequency",          short_label: "LoFreq", value_type: int,  range: [0, 127],  default: 32,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [45], automatable_priority: 2 }
-  - { id: eq.mid_gain,           index: 87,  block: eq,      role: tone,        label: "Mid EQ Gain",               short_label: "MdGain", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [92], automatable_priority: 2 }
-  - { id: eq.mid_freq,           index: 88,  block: eq,      role: cutoff,      label: "Mid EQ Frequency",          short_label: "MdFreq", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [93], automatable_priority: 2 }
-  - { id: eq.mid_q,              index: 89,  block: eq,      role: resonance,   label: "Mid EQ Q-Factor",           short_label: "Mid Q",  value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [94], automatable_priority: 2 }
-  - { id: eq.high_gain,          index: 90,  block: eq,      role: tone,        label: "High EQ Gain",              short_label: "HiGain", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [96], automatable_priority: 2 }
-  - { id: eq.high_freq,          index: 91,  block: eq,      role: cutoff,      label: "High EQ Frequency",         short_label: "HiFreq", value_type: int,  range: [0, 127],  default: 96,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [46], automatable_priority: 2 }
-  - { id: eq.analog_boost,       index: 92,  block: eq,      role: drive,       label: "Analog Boost Intensity",    short_label: "ABoost", value_type: int,  range: [0, 127],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [97], automatable_priority: 2 }
-  - { id: eq.boost_tune,         index: 93,  block: eq,      role: cutoff,      label: "Analog Boost Tune",         short_label: "BstTun", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [98], automatable_priority: 2 }
+  - { id: eq.low_gain,           index: 102, block: eq,      role: tone,        label: "Low EQ Gain",               short_label: "LoGain", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [95], automatable_priority: 2 }
+  - { id: eq.low_freq,           index: 103, block: eq,      role: cutoff,      label: "Low EQ Frequency",          short_label: "LoFreq", value_type: int,  range: [0, 127],  default: 32,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [45], automatable_priority: 2 }
+  - { id: eq.mid_gain,           index: 104, block: eq,      role: tone,        label: "Mid EQ Gain",               short_label: "MdGain", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [92], automatable_priority: 2 }
+  - { id: eq.mid_freq,           index: 105, block: eq,      role: cutoff,      label: "Mid EQ Frequency",          short_label: "MdFreq", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [93], automatable_priority: 2 }
+  - { id: eq.mid_q,              index: 106, block: eq,      role: resonance,   label: "Mid EQ Q-Factor",           short_label: "Mid Q",  value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [94], automatable_priority: 2 }
+  - { id: eq.high_gain,          index: 107, block: eq,      role: tone,        label: "High EQ Gain",              short_label: "HiGain", value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [96], automatable_priority: 2 }
+  - { id: eq.high_freq,          index: 108, block: eq,      role: cutoff,      label: "High EQ Frequency",         short_label: "HiFreq", value_type: int,  range: [0, 127],  default: 96,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [46], automatable_priority: 2 }
+  - { id: eq.analog_boost,       index: 109, block: eq,      role: drive,       label: "Analog Boost Intensity",    short_label: "ABoost", value_type: int,  range: [0, 127],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [97], automatable_priority: 2 }
+  - { id: eq.boost_tune,         index: 110, block: eq,      role: cutoff,      label: "Analog Boost Tune",         short_label: "BstTun", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [98], automatable_priority: 2 }
 
   # ── Distortion, 6-Stage Phaser, Chorus, Delay & Reverb (Page B & Page A) ───
-  - { id: fx.dist_curve,         index: 94,  block: fx,      role: drive,       label: "FX Distortion Curve",       short_label: "DstCrv", value_type: enum, range: [0, 9],    default: 0,   enum_values: ["Off", "Light", "Soft", "Middle", "Hard", "Digital", "Shaper", "Rectifier", "Bit Reducer", "Rate Reducer"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [100], automatable_priority: 2 }
-  - { id: fx.dist_intensity,     index: 95,  block: fx,      role: drive,       label: "FX Distortion Intensity",   short_label: "DstInt", value_type: int,  range: [0, 127],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [101], automatable_priority: 2 }
-  - { id: fx.phaser_mode,        index: 96,  block: fx,      role: mode,        label: "Phaser Mode / Stages",      short_label: "PhsMod", value_type: enum, range: [0, 6],    default: 0,   enum_values: ["Off", "1 Stage", "2 Stages", "3 Stages", "4 Stages", "5 Stages", "6 Stages"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [84], automatable_priority: 2 }
-  - { id: fx.phaser_mix,         index: 97,  block: fx,      role: fx_mix,      label: "Phaser Mix",                short_label: "PhsMix", value_type: int,  range: [0, 127],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [85],  automatable_priority: 2 }
-  - { id: fx.phaser_rate,        index: 98,  block: fx,      role: rate,        label: "Phaser Rate",               short_label: "PhsRt",  value_type: int,  range: [0, 127],  default: 32,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [86],  automatable_priority: 2 }
-  - { id: fx.phaser_depth,       index: 99,  block: fx,      role: depth,       label: "Phaser Depth",              short_label: "PhsDpt", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [87],  automatable_priority: 2 }
-  - { id: fx.phaser_freq,        index: 100, block: fx,      role: cutoff,      label: "Phaser Frequency",          short_label: "PhsFrq", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [88],  automatable_priority: 2 }
-  - { id: fx.phaser_feedback,    index: 101, block: fx,      role: feedback,    label: "Phaser Feedback",           short_label: "PhsFB",  value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [89],  automatable_priority: 2 }
-  - { id: fx.phaser_spread,      index: 102, block: fx,      role: spread,      label: "Phaser Stereo Spread",      short_label: "PhsSpd", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [90],  automatable_priority: 2 }
+  - { id: fx.dist_curve,         index: 111, block: fx,      role: drive,       label: "FX Distortion Curve",       short_label: "DstCrv", value_type: enum, range: [0, 9],    default: 0,   enum_values: ["Off", "Light", "Soft", "Middle", "Hard", "Digital", "Shaper", "Rectifier", "Bit Reducer", "Rate Reducer"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [100], automatable_priority: 2 }
+  - { id: fx.dist_intensity,     index: 112, block: fx,      role: drive,       label: "FX Distortion Intensity",   short_label: "DstInt", value_type: int,  range: [0, 127],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [101], automatable_priority: 2 }
+  - { id: fx.phaser_mode,        index: 113, block: fx,      role: mode,        label: "Phaser Mode / Stages",      short_label: "PhsMod", value_type: enum, range: [0, 6],    default: 0,   enum_values: ["Off", "1 Stage", "2 Stages", "3 Stages", "4 Stages", "5 Stages", "6 Stages"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [84], automatable_priority: 2 }
+  - { id: fx.phaser_mix,         index: 114, block: fx,      role: fx_mix,      label: "Phaser Mix",                short_label: "PhsMix", value_type: int,  range: [0, 127],  default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [85],  automatable_priority: 2 }
+  - { id: fx.phaser_rate,        index: 115, block: fx,      role: rate,        label: "Phaser Rate",               short_label: "PhsRt",  value_type: int,  range: [0, 127],  default: 32,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [86],  automatable_priority: 2 }
+  - { id: fx.phaser_depth,       index: 116, block: fx,      role: depth,       label: "Phaser Depth",              short_label: "PhsDpt", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [87],  automatable_priority: 2 }
+  - { id: fx.phaser_freq,        index: 117, block: fx,      role: cutoff,      label: "Phaser Frequency",          short_label: "PhsFrq", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [88],  automatable_priority: 2 }
+  - { id: fx.phaser_feedback,    index: 118, block: fx,      role: feedback,    label: "Phaser Feedback",           short_label: "PhsFB",  value_type: int,  range: [-64, 63], default: 0,   codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [89],  automatable_priority: 2 }
+  - { id: fx.phaser_spread,      index: 119, block: fx,      role: spread,      label: "Phaser Stereo Spread",      short_label: "PhsSpd", value_type: int,  range: [0, 127],  default: 64,  codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [90],  automatable_priority: 2 }
 
-  - { id: fx.chorus_mix,         index: 103, block: fx,      role: fx_mix,      label: "Chorus Mix",                short_label: "ChoMix", value_type: int,  range: [0, 127],  default: 36,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 105, automatable_priority: 1 }
-  - { id: fx.chorus_rate,        index: 104, block: fx,      role: rate,        label: "Chorus Rate",               short_label: "ChoRt",  value_type: int,  range: [0, 127],  default: 40,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 106, automatable_priority: 2 }
-  - { id: fx.chorus_depth,       index: 105, block: fx,      role: depth,       label: "Chorus Depth",              short_label: "ChoDpt", value_type: int,  range: [0, 127],  default: 56,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 107, automatable_priority: 2 }
-  - { id: fx.chorus_delay,       index: 106, block: fx,      role: delay_time,  label: "Chorus Delay",              short_label: "ChoDly", value_type: int,  range: [0, 127],  default: 48,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 108, automatable_priority: 2 }
-  - { id: fx.chorus_feedback,    index: 107, block: fx,      role: feedback,    label: "Chorus Feedback",           short_label: "ChoFB",  value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 109, cc_wire_mode: offset_64, automatable_priority: 2 }
+  - { id: fx.chorus_mix,         index: 120, block: fx,      role: fx_mix,      label: "Chorus Mix",                short_label: "ChoMix", value_type: int,  range: [0, 127],  default: 36,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 105, automatable_priority: 1 }
+  - { id: fx.chorus_rate,        index: 121, block: fx,      role: rate,        label: "Chorus Rate",               short_label: "ChoRt",  value_type: int,  range: [0, 127],  default: 40,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 106, automatable_priority: 2 }
+  - { id: fx.chorus_depth,       index: 122, block: fx,      role: depth,       label: "Chorus Depth",              short_label: "ChoDpt", value_type: int,  range: [0, 127],  default: 56,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 107, automatable_priority: 2 }
+  - { id: fx.chorus_delay,       index: 123, block: fx,      role: delay_time,  label: "Chorus Delay",              short_label: "ChoDly", value_type: int,  range: [0, 127],  default: 48,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 108, automatable_priority: 2 }
+  - { id: fx.chorus_feedback,    index: 124, block: fx,      role: feedback,    label: "Chorus Feedback",           short_label: "ChoFB",  value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 109, cc_wire_mode: offset_64, automatable_priority: 2 }
 
-  - { id: fx.delay_reverb_mode,  index: 108, block: fx,      role: mode,        label: "Delay / Reverb Mode",       short_label: "DlyMod", value_type: enum, range: [0, 26],   default: 1,   enum_values: ["Off", "Delay", "Reverb", "Rev+Fb1", "Rev+Fb2", "Dly 1:1", "Dly 2:1", "Dly 4:1", "Dly 8:1", "Dly 1:2", "Dly 1:4", "Dly 1:8", "Dly 2:3", "Dly 3:2", "Dly 3:4", "Dly 4:3", "Ptrn 1+1", "Ptrn 2+1", "Ptrn 3+1", "Ptrn 4+1", "Ptrn 5+1", "Ptrn 2+3", "Ptrn 2+5", "Ptrn 3+2", "Ptrn 3+3", "Ptrn 3+4", "Ptrn 3+5"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 112, cc_wire_mode: direct, automatable_priority: 2 }
-  - { id: fx.delay_send,         index: 109, block: fx,      role: fx_mix,      label: "Delay / Reverb Send",       short_label: "DlySnd", value_type: int,  range: [0, 127],  default: 32,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 113, automatable_priority: 1 }
-  - { id: fx.delay_time,         index: 110, block: fx,      role: delay_time,  label: "Delay Time",                short_label: "DlyTim", value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 114, automatable_priority: 2 }
-  - { id: fx.delay_feedback,     index: 111, block: fx,      role: feedback,    label: "Delay Feedback",            short_label: "DlyFB",  value_type: int,  range: [0, 127],  default: 44,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 115, automatable_priority: 2 }
-  - { id: fx.reverb_decay,       index: 112, block: fx,      role: decay,       label: "Reverb Decay Time",         short_label: "RevDec", value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 116, automatable_priority: 2 }
-  - { id: fx.reverb_room,        index: 113, block: fx,      role: size,        label: "Reverb Room Size",          short_label: "RevRm",  value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 117, automatable_priority: 2 }
-  - { id: fx.reverb_damping,     index: 114, block: fx,      role: tone,        label: "Reverb High Damping",       short_label: "RevDmp", value_type: int,  range: [0, 127],  default: 48,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 118, automatable_priority: 2 }
-  - { id: fx.delay_color,        index: 115, block: fx,      role: tone,        label: "Delay / Reverb Color",      short_label: "DlyClr", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 119, cc_wire_mode: offset_64, automatable_priority: 2 }
+  - { id: fx.delay_reverb_mode,  index: 125, block: fx,      role: mode,        label: "Delay / Reverb Mode",       short_label: "DlyMod", value_type: enum, range: [0, 26],   default: 1,   enum_values: ["Off", "Delay", "Reverb", "Rev+Fb1", "Rev+Fb2", "Dly 1:1", "Dly 2:1", "Dly 4:1", "Dly 8:1", "Dly 1:2", "Dly 1:4", "Dly 1:8", "Dly 2:3", "Dly 3:2", "Dly 3:4", "Dly 4:3", "Ptrn 1+1", "Ptrn 2+1", "Ptrn 3+1", "Ptrn 4+1", "Ptrn 5+1", "Ptrn 2+3", "Ptrn 2+5", "Ptrn 3+2", "Ptrn 3+3", "Ptrn 3+4", "Ptrn 3+5"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 112, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: fx.delay_clock,        index: 126, block: fx,      role: clock,       label: "Delay Clock Sync",          short_label: "DlyClk", value_type: enum, range: [0, 19],   default: 0,   enum_values: ["Off", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "3/64", "3/32", "3/16", "3/8", "1/24", "1/12", "1/6", "1/3", "2/3", "3/4", "1/1", "2/1", "4/1"], codec_ref: page_b_sysex, layer_context: -1, param_id_wire: [20], automatable_priority: 2 }
+  - { id: fx.delay_send,         index: 127, block: fx,      role: fx_mix,      label: "Delay / Reverb Send",       short_label: "DlySnd", value_type: int,  range: [0, 127],  default: 32,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 113, automatable_priority: 1 }
+  - { id: fx.delay_time,         index: 128, block: fx,      role: delay_time,  label: "Delay Time",                short_label: "DlyTim", value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 114, automatable_priority: 2 }
+  - { id: fx.delay_feedback,     index: 129, block: fx,      role: feedback,    label: "Delay Feedback",            short_label: "DlyFB",  value_type: int,  range: [0, 127],  default: 44,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 115, automatable_priority: 2 }
+  - { id: fx.reverb_decay,       index: 130, block: fx,      role: decay,       label: "Reverb Decay Time",         short_label: "RevDec", value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 116, automatable_priority: 2 }
+  - { id: fx.reverb_room,        index: 131, block: fx,      role: size,        label: "Reverb Room Size",          short_label: "RevRm",  value_type: int,  range: [0, 127],  default: 64,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 117, automatable_priority: 2 }
+  - { id: fx.reverb_damping,     index: 132, block: fx,      role: tone,        label: "Rev Damping / Dly LFO Shape", short_label: "DmpLFO", value_type: int, range: [0, 127], default: 48,  codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 118, automatable_priority: 2 }
+  - { id: fx.delay_color,        index: 133, block: fx,      role: tone,        label: "Delay / Reverb Color",      short_label: "DlyClr", value_type: int,  range: [-64, 63], default: 0,   codec_ref: cc_fast,      layer_context: -1, fast_path_cc: 119, cc_wire_mode: offset_64, automatable_priority: 2 }
 
 storage:
   tier: slot_read_write
@@ -286,7 +348,7 @@ storage:
     write: [0xF0, 0x00, 0x20, 0x33, 0x01, "$device_id", 0x10, 0x00, 0x40, "$data", "$checksum", 0xF7]
   banks:
     # Access Virus C Single Dump bank map: 0x01..0x02 = writable RAM A-B, 0x03..0x08 = read-only ROM C-H.
-    # For Virus TI / TI2 writable RAM C-D & ROM A-Z, apply profiles/overlays/access_virus_ti_banks.overlay.yaml.
+    # For Virus TI / TI2 writable RAM C-D & ROM A-Z (30 banks = 3,840 patches), apply profiles/overlays/access_virus_ti_banks.overlay.yaml.
     - { id: ram_a, label: "RAM Bank A", wire_id: 0x01, slot_start: 0, slot_end: 127, writable: true,  medium: ram, select_cc0: 0, select_cc32: 0 }
     - { id: ram_b, label: "RAM Bank B", wire_id: 0x02, slot_start: 0, slot_end: 127, writable: true,  medium: ram, select_cc0: 0, select_cc32: 1 }
     - { id: rom_c, label: "ROM Bank C", wire_id: 0x03, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 2 }
@@ -317,7 +379,7 @@ storage:
     length: 10
     encoding: ascii_fixed
   field_map:
-    # 100% parameter coverage (116 / 116): Page A offsets 0..127 (1:1 with CC#) + Page B offsets 128 + B#.
+    # 100% parameter coverage (134 / 134): Page A offsets 0..127 (1:1 with CC#) + Page B offsets 128 + B#.
     - { param_id: global.glide_time,     offset: 5,   encoding: u7 }
     - { param_id: global.pan,            offset: 10,  encoding: i7_offset64 }
     - { param_id: osc1.shape,            offset: 17,  encoding: u7 }
@@ -403,7 +465,10 @@ storage:
     - { param_id: lfo3.mode,             offset: 137, encoding: u7 }
     - { param_id: lfo1.clock,            offset: 146, encoding: u7 }
     - { param_id: lfo2.clock,            offset: 147, encoding: u7 }
+    - { param_id: fx.delay_clock,        offset: 148, encoding: u7 }
     - { param_id: lfo3.clock,            offset: 149, encoding: u7 }
+    - { param_id: filter1.env_polarity,  offset: 158, encoding: u7 }
+    - { param_id: filter2.env_polarity,  offset: 159, encoding: u7 }
     - { param_id: osc3.mode,             offset: 169, encoding: u7 }
     - { param_id: osc3.volume,           offset: 170, encoding: u7 }
     - { param_id: osc3.semitone,         offset: 171, encoding: i7_offset64 }
@@ -416,9 +481,15 @@ storage:
     - { param_id: mod2.source,           offset: 195, encoding: u7 }
     - { param_id: mod2.dest,             offset: 196, encoding: u7 }
     - { param_id: mod2.amount,           offset: 197, encoding: i7_offset64 }
+    - { param_id: mod2.dest2,            offset: 198, encoding: u7 }
+    - { param_id: mod2.amount2,          offset: 199, encoding: i7_offset64 }
     - { param_id: mod3.source,           offset: 200, encoding: u7 }
     - { param_id: mod3.dest,             offset: 201, encoding: u7 }
     - { param_id: mod3.amount,           offset: 202, encoding: i7_offset64 }
+    - { param_id: mod3.dest2,            offset: 203, encoding: u7 }
+    - { param_id: mod3.amount2,          offset: 204, encoding: i7_offset64 }
+    - { param_id: mod3.dest3,            offset: 205, encoding: u7 }
+    - { param_id: mod3.amount3,          offset: 206, encoding: i7_offset64 }
     - { param_id: fx.phaser_mode,        offset: 212, encoding: u7 }
     - { param_id: fx.phaser_mix,         offset: 213, encoding: u7 }
     - { param_id: fx.phaser_rate,        offset: 214, encoding: u7 }
@@ -435,6 +506,15 @@ storage:
     - { param_id: eq.boost_tune,         offset: 226, encoding: u7 }
     - { param_id: fx.dist_curve,         offset: 228, encoding: u7 }
     - { param_id: fx.dist_intensity,     offset: 229, encoding: u7 }
+    - { param_id: mod4.source,           offset: 230, encoding: u7 }
+    - { param_id: mod4.dest,             offset: 231, encoding: u7 }
+    - { param_id: mod4.amount,           offset: 232, encoding: i7_offset64 }
+    - { param_id: mod5.source,           offset: 233, encoding: u7 }
+    - { param_id: mod5.dest,             offset: 234, encoding: u7 }
+    - { param_id: mod5.amount,           offset: 235, encoding: i7_offset64 }
+    - { param_id: mod6.source,           offset: 236, encoding: u7 }
+    - { param_id: mod6.dest,             offset: 237, encoding: u7 }
+    - { param_id: mod6.amount,           offset: 238, encoding: i7_offset64 }
   quirks:
     pause_after_write_ms: 60
     inter_packet_pause_ms: 0
@@ -459,15 +539,24 @@ golden_tests:
       pairs:
         - { param_id_wire: [0x70], value: 73 }
     expected_hex: "F0 00 20 33 01 00 71 40 70 49 F7"
+  - name: "Access Virus Page B SysEx (0x71, Single Edit Buffer 0x40): B102 Assign 4 Source (0x66) = 27 (Random = 0x1B)"
+    direction: encode
+    inputs:
+      codec: page_b_sysex
+      device_id: 0x00
+      pairs:
+        - { param_id_wire: [0x66], value: 27 }
+    expected_hex: "F0 00 20 33 01 00 71 40 66 1B F7"
 
 storage_golden_tests:
-  - name: "Access Virus C 267B single-patch dump round-trip (sum_mod128 from device_id, Page A + Page B + signed i7_offset64)"
+  - name: "Access Virus C 267B single-patch dump round-trip (sum_mod128 from device_id, Page A + Page B + Assign 1-6 + Polarity)"
     bank_id: ram_a
     slot: 0
-    # Header: F0 00 20 33 01 [dev=00] [cmd=10] [bank=01] [slot=00] + 256B Page A/B ("INIT VIRUS" @ 240..249) + ck=0x08 + F7.
+    # Header: F0 00 20 33 01 [dev=00] [cmd=10] [bank=01] [slot=00] + 256B Page A/B ("INIT VIRUS" @ 240..249) + ck=0x0A + F7.
     # Mutating filter1.cutoff 84->112 (+28), fx.chorus_mix 36->64 (+28), osc3.volume 48->96 (+48),
-    # mod1.amount +24->+40 (+16), and eq.low_gain 0->+12 (+12) adds +132 (+4 mod 128) -> ck 0x08 -> 0x0C.
-    dump_hex: "F0 00 20 33 01 00 10 01 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 00 40 40 01 40 60 40 40 01 40 10 00 00 40 00 00 00 40 20 00 50 00 00 40 54 40 24 10 5C 40 40 40 40 00 00 00 00 00 08 34 46 40 28 04 3C 64 40 2C 00 00 00 2A 00 00 00 00 00 00 40 00 40 00 00 38 01 00 00 00 00 00 00 00 40 40 00 6E 00 40 00 00 00 00 20 40 40 00 00 00 00 24 28 38 30 40 00 00 01 20 40 2C 40 40 30 40 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 30 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 30 34 0C 20 60 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 28 58 15 12 50 00 00 02 2A 40 00 00 00 00 00 00 00 00 00 00 00 20 40 40 40 40 00 40 40 40 40 40 00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 49 4E 49 54 20 56 49 52 55 53 00 00 00 00 00 00 08 F7"
+    # mod1.amount +24->+40 (+16), eq.low_gain 0->+12 (+12), mod4.amount 0->+20 (+20),
+    # and filter1.env_polarity 1->0 (-1) adds +151 (+23 mod 128) -> ck (0x0A + 0x17) = 0x21.
+    dump_hex: "F0 00 20 33 01 00 10 01 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 00 40 40 01 40 60 40 40 01 40 10 00 00 40 00 00 00 40 20 00 50 00 00 40 54 40 24 10 5C 40 40 40 40 00 00 00 00 00 08 34 46 40 28 04 3C 64 40 2C 00 00 00 2A 00 00 00 00 00 00 40 00 40 00 00 38 01 00 00 00 00 00 00 00 40 40 00 6E 00 40 00 00 00 00 20 40 40 00 00 00 00 24 28 38 30 40 00 00 01 20 40 2C 40 40 30 40 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 30 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01 00 00 00 00 00 00 00 00 00 02 30 34 0C 20 60 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 28 58 15 12 50 00 40 02 2A 40 00 40 00 40 00 00 00 00 00 00 00 20 40 40 40 40 00 40 40 40 40 40 00 40 00 00 00 00 00 40 00 00 40 00 00 40 00 49 4E 49 54 20 56 49 52 55 53 00 00 00 00 00 00 0A F7"
     expected_name: "INIT VIRUS"
     expected_params:
       osc1.shape: 64
@@ -480,15 +569,24 @@ storage_golden_tests:
       filter1.cutoff: 84
       filter1.resonance: 36
       filter1.env_amt: 92
+      filter1.env_polarity: 1
+      filter2.env_polarity: 1
       fenv.attack: 8
       fenv.sustain_time: 0
       aenv.release: 44
       mod1.source: 3
       mod1.dest: 40
       mod1.amount: 24
+      mod2.dest2: 0
+      mod2.amount2: 0
+      mod3.dest3: 0
+      mod3.amount3: 0
+      mod4.amount: 0
+      mod6.amount: 0
       eq.low_gain: 0
       fx.chorus_mix: 36
       fx.delay_reverb_mode: 1
+      fx.delay_clock: 0
       global.patch_volume: 110
     mutate_params:
       filter1.cutoff: 112
@@ -496,4 +594,6 @@ storage_golden_tests:
       osc3.volume: 96
       mod1.amount: 40
       eq.low_gain: 12
-    expected_mutated_hex: "F0 00 20 33 01 00 10 01 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 00 40 40 01 40 60 40 40 01 40 10 00 00 40 00 00 00 40 20 00 50 00 00 40 70 40 24 10 5C 40 40 40 40 00 00 00 00 00 08 34 46 40 28 04 3C 64 40 2C 00 00 00 2A 00 00 00 00 00 00 40 00 40 00 00 38 01 00 00 00 00 00 00 00 40 40 00 6E 00 40 00 00 00 00 20 40 40 00 00 00 00 40 28 38 30 40 00 00 01 20 40 2C 40 40 30 40 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 30 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 60 34 0C 20 60 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 28 68 15 12 50 00 00 02 2A 40 00 00 00 00 00 00 00 00 00 00 00 20 40 40 40 40 00 40 40 40 4C 40 00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 49 4E 49 54 20 56 49 52 55 53 00 00 00 00 00 00 0C F7"
+      mod4.amount: 20
+      filter1.env_polarity: 0
+    expected_mutated_hex: "F0 00 20 33 01 00 10 01 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 00 40 40 01 40 60 40 40 01 40 10 00 00 40 00 00 00 40 20 00 50 00 00 40 70 40 24 10 5C 40 40 40 40 00 00 00 00 00 08 34 46 40 28 04 3C 64 40 2C 00 00 00 2A 00 00 00 00 00 00 40 00 40 00 00 38 01 00 00 00 00 00 00 00 40 40 00 6E 00 40 00 00 00 00 20 40 40 00 00 00 00 40 28 38 30 40 00 00 01 20 40 2C 40 40 30 40 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 30 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 02 60 34 0C 20 60 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 28 68 15 12 50 00 40 02 2A 40 00 40 00 40 00 00 00 00 00 00 00 20 40 40 40 40 00 40 40 40 4C 40 00 40 00 00 00 00 00 54 00 00 40 00 00 40 00 49 4E 49 54 20 56 49 52 55 53 00 00 00 00 00 00 21 F7"

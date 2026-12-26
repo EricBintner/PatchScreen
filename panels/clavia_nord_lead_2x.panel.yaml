@@ -9,7 +9,7 @@ description: "4-Slot knob-per-function Swedish Virtual Analog faceplate mapping 
 author: "Community (AI-Drafted via AGENTS.md)"
 verification:
   panel_fidelity: ai_draft
-  notes: "100% 1:1 zero-tab front-panel mapping of all 43 Nord Lead 2X controls with 4-slot part strip enabled for Slots A-D, bipolar center-detent knobs, and stepped Octave Shift & LFO2/Arp selectors."
+  notes: "100% 1:1 zero-tab front-panel mapping of all 43 Nord Lead 2X controls with 4-slot part strip (Slots A-D), authentic 3-digit red 7-segment display, tactile LED-cycle mode selectors, and bipolar center-detent knobs."
 
 chassis:
   columns: 12
@@ -26,7 +26,7 @@ sections:
     row: 1
     colSpan: 3
     accent: neutral
-    grid: { cols: 3, rows: 3 }
+    grid: { cols: 3, rows: 4 }
     controls:
       - type: wheel
         style: mod_wheel
@@ -46,11 +46,21 @@ sections:
         params:
           line1: "meta.patch_name"
           line2: "meta.active_param_readout"
-      - { type: selector, style: segmented, col: 2, row: 2, param: "global.polymode", label: "MODE" }
+      - type: display
+        style: seven_seg
+        col: 2
+        row: 2
+        title: "GAIN"
+        digits: 3
+        params:
+          value: "global.gain"
       - { type: button, style: latching, ledColor: red, col: 3, row: 2, param: "global.unison", label: "UNISON", activeValue: 1, inactiveValue: 0 }
       - { type: button, style: latching, ledColor: amber, col: 1, row: 3, param: "global.porta_auto", label: "AUTO", activeValue: 1, inactiveValue: 0 }
       - { type: knob, style: pointer, size: sm, col: 2, row: 3, param: "global.porta_time", label: "PORTA", role: tone }
-      - { type: selector, style: rotary_detent, col: 3, row: 3, param: "global.mw_dest", label: "WHL DST" }
+      - { type: selector, style: led_cycle, col: 3, row: 3, param: "global.polymode", label: "MODE" }
+      - { type: selector, style: led_cycle, col: 1, row: 4, param: "global.oct_shift", label: "OCT SHF", role: neutral }
+      - { type: led_indicator, style: jewel, col: 2, row: 4, ledColor: red, bindStatus: online, label: "MIDI" }
+      - { type: selector, style: led_cycle, col: 3, row: 4, param: "global.mw_dest", label: "WHL DST" }
 
   - id: nord_mod
     title: "LFO 1 / LFO 2-ARP / MOD ENV"
@@ -62,18 +72,18 @@ sections:
     grid: { cols: 4, rows: 3 }
     controls:
       - { type: knob, style: pointer, size: sm, col: 1, row: 1, param: "lfo1.rate",   label: "LFO1 RT",  role: mod }
-      - { type: selector, style: rotary_detent, col: 2, row: 1, param: "lfo1.wave",   label: "L1 WAVE" }
-      - { type: selector, style: segmented,     col: 3, row: 1, param: "lfo1.dest",   label: "L1 DEST" }
+      - { type: selector, style: led_cycle,     col: 2, row: 1, param: "lfo1.wave",   label: "L1 WAVE" }
+      - { type: selector, style: led_cycle,     col: 3, row: 1, param: "lfo1.dest",   label: "L1 DEST" }
       - { type: knob, style: pointer, size: sm, col: 4, row: 1, param: "lfo1.amount", label: "L1 AMT",   role: mod }
 
       - { type: knob, style: pointer, size: sm, col: 1, row: 2, param: "lfo2.rate",   label: "L2/ARP RT",role: mod }
       - { type: selector, style: rotary_detent, col: 2, row: 2, param: "lfo2.mode",   label: "L2 MODE" }
       - { type: knob, style: pointer, size: sm, col: 3, row: 2, param: "lfo2.amount", label: "L2 AMT",   role: mod }
-      - { type: selector, style: rotary_detent, col: 4, row: 2, param: "global.oct_shift", label: "OCT SHF", role: neutral }
+      - { type: signal_arrow, style: inline,    col: 4, row: 2, direction: right, text: "OSC" }
 
       - { type: knob, style: miniknob,size: sm, col: 1, row: 3, param: "mod_env.attack", label: "MOD ATK", role: mod }
       - { type: knob, style: miniknob,size: sm, col: 2, row: 3, param: "mod_env.decay",  label: "MOD DEC", role: mod }
-      - { type: selector, style: segmented,     col: 3, row: 3, param: "mod_env.dest",   label: "MOD DST" }
+      - { type: selector, style: led_cycle,     col: 3, row: 3, param: "mod_env.dest",   label: "MOD DST" }
       - { type: knob, style: pointer, size: sm, mode: bipolar, col: 4, row: 3, param: "mod_env.amount", label: "MOD AMT", role: mod }
 
   - id: nord_oscs
@@ -128,12 +138,12 @@ sections:
         params:
           cutoff: "filter.cutoff"
           resonance: "filter.resonance"
-      - { type: selector, style: rotary_detent, col: 4, row: 1, param: "filter.mode",       label: "MODE" }
+      - { type: selector, style: led_cycle, col: 4, row: 1, param: "filter.mode",       label: "MODE" }
       - { type: button, style: latching, ledColor: red, col: 5, row: 1, param: "filter.distortion", label: "DIST", activeValue: 1, inactiveValue: 0 }
       - { type: knob, style: skirted, size: lg, col: 1, row: 2, param: "filter.cutoff",     label: "FREQ",    role: tone }
       - { type: knob, style: pointer, size: md, col: 2, row: 2, param: "filter.resonance",  label: "RESO",    role: tone }
       - { type: knob, style: pointer, size: sm, col: 3, row: 2, param: "filter.env_amt",    label: "ENV AMT", role: mod }
-      - { type: selector, style: segmented,     col: 4, row: 2, param: "filter.kbd_track",  label: "KBD TRK" }
+      - { type: selector, style: led_cycle,     col: 4, row: 2, param: "filter.kbd_track",  label: "KBD TRK" }
       - { type: button, style: latching, ledColor: amber, col: 5, row: 2, param: "filter.velocity", label: "VEL", activeValue: 1, inactiveValue: 0 }
 
   - id: nord_fenv

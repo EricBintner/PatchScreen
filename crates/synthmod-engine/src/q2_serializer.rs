@@ -551,12 +551,12 @@ impl Q2Serializer {
                 let nrpn_msb = ((nrpn_addr >> 7) & 0x7F) as u8;
                 let nrpn_lsb = (nrpn_addr & 0x7F) as u8;
 
-                let needs_14bit = param.range[1] > 127
-                    || param.range[0] < -64
-                    || (param.range[1] - param.range[0]) > 127;
+                let needs_14bit = profile.param_uses_14bit_nrpn(param);
 
                 let bytes = if needs_14bit {
-                    let raw_14 = if param.range[0] < 0 {
+                    let is_signed_14 = param.range[0] < 0
+                        || codec.val_encoding.as_deref() == Some("i14_offset8192");
+                    let raw_14 = if is_signed_14 {
                         (clamped + 8_192).clamp(0, 16_383) as u16
                     } else {
                         clamped.clamp(0, 16_383) as u16
@@ -570,11 +570,7 @@ impl Q2Serializer {
                         status, 38, data_lsb,
                     ]
                 } else {
-                    let data_msb = if param.range[0] < 0 {
-                        (clamped + 64).clamp(0, 127) as u8
-                    } else {
-                        clamped.clamp(0, 127) as u8
-                    };
+                    let data_msb = encode_cc_wire_value(param, clamped);
                     vec![
                         status, 99, nrpn_msb,
                         status, 98, nrpn_lsb,

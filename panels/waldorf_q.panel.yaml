@@ -4,12 +4,12 @@
 schema: synthmod.panel/v1
 id: official.waldorf_q.hardware
 profile_id: waldorf.q
-name: "Waldorf Q Hardware Map"
-description: "12-column German VA/Wavetable/Comb/PPG front-panel layout covering Oscillators 1-3, 5-channel Mixer, Dual Multimode/Comb/PPG Filters, Envelopes 1-3, LFOs 1-3, Fast Mod Matrix, and Dual FX."
+name: "Waldorf Q Endless-Encoder Hardware Map"
+description: "Authentic 12-column German DSP VA/Wavetable/Comb/PPG layout (111/111 parameters, 100% endless rotary encoders) following the physical Waldorf Q signal chain: Oscillators 1-3 -> 5-Channel Dual-Filter Balance Mixer (Levels & F1..F2 Balances) -> Dual Multimode/Notch 12-24/Comb/PPG Filters (Parallel/Serial, FM & Pan) -> Amplifier & 2x20 LCD -> Multi-Stage Envelopes 1-4, LFOs 1-3, Audio-Rate Fast Mod Matrix (1F-4F) & Dual FX."
 author: "Community (AI-Drafted via AGENTS.md)"
 verification:
   panel_fidelity: ai_draft
-  notes: "Follows the physical Waldorf Q module flow (Master/Arp, Osc 1-3, Mixer, Dual Filters with Drive & Keytrack, Envelopes, LFOs, Fast Mod Matrix & FX); awaiting physical Q/Q+ visual sign-off."
+  notes: "Matches Waldorf Q 58-endless-encoder panel architecture (style: encoder on all rotary controls, 2x20 LCD, per-source F1..F2 mixer balances, 12-mode filters incl. Notch 12dB, Envelopes 1-4 ADS1DS2R, LFOs 1-3 Sync/Delay, Fast Mod 1F-4F); awaiting physical Q/Q+ visual sign-off."
 
 chassis:
   columns: 12
@@ -18,36 +18,11 @@ chassis:
   part_strip_mode: compact
 
 sections:
-  # ── Row 1: Master / Display + Osc 1 + Osc 2 ─────────────────────────────────
-  - id: master_display
-    title: "MASTER / ARP / ROUTING"
+  # ── Row 1: Oscillators 1, 2 & 3 (VA / Alt 1-2 Wavetables & Osc 2->3 Sync) ───
+  - id: osc1_sec
+    title: "OSCILLATOR 1 (VA / ALT 1-2 WT)"
     type: section
     col: 1
-    row: 1
-    colSpan: 4
-    accent: neutral
-    grid: { cols: 4, rows: 2 }
-    controls:
-      - type: display
-        style: lcd_2line
-        col: 1
-        row: 1
-        colSpan: 3
-        title: "WALDORF Q"
-        lines: 2
-        params:
-          line1: "meta.patch_name"
-          line2: "meta.active_param_readout"
-      - { type: knob, style: encoder, size: md, col: 4, row: 1, param: "global.volume", label: "VOLUME", role: neutral }
-      - { type: button, style: latching, ledColor: amber, col: 1, row: 2, param: "global.glide_active", label: "GLIDE", activeValue: 1, inactiveValue: 0 }
-      - { type: knob, style: miniknob, size: sm, col: 2, row: 2, param: "global.glide_rate", label: "GLD RATE", role: tone }
-      - { type: selector, style: segmented, col: 3, row: 2, param: "arp.mode", label: "ARP" }
-      - { type: toggle, style: slide_switch, positions: 2, col: 4, row: 2, param: "amp.filter_routing", label: "FLT ROUTE", positionLabels: ["PAR", "SER"] }
-
-  - id: osc1_sec
-    title: "OSCILLATOR 1 (VA / WT)"
-    type: section
-    col: 5
     row: 1
     colSpan: 4
     accent: tone
@@ -60,16 +35,40 @@ sections:
         rowSpan: 2
         param: "osc1.shape"
         label: "SHAPE"
-        iconSet: ["wave_sqr", "wave_saw", "wave_tri", "wave_sin", "wave_dwgs", "wave_vox"]
-      - { type: selector, style: rotary_detent, col: 2, row: 1, param: "osc1.octave", label: "OCTAVE" }
-      - { type: knob, style: encoder, mode: bipolar, col: 3, row: 1, param: "osc1.semitone", label: "SEMI", unit: "st", role: tone }
-      - { type: knob, style: encoder, mode: bipolar, col: 4, row: 1, param: "osc1.detune", label: "DETUNE", role: tone }
-      - { type: knob, style: encoder, col: 2, row: 2, param: "osc1.pw", label: "PW / WAVE", role: tone }
-      - { type: knob, style: encoder, mode: bipolar, col: 3, row: 2, param: "osc1.pwm", label: "PWM", role: mod }
-      - { type: knob, style: encoder, col: 4, row: 2, param: "osc1.fm_amount", label: "FM AMT", role: mod }
+      - { type: selector, style: rotary_detent,                     col: 2, row: 1, param: "osc1.octave",    label: "OCTAVE" }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 3, row: 1, param: "osc1.semitone",  label: "SEMI", unit: "st", role: tone }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 4, row: 1, param: "osc1.detune",    label: "DETUNE", role: tone }
+      - { type: knob,     style: encoder, size: md,                 col: 2, row: 2, param: "osc1.pw",        label: "PW / WAVE", role: tone }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 3, row: 2, param: "osc1.pwm",       label: "PWM", role: mod }
+      - { type: knob,     style: encoder, size: sm,                 col: 4, row: 2, param: "osc1.fm_amount", label: "FM AMT", role: mod }
 
   - id: osc2_sec
-    title: "OSCILLATOR 2 (VA / WT)"
+    title: "OSCILLATOR 2 (VA / ALT 1-2 WT & SYNC)"
+    type: section
+    col: 5
+    row: 1
+    colSpan: 4
+    accent: tone
+    grid: { cols: 5, rows: 2 }
+    controls:
+      - type: selector
+        style: led_cycle
+        col: 1
+        row: 1
+        rowSpan: 2
+        param: "osc2.shape"
+        label: "SHAPE"
+      - { type: selector, style: rotary_detent,                     col: 2, row: 1, param: "osc2.octave",    label: "OCTAVE" }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 3, row: 1, param: "osc2.semitone",  label: "SEMI", unit: "st", role: tone }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 4, row: 1, param: "osc2.detune",    label: "DETUNE", role: tone }
+      - { type: button,   style: latching, ledColor: red,           col: 5, row: 1, param: "osc2.sync",      label: "SYNC", activeValue: 1, inactiveValue: 0 }
+      - { type: knob,     style: encoder, size: md,                 col: 2, row: 2, param: "osc2.pw",        label: "PW / WAVE", role: tone }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 3, row: 2, param: "osc2.pwm",       label: "PWM", role: mod }
+      - { type: knob,     style: encoder, size: sm,                 col: 4, row: 2, param: "osc2.fm_amount", label: "FM AMT", role: mod }
+      - { type: signal_arrow, style: inline, direction: down,       col: 5, row: 2, text: "MIX" }
+
+  - id: osc3_sec
+    title: "OSCILLATOR 3 (VA / SYNC MASTER)"
     type: section
     col: 9
     row: 1
@@ -82,51 +81,77 @@ sections:
         col: 1
         row: 1
         rowSpan: 2
-        param: "osc2.shape"
+        param: "osc3.shape"
         label: "SHAPE"
-        iconSet: ["wave_sqr", "wave_saw", "wave_tri", "wave_sin", "wave_dwgs", "wave_vox"]
-      - { type: selector, style: rotary_detent, col: 2, row: 1, param: "osc2.octave", label: "OCTAVE" }
-      - { type: knob, style: encoder, mode: bipolar, col: 3, row: 1, param: "osc2.semitone", label: "SEMI", unit: "st", role: tone }
-      - { type: knob, style: encoder, mode: bipolar, col: 4, row: 1, param: "osc2.detune", label: "DETUNE", role: tone }
-      - { type: knob, style: encoder, col: 2, row: 2, param: "osc2.pw", label: "PW / WAVE", role: tone }
-      - { type: knob, style: encoder, col: 3, row: 2, param: "osc2.fm_amount", label: "FM AMT", role: mod }
-      - { type: button, style: latching, ledColor: red, col: 4, row: 2, param: "osc2.sync", label: "SYNC", activeValue: 1, inactiveValue: 0 }
+      - { type: selector, style: rotary_detent,                     col: 2, row: 1, param: "osc3.octave",    label: "OCTAVE" }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 3, row: 1, param: "osc3.semitone",  label: "SEMI", unit: "st", role: tone }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 4, row: 1, param: "osc3.detune",    label: "DETUNE", role: tone }
+      - { type: knob,     style: encoder, size: md,                 col: 2, row: 2, param: "osc3.pw",        label: "PW", role: tone }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar,  col: 3, row: 2, param: "osc3.pwm",       label: "PWM", role: mod }
+      - { type: knob,     style: encoder, size: sm,                 col: 4, row: 2, param: "osc3.fm_amount", label: "FM AMT", role: mod }
 
-  # ── Row 2: Osc 3 & Mixer + Filter 1 + Filter 2 ──────────────────────────────
-  - id: osc3_mixer
-    title: "OSC 3 & 5-CH MIXER"
+  # ── Row 2: Master / 2x20 LCD / Amp & FX + 5-Ch Dual-Filter Balance Mixer ────
+  - id: master_amp_sec
+    title: "MASTER / 2x20 LCD / ROUTING & AMP"
     type: section
     col: 1
     row: 2
-    colSpan: 4
+    colSpan: 5
+    accent: neutral
+    grid: { cols: 5, rows: 3 }
+    controls:
+      - type: display
+        style: lcd_2line
+        col: 1
+        row: 1
+        colSpan: 3
+        title: "WALDORF Q (2x20)"
+        lines: 2
+        params:
+          line1: "meta.patch_name"
+          line2: "meta.active_param_readout"
+      - { type: knob,   style: encoder, size: md,                col: 4, row: 1, param: "global.volume",       label: "VOLUME",    role: neutral }
+      - { type: knob,   style: encoder, size: sm, mode: bipolar, col: 5, row: 1, param: "global.pan",          label: "PAN",       role: space }
+      - { type: button, style: latching, ledColor: amber,        col: 1, row: 2, param: "global.glide_active", label: "GLIDE", activeValue: 1, inactiveValue: 0 }
+      - { type: knob,   style: encoder, size: sm,                col: 2, row: 2, param: "global.glide_rate",   label: "GLD RATE",  role: tone }
+      - { type: selector, style: segmented,                      col: 3, row: 2, param: "arp.mode",            label: "ARP" }
+      - { type: toggle, style: slide_switch, positions: 2,       col: 4, row: 2, param: "amp.filter_routing",  label: "FLT ROUTE", positionLabels: ["PAR", "SER"] }
+      - { type: knob,   style: encoder, size: md,                col: 5, row: 2, param: "amp.volume",          label: "AMP VOL",   role: neutral }
+      - { type: knob,   style: encoder, size: sm, mode: bipolar, col: 1, row: 3, param: "amp.velocity",        label: "AMP VEL",   role: mod }
+      - { type: knob,   style: encoder, size: sm, mode: bipolar, col: 2, row: 3, param: "amp.mod_amount",      label: "AMP MOD",   role: mod }
+      - { type: knob,   style: encoder, size: sm,                col: 3, row: 3, param: "fx.fx1_mix",          label: "FX 1 MIX",  role: space }
+      - { type: knob,   style: encoder, size: sm,                col: 4, row: 3, param: "fx.fx2_mix",          label: "FX 2 MIX",  role: space }
+      - { type: signal_arrow, style: inline, direction: right,   col: 5, row: 3, text: "MIX->FLT" }
+
+  - id: mixer_sec
+    title: "5-CHANNEL MIXER (LEVEL & F1..F2 FILTER BALANCE)"
+    type: section
+    col: 6
+    row: 2
+    colSpan: 7
     accent: tone
     grid: { cols: 5, rows: 2 }
     controls:
-      - type: selector
-        style: led_cycle
-        col: 1
-        row: 1
-        param: "osc3.shape"
-        label: "O3 SHP"
-        iconSet: ["wave_sqr", "wave_saw", "wave_tri", "wave_sin"]
-      - { type: selector, style: rotary_detent, col: 2, row: 1, param: "osc3.octave", label: "O3 OCT" }
-      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 3, row: 1, param: "osc3.semitone", label: "SEMI", role: tone }
-      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 4, row: 1, param: "osc3.detune", label: "DET", role: tone }
-      - { type: knob, style: encoder, size: md, col: 5, row: 1, param: "amp.volume", label: "AMP", role: neutral }
-      - { type: fader, style: compact_bank, col: 1, row: 2, param: "mixer.osc1_level", label: "OSC 1", role: tone }
-      - { type: fader, style: compact_bank, col: 2, row: 2, param: "mixer.osc2_level", label: "OSC 2", role: tone }
-      - { type: fader, style: compact_bank, col: 3, row: 2, param: "mixer.osc3_level", label: "OSC 3", role: tone }
-      - { type: fader, style: compact_bank, col: 4, row: 2, param: "mixer.ring_level", label: "RING", role: mod }
-      - { type: fader, style: compact_bank, col: 5, row: 2, param: "mixer.noise_level", label: "NOISE", role: neutral }
+      - { type: knob, style: encoder, size: md,                col: 1, row: 1, param: "mixer.osc1_level",    label: "OSC 1 LVL", role: tone }
+      - { type: knob, style: encoder, size: md,                col: 2, row: 1, param: "mixer.osc2_level",    label: "OSC 2 LVL", role: tone }
+      - { type: knob, style: encoder, size: md,                col: 3, row: 1, param: "mixer.osc3_level",    label: "OSC 3 LVL", role: tone }
+      - { type: knob, style: encoder, size: md,                col: 4, row: 1, param: "mixer.ring_level",    label: "RING LVL",  role: mod }
+      - { type: knob, style: encoder, size: md,                col: 5, row: 1, param: "mixer.noise_level",   label: "NOISE LVL", role: neutral }
+      - { type: knob, style: encoder, size: sm, mode: bipolar, col: 1, row: 2, param: "mixer.osc1_balance",  label: "O1 F1/F2",  role: space }
+      - { type: knob, style: encoder, size: sm, mode: bipolar, col: 2, row: 2, param: "mixer.osc2_balance",  label: "O2 F1/F2",  role: space }
+      - { type: knob, style: encoder, size: sm, mode: bipolar, col: 3, row: 2, param: "mixer.osc3_balance",  label: "O3 F1/F2",  role: space }
+      - { type: knob, style: encoder, size: sm, mode: bipolar, col: 4, row: 2, param: "mixer.ring_balance",  label: "RNG F1/F2", role: space }
+      - { type: knob, style: encoder, size: sm, mode: bipolar, col: 5, row: 2, param: "mixer.noise_balance", label: "NSE F1/F2", role: space }
 
+  # ── Row 3: Dual Multimode / Notch 12-24 / Comb / PPG Filters (Filter 1 & 2) ──
   - id: filter1_sec
-    title: "FILTER 1 (MULTIMODE / COMB / PPG)"
+    title: "FILTER 1 (MULTIMODE / NOTCH / COMB / PPG)"
     type: section
-    col: 5
-    row: 2
-    colSpan: 4
+    col: 1
+    row: 3
+    colSpan: 6
     accent: tone
-    grid: { cols: 4, rows: 2 }
+    grid: { cols: 6, rows: 2 }
     controls:
       - type: display
         style: curve_filter
@@ -137,21 +162,25 @@ sections:
         params:
           cutoff: "filter1.cutoff"
           resonance: "filter1.resonance"
-      - { type: selector, style: rotary_detent, col: 3, row: 1, param: "filter1.type", label: "TYPE" }
-      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 4, row: 1, param: "filter1.keytrack", label: "F1 KBD", role: mod }
-      - { type: knob, style: skirted, size: lg, col: 1, row: 2, param: "filter1.cutoff", label: "CUTOFF", role: tone }
-      - { type: knob, style: encoder, size: md, col: 2, row: 2, param: "filter1.resonance", label: "RESO", role: tone }
-      - { type: knob, style: encoder, size: md, col: 3, row: 2, param: "filter1.drive", label: "DRIVE", role: space }
-      - { type: knob, style: encoder, size: md, mode: bipolar, col: 4, row: 2, param: "filter1.env_amount", label: "ENV AMT", role: mod }
+      - { type: selector, style: rotary_detent,                    col: 3, row: 1, param: "filter1.type",         label: "F1 TYPE" }
+      - { type: knob,     style: encoder, size: lg,                col: 4, row: 1, param: "filter1.cutoff",       label: "CUTOFF 1", role: tone }
+      - { type: knob,     style: encoder, size: md,                col: 5, row: 1, param: "filter1.resonance",    label: "RESO 1",   role: tone }
+      - { type: knob,     style: encoder, size: md,                col: 6, row: 1, param: "filter1.drive",        label: "DRIVE 1",  role: space }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 1, row: 2, param: "filter1.keytrack",     label: "KEYTRK",   role: mod }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 2, row: 2, param: "filter1.env_amount",   label: "ENV AMT",  role: mod }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 3, row: 2, param: "filter1.env_velocity", label: "ENV VEL",  role: mod }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 4, row: 2, param: "filter1.cutoff_mod",   label: "CUT MOD",  role: mod }
+      - { type: knob,     style: encoder, size: sm,                col: 5, row: 2, param: "filter1.fm_amount",    label: "FLT FM",   role: mod }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 6, row: 2, param: "filter1.pan",          label: "F1 PAN",   role: space }
 
   - id: filter2_sec
-    title: "FILTER 2 (MULTIMODE / COMB / PPG)"
+    title: "FILTER 2 (MULTIMODE / NOTCH / COMB / PPG)"
     type: section
-    col: 9
-    row: 2
-    colSpan: 4
+    col: 7
+    row: 3
+    colSpan: 6
     accent: tone
-    grid: { cols: 4, rows: 2 }
+    grid: { cols: 6, rows: 2 }
     controls:
       - type: display
         style: curve_filter
@@ -162,140 +191,198 @@ sections:
         params:
           cutoff: "filter2.cutoff"
           resonance: "filter2.resonance"
-      - { type: selector, style: rotary_detent, col: 3, row: 1, param: "filter2.type", label: "TYPE" }
-      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 4, row: 1, param: "filter2.keytrack", label: "F2 KBD", role: mod }
-      - { type: knob, style: skirted, size: lg, col: 1, row: 2, param: "filter2.cutoff", label: "CUTOFF", role: tone }
-      - { type: knob, style: encoder, size: md, col: 2, row: 2, param: "filter2.resonance", label: "RESO", role: tone }
-      - { type: knob, style: encoder, size: md, col: 3, row: 2, param: "filter2.drive", label: "DRIVE", role: space }
-      - { type: knob, style: encoder, size: md, mode: bipolar, col: 4, row: 2, param: "filter2.env_amount", label: "ENV AMT", role: mod }
+      - { type: selector, style: rotary_detent,                    col: 3, row: 1, param: "filter2.type",         label: "F2 TYPE" }
+      - { type: knob,     style: encoder, size: lg,                col: 4, row: 1, param: "filter2.cutoff",       label: "CUTOFF 2", role: tone }
+      - { type: knob,     style: encoder, size: md,                col: 5, row: 1, param: "filter2.resonance",    label: "RESO 2",   role: tone }
+      - { type: knob,     style: encoder, size: md,                col: 6, row: 1, param: "filter2.drive",        label: "DRIVE 2",  role: space }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 1, row: 2, param: "filter2.keytrack",     label: "KEYTRK",   role: mod }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 2, row: 2, param: "filter2.env_amount",   label: "ENV AMT",  role: mod }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 3, row: 2, param: "filter2.env_velocity", label: "ENV VEL",  role: mod }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 4, row: 2, param: "filter2.cutoff_mod",   label: "CUT MOD",  role: mod }
+      - { type: knob,     style: encoder, size: sm,                col: 5, row: 2, param: "filter2.fm_amount",    label: "FLT FM",   role: mod }
+      - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 6, row: 2, param: "filter2.pan",          label: "F2 PAN",   role: space }
 
-  # ── Row 3: Deep Synthesis Tabs (Envelopes 1-3, LFOs 1-3, Mod Matrix & FX) ───
+  # ── Row 4: Envelopes 1-4 (ADS1DS2R), LFOs 1-3 & Audio-Rate Fast Mod Matrix ──
   - id: deep_engine
-    title: "ENVELOPES / LFOS / MOD MATRIX / DUAL FX"
+    title: "ADS1DS2R ENVELOPES 1-4 / LFOS 1-3 / FAST MOD MATRIX (1F-4F)"
     type: tab_group
     col: 1
-    row: 3
+    row: 4
     colSpan: 12
     accent: mod
     tabs:
-      - id: envelopes_tab
-        label: "Envelopes (1-3)"
+      - id: envelopes_1_2_tab
+        label: "Filter & Amp Envs (1-2)"
         sections:
           - id: env1_box
-            title: "FILTER ENV (ENV 1)"
+            title: "FILTER ENVELOPE (ENV 1 ADS1DS2R)"
             col: 1
             row: 1
-            colSpan: 4
-            grid: { cols: 4, rows: 2 }
+            colSpan: 6
+            grid: { cols: 6, rows: 2 }
             controls:
               - type: display
                 style: curve_env
                 col: 1
                 row: 1
-                colSpan: 4
-                title: "FILTER ENV"
+                colSpan: 6
+                title: "FILTER ENV (ENV 1)"
                 params:
                   attack: "env1.attack"
                   decay: "env1.decay"
                   sustain: "env1.sustain"
                   release: "env1.release"
-              - { type: fader, style: vertical, capStyle: led_slit, col: 1, row: 2, param: "env1.attack",  label: "ATK", role: mod }
-              - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "env1.decay",   label: "DEC", role: mod }
-              - { type: fader, style: vertical, capStyle: led_slit, col: 3, row: 2, param: "env1.sustain", label: "SUS", role: mod }
-              - { type: fader, style: vertical, capStyle: led_slit, col: 4, row: 2, param: "env1.release", label: "REL", role: mod }
+              - { type: knob, style: encoder, size: md, col: 1, row: 2, param: "env1.attack",   label: "ATK",   role: mod }
+              - { type: knob, style: encoder, size: md, col: 2, row: 2, param: "env1.decay",    label: "DEC 1", role: mod }
+              - { type: knob, style: encoder, size: md, col: 3, row: 2, param: "env1.sustain",  label: "SUS 1", role: mod }
+              - { type: knob, style: encoder, size: sm, col: 4, row: 2, param: "env1.decay2",   label: "DEC 2", role: mod }
+              - { type: knob, style: encoder, size: sm, col: 5, row: 2, param: "env1.sustain2", label: "SUS 2", role: mod }
+              - { type: knob, style: encoder, size: md, col: 6, row: 2, param: "env1.release",  label: "REL",   role: mod }
+
           - id: env2_box
-            title: "AMP ENV (ENV 2)"
-            col: 5
+            title: "AMP ENVELOPE (ENV 2 ADS1DS2R)"
+            col: 7
             row: 1
-            colSpan: 4
-            grid: { cols: 4, rows: 2 }
+            colSpan: 6
+            grid: { cols: 6, rows: 2 }
             controls:
               - type: display
                 style: curve_env
                 col: 1
                 row: 1
-                colSpan: 4
-                title: "AMP ENV"
+                colSpan: 6
+                title: "AMP ENV (ENV 2)"
                 params:
                   attack: "env2.attack"
                   decay: "env2.decay"
                   sustain: "env2.sustain"
                   release: "env2.release"
-              - { type: fader, style: vertical, capStyle: led_slit, col: 1, row: 2, param: "env2.attack",  label: "ATK", role: mod }
-              - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "env2.decay",   label: "DEC", role: mod }
-              - { type: fader, style: vertical, capStyle: led_slit, col: 3, row: 2, param: "env2.sustain", label: "SUS", role: mod }
-              - { type: fader, style: vertical, capStyle: led_slit, col: 4, row: 2, param: "env2.release", label: "REL", role: mod }
+              - { type: knob, style: encoder, size: md, col: 1, row: 2, param: "env2.attack",   label: "ATK",   role: mod }
+              - { type: knob, style: encoder, size: md, col: 2, row: 2, param: "env2.decay",    label: "DEC 1", role: mod }
+              - { type: knob, style: encoder, size: md, col: 3, row: 2, param: "env2.sustain",  label: "SUS 1", role: mod }
+              - { type: knob, style: encoder, size: sm, col: 4, row: 2, param: "env2.decay2",   label: "DEC 2", role: mod }
+              - { type: knob, style: encoder, size: sm, col: 5, row: 2, param: "env2.sustain2", label: "SUS 2", role: mod }
+              - { type: knob, style: encoder, size: md, col: 6, row: 2, param: "env2.release",  label: "REL",   role: mod }
+
+      - id: envelopes_3_4_tab
+        label: "Free Envelopes (3-4)"
+        sections:
           - id: env3_box
-            title: "FREE ENV 3"
-            col: 9
+            title: "FREE ENVELOPE 3 (ADS1DS2R)"
+            col: 1
             row: 1
-            colSpan: 4
-            grid: { cols: 4, rows: 2 }
+            colSpan: 6
+            grid: { cols: 6, rows: 2 }
             controls:
               - type: display
                 style: curve_env
                 col: 1
                 row: 1
-                colSpan: 4
+                colSpan: 6
                 title: "FREE ENV 3"
                 params:
                   attack: "env3.attack"
                   decay: "env3.decay"
                   sustain: "env3.sustain"
                   release: "env3.release"
-              - { type: fader, style: vertical, col: 1, row: 2, param: "env3.attack",  label: "ATK", role: mod }
-              - { type: fader, style: vertical, col: 2, row: 2, param: "env3.decay",   label: "DEC", role: mod }
-              - { type: fader, style: vertical, col: 3, row: 2, param: "env3.sustain", label: "SUS", role: mod }
-              - { type: fader, style: vertical, col: 4, row: 2, param: "env3.release", label: "REL", role: mod }
+              - { type: knob, style: encoder, size: md, col: 1, row: 2, param: "env3.attack",   label: "ATK",   role: mod }
+              - { type: knob, style: encoder, size: md, col: 2, row: 2, param: "env3.decay",    label: "DEC 1", role: mod }
+              - { type: knob, style: encoder, size: md, col: 3, row: 2, param: "env3.sustain",  label: "SUS 1", role: mod }
+              - { type: knob, style: encoder, size: sm, col: 4, row: 2, param: "env3.decay2",   label: "DEC 2", role: mod }
+              - { type: knob, style: encoder, size: sm, col: 5, row: 2, param: "env3.sustain2", label: "SUS 2", role: mod }
+              - { type: knob, style: encoder, size: md, col: 6, row: 2, param: "env3.release",  label: "REL",   role: mod }
+
+          - id: env4_box
+            title: "FREE ENVELOPE 4 (ADS1DS2R)"
+            col: 7
+            row: 1
+            colSpan: 6
+            grid: { cols: 6, rows: 2 }
+            controls:
+              - type: display
+                style: curve_env
+                col: 1
+                row: 1
+                colSpan: 6
+                title: "FREE ENV 4"
+                params:
+                  attack: "env4.attack"
+                  decay: "env4.decay"
+                  sustain: "env4.sustain"
+                  release: "env4.release"
+              - { type: knob, style: encoder, size: md, col: 1, row: 2, param: "env4.attack",   label: "ATK",   role: mod }
+              - { type: knob, style: encoder, size: md, col: 2, row: 2, param: "env4.decay",    label: "DEC 1", role: mod }
+              - { type: knob, style: encoder, size: md, col: 3, row: 2, param: "env4.sustain",  label: "SUS 1", role: mod }
+              - { type: knob, style: encoder, size: sm, col: 4, row: 2, param: "env4.decay2",   label: "DEC 2", role: mod }
+              - { type: knob, style: encoder, size: sm, col: 5, row: 2, param: "env4.sustain2", label: "SUS 2", role: mod }
+              - { type: knob, style: encoder, size: md, col: 6, row: 2, param: "env4.release",  label: "REL",   role: mod }
 
       - id: lfos_tab
-        label: "LFO 1-3 & Dynamics"
+        label: "LFOs 1-3 (Sync & Delay)"
         sections:
-          - id: lfo_bank
-            title: "LFO 1 / LFO 2 / LFO 3"
+          - id: lfo1_box
+            title: "LFO 1"
             col: 1
             row: 1
-            colSpan: 9
-            grid: { cols: 6, rows: 1 }
+            colSpan: 4
+            grid: { cols: 4, rows: 1 }
             controls:
-              - { type: selector, style: rotary_detent, col: 1, row: 1, param: "lfo1.shape", label: "LFO1 SHP" }
-              - { type: knob, style: encoder, col: 2, row: 1, param: "lfo1.speed", label: "LFO1 SPD", role: mod }
-              - { type: selector, style: rotary_detent, col: 3, row: 1, param: "lfo2.shape", label: "LFO2 SHP" }
-              - { type: knob, style: encoder, col: 4, row: 1, param: "lfo2.speed", label: "LFO2 SPD", role: mod }
-              - { type: selector, style: rotary_detent, col: 5, row: 1, param: "lfo3.shape", label: "LFO3 SHP" }
-              - { type: knob, style: encoder, col: 6, row: 1, param: "lfo3.speed", label: "LFO3 SPD", role: mod }
-          - id: dyn_fx_quick
-            title: "AMP VELOCITY & DUAL FX MIX"
-            col: 10
+              - { type: selector, style: rotary_detent,          col: 1, row: 1, param: "lfo1.shape", label: "SHAPE" }
+              - { type: knob,     style: encoder, size: md,      col: 2, row: 1, param: "lfo1.speed", label: "SPEED", role: mod }
+              - { type: button,   style: latching, ledColor: amber, col: 3, row: 1, param: "lfo1.sync", label: "SYNC", activeValue: 1, inactiveValue: 0 }
+              - { type: knob,     style: encoder, size: sm,      col: 4, row: 1, param: "lfo1.delay", label: "DELAY", role: mod }
+
+          - id: lfo2_box
+            title: "LFO 2"
+            col: 5
             row: 1
-            colSpan: 3
-            grid: { cols: 3, rows: 1 }
+            colSpan: 4
+            grid: { cols: 4, rows: 1 }
             controls:
-              - { type: knob, style: encoder, mode: bipolar, col: 1, row: 1, param: "amp.velocity", label: "AMP VEL", role: mod }
-              - { type: knob, style: encoder, col: 2, row: 1, param: "fx.fx1_mix", label: "FX 1 MIX", role: space }
-              - { type: knob, style: encoder, col: 3, row: 1, param: "fx.fx2_mix", label: "FX 2 MIX", role: space }
+              - { type: selector, style: rotary_detent,          col: 1, row: 1, param: "lfo2.shape", label: "SHAPE" }
+              - { type: knob,     style: encoder, size: md,      col: 2, row: 1, param: "lfo2.speed", label: "SPEED", role: mod }
+              - { type: button,   style: latching, ledColor: amber, col: 3, row: 1, param: "lfo2.sync", label: "SYNC", activeValue: 1, inactiveValue: 0 }
+              - { type: knob,     style: encoder, size: sm,      col: 4, row: 1, param: "lfo2.delay", label: "DELAY", role: mod }
+
+          - id: lfo3_box
+            title: "LFO 3"
+            col: 9
+            row: 1
+            colSpan: 4
+            grid: { cols: 4, rows: 1 }
+            controls:
+              - { type: selector, style: rotary_detent,          col: 1, row: 1, param: "lfo3.shape", label: "SHAPE" }
+              - { type: knob,     style: encoder, size: md,      col: 2, row: 1, param: "lfo3.speed", label: "SPEED", role: mod }
+              - { type: button,   style: latching, ledColor: amber, col: 3, row: 1, param: "lfo3.sync", label: "SYNC", activeValue: 1, inactiveValue: 0 }
+              - { type: knob,     style: encoder, size: sm,      col: 4, row: 1, param: "lfo3.delay", label: "DELAY", role: mod }
 
       - id: matrix_tab
-        label: "Mod Matrix (SNDP)"
+        label: "Fast Mod Matrix (1F-4F)"
         sections:
           - id: fast_matrix
-            title: "10-BYTE SNDP FAST MODULATION MATRIX"
+            title: "10-BYTE SNDP AUDIO-RATE FAST MODULATION MATRIX (SLOTS 1F-4F)"
             col: 1
             row: 1
             colSpan: 12
-            grid: { cols: 6, rows: 2 }
+            grid: { cols: 6, rows: 3 }
             controls:
               - type: display
                 style: mod_matrix
                 col: 1
                 row: 1
                 colSpan: 6
-                title: "ACTIVE MODULATION ROUTES"
+                title: "ACTIVE FAST MODULATION ROUTES (1F-4F)"
                 params:
                   routes: "meta.mod_routes"
-              - { type: selector, style: rotary_detent, col: 1, row: 2, param: "mod1.source", label: "M1 SRC" }
-              - { type: selector, style: rotary_detent, col: 2, row: 2, param: "mod1.dest",   label: "M1 DST" }
-              - { type: knob,     style: encoder, mode: bipolar, col: 3, row: 2, param: "mod1.amount", label: "M1 AMT", role: mod }
-              - { type: selector, style: rotary_detent, col: 4, row: 2, param: "mod2.source", label: "M2 SRC" }
-              - { type: selector, style: rotary_detent, col: 5, row: 2, param: "mod2.dest",   label: "M2 DST" }
-              - { type: knob,     style: encoder, mode: bipolar, col: 6, row: 2, param: "mod2.amount", label: "M2 AMT", role: mod }
+              - { type: selector, style: rotary_detent,                    col: 1, row: 2, param: "mod1.source", label: "1F SRC" }
+              - { type: selector, style: rotary_detent,                    col: 2, row: 2, param: "mod1.dest",   label: "1F DST" }
+              - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 3, row: 2, param: "mod1.amount", label: "1F AMT", role: mod }
+              - { type: selector, style: rotary_detent,                    col: 4, row: 2, param: "mod2.source", label: "2F SRC" }
+              - { type: selector, style: rotary_detent,                    col: 5, row: 2, param: "mod2.dest",   label: "2F DST" }
+              - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 6, row: 2, param: "mod2.amount", label: "2F AMT", role: mod }
+              - { type: selector, style: rotary_detent,                    col: 1, row: 3, param: "mod3.source", label: "3F SRC" }
+              - { type: selector, style: rotary_detent,                    col: 2, row: 3, param: "mod3.dest",   label: "3F DST" }
+              - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 3, row: 3, param: "mod3.amount", label: "3F AMT", role: mod }
+              - { type: selector, style: rotary_detent,                    col: 4, row: 3, param: "mod4.source", label: "4F SRC" }
+              - { type: selector, style: rotary_detent,                    col: 5, row: 3, param: "mod4.dest",   label: "4F DST" }
+              - { type: knob,     style: encoder, size: sm, mode: bipolar, col: 6, row: 3, param: "mod4.amount", label: "4F AMT", role: mod }

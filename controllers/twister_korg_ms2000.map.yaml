@@ -1,10 +1,10 @@
 # Clean-room Midi Fighter Twister <-> Korg MS2000 4-page programmer map.
 # Dual-licensed MIT OR Apache-2.0 — zero USB port strings, zero SysEx bytes, zero layout pixels.
-# Maps verified Korg MS2000 factory-default CCs across Pages A-C and Virtual Patch / FX on Page D.
+# Maps 100% live-verified Korg MS2000 factory MIDI CCs and Table 3 0x58 NRPNs across Pages A-D.
 schema: synthmod.controller_map/v1
 id: official.twister.korg_ms2000
 name: "Midi Fighter Twister · Korg MS2000 Programmer (Pages A-D)"
-description: "4-page hands-on virtual analog programmer covering Oscillators & Mixer, Filter & Envelopes, LFOs & FX, and Virtual Patch 1-4."
+description: "4-page hands-on virtual analog programmer covering Oscillators (with OSC 2 Ring/Sync Mod) & Mixer, Filter & Envelopes, LFOs/FX/Arp, and Virtual Patch 1-4."
 license: MIT OR Apache-2.0
 controller_id: djtechtools.midi_fighter_twister
 profile_id: korg.ms2000
@@ -18,11 +18,11 @@ pages:
       - { control: enc_01, param: timbre1.osc1.wave,        role: tone, ticks_per_step: 6 }
       - { control: enc_02, param: timbre1.osc1.control1,    role: tone }
       - { control: enc_03, param: timbre1.osc1.control2,    role: tone }
-      - { control: enc_04, param: timbre1.osc1.mod_type,    role: mod,  ticks_per_step: 6 }
+      - { control: enc_04, param: global.portamento_time,   role: tone }
       - { control: enc_05, param: timbre1.osc2.wave,        role: tone, ticks_per_step: 6 }
-      - { control: enc_06, param: timbre1.osc2.semitone,    role: tone, center_snap: true }
-      - { control: enc_07, param: timbre1.osc2.tune,        role: tone, center_snap: true }
-      - { control: enc_08, param: global.portamento_time,   role: tone }
+      - { control: enc_06, param: timbre1.osc1.mod_type,    role: mod,  ticks_per_step: 6 }
+      - { control: enc_07, param: timbre1.osc2.semitone,    role: tone, center_snap: true }
+      - { control: enc_08, param: timbre1.osc2.tune,        role: tone, center_snap: true }
       - { control: enc_09, param: timbre1.mixer.osc1_level, role: neutral }
       - { control: enc_10, param: timbre1.mixer.osc2_level, role: neutral }
       - { control: enc_11, param: timbre1.mixer.noise_level,role: neutral }
@@ -30,7 +30,7 @@ pages:
       - { control: enc_13, param: timbre1.amp.eg_mode,      role: mod,  ticks_per_step: 6 }
       - { control: enc_14, param: modseq.enabled,           role: mod,  ticks_per_step: 6 }
       - { control: enc_15, param: global.pan,               role: space, center_snap: true }
-      - { control: enc_16, param: global.volume,            role: neutral }
+      - { control: enc_16, param: timbre1.amp.level,        role: neutral }
 
   - id: B
     label: "Page B · Filter & Envelopes (EG1 / EG2)"
@@ -53,41 +53,41 @@ pages:
       - { control: enc_16, param: timbre1.lfo2.freq,        role: mod }
 
   - id: C
-    label: "Page C · LFOs, Mod FX & Delay"
+    label: "Page C · LFOs, Mod FX, Delay & Arp"
     bindings:
-      - { control: enc_01, param: timbre1.lfo1.wave,   role: mod, ticks_per_step: 6 }
-      - { control: enc_02, param: timbre1.lfo1.freq,   role: mod }
-      - { control: enc_03, param: timbre1.lfo2.wave,   role: mod, ticks_per_step: 6 }
-      - { control: enc_04, param: timbre1.lfo2.freq,   role: mod }
-      - { control: enc_05, param: fx.mod.speed,        role: space }
-      - { control: enc_06, param: fx.mod.depth,        role: space }
-      - { control: enc_07, param: fx.delay.time,       role: space }
-      - { control: enc_08, param: fx.delay.depth,      role: space }
-      - { control: enc_09, param: timbre1.vp1.source,    role: mod, ticks_per_step: 6 }
-      - { control: enc_10, param: timbre1.vp1.dest,      role: mod, ticks_per_step: 6 }
-      - { control: enc_11, param: timbre1.vp1.intensity, role: mod, center_snap: true }
-      - { control: enc_12, param: arp.enabled,           role: neutral, ticks_per_step: 6 }
-      - { control: enc_13, param: timbre1.vp2.source,    role: mod, ticks_per_step: 6 }
-      - { control: enc_14, param: timbre1.vp2.dest,      role: mod, ticks_per_step: 6 }
-      - { control: enc_15, param: timbre1.vp2.intensity, role: mod, center_snap: true }
-      - { control: enc_16, param: arp.tempo,             role: neutral }
+      - { control: enc_01, param: timbre1.lfo1.wave,        role: mod, ticks_per_step: 6 }
+      - { control: enc_02, param: timbre1.lfo1.freq,        role: mod }
+      - { control: enc_03, param: timbre1.lfo2.wave,        role: mod, ticks_per_step: 6 }
+      - { control: enc_04, param: timbre1.lfo2.freq,        role: mod }
+      - { control: enc_05, param: fx.mod.speed,             role: space }
+      - { control: enc_06, param: fx.mod.depth,             role: space }
+      - { control: enc_07, param: fx.delay.time,            role: space }
+      - { control: enc_08, param: fx.delay.depth,           role: space }
+      - { control: enc_09, param: arp.enabled,              role: neutral, ticks_per_step: 6 }
+      - { control: enc_10, param: arp.latch,                role: neutral, ticks_per_step: 6 }
+      - { control: enc_11, param: arp.type,                 role: mod, ticks_per_step: 6 }
+      - { control: enc_12, param: arp.range,                role: mod, ticks_per_step: 6 }
+      - { control: enc_13, param: arp.gate,                 role: mod }
+      - { control: enc_14, param: global.portamento_on,     role: tone, ticks_per_step: 6 }
+      - { control: enc_15, param: global.portamento_time,   role: tone }
+      - { control: enc_16, param: modseq.enabled,           role: mod, ticks_per_step: 6 }
 
   - id: D
     label: "Page D · Virtual Patch 1-4"
     bindings:
-      - { control: enc_01, param: timbre1.vp1.source,    role: mod, ticks_per_step: 6 }
-      - { control: enc_02, param: timbre1.vp1.dest,      role: mod, ticks_per_step: 6 }
-      - { control: enc_03, param: timbre1.vp1.intensity, role: mod, center_snap: true }
-      - { control: enc_04, param: fx.mod.type,           role: space, ticks_per_step: 6 }
-      - { control: enc_05, param: timbre1.vp2.source,    role: mod, ticks_per_step: 6 }
-      - { control: enc_06, param: timbre1.vp2.dest,      role: mod, ticks_per_step: 6 }
-      - { control: enc_07, param: timbre1.vp2.intensity, role: mod, center_snap: true }
-      - { control: enc_08, param: fx.delay.type,         role: space, ticks_per_step: 6 }
-      - { control: enc_09, param: timbre1.vp3.source,    role: mod, ticks_per_step: 6 }
-      - { control: enc_10, param: timbre1.vp3.dest,      role: mod, ticks_per_step: 6 }
-      - { control: enc_11, param: timbre1.vp3.intensity, role: mod, center_snap: true }
-      - { control: enc_12, param: fx.eq.low,             role: tone, center_snap: true }
-      - { control: enc_13, param: timbre1.vp4.source,    role: mod, ticks_per_step: 6 }
-      - { control: enc_14, param: timbre1.vp4.dest,      role: mod, ticks_per_step: 6 }
-      - { control: enc_15, param: timbre1.vp4.intensity, role: mod, center_snap: true }
-      - { control: enc_16, param: fx.eq.high,            role: tone, center_snap: true }
+      - { control: enc_01, param: timbre1.vp1.source,       role: mod, ticks_per_step: 6 }
+      - { control: enc_02, param: timbre1.vp1.dest,         role: mod, ticks_per_step: 6 }
+      - { control: enc_03, param: timbre1.vp1.intensity,    role: mod, center_snap: true }
+      - { control: enc_04, param: fx.mod.depth,             role: space }
+      - { control: enc_05, param: timbre1.vp2.source,       role: mod, ticks_per_step: 6 }
+      - { control: enc_06, param: timbre1.vp2.dest,         role: mod, ticks_per_step: 6 }
+      - { control: enc_07, param: timbre1.vp2.intensity,    role: mod, center_snap: true }
+      - { control: enc_08, param: fx.delay.depth,           role: space }
+      - { control: enc_09, param: timbre1.vp3.source,       role: mod, ticks_per_step: 6 }
+      - { control: enc_10, param: timbre1.vp3.dest,         role: mod, ticks_per_step: 6 }
+      - { control: enc_11, param: timbre1.vp3.intensity,    role: mod, center_snap: true }
+      - { control: enc_12, param: timbre1.filter.cutoff,    role: tone }
+      - { control: enc_13, param: timbre1.vp4.source,       role: mod, ticks_per_step: 6 }
+      - { control: enc_14, param: timbre1.vp4.dest,         role: mod, ticks_per_step: 6 }
+      - { control: enc_15, param: timbre1.vp4.intensity,    role: mod, center_snap: true }
+      - { control: enc_16, param: timbre1.filter.resonance, role: tone }

@@ -10,7 +10,7 @@ target_profiles:
   - access.virus
 target_families:
   - access_virus
-description: "Upgrades Banks C and D from read-only Virus C ROM to writable Virus TI RAM Banks C-D (CC0=0, CC32=2..3), relabels Banks E-H as TI ROM Banks A-D (CC32=4..7), adds TI ROM Banks E-Z (CC32=8..29), and unlocks the High+Flw saturation curve."
+description: "Upgrades Banks C and D from read-only Virus C ROM to writable Virus TI RAM Banks C-D (CC0=0, CC32=2..3), relabels Banks E-H as TI ROM Banks A-D (CC32=4..7), and adds TI ROM Banks E-Z (CC32=8..29) for 4 RAM + 26 ROM = 30 banks (3,840 patches)."
 license: MIT OR Apache-2.0
 rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
 
@@ -43,7 +43,3 @@ banks:
   - { id: ti_rom_x, label: "TI ROM Bank X", wire_id: 0x1C, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 27 }
   - { id: ti_rom_y, label: "TI ROM Bank Y", wire_id: 0x1D, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 28 }
   - { id: ti_rom_z, label: "TI ROM Bank Z", wire_id: 0x1E, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 29 }
-
-enum_extensions:
-  filter1.saturation:
-    - "High+Flw"

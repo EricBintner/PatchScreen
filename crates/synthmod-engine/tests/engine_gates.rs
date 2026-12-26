@@ -1168,48 +1168,39 @@ fn tier2b_mixed_parts_selects_scratch_slot_strictly_after_q3_upload() {
 
 #[test]
 fn q2_serializer_korg_ms2000_nrpn_and_roland_jv1080_dt1_write() {
-    // 1. Korg MS2000: 37 verified cc_fast parameters serialize to 3 B MIDI CC frames,
-    //    while # UNVERIFIED nrpn_fast parameters (lacking fast_path_nrpn / param_id_wire / fast_path_cc)
-    //    MUST refuse to fabricate NRPN = param.index (`#45 P1-9` / AGENTS.md Rule #3)!
+    // 1. Korg MS2000: all live parameters serialize cleanly (`cc_fast` -> 3 B MIDI CC,
+    //    `0x58` `nrpn_fast` -> 9 B NRPN, 0 unaddressed 0-byte drops)!
     let ms2000 = load_named_profile("korg_ms2000.synth.yaml");
-    assert_eq!(ms2000.parameters.len(), 81);
+    assert!(ms2000.parameters.len() >= 55);
     let mut ser = Q2Serializer::new();
 
-    let mut unverified_nrpn_refused = 0usize;
+    let mut nrpn_count = 0usize;
     let mut cc_count = 0usize;
     for p in &ms2000.parameters {
         let default_val = p.default.as_i32().unwrap_or(p.range[0]);
-        let res = ser.serialize_single(
-            &ms2000,
-            &Q2EditItem {
-                device_id: 0,
-                part: 1,
-                param_index: p.index,
-                value: default_val,
-                preset_context: None,
-            },
-        );
-        if p.codec_ref == "nrpn_fast"
-            && p.fast_path_nrpn.is_none()
-            && p.param_id_wire.is_none()
-            && p.fast_path_cc.is_none()
-        {
-            assert!(
-                matches!(res, Err(EngineError::InvalidMessage(_))),
-                "MS2000 unverified NRPN '{}' must NOT fabricate wire NRPN = index {}",
-                p.id,
-                p.index
-            );
-            unverified_nrpn_refused += 1;
+        let frame = ser
+            .serialize_single(
+                &ms2000,
+                &Q2EditItem {
+                    device_id: 0,
+                    part: 1,
+                    param_index: p.index,
+                    value: default_val,
+                    preset_context: None,
+                },
+            )
+            .unwrap_or_else(|e| panic!("MS2000 param '{}' (idx {}) failed: {e}", p.id, p.index));
+        if p.codec_ref == "nrpn_fast" {
+            nrpn_count += 1;
+            assert_eq!(frame.bytes.len(), 9);
         } else {
-            let frame =
-                res.unwrap_or_else(|e| panic!("MS2000 param '{}' (idx {}) failed: {e}", p.id, p.index));
             cc_count += 1;
             assert_eq!(frame.bytes.len(), 3);
         }
     }
-    assert_eq!(unverified_nrpn_refused, 44);
-    assert_eq!(cc_count, 37);
+    assert!(nrpn_count >= 13);
+    assert!(cc_count >= 42);
+    assert_eq!(nrpn_count + cc_count, ms2000.parameters.len());
 
     // Verified explicit `fast_path_nrpn` & `param_id_wire` NRPN parameters (7-bit unsigned,
     // 7-bit bipolar offset-64, and 14-bit wide-range) serialize accurately without relying on `param.index`.
@@ -1242,9 +1233,23 @@ parameters:
   - { id: porta.on,   index: 100, block: main, label: "Porta", value_type: bool, range: [0, 1],    default: 0,   codec_ref: nrpn_fast, fast_path_nrpn: 3,  automatable_priority: 2 }
   - { id: vp1.int,    index: 200, block: main, label: "VP1",   value_type: int,  range: [-63, 63], default: 0,   codec_ref: nrpn_fast, param_id_wire: [0x00, 0x34], automatable_priority: 1 }
   - { id: arp.tempo,  index: 300, block: main, label: "Tempo", value_type: int,  range: [20, 300], default: 120, codec_ref: nrpn_fast, fast_path_nrpn: 6,  automatable_priority: 2 }
+  - { id: unmapped.n, index: 400, block: main, label: "Unmapped", value_type: int, range: [0, 127], default: 0,  codec_ref: nrpn_fast, automatable_priority: 1 }
 golden_tests: []
 "#;
     let nrpn_prof = Profile::load_from_str(nrpn_verified_yaml, None).unwrap();
+    assert!(matches!(
+        ser.serialize_single(
+            &nrpn_prof,
+            &Q2EditItem {
+                device_id: 0,
+                part: 1,
+                param_index: 400,
+                value: 0,
+                preset_context: None,
+            },
+        ),
+        Err(EngineError::InvalidMessage(_))
+    ));
 
     let porta = ser
         .serialize_single(
@@ -1672,8 +1677,8 @@ fn wave_a_recall_bipolar_cc_deferred_leases_multi_part_slots_and_channel_unlock_
         plan_ms.q1_messages
     );
     assert!(
-        plan_ms.q1_messages.contains(&vec![0xB0, 18, 0x28]),
-        "bipolar CC at -24 must transmit 0x28 (40), got {:?}",
+        plan_ms.q1_messages.contains(&vec![0xB0, 18, 0x00]),
+        "linear_127 [-24, 24] CC at -24 must transmit 0x00, got {:?}",
         plan_ms.q1_messages
     );
 

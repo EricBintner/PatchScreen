@@ -1,15 +1,15 @@
 # Clean-room declarative faceplate for Moog Subsequent 37 / Sub 37.
 # Dual-licensed MIT OR Apache-2.0.
-# Layout truth only — all 52 MIDI CC definitions live in profiles/moog_sub37.synth.yaml.
+# Layout truth only — all 76 verified MIDI CC & 14-bit NRPN definitions live in profiles/moog_sub37.synth.yaml.
 schema: synthmod.panel/v1
 id: official.moog_sub37.hardware
 profile_id: moog.sub37
 name: "Moog Subsequent 37 Hardware Map"
-description: "Zero-tab knob-per-function paraphonic analog faceplate featuring Mod Wheel, Glide & Arp, Dual Mod Busses, Duo Oscillators 1 & 2 with Hard Sync, 5-Input Feedback Mixer, 4-Pole Ladder Filter with Multidrive, and 6-Stage DAHDSR Envelopes."
+description: "Zero-tab knob-per-function paraphonic analog faceplate featuring Mod Wheel, Glide & Arp, Dual Mod Busses with Source/Dest Rotary Selectors, Duo Oscillators 1 & 2 with Hard Sync, 5-Input Headroom Mixer with On/Off Mutes, 4-Pole Ladder Filter with Post-Ladder Multidrive, and 6-Stage DAHDSR Envelopes."
 author: "Community (AI-Drafted via AGENTS.md)"
 verification:
   panel_fidelity: ai_draft
-  notes: "Maps all 52 verified Moog Subsequent 37 MIDI CC controls with quartile rotary_detent Octave/Slope selectors, bipolar center-detent knobs, Duo/Sync/Reset/Multi-Trig switches, and full 6-stage DAHDSR curve_env bindings."
+  notes: "Maps all 76 verified Moog Subsequent 37 controls (71 MIDI CCs + 5 14-bit NRPN Mixer Source Mutes) with center-detent bipolar Mod 1/2 & Osc 2 & Filter EG knobs, exact rotary_detent Source/Dest/Octave/Slope switches, led_cycle Range/Target selectors, and 6-stage DAHDSR curve_env bindings."
 
 chassis:
   columns: 12
@@ -17,7 +17,7 @@ chassis:
   show_part_strip: false
 
 sections:
-  # ── Row 1: Left-Hand Performance + Mod Bus 1 & 2 + Oscillators 1 & 2 ────────
+  # ── Row 1: Left-Hand Performance + Dual Mod Busses + Oscillators 1 & 2 ──────
   - id: perf_master
     title: "MASTER / GLIDE / ARP"
     type: section
@@ -25,7 +25,7 @@ sections:
     row: 1
     colSpan: 3
     accent: neutral
-    grid: { cols: 3, rows: 3 }
+    grid: { cols: 3, rows: 4 }
     controls:
       - type: wheel
         style: mod_wheel
@@ -48,48 +48,65 @@ sections:
       - { type: toggle, style: rocker, positions: 2, col: 2, row: 2, param: "global.glide_on", label: "GLIDE", positionLabels: ["OFF", "ON"] }
       - { type: knob, style: skirted, size: md, col: 3, row: 2, param: "global.glide_time", label: "GLD TIME", role: tone }
       - { type: button, style: latching, ledColor: amber, col: 1, row: 3, param: "arp.on", label: "ARP ON", activeValue: 1, inactiveValue: 0 }
-      - { type: knob, style: miniknob, size: sm, col: 2, row: 3, param: "global.bend_up", label: "BEND UP", unit: "st", role: neutral }
-      - { type: knob, style: miniknob, size: sm, col: 3, row: 3, param: "global.bend_down", label: "BEND DN", unit: "st", role: neutral }
+      - { type: button, style: latching, ledColor: amber, col: 2, row: 3, param: "arp.latch", label: "LATCH", activeValue: 1, inactiveValue: 0 }
+      - { type: selector, style: rotary_detent, col: 3, row: 3, param: "global.kb_octave", label: "KB OCT", role: neutral }
+      - { type: selector, style: segmented, col: 1, row: 4, param: "global.glide_type", label: "GLD TYPE", role: tone }
+      - { type: button, style: latching, ledColor: amber, col: 2, row: 4, param: "global.glide_legato", label: "LEGATO", activeValue: 1, inactiveValue: 0 }
+      - { type: selector, style: rotary_detent, col: 3, row: 4, param: "global.glide_dest", label: "GLD DEST", role: tone }
 
   - id: mod_busses
-    title: "MOD BUS 1 & MOD BUS 2"
+    title: "MOD 1 & MOD 2 BUSSES"
     type: section
     col: 4
     row: 1
-    colSpan: 4
+    colSpan: 5
     accent: mod
-    grid: { cols: 4, rows: 2 }
+    grid: { cols: 5, rows: 4 }
     controls:
-      - { type: knob, style: pointer, size: md, col: 1, row: 1, param: "mod1.lfo_rate",   label: "LFO1 RT",  role: mod }
-      - { type: knob, style: miniknob, size: sm, col: 2, row: 1, param: "mod1.pitch_amt", label: "M1 PITCH", role: mod }
-      - { type: knob, style: miniknob, size: sm, col: 3, row: 1, param: "mod1.filter_amt",label: "M1 FILT",  role: mod }
-      - { type: knob, style: miniknob, size: sm, col: 4, row: 1, param: "mod1.dest_amt",  label: "M1 DEST",  role: mod }
-      - { type: knob, style: pointer, size: md, col: 1, row: 2, param: "mod2.lfo_rate",   label: "LFO2 RT",  role: mod }
-      - { type: knob, style: miniknob, size: sm, col: 2, row: 2, param: "mod2.pitch_amt", label: "M2 PITCH", role: mod }
-      - { type: knob, style: miniknob, size: sm, col: 3, row: 2, param: "mod2.filter_amt",label: "M2 FILT",  role: mod }
-      - { type: knob, style: miniknob, size: sm, col: 4, row: 2, param: "mod2.dest_amt",  label: "M2 DEST",  role: mod }
+      - { type: selector, style: rotary_detent, col: 1, row: 1, param: "mod1.source",     label: "M1 SRC",   role: mod }
+      - { type: knob, style: pointer,  size: md, col: 2, row: 1, param: "mod1.lfo_rate",  label: "LFO1 RT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 3, row: 1, param: "mod1.pitch_amt",  label: "M1 PITCH", role: mod }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 4, row: 1, param: "mod1.filter_amt", label: "M1 FILT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 5, row: 1, param: "mod1.dest_amt",   label: "M1 AMT",   role: mod }
+      - { type: selector, style: rotary_detent, col: 1, row: 2, param: "mod1.dest",       label: "M1 DEST",  role: mod }
+      - { type: selector, style: led_cycle,     col: 2, row: 2, param: "mod1.lfo_range",  label: "L1 RNG",   role: mod }
+      - { type: selector, style: led_cycle,     col: 3, row: 2, param: "mod1.osc_sel",    label: "M1 OSC",   role: mod }
+      - { type: button, style: latching, ledColor: amber, col: 4, row: 2, param: "mod1.lfo_kb_reset", label: "L1 RST", activeValue: 1, inactiveValue: 0 }
+      - { type: knob, style: miniknob, size: sm, col: 5, row: 2, param: "global.bend_up", label: "BEND UP",  unit: "st", role: neutral }
+      - { type: selector, style: rotary_detent, col: 1, row: 3, param: "mod2.source",     label: "M2 SRC",   role: mod }
+      - { type: knob, style: pointer,  size: md, col: 2, row: 3, param: "mod2.lfo_rate",  label: "LFO2 RT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 3, row: 3, param: "mod2.pitch_amt",  label: "M2 PITCH", role: mod }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 4, row: 3, param: "mod2.filter_amt", label: "M2 FILT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 5, row: 3, param: "mod2.dest_amt",   label: "M2 AMT",   role: mod }
+      - { type: selector, style: rotary_detent, col: 1, row: 4, param: "mod2.dest",       label: "M2 DEST",  role: mod }
+      - { type: selector, style: led_cycle,     col: 2, row: 4, param: "mod2.lfo_range",  label: "L2 RNG",   role: mod }
+      - { type: selector, style: led_cycle,     col: 3, row: 4, param: "mod2.osc_sel",    label: "M2 OSC",   role: mod }
+      - { type: button, style: latching, ledColor: amber, col: 4, row: 4, param: "mod2.lfo_kb_reset", label: "L2 RST", activeValue: 1, inactiveValue: 0 }
+      - { type: knob, style: miniknob, size: sm, col: 5, row: 4, param: "global.bend_down", label: "BEND DN", unit: "st", role: neutral }
 
   - id: oscillators
     title: "OSCILLATORS 1 & 2 (DUO / SYNC)"
     type: section
-    col: 8
+    col: 9
     row: 1
-    colSpan: 5
+    colSpan: 4
     accent: tone
-    grid: { cols: 5, rows: 2 }
+    grid: { cols: 3, rows: 4 }
     controls:
       - { type: selector, style: rotary_detent, col: 1, row: 1, param: "osc1.octave", label: "OSC1 OCT", role: tone }
       - { type: knob, style: skirted, size: md, col: 2, row: 1, param: "osc1.wave", label: "OSC1 WAVE", role: tone }
       - { type: button, style: latching, ledColor: amber, col: 3, row: 1, param: "global.duo_mode", label: "DUO MODE", activeValue: 1, inactiveValue: 0 }
-      - { type: button, style: latching, ledColor: red,   col: 4, row: 1, param: "osc2.hard_sync", label: "HARD SYNC", activeValue: 1, inactiveValue: 0 }
-      - { type: button, style: latching, ledColor: amber, col: 5, row: 1, param: "osc1.kb_reset", label: "KB RESET", activeValue: 1, inactiveValue: 0 }
-      - { type: selector, style: rotary_detent, col: 1, row: 2, param: "osc2.octave", label: "OSC2 OCT", role: tone }
-      - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "osc2.wave", label: "OSC2 WAVE", role: tone }
-      - { type: knob, style: pointer, size: md, mode: bipolar, col: 3, row: 2, param: "osc2.freq", label: "OSC2 FRQ", role: tone }
-      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 4, row: 2, param: "osc2.beat_freq", label: "BEAT FRQ", role: tone }
-      - { type: knob, style: skirted, size: md, col: 5, row: 2, param: "global.volume", label: "OUTPUT", role: neutral }
+      - { type: button, style: latching, ledColor: amber, col: 1, row: 2, param: "osc1.kb_reset", label: "KB RESET", activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: red,   col: 2, row: 2, param: "osc2.hard_sync", label: "HARD SYNC", activeValue: 1, inactiveValue: 0 }
+      - { type: selector, style: led_cycle,     col: 3, row: 2, param: "osc2.kb_ctrl", label: "KB CTRL", role: tone }
+      - { type: selector, style: rotary_detent, col: 1, row: 3, param: "osc2.octave", label: "OSC2 OCT", role: tone }
+      - { type: knob, style: skirted, size: md, col: 2, row: 3, param: "osc2.wave", label: "OSC2 WAVE", role: tone }
+      - { type: knob, style: pointer, size: md, mode: bipolar, col: 3, row: 3, param: "osc2.freq", label: "OSC2 FRQ", role: tone }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 1, row: 4, param: "osc2.beat_freq", label: "BEAT FRQ", role: tone }
+      - { type: signal_arrow, style: inline, direction: down, col: 2, row: 4, text: "TO MIXER" }
+      - { type: knob, style: skirted, size: md, col: 3, row: 4, param: "global.volume", label: "OUTPUT", role: neutral }
 
-  # ── Row 2: 5-Channel Mixer + Classic Moog Ladder Filter & Multidrive ────────
+  # ── Row 2: 5-Channel Headroom Mixer + Moog Ladder Filter & Multidrive ───────
   - id: mixer_sec
     title: "MIXER & FEEDBACK / EXT"
     type: section
@@ -97,14 +114,18 @@ sections:
     row: 2
     colSpan: 5
     accent: tone
-    grid: { cols: 3, rows: 2 }
+    grid: { cols: 5, rows: 2 }
     controls:
-      - { type: knob, style: skirted, size: md, col: 1, row: 1, param: "mixer.osc1_level",     label: "OSC 1",    role: tone }
-      - { type: knob, style: skirted, size: md, col: 2, row: 1, param: "mixer.sub_level",      label: "SUB OSC",  role: tone }
-      - { type: knob, style: skirted, size: md, col: 3, row: 1, param: "mixer.osc2_level",     label: "OSC 2",    role: tone }
-      - { type: knob, style: skirted, size: md, col: 1, row: 2, param: "mixer.noise_level",    label: "NOISE",    role: neutral }
-      - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "mixer.feedback_level", label: "FDBK/EXT", role: space }
-      - { type: signal_arrow, style: inline, direction: right, col: 3, row: 2, text: "TO LADDER" }
+      - { type: button, style: latching, ledColor: amber, col: 1, row: 1, param: "mixer.osc1_on",     label: "OSC1 ON",  activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: amber, col: 2, row: 1, param: "mixer.sub_on",      label: "SUB ON",   activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: amber, col: 3, row: 1, param: "mixer.osc2_on",     label: "OSC2 ON",  activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: amber, col: 4, row: 1, param: "mixer.noise_on",    label: "NOISE ON", activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: red,   col: 5, row: 1, param: "mixer.feedback_on", label: "FDBK ON",  activeValue: 1, inactiveValue: 0 }
+      - { type: knob, style: skirted, size: md, col: 1, row: 2, param: "mixer.osc1_level",     label: "OSC 1",    role: tone }
+      - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "mixer.sub_level",      label: "SUB OSC",  role: tone }
+      - { type: knob, style: skirted, size: md, col: 3, row: 2, param: "mixer.osc2_level",     label: "OSC 2",    role: tone }
+      - { type: knob, style: skirted, size: md, col: 4, row: 2, param: "mixer.noise_level",    label: "NOISE",    role: neutral }
+      - { type: knob, style: skirted, size: md, col: 5, row: 2, param: "mixer.feedback_level", label: "FDBK/EXT", role: space }
 
   - id: ladder_filter
     title: "MOOG LADDER FILTER (6-24dB) & MULTIDRIVE"
@@ -113,24 +134,23 @@ sections:
     row: 2
     colSpan: 7
     accent: tone
-    grid: { cols: 5, rows: 2 }
+    grid: { cols: 4, rows: 2 }
     controls:
       - type: display
         style: curve_filter
         col: 1
         row: 1
-        colSpan: 3
+        colSpan: 2
         title: "LADDER FILTER"
         params:
           cutoff: "filter.cutoff"
           resonance: "filter.resonance"
-      - { type: selector, style: rotary_detent, col: 4, row: 1, param: "filter.slope",      label: "SLOPE",      role: tone }
-      - { type: knob, style: skirted, size: md, col: 5, row: 1, param: "filter.multidrive", label: "MULTIDRIVE", role: space }
+      - { type: selector, style: rotary_detent, col: 3, row: 1, param: "filter.slope",      label: "SLOPE",      role: tone }
+      - { type: knob, style: skirted, size: md, col: 4, row: 1, param: "filter.multidrive", label: "MULTIDRIVE", role: space }
       - { type: knob, style: skirted, size: lg, col: 1, row: 2, param: "filter.cutoff",     label: "CUTOFF",     role: tone }
       - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "filter.resonance",  label: "RESONANCE",  role: tone }
       - { type: knob, style: pointer, size: md, mode: bipolar, col: 3, row: 2, param: "filter.eg_amount", label: "EG AMT", role: mod }
       - { type: knob, style: miniknob, size: sm, col: 4, row: 2, param: "filter.kb_amount", label: "KB TRACK",   role: mod }
-      - { type: knob, style: miniknob, size: sm, col: 5, row: 2, param: "filter.vel_amount",label: "VEL AMT",    role: mod }
 
   # ── Row 3: 6-Stage Filter DAHDSR + 6-Stage Amplitude DAHDSR ─────────────────
   - id: filter_dahdsr
@@ -146,7 +166,7 @@ sections:
         style: curve_env
         col: 1
         row: 1
-        colSpan: 4
+        colSpan: 2
         title: "FILTER DAHDSR"
         params:
           delay: "fenv.delay"
@@ -155,6 +175,8 @@ sections:
           decay: "fenv.decay"
           sustain: "fenv.sustain"
           release: "fenv.release"
+      - { type: knob, style: miniknob, size: sm, col: 3, row: 1, param: "fenv.kb_amount",    label: "KB AMT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 4, row: 1, param: "filter.vel_amount", label: "VEL AMT", role: mod }
       - { type: button, style: latching, ledColor: amber, col: 5, row: 1, param: "fenv.reset",      label: "RESET",  activeValue: 1, inactiveValue: 0 }
       - { type: button, style: latching, ledColor: amber, col: 6, row: 1, param: "fenv.multi_trig", label: "M-TRIG", activeValue: 1, inactiveValue: 0 }
       - { type: fader, style: vertical, col: 1, row: 2, param: "fenv.delay",   label: "DLY", role: mod }
@@ -177,7 +199,7 @@ sections:
         style: curve_env
         col: 1
         row: 1
-        colSpan: 4
+        colSpan: 2
         title: "AMPLIFIER DAHDSR"
         params:
           delay: "aenv.delay"
@@ -186,6 +208,8 @@ sections:
           decay: "aenv.decay"
           sustain: "aenv.sustain"
           release: "aenv.release"
+      - { type: knob, style: miniknob, size: sm, col: 3, row: 1, param: "aenv.kb_amount",  label: "KB AMT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 4, row: 1, param: "aenv.vel_amount", label: "VEL AMT", role: mod }
       - { type: button, style: latching, ledColor: amber, col: 5, row: 1, param: "aenv.reset",      label: "RESET",  activeValue: 1, inactiveValue: 0 }
       - { type: button, style: latching, ledColor: amber, col: 6, row: 1, param: "aenv.multi_trig", label: "M-TRIG", activeValue: 1, inactiveValue: 0 }
       - { type: fader, style: vertical, col: 1, row: 2, param: "aenv.delay",   label: "DLY", role: mod }
