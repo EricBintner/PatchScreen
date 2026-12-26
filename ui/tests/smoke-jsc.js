@@ -1299,11 +1299,11 @@ fetch = undefined;
 (function () {
   assert(Boolean(SM.SYNTHS.ms2000), 'ms2000 present in SM.SYNTHS');
   assertEq(SM.SYNTHS.ms2000.profileId, 'korg.ms2000', 'ms2000 profileId matches YAML');
-  assertEq(SM.SYNTHS.ms2000.controls.length, 81, 'ms2000 has all 81 controls');
+  assertEq(SM.SYNTHS.ms2000.controls.length, 55, 'ms2000 has all 55 verified live controls');
   assertEq(SM.SYNTHS.ms2000.hasHardwareMap, true, 'ms2000 hasHardwareMap true');
   assertEq(SM.SYNTHS.ms2000.hardwareMapId, 'panel_renderer', 'ms2000 uses panel_renderer');
-  assertEq(SM.SYNTHS.ms2000.readiness, 'storage_stub', 'ms2000 readiness honestly set to storage_stub');
-  assertEq(SM.SYNTHS.ms2000.panelFidelity, 'visual_verified', 'ms2000 panelFidelity visual_verified');
+  assertEq(SM.SYNTHS.ms2000.readiness, 'draft', 'ms2000 readiness honestly set to draft');
+  assertEq(SM.SYNTHS.ms2000.panelFidelity, 'ai_draft', 'ms2000 panelFidelity ai_draft');
   assertEq(SM.SYNTHS.ms2000.patches.length, 4, 'ms2000 has 4 demo patches');
 
   assertEq(SM.SYNTHS.xl7.hardwareMapId, 'panel_renderer', 'xl7 hardwareMapId switched to panel_renderer');
@@ -1316,8 +1316,8 @@ fetch = undefined;
 
   var msStore = SM.createStore();
   msStore.selectSynth('ms2000');
-  assertEq(msStore.getParamSlotByKey('timbre1.filter.cutoff'), 21, 'getParamSlotByKey resolves cutoff past slot 15');
-  assertEq(msStore.getParamSlotByKey('modseq.step16.on'), 80, 'getParamSlotByKey resolves slot 80 (>50 params)');
+  assertEq(msStore.getParamSlotByKey('timbre1.filter.cutoff'), 19, 'getParamSlotByKey resolves cutoff past slot 15');
+  assertEq(msStore.getParamSlotByKey('modseq.enabled'), 54, 'getParamSlotByKey resolves slot 54 (>50 params)');
   var semiSpec = msStore.getParamSpec('timbre1.osc2.semitone');
   assert(Boolean(semiSpec), 'getParamSpec returns ms2000 semitone spec');
   assertEq(semiSpec.min, -24, 'semitone min is -24');
@@ -1325,8 +1325,8 @@ fetch = undefined;
   assertEq(semiSpec.signed, true, 'semitone signed is true');
   assertEq(msStore.setParamByKey(1, 'timbre1.osc2.semitone', -12), true, 'setParamByKey sets signed param');
   assertEq(msStore.getParamValueByKey('timbre1.osc2.semitone'), -12, 'getParamValueByKey reads signed -12');
-  assertEq(msStore.setParamByKey(1, 'modseq.step16.on', 1), true, 'setParamByKey sets slot 80');
-  assertEq(msStore.getParamValueByKey('modseq.step16.on'), 1, 'getParamValueByKey reads slot 80');
+  assertEq(msStore.setParamByKey(1, 'modseq.enabled', 1), true, 'setParamByKey sets slot 54');
+  assertEq(msStore.getParamValueByKey('modseq.enabled'), 1, 'getParamValueByKey reads slot 54');
   assertEq(msStore.setParamByKey(1, 'does.not.exist', 5), false, 'setParamByKey returns false for unknown key');
 
   assertEq(msStore.getPanel('xl7').id, 'official.emu_xl7.hardware', 'getPanel(xl7) returns XL-7 blueprint');
@@ -1458,8 +1458,8 @@ fetch = undefined;
   var msReport = SM.Panels.validatePanel(SM.PANELS.ms2000, SM.SYNTHS.ms2000);
   assertEq(msReport.valid, true, 'MS2000 blueprint validates cleanly');
   assertEq(msReport.errors.length, 0, 'MS2000 blueprint has 0 errors');
-  assertEq(msReport.coverage.mapped_params, 81, 'MS2000 maps 81 params');
-  assertEq(msReport.coverage.total_params, 81, 'MS2000 total 81 params');
+  assertEq(msReport.coverage.mapped_params, 55, 'MS2000 maps 55 params');
+  assertEq(msReport.coverage.total_params, 55, 'MS2000 total 55 params');
 
   /* Missing param */
   var badParamPanel = {
@@ -1981,17 +1981,17 @@ fetch = undefined;
     snapBefore.push(eStore.getParamValue(mi));
   }
   var blockedKeys = [
-    'global.volume',
     'global.pan',
-    'arp.tempo',
-    'timbre1.osc1.pitch_mod',
     'timbre1.osc2.semitone',
     'timbre1.osc2.tune',
     'timbre1.mixer.osc1_level',
     'timbre1.mixer.osc2_level',
+    'timbre1.mixer.noise_level',
     'timbre1.amp.level',
-    'fx.eq.low',
-    'fx.eq.high'
+    'timbre1.eg1.attack',
+    'timbre1.eg1.release',
+    'timbre1.eg2.attack',
+    'timbre1.eg2.release'
   ];
   var allowedKeys = [
     'timbre1.filter.cutoff',
@@ -2248,36 +2248,28 @@ fetch = undefined;
   p2kStore.setChannelVolume(28, 73);
   assertEq(p2kStore.getChannelVolume(28), 73, 'dynamically expanded Part 28 Volume works');
 
-  /* 2. Korg MS2000 Non-Contiguous wireIndex Parity (0..8, 10..28, 30..45, 50..61, 65..72, 80..96) */
-  var expectedMsWire = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8,
-    10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
-    30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
-    50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61,
-    65, 66, 67, 68, 69, 70, 71, 72,
-    80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96
-  ];
-  assertEq(expectedMsWire.length, 81, '81 canonical MS2000 wire indices');
+  /* 2. Korg MS2000 Contiguous 55-Param wireIndex Parity (0..54, zero dead NRPN stubs) */
   var msCtrls = SM.SYNTHS.ms2000.controls;
-  for (var wi = 0; wi < 81; wi++) {
+  assertEq(msCtrls.length, 55, '55 canonical MS2000 live controls');
+  for (var wi = 0; wi < 55; wi++) {
     assertEq(msCtrls[wi].index, wi, 'MS2000 control UI slot index is ' + wi);
-    assertEq(msCtrls[wi].wireIndex, expectedMsWire[wi], 'MS2000 control ' + msCtrls[wi].key + ' wireIndex === ' + expectedMsWire[wi]);
+    assertEq(msCtrls[wi].wireIndex, wi, 'MS2000 control ' + msCtrls[wi].key + ' wireIndex === ' + wi);
   }
 
-  /* Verify pre-schema MS2000 wireIndex mapping & zero overlap clobber between uiSlot=21 (wire 22) and uiSlot=20 (wire 21) */
+  /* Verify pre-schema MS2000 wireIndex mapping & zero overlap clobber between cutoff and filter.type */
   var msPreStore = SM.createStore();
   msPreStore.selectSynth('ms2000');
-  var fltTypeSlot = msPreStore.getParamSlotByKey('timbre1.filter.type'); /* uiSlot 20, wireIndex 21 */
-  var fltCutSlot = msPreStore.getParamSlotByKey('timbre1.filter.cutoff'); /* uiSlot 21, wireIndex 22 */
-  var step16Slot = msPreStore.getParamSlotByKey('modseq.step16.on'); /* uiSlot 80, wireIndex 96 */
-  assertEq(msPreStore.getWireIndex(fltTypeSlot), 21, 'filter.type pre-schema wireIndex is 21');
-  assertEq(msPreStore.getWireIndex(fltCutSlot), 22, 'filter.cutoff pre-schema wireIndex is 22');
-  assertEq(msPreStore.getWireIndex(step16Slot), 96, 'modseq.step16.on pre-schema wireIndex is 96');
+  var fltTypeSlot = msPreStore.getParamSlotByKey('timbre1.filter.type');
+  var fltCutSlot = msPreStore.getParamSlotByKey('timbre1.filter.cutoff');
+  var modSeqEnSlot = msPreStore.getParamSlotByKey('modseq.enabled');
+  assertEq(msPreStore.getWireIndex(fltTypeSlot), 18, 'filter.type pre-schema wireIndex is 18');
+  assertEq(msPreStore.getWireIndex(fltCutSlot), 19, 'filter.cutoff pre-schema wireIndex is 19');
+  assertEq(msPreStore.getWireIndex(modSeqEnSlot), 54, 'modseq.enabled pre-schema wireIndex is 54');
 
   msPreStore.setParam(1, fltTypeSlot, 2); /* 12BPF */
   msPreStore.setParam(1, fltCutSlot, 115);
-  assertEq(msPreStore.getParamValue(fltTypeSlot), 2, 'editing cutoff (uiSlot 21 / wire 22) does NOT clobber filter.type (wire 21)');
-  assertEq(msPreStore.getParamValue(fltCutSlot), 115, 'cutoff value updated to 115 at wire 22');
+  assertEq(msPreStore.getParamValue(fltTypeSlot), 2, 'editing cutoff does NOT clobber filter.type');
+  assertEq(msPreStore.getParamValue(fltCutSlot), 115, 'cutoff value updated to 115');
 })();
 
 /* ---------- 16e. Wave 3: Q2 Bridge Config, Q3 Overlays, Q5 Live Mixer Emit & Q7 Controller Map Builder ---------- */
@@ -2693,8 +2685,16 @@ fetch = undefined;
   assert(msPrHost.innerHTML.indexOf('HW -1') === -1, 'P1-9 zero phantom HW -1 badge on MS2000 bipolar controls');
   msPrStage.unmount();
 
-  /* Verify custom-grid preserves negative (-12) and >127 (140 BPM) values without [0, 127] clamp */
-  var tempoSlot = binStore.getParamSlotByKey('arp.tempo');
+  /* Verify custom-grid preserves negative (-12) and >127 (185 BPM) values without [0, 127] clamp */
+  binStore.bindSchemaParameters({
+    schema_hash: 'sha256:ms2k-wide-range',
+    parameters: SM.SYNTHS.ms2000.controls.map(function (c) {
+      return { index: c.wireIndex, id: c.key, label: c.defaultLabel, range: [c.min, c.max], default: c.defaultValue, unit: c.unit || '', value_type: c.valueType || 'int', fast_path_cc: c.cc };
+    }).concat([
+      { index: 99, id: 'ext.arp_tempo', label: 'Arp Tempo', range: [20, 300], default: 120, unit: 'BPM', value_type: 'int', automatable_priority: 1 }
+    ])
+  });
+  var tempoSlot = binStore.getParamSlotByKey('ext.arp_tempo');
   binStore.setComplexity('deep');
   binStore.setParam(1, semiSlot, -12);
   binStore.setParam(1, tempoSlot, 185);
@@ -2894,7 +2894,7 @@ fetch = undefined;
   /* P1-2: Verify overlay bank, additive parameter, and enum_extensions hydrated live without reload */
   assertEq(remStore.getHwSlots('exp_a_vintage_lo').slots.length, 16, 'P1-2 overlay bank exp_a_vintage_lo seeded in hwMemory');
   var ovSlot = remStore.getParamSlotByKey('overlay.wave_group');
-  assert(ovSlot >= 81, 'P1-2 additive overlay parameter bound to live UI slot');
+  assert(ovSlot >= 55, 'P1-2 additive overlay parameter bound to live UI slot');
   var effCtrls = remStore.getEffectiveControls('ms2000', { includeExtra: true });
   assert(effCtrls.some(function (c) { return c.wireParamId === 'overlay.wave_group'; }), 'P1-2 overlay param visible in getEffectiveControls (Standard Deep & MidiLearn)');
   var peOvHost = makeEl('div');
@@ -3396,6 +3396,103 @@ fetch = undefined;
   delete SM.PANEL_CATALOG['juno-dyn'];
   fetch = origFetchDyn;
   window.fetch = origWinFetchDyn;
+
+  /* 8. Offline Catalog & Disk-YAML 100% Validation + 3-Skin Mount across all 6 Classic Synths (Phase 3 RE) */
+  var classicPairs = [
+    { sid: 'ms2000', panelFile: 'panels/korg_ms2000.panel.yaml', expectedParams: 55 },
+    { sid: 'dx7', panelFile: 'panels/yamaha_dx7.panel.yaml', expectedParams: 145 },
+    { sid: 'virus', panelFile: 'panels/access_virus.panel.yaml', expectedParams: 134 },
+    { sid: 'nord_lead_2x', panelFile: 'panels/clavia_nord_lead_2x.panel.yaml', expectedParams: 43 },
+    { sid: 'waldorf_q', panelFile: 'panels/waldorf_q.panel.yaml', expectedParams: 111 },
+    { sid: 'sub37', panelFile: 'panels/moog_sub37.panel.yaml', expectedParams: 76 }
+  ];
+  var catStore = SM.createStore();
+  for (var cpi = 0; cpi < classicPairs.length; cpi++) {
+    var cp = classicPairs[cpi];
+    var sDef = SM.SYNTHS[cp.sid];
+    var bPan = SM.PANELS[cp.sid];
+    assert(Boolean(sDef && bPan), cp.sid + ' bundled in SM.SYNTHS & SM.PANELS');
+    assertEq(sDef.controls.length, cp.expectedParams, cp.sid + ' bundled controls count === ' + cp.expectedParams);
+    var bundledRep = SM.Panels.validatePanel(bPan, sDef);
+    assertEq(bundledRep.valid, true, cp.sid + ' bundled panel passes validatePanel');
+    assertEq(bundledRep.errors.length, 0, cp.sid + ' bundled panel has 0 errors');
+    assertEq(bundledRep.coverage.mapped_params, cp.expectedParams, cp.sid + ' 100% mapped coverage (' + cp.expectedParams + ')');
+
+    var diskYaml = readFile(cp.panelFile);
+    var diskParsed = SM.Panels.parseSimplePanelText(diskYaml);
+    var diskRep = SM.Panels.validatePanel(diskParsed, sDef);
+    assertEq(diskRep.valid, true, cp.panelFile + ' parsed from disk passes validatePanel');
+    assertEq(diskRep.coverage.mapped_params, cp.expectedParams, cp.panelFile + ' disk YAML 100% mapped coverage');
+
+    catStore.selectSynth(cp.sid);
+    assertEq(catStore.getSynth().id, cp.sid, 'selectSynth(' + cp.sid + ') active');
+    assertEq(catStore.hasHardwarePanel(cp.sid), true, 'hasHardwarePanel(' + cp.sid + ') true');
+    var allSkins = ['hardware', 'metal', 'vector'];
+    for (var ski = 0; ski < allSkins.length; ski++) {
+      catStore.setTheme(allSkins[ski]);
+      var mountEl = makeEl('div');
+      var stg = SM.Stages.get('panel_renderer')();
+      stg.mount(mountEl, catStore);
+      assert(mountEl.innerHTML.indexOf('data-sm-stage="panel_renderer"') !== -1, 'panel_renderer mounts ' + cp.sid + ' in ' + allSkins[ski]);
+      assert(mountEl.innerHTML.indexOf('HW -1') === -1, 'zero phantom HW -1 badges on ' + cp.sid + ' in ' + allSkins[ski]);
+      if (ski === 0) {
+        if (cp.sid === 'dx7') {
+          assert(mountEl.innerHTML.indexOf('data-sm-fm-ops="6"') !== -1, 'DX7 panel mounts 6-op fm_algo SVG');
+          assert(mountEl.innerHTML.indexOf('data-sm-env-mode="fm_4rate"') !== -1, 'DX7 panel mounts inverted-rate fm_4rate curve_env');
+          assert(mountEl.innerHTML.indexOf('sm-hw-7seg-head">ALG<') !== -1, 'DX7 panel mounts seven_seg ALG readout');
+        } else if (cp.sid === 'sub37') {
+          assert(mountEl.innerHTML.indexOf('data-sm-env-mode="dahdsr"') !== -1, 'Moog Sub 37 panel mounts 6-stage DAHDSR curve_env');
+        } else if (cp.sid === 'virus') {
+          assert(mountEl.innerHTML.indexOf('data-sm-env-mode="adstr"') !== -1, 'Access Virus panel mounts 5-stage ADSTR curve_env');
+          assert(mountEl.innerHTML.indexOf('data-sm-display-type="mod_matrix"') !== -1, 'Access Virus panel mounts live mod_matrix');
+          /* Multi-destination Assign 2 (dest2/amount2) & Assign 3 (dest3/amount3) route derivation */
+          catStore.setParamByKey(1, 'mod2.source', 3);
+          catStore.setParamByKey(1, 'mod2.dest', 12);
+          catStore.setParamByKey(1, 'mod2.amount', 24);
+          catStore.setParamByKey(1, 'mod2.dest2', 15);
+          catStore.setParamByKey(1, 'mod2.amount2', -18);
+          var virRoutes = C.deriveLiveModRoutes(catStore, catStore.getSynth(), { routes: 'meta.mod_routes' });
+          assert(virRoutes.some(function (r) { return r.amt === -18; }), 'Virus C multi-dest mod2.dest2/amount2 derived in live mod_matrix');
+        } else if (cp.sid === 'nord_lead_2x') {
+          assert(mountEl.innerHTML.indexOf('Select Slot A') !== -1 && mountEl.innerHTML.indexOf('data-sm-ps-part="5"') === -1, 'Nord Lead 2X panel mounts 4-Slot A-D strip');
+          assert(mountEl.innerHTML.indexOf('data-sm-digits="3"') !== -1, 'Nord Lead 2X panel mounts 3-digit seven_seg LED');
+        } else if (cp.sid === 'waldorf_q') {
+          assert(mountEl.innerHTML.indexOf('data-sm-env-mode="ads1ds2r"') !== -1, 'Waldorf Q panel mounts 5-stage ADS1DS2R curve_env');
+          assert(mountEl.innerHTML.indexOf('data-sm-knob-style="encoder"') !== -1, 'Waldorf Q panel mounts endless rotary encoders');
+        } else if (cp.sid === 'ms2000') {
+          assert(mountEl.innerHTML.indexOf('data-sm-control-type="fader"') === -1, 'Korg MS2000 panel uses authentic 35-pot rotary layout with 0 linear faders');
+        }
+      }
+      stg.unmount();
+    }
+  }
+
+  /* Verify remaining 3 E-MU disk YAML panels also parse & match SM.PANELS (9/9 shipped panels covered) */
+  var emuPanelFiles = [
+    { key: 'xl7', file: 'panels/emu_xl7.panel.yaml' },
+    { key: 'xl7_twister_companion', file: 'panels/emu_xl7_twister_companion.panel.yaml' },
+    { key: 'p2000', file: 'panels/emu_proteus2000.panel.yaml' }
+  ];
+  for (var epi = 0; epi < emuPanelFiles.length; epi++) {
+    var ep = emuPanelFiles[epi];
+    var epParsed = SM.Panels.parseSimplePanelText(readFile(ep.file));
+    assertEq(epParsed.id, SM.PANELS[ep.key].id, ep.file + ' disk YAML matches bundled SM.PANELS.' + ep.key);
+  }
+  var expectedPanelKeys = ['xl7', 'xl7_twister_companion', 'p2000', 'ms2000', 'dx7', 'virus', 'nord_lead_2x', 'waldorf_q', 'sub37'];
+  for (var pkIdx = 0; pkIdx < expectedPanelKeys.length; pkIdx++) {
+    assert(Boolean(SM.PANELS[expectedPanelKeys[pkIdx]]), 'Shipped panel bundled in SM.PANELS.' + expectedPanelKeys[pkIdx]);
+  }
+
+  /* Verify showcase.js exposes all 6 classic synths in header selector */
+  docElements['sm-wb-header'] = makeEl('header');
+  docElements['sm-wb-root'] = makeEl('main');
+  load('ui/showcase/showcase.js');
+  var wbHdrHtml = docElements['sm-wb-header'].innerHTML;
+  for (var wsi = 0; wsi < classicPairs.length; wsi++) {
+    assert(wbHdrHtml.indexOf('data-wb-synth="' + classicPairs[wsi].sid + '"') !== -1, 'showcase.js header selector includes ' + classicPairs[wsi].sid);
+  }
+  delete docElements['sm-wb-header'];
+  delete docElements['sm-wb-root'];
 })();
 
 /* ---------- 17. Static Safari 12 Forbidden-Syntax Audit ---------- */

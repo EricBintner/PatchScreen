@@ -361,19 +361,25 @@
 
       var hasDelay = opts.delay !== undefined && opts.delay !== null && !isNaN(Number(opts.delay));
       var hasHold = opts.hold !== undefined && opts.hold !== null && !isNaN(Number(opts.hold));
-      var hasSustainTime = (mode === 'adstr') ||
-        (opts.sustainTime !== undefined && opts.sustainTime !== null && !isNaN(Number(opts.sustainTime)));
+      var hasStage2 = (mode === 'ads1ds2r') ||
+        (opts.decay2 !== undefined && opts.decay2 !== null && !isNaN(Number(opts.decay2)) &&
+         opts.sustain2 !== undefined && opts.sustain2 !== null && !isNaN(Number(opts.sustain2)));
+      var hasSustainTime = !hasStage2 && ((mode === 'adstr') ||
+        (opts.sustainTime !== undefined && opts.sustainTime !== null && !isNaN(Number(opts.sustainTime))));
 
       var dlyNorm = hasDelay ? normRange(opts.delay, ranges.delay, 0, 127) : 0;
       var hldNorm = hasHold ? normRange(opts.hold, ranges.hold, 0, 127) : 0;
+      var d2Norm = hasStage2 ? normRange(opts.decay2, ranges.decay2, 0, 127) : 0;
+      var s2Norm = hasStage2 ? normRange(opts.sustain2, ranges.sustain2, 0, 127) : sNorm;
 
       var wDly = hasDelay ? (dlyNorm > 0 ? (0.02 + Math.pow(dlyNorm, 0.85) * 0.16) : 0) : 0;
       var wA = 0.04 + Math.pow(aNorm, 0.85) * 0.24;
       var wHld = hasHold ? (hldNorm > 0 ? (0.02 + Math.pow(hldNorm, 0.85) * 0.16) : 0) : 0;
-      var wD = 0.06 + Math.pow(dNorm, 0.85) * 0.26;
-      var wS = hasSustainTime ? 0.22 : 0.18;
-      var wR = 0.06 + Math.pow(rNorm, 0.85) * 0.26;
-      var totalW = wDly + wA + wHld + wD + wS + wR;
+      var wD = 0.06 + Math.pow(dNorm, 0.85) * (hasStage2 ? 0.20 : 0.26);
+      var wD2 = hasStage2 ? (0.05 + Math.pow(d2Norm, 0.85) * 0.20) : 0;
+      var wS = hasSustainTime ? 0.22 : (hasStage2 ? 0.14 : 0.18);
+      var wR = 0.06 + Math.pow(rNorm, 0.85) * (hasStage2 ? 0.22 : 0.26);
+      var totalW = wDly + wA + wHld + wD + wD2 + wS + wR;
       var scale = plotW / totalW;
 
       var curX = padL;
@@ -403,8 +409,18 @@
 
       var xD = curX + wD * scale;
       points.push({ x: xD, y: yS, dot: true });
-      stageLabels.push({ x: (curX + xD) * 0.5, text: 'D' });
+      stageLabels.push({ x: (curX + xD) * 0.5, text: hasStage2 ? 'D1' : 'D' });
       curX = xD;
+
+      if (hasStage2) {
+        var xD2 = curX + wD2 * scale;
+        var yS2 = baseY - s2Norm * spanY;
+        points.push({ x: xD2, y: yS2, dot: true });
+        stageLabels.push({ x: (curX + xD2) * 0.5, text: 'D2' });
+        curX = xD2;
+        yS = yS2;
+        yEndS = yS2;
+      }
 
       var xS = curX + wS * scale;
       if (hasSustainTime) {
@@ -423,14 +439,14 @@
       }
       points.push({ x: xS, y: yEndS, dot: true });
       guideXs.push({ x: xS, y: yEndS });
-      stageLabels.push({ x: (curX + xS) * 0.5, text: hasSustainTime ? 'ST' : 'S' });
+      stageLabels.push({ x: (curX + xS) * 0.5, text: hasSustainTime ? 'ST' : (hasStage2 ? 'S2' : 'S') });
       curX = xS;
 
       var xR = curX + wR * scale;
       points.push({ x: xR, y: baseY, dot: true });
       stageLabels.push({ x: (curX + xR) * 0.5, text: 'R' });
 
-      ariaDesc = 'Envelope ' + (hasDelay || hasHold ? 'DAHDSR' : (hasSustainTime ? 'ADSTR' : 'ADSR')) +
+      ariaDesc = 'Envelope ' + (hasDelay || hasHold ? 'DAHDSR' : (hasStage2 ? 'ADS1DS2R' : (hasSustainTime ? 'ADSTR' : 'ADSR'))) +
         ' curve, A ' + Math.round(Number(attack) || 0) + ', D ' + Math.round(Number(decay) || 0) +
         ', S ' + Math.round(Number(sustain) || 0) + ', R ' + Math.round(Number(release) || 0);
     }

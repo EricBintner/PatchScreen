@@ -1594,6 +1594,9 @@
       var maxSlot = Math.max(baseCount, activeBuf.values.length);
       for (var uiSlot = 0; uiSlot < maxSlot; uiSlot++) {
         var wireIdx = slotToWireIndex(uiSlot);
+        if (st.wireMaps && st.wireMaps.schemaBound && st.wireMaps.wireIndexToUiSlot && st.wireMaps.wireIndexToUiSlot[wireIdx] !== undefined && st.wireMaps.wireIndexToUiSlot[wireIdx] !== uiSlot) {
+          continue;
+        }
         ensureParamIndexAllocated(wireIdx);
         var off = getDenseOffset(activePart, wireIdx);
         if (off !== -1) {

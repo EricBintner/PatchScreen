@@ -893,6 +893,33 @@
       };
     }
 
+    var envPrefix = '';
+    if (typeof p.decay === 'string' && p.decay.lastIndexOf('.') > 0) {
+      envPrefix = p.decay.slice(0, p.decay.lastIndexOf('.') + 1);
+    }
+    var d2Key = p.decay2 || (envPrefix && lookupParamSpec(store, envPrefix + 'decay2') ? (envPrefix + 'decay2') : '');
+    var s2Key = p.sustain2 || (envPrefix && lookupParamSpec(store, envPrefix + 'sustain2') ? (envPrefix + 'sustain2') : '');
+    if (d2Key && s2Key) {
+      var d2Val = readVal('decay2', d2Key, 50);
+      var s2Val = readVal('sustain2', s2Key, su);
+      envRanges.decay2 = readRange('decay2', d2Key, 0, 127);
+      envRanges.sustain2 = readRange('sustain2', s2Key, 0, 127);
+      return {
+        a: a,
+        d: d,
+        su: su,
+        r: r,
+        envOpts: {
+          mode: 'ads1ds2r',
+          decay2: d2Val,
+          sustain2: s2Val,
+          ranges: envRanges
+        },
+        readoutTxt: 'A ' + Math.round(a) + ' · D1 ' + Math.round(d) + ' · S1 ' + Math.round(su) +
+          ' · D2 ' + Math.round(d2Val) + ' · S2 ' + Math.round(s2Val) + ' · R ' + Math.round(r)
+      };
+    }
+
     return {
       a: a,
       d: d,
@@ -924,8 +951,16 @@
 
     var groups = {};
     var groupOrder = [];
-    var slotRe = /(?:^|\.)((?:vp|mod|cord|matrix|slot)\d+)\.(source|src|dest|dst|destination|intensity|amount|amt|depth)$/i;
+    var slotRe = /(?:^|\.)((?:vp|mod|cord|matrix|slot)\d+)\.(source|src|(?:dest|dst|destination)(\d*)|(?:intensity|amount|amt|depth)(\d*))$/i;
     var i;
+    function ensureSubTarget(grpObj, subIdx) {
+      var k = subIdx || '1';
+      if (!grpObj.targets[k]) {
+        grpObj.targets[k] = { subOrder: parseInt(k, 10) || 1 };
+        grpObj.targetKeys.push(k);
+      }
+      return grpObj.targets[k];
+    }
     for (i = 0; i < paramList.length; i++) {
       var item = paramList[i];
       if (!item) { continue; }
@@ -935,22 +970,22 @@
       var slotPrefix = pid.slice(0, pid.lastIndexOf('.')).toLowerCase();
       var field = m[2].toLowerCase();
       if (!groups[slotPrefix]) {
-        groups[slotPrefix] = { orderNum: parseInt(m[1].replace(/[^0-9]+/g, ''), 10) || 0, prefix: slotPrefix };
+        groups[slotPrefix] = { orderNum: parseInt(m[1].replace(/[^0-9]+/g, ''), 10) || 0, prefix: slotPrefix, targets: {}, targetKeys: [] };
         groupOrder.push(slotPrefix);
       }
       if (field === 'source' || field === 'src') {
         groups[slotPrefix].srcId = pid;
-      } else if (field === 'dest' || field === 'dst' || field === 'destination') {
-        groups[slotPrefix].dstId = pid;
+      } else if (/^(?:dest|dst|destination)/.test(field)) {
+        ensureSubTarget(groups[slotPrefix], m[3] || '1').dstId = pid;
       } else {
-        groups[slotPrefix].amtId = pid;
+        ensureSubTarget(groups[slotPrefix], m[4] || '1').amtId = pid;
       }
     }
 
     /* Also accept explicit triples on display.params (e.g. mod1_src / mod1_dst / mod1_amt) */
     if (displayParams && typeof displayParams === 'object') {
       var dpKeys = Object.keys(displayParams);
-      var explicitRe = /^([a-z0-9_]+)[._](source|src|dest|dst|destination|intensity|amount|amt|depth)$/i;
+      var explicitRe = /^([a-z0-9_]+)[._](source|src|(?:dest|dst|destination)(\d*)|(?:intensity|amount|amt|depth)(\d*))$/i;
       for (i = 0; i < dpKeys.length; i++) {
         var rk = dpKeys[i];
         var refId = displayParams[rk];
@@ -960,30 +995,40 @@
         var egKey = 'explicit:' + em[1].toLowerCase();
         var ef = em[2].toLowerCase();
         if (!groups[egKey]) {
-          groups[egKey] = { orderNum: parseInt(em[1].replace(/[^0-9]+/g, ''), 10) || 0, prefix: egKey };
+          groups[egKey] = { orderNum: parseInt(em[1].replace(/[^0-9]+/g, ''), 10) || 0, prefix: egKey, targets: {}, targetKeys: [] };
           groupOrder.push(egKey);
         }
         if (ef === 'source' || ef === 'src') { groups[egKey].srcId = refId; }
-        else if (ef === 'dest' || ef === 'dst' || ef === 'destination') { groups[egKey].dstId = refId; }
-        else { groups[egKey].amtId = refId; }
+        else if (/^(?:dest|dst|destination)/.test(ef)) { ensureSubTarget(groups[egKey], em[3] || '1').dstId = refId; }
+        else { ensureSubTarget(groups[egKey], em[4] || '1').amtId = refId; }
       }
     }
 
-    var completeGroups = [];
-    for (i = 0; i < groupOrder.length; i++) {
-      var grp = groups[groupOrder[i]];
-      if (grp && grp.srcId && grp.dstId && grp.amtId) {
-        completeGroups.push(grp);
-      }
-    }
-    if (completeGroups.length === 0) {
-      return fallbackRoutes;
-    }
-
-    completeGroups.sort(function (a, b) {
+    var completeRoutesSpec = [];
+    var sortedGroupKeys = groupOrder.slice();
+    sortedGroupKeys.sort(function (ka, kb) {
+      var a = groups[ka];
+      var b = groups[kb];
       if (a.orderNum !== b.orderNum) { return a.orderNum - b.orderNum; }
       return a.prefix < b.prefix ? -1 : (a.prefix > b.prefix ? 1 : 0);
     });
+    for (i = 0; i < sortedGroupKeys.length; i++) {
+      var grp = groups[sortedGroupKeys[i]];
+      if (!grp || !grp.srcId) { continue; }
+      var tKeys = grp.targetKeys.slice();
+      tKeys.sort(function (ta, tb) {
+        return grp.targets[ta].subOrder - grp.targets[tb].subOrder;
+      });
+      for (var ti = 0; ti < tKeys.length; ti++) {
+        var tgt = grp.targets[tKeys[ti]];
+        if (tgt && tgt.dstId && tgt.amtId) {
+          completeRoutesSpec.push({ srcId: grp.srcId, dstId: tgt.dstId, amtId: tgt.amtId });
+        }
+      }
+    }
+    if (completeRoutesSpec.length === 0) {
+      return fallbackRoutes;
+    }
 
     function resolveEnumText(paramId, numVal) {
       var sp = lookupParamSpec(store, paramId);
@@ -1003,8 +1048,8 @@
     }
 
     var activeRoutes = [];
-    for (i = 0; i < completeGroups.length; i++) {
-      var cg = completeGroups[i];
+    for (i = 0; i < completeRoutesSpec.length; i++) {
+      var cg = completeRoutesSpec[i];
       var srcVal = Number(resolveParamFromStore(store, cg.srcId, overrideIdx, overrideVal, 0));
       var dstVal = Number(resolveParamFromStore(store, cg.dstId, overrideIdx, overrideVal, 0));
       var amtRaw = Number(resolveParamFromStore(store, cg.amtId, overrideIdx, overrideVal, 0));
