@@ -1,0 +1,438 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://patchscreen.org/schemas/synthmod.overlay.v1.schema.json",
+  "title": "PatchScreen Declarative Hardware Expansion & Firmware Overlay (synthmod.overlay/v1)",
+  "description": "Clean-room declarative add-on specification for SIMM ROM waveform expansions, synthesis plug-in boards, and firmware upgrades. Merges additive banks, enum_extensions, semantic_blocks, codecs, parameters, and packet_delay_ms overrides onto a target profile with zero vendor special cases.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "kind",
+    "license"
+  ],
+  "anyOf": [
+    { "required": ["target_profiles"] },
+    { "required": ["target_families"] }
+  ],
+  "properties": {
+    "schema": {
+      "const": "synthmod.overlay/v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9._-]+$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["rom_expansion", "synth_board", "firmware_upgrade"]
+    },
+    "target_profiles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "target_families": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "description": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rom_disclaimer": {
+      "type": "string"
+    },
+    "discovery_match": {
+      "$ref": "#/definitions/discoveryMatch"
+    },
+    "banks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/storageBank"
+      }
+    },
+    "enum_extensions": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "semantic_blocks": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/semanticBlock"
+      }
+    },
+    "codecs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/codecDef"
+      }
+    },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/parameterDef"
+      }
+    },
+    "packet_delay_ms": {
+      "$ref": "#/definitions/packetDelayOverride"
+    }
+  },
+  "definitions": {
+    "discoveryMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "emu_rom_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16383
+        },
+        "identity_version_prefix": {
+          "type": "string"
+        },
+        "sysex_prefix": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        }
+      }
+    },
+    "packetDelayOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "default": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "safe_fallback": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dump_upload_min_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "storageBank": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "label",
+        "wire_id",
+        "slot_start",
+        "slot_end",
+        "writable",
+        "medium"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "wire_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "rom_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "slot_start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "slot_end": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "medium": {
+          "type": "string",
+          "enum": ["ram", "flash", "eeprom", "rom"]
+        },
+        "reserved_slots": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          }
+        },
+        "select_cc0": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "select_cc32": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "select_sysex": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        }
+      }
+    },
+    "semanticBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "label"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "frameToken": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "type": "string",
+          "minLength": 1
+        }
+      ]
+    },
+    "codecDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["sysex", "midi_cc", "midi_nrpn"]
+        },
+        "frame": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/frameToken"
+          }
+        },
+        "id_encoding": {
+          "type": "string"
+        },
+        "val_encoding": {
+          "type": "string"
+        },
+        "checksum": {
+          "oneOf": [
+            { "type": "string" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["hook"],
+              "properties": {
+                "hook": { "type": "string" },
+                "range": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
+              }
+            }
+          ]
+        },
+        "batch_group_by": {
+          "type": "string"
+        }
+      }
+    },
+    "parameterDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "index",
+        "block",
+        "label",
+        "value_type",
+        "range",
+        "default",
+        "codec_ref",
+        "automatable_priority"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "block": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "short_label": {
+          "type": "string"
+        },
+        "value_type": {
+          "type": "string",
+          "enum": ["int", "enum", "bool", "str"]
+        },
+        "range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "default": {
+          "type": ["integer", "boolean", "string"]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "enum_values": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "display_map": {},
+        "codec_ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "layer_context": {
+          "type": "integer",
+          "minimum": -128,
+          "maximum": 127
+        },
+        "param_id_ref": {
+          "type": "string"
+        },
+        "param_id_wire": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "addr_4b": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127
+          }
+        },
+        "fast_path_cc": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 127
+        },
+        "fast_path_nrpn": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16383
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["global", "multi", "preset_common", "layer"]
+        },
+        "automatable_priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      }
+    }
+  }
+}

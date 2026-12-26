@@ -258,6 +258,11 @@ pub struct ControlSpec {
     pub lines: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digits: Option<u8>,
+    // display
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variant: Option<String>,
     // fader
     #[serde(rename = "capStyle", default, skip_serializing_if = "Option::is_none")]
     pub cap_style: Option<String>,
@@ -1331,7 +1336,7 @@ fn validate_control(
                     check_param_ref(
                         p,
                         &format!("{cpath}.param"),
-                        true,
+                        false,
                         valid_params,
                         mapped_params,
                         report,
@@ -1341,7 +1346,7 @@ fn validate_control(
                     check_param_ref(
                         py,
                         &format!("{cpath}.paramY"),
-                        true,
+                        false,
                         valid_params,
                         mapped_params,
                         report,
@@ -1351,7 +1356,7 @@ fn validate_control(
                     check_param_ref(
                         param_id,
                         &format!("{cpath}.params.{role_key}"),
-                        true,
+                        false,
                         valid_params,
                         mapped_params,
                         report,
@@ -1363,7 +1368,7 @@ fn validate_control(
                     check_param_ref(
                         py,
                         &format!("{cpath}.paramY"),
-                        true,
+                        false,
                         valid_params,
                         mapped_params,
                         report,
@@ -1373,7 +1378,7 @@ fn validate_control(
                     check_param_ref(
                         param_id,
                         &format!("{cpath}.params.{role_key}"),
-                        true,
+                        false,
                         valid_params,
                         mapped_params,
                         report,
@@ -1392,7 +1397,7 @@ fn validate_control(
                 check_param_ref(
                     p,
                     &format!("{cpath}.param"),
-                    true,
+                    false,
                     valid_params,
                     mapped_params,
                     report,
@@ -1402,7 +1407,7 @@ fn validate_control(
                 check_param_ref(
                     param_id,
                     &format!("{cpath}.params.{role_key}"),
-                    true,
+                    false,
                     valid_params,
                     mapped_params,
                     report,
@@ -1793,5 +1798,94 @@ sections:
         assert!(bad_report.errors.iter().any(|e| e.code == "UNKNOWN_STYLE" && e.path.contains("jacks[0].kind")));
         assert!(bad_report.errors.iter().any(|e| e.code == "UNKNOWN_STYLE" && e.path.contains("jacks[1].role")));
         assert!(bad_report.errors.iter().any(|e| e.code == "HYGIENE_VIOLATION" && e.path.contains("jacks[1].label")));
+    }
+
+    #[test]
+    fn preserves_display_title_and_variant_and_restricts_meta_params_to_display() {
+        let profile = test_profile();
+        let yaml = r#"
+schema: synthmod.panel/v1
+id: test.display_title_and_meta_scope
+profile_id: test.mini
+name: Display Title & Meta Scope
+description: Regression test for display.title/variant and meta.* restriction
+author: synthmod
+verification:
+  panel_fidelity: ai_draft
+chassis:
+  columns: 12
+sections:
+  - id: lcd_sec
+    title: Readout
+    grid: { cols: 4, rows: 1 }
+    controls:
+      - type: display
+        style: lcd_2line
+        colSpan: 2
+        title: "PATCHSCREEN · MINI"
+        variant: "amber_backlight"
+        params:
+          line1: meta.patch_name
+          line2: meta.active_param_readout
+      - type: wheel
+        style: mod_wheel
+        param: filter.cutoff
+      - type: patch_bay
+        style: jack_grid
+        param: filter.res
+"#;
+        let panel = PanelSpec::from_yaml_str(yaml).unwrap();
+        assert_eq!(
+            panel.sections[0].controls[0].title.as_deref(),
+            Some("PATCHSCREEN · MINI")
+        );
+        assert_eq!(
+            panel.sections[0].controls[0].variant.as_deref(),
+            Some("amber_backlight")
+        );
+        let report = validate_panel(&panel, Some(&profile));
+        assert!(report.ok, "unexpected errors: {:?}", report.errors);
+
+        // Both JSON (Hub API) and canonical YAML (Editor export) preserve title and variant.
+        let json = serde_json::to_string(&panel).unwrap();
+        assert!(json.contains("\"title\":\"PATCHSCREEN · MINI\""));
+        assert!(json.contains("\"variant\":\"amber_backlight\""));
+        let canon = panel.to_canonical_yaml().unwrap();
+        assert!(canon.contains("PATCHSCREEN · MINI"));
+        assert!(canon.contains("amber_backlight"));
+
+        // XSS in display.title or display.variant is caught by scan_hygiene.
+        let mut xss = panel.clone();
+        xss.sections[0].controls[0].title = Some("<script>evil()</script>".into());
+        xss.sections[0].controls[0].variant = Some("https://evil.example/x".into());
+        let xss_rep = validate_panel(&xss, Some(&profile));
+        assert!(!xss_rep.ok);
+        assert!(
+            xss_rep
+                .errors
+                .iter()
+                .filter(|e| e.code == "HYGIENE_VIOLATION")
+                .count()
+                >= 2
+        );
+
+        // Reserved `meta.*` keys are rejected on wheel and patch_bay (display-only).
+        let mut bad_meta = panel.clone();
+        bad_meta.sections[0].controls[1].param = Some("meta.patch_name".into());
+        bad_meta.sections[0].controls[2].param = Some("meta.mod_routes".into());
+        let meta_rep = validate_panel(&bad_meta, Some(&profile));
+        assert!(!meta_rep.ok);
+        assert!(
+            meta_rep
+                .errors
+                .iter()
+                .any(|e| e.code == "PARAM_NOT_FOUND" && e.path.contains("controls[1].param"))
+        );
+        assert!(
+            meta_rep
+                .errors
+                .iter()
+                .any(|e| e.code == "PARAM_NOT_FOUND" && e.path.contains("controls[2].param"))
+        );
     }
 }

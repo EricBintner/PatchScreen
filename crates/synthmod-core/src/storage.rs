@@ -11,10 +11,12 @@ use crate::golden::{GoldenFailure, GoldenReport};
 use crate::hooks::{
     HookError, compute_checksum, decode_i7_offset64, decode_i14_twos_comp_le, decode_u7,
     decode_u14_be, decode_u14_le, emu_ones_comp_7f_skip, encode_i7_offset64,
-    encode_i14_twos_comp_le, encode_u7, encode_u14_be, encode_u14_le, format_hex_bytes,
-    pack_7to8_lsb, pack_7to8_msb, pack_nibbles_be, pack_nibbles_le, parse_hex_bytes, read_bitfield,
-    roland_mod128_checksum, unpack_7to8_lsb, unpack_7to8_msb, unpack_nibbles_be, unpack_nibbles_le,
-    verify_sum_mod128, write_bitfield, yamaha_twos_comp_7bit,
+    encode_i14_twos_comp_le, encode_u7, encode_u14_be, encode_u14_le, encode_u28_le,
+    format_hex_bytes, pack_7to8_lsb, pack_7to8_msb, pack_nibbles_be, pack_nibbles_le,
+    parse_hex_bytes, read_bitfield, roland_mod128_checksum, unpack_7to8_lsb, unpack_7to8_msb,
+    unpack_nibbles_be, unpack_nibbles_le, verify_emu_ones_comp_7f_skip,
+    verify_roland_mod128_checksum, verify_sum_mod128, verify_yamaha_twos_comp_7bit,
+    write_bitfield, yamaha_twos_comp_7bit,
 };
 use crate::profile::{FrameToken, Profile, ProfileError};
 
@@ -194,13 +196,17 @@ impl Default for ClosedLoopBytes {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddressBlockDef {
     pub id: String,
     pub addr_base_4b: [u8; 4],
     pub size_4b: [u8; 4],
     #[serde(default)]
     pub payload_offset: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_addr_byte: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank_addr_byte: Option<u8>,
 }
 
 impl AddressBlockDef {
@@ -212,19 +218,38 @@ impl AddressBlockDef {
             | (self.size_4b[3] as usize & 0x7F)
     }
 
-    /// Computes a slot-offset 4-byte address using 7-bit carry math.
+    fn apply_slot_offset(mut addr: [u8; 4], slot: u16, slot_byte_idx: usize) -> [u8; 4] {
+        let mut carry = slot as u32;
+        for b in addr[..=slot_byte_idx.min(3)].iter_mut().rev() {
+            if carry == 0 {
+                break;
+            }
+            let sum = (*b as u32 & 0x7F) + carry;
+            *b = (sum & 0x7F) as u8;
+            carry = sum >> 7;
+        }
+        addr
+    }
+
+    /// Computes a slot-offset 4-byte address using 7-bit carry math starting at
+    /// `slot_addr_byte` (defaulting to byte `3` when unspecified).
     pub fn addr_for_slot(&self, slot: u16) -> [u8; 4] {
-        let base = ((self.addr_base_4b[0] as u32 & 0x7F) << 21)
-            | ((self.addr_base_4b[1] as u32 & 0x7F) << 14)
-            | ((self.addr_base_4b[2] as u32 & 0x7F) << 7)
-            | (self.addr_base_4b[3] as u32 & 0x7F);
-        let addr = base.wrapping_add(slot as u32);
-        [
-            ((addr >> 21) & 0x7F) as u8,
-            ((addr >> 14) & 0x7F) as u8,
-            ((addr >> 7) & 0x7F) as u8,
-            (addr & 0x7F) as u8,
-        ]
+        let base = self.addr_base_4b.map(|b| b & 0x7F);
+        let s_idx = self.slot_addr_byte.unwrap_or(3).min(3) as usize;
+        Self::apply_slot_offset(base, slot, s_idx)
+    }
+
+    /// Computes a bank-and-slot-offset 4-byte address (e.g. Roland `JV-1080` where byte `0`
+    /// selects `bank.wire_id` `0x11..0x14` and byte `1` selects patch `slot` `0x00..0x7F`
+    /// while leaving block sub-address bytes `2..=3` intact).
+    pub fn addr_for_bank_slot(&self, bank: &StorageBank, slot: u16) -> [u8; 4] {
+        let mut base = self.addr_base_4b.map(|b| b & 0x7F);
+        if let Some(b_idx) = self.bank_addr_byte {
+            let idx = (b_idx as usize).min(3);
+            base[idx] = (bank.wire_id & 0x7F) as u8;
+        }
+        let s_idx = self.slot_addr_byte.unwrap_or(3).min(3) as usize;
+        Self::apply_slot_offset(base, slot, s_idx)
     }
 }
 
@@ -244,6 +269,8 @@ pub struct StorageTransfer {
     pub kind: TransferKind,
     #[serde(default)]
     pub request_frame: Vec<FrameToken>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub write_header_frame: Vec<FrameToken>,
     #[serde(default)]
     pub write_frame: Vec<FrameToken>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -352,9 +379,24 @@ impl StorageChecksum {
             return Ok(());
         }
         let expected = match self.hook.as_str() {
-            "emu_ones_comp_7f_skip" => emu_ones_comp_7f_skip(slice),
-            "roland_mod128_checksum" => roland_mod128_checksum(slice),
-            "yamaha_twos_comp_7bit" => yamaha_twos_comp_7bit(slice),
+            "emu_ones_comp_7f_skip" => {
+                if verify_emu_ones_comp_7f_skip(slice, rx) {
+                    return Ok(());
+                }
+                emu_ones_comp_7f_skip(slice)
+            }
+            "roland_mod128_checksum" => {
+                if verify_roland_mod128_checksum(slice, rx) {
+                    return Ok(());
+                }
+                roland_mod128_checksum(slice)
+            }
+            "yamaha_twos_comp_7bit" => {
+                if verify_yamaha_twos_comp_7bit(slice, rx) {
+                    return Ok(());
+                }
+                yamaha_twos_comp_7bit(slice)
+            }
             "sum_mod128" => {
                 if verify_sum_mod128(slice, rx, self.accept_7f_wildcard) {
                     return Ok(());
@@ -731,6 +773,25 @@ impl StorageSpec {
             )));
         }
 
+        for block in &self.transfer.blocks {
+            if let Some(s_idx) = block.slot_addr_byte
+                && s_idx > 3
+            {
+                return Err(StorageError::Validation(format!(
+                    "storage block '{}' slot_addr_byte {s_idx} exceeds 4-byte address index 0..=3",
+                    block.id
+                )));
+            }
+            if let Some(b_idx) = block.bank_addr_byte
+                && b_idx > 3
+            {
+                return Err(StorageError::Validation(format!(
+                    "storage block '{}' bank_addr_byte {b_idx} exceeds 4-byte address index 0..=3",
+                    block.id
+                )));
+            }
+        }
+
         if self.transfer.kind == TransferKind::BankContainer {
             let bc = self.transfer.bank_container.as_ref().ok_or_else(|| {
                 StorageError::Validation(
@@ -822,9 +883,43 @@ impl StorageSpec {
             self.checksum.hook != "none" && self.checksum.over == ChecksumOver::UnpackedToWire;
         let end_off = self.checksum.effective_end_offset();
 
+        // Optional leading header packet (e.g. E-MU 36-byte `0x10 0x03` Closed-Loop Preset Dump Header).
+        // Accepted seamlessly when present, and backward-compatible when omitted on legacy data-only vectors.
+        let data_messages = if !self.transfer.write_header_frame.is_empty()
+            && frame_matches_header_prefix(&messages[0], &self.transfer.write_header_frame)
+            && !frame_matches_header_prefix(&messages[0], &self.transfer.write_frame)
+        {
+            let hdr = &messages[0];
+            if hdr.len() >= 2 && hdr[0] == 0xF0 && hdr[hdr.len() - 1] == 0xF7 {
+                ensure_all_7bit("write_header_frame", &hdr[1..hdr.len() - 1])?;
+            }
+            if wire_cksum && frame_has_checksum_token(&self.transfer.write_header_frame) {
+                if hdr.len() <= self.checksum.start_offset + end_off {
+                    return Err(StorageError::InvalidLength {
+                        context: "write_header_frame checksum".into(),
+                        expected: self.checksum.start_offset + end_off + 1,
+                        actual: hdr.len(),
+                    });
+                }
+                let ck_idx = hdr.len() - end_off;
+                self.checksum
+                    .verify_slice(&hdr[self.checksum.start_offset..ck_idx], hdr[ck_idx])?;
+            }
+            if messages.len() < 2 {
+                return Err(StorageError::InvalidLength {
+                    context: "unpack_dump data packets after write_header_frame".into(),
+                    expected: 2,
+                    actual: messages.len(),
+                });
+            }
+            &messages[1..]
+        } else {
+            messages
+        };
+
         let mut packed = Vec::new();
         let mut unpacked_to_wire_rx: Option<u8> = None;
-        for (idx, msg) in messages.iter().enumerate() {
+        for (idx, msg) in data_messages.iter().enumerate() {
             if wire_cksum {
                 if msg.len() <= self.checksum.start_offset + end_off {
                     return Err(StorageError::InvalidLength {
@@ -1105,22 +1200,47 @@ impl StorageSpec {
 
         let wire_cksum = self.checksum.hook != "none" && self.checksum.over == ChecksumOver::Wire;
         let end_off = self.checksum.effective_end_offset();
+        let hdr_has_ck = frame_has_checksum_token(&self.transfer.write_header_frame);
+        let data_has_ck = frame_has_checksum_token(&self.transfer.write_frame);
 
-        let frames = match self.transfer.kind {
+        let frames: Vec<(Vec<u8>, bool)> = match self.transfer.kind {
             TransferKind::SinglePacket | TransferKind::BankContainer => {
-                vec![render_frame(
-                    &self.transfer.write_frame,
-                    RenderParams {
-                        device_id,
-                        bank,
-                        slot,
-                        packet_num: 0,
-                        packet_count: 1,
-                        addr_4b: None,
-                        size_4b: None,
-                        payload: &packed,
-                    },
-                )?]
+                let mut out = Vec::with_capacity(2);
+                if !self.transfer.write_header_frame.is_empty() {
+                    out.push((
+                        render_frame(
+                            &self.transfer.write_header_frame,
+                            RenderParams {
+                                device_id,
+                                bank,
+                                slot,
+                                packet_num: 0,
+                                packet_count: 1,
+                                addr_4b: None,
+                                size_4b: None,
+                                payload: &packed,
+                            },
+                        )?,
+                        hdr_has_ck,
+                    ));
+                }
+                out.push((
+                    render_frame(
+                        &self.transfer.write_frame,
+                        RenderParams {
+                            device_id,
+                            bank,
+                            slot,
+                            packet_num: 0,
+                            packet_count: 1,
+                            addr_4b: None,
+                            size_4b: None,
+                            payload: &packed,
+                        },
+                    )?,
+                    data_has_ck,
+                ));
+                out
             }
             TransferKind::MultiPacketChunked => {
                 let chunk_size = self
@@ -1134,21 +1254,43 @@ impl StorageSpec {
                     packed.chunks(chunk_size).collect()
                 };
                 let count = chunks.len();
-                let mut out = Vec::with_capacity(count);
+                let extra_hdr = usize::from(!self.transfer.write_header_frame.is_empty());
+                let mut out = Vec::with_capacity(count + extra_hdr);
+                if !self.transfer.write_header_frame.is_empty() {
+                    out.push((
+                        render_frame(
+                            &self.transfer.write_header_frame,
+                            RenderParams {
+                                device_id,
+                                bank,
+                                slot,
+                                packet_num: 0,
+                                packet_count: count,
+                                addr_4b: None,
+                                size_4b: None,
+                                payload: &packed,
+                            },
+                        )?,
+                        hdr_has_ck,
+                    ));
+                }
                 for (i, chunk) in chunks.iter().enumerate() {
-                    out.push(render_frame(
-                        &self.transfer.write_frame,
-                        RenderParams {
-                            device_id,
-                            bank,
-                            slot,
-                            packet_num: i,
-                            packet_count: count,
-                            addr_4b: None,
-                            size_4b: None,
-                            payload: chunk,
-                        },
-                    )?);
+                    out.push((
+                        render_frame(
+                            &self.transfer.write_frame,
+                            RenderParams {
+                                device_id,
+                                bank,
+                                slot,
+                                packet_num: i,
+                                packet_count: count,
+                                addr_4b: None,
+                                size_4b: None,
+                                payload: chunk,
+                            },
+                        )?,
+                        data_has_ck,
+                    ));
                 }
                 out
             }
@@ -1163,19 +1305,22 @@ impl StorageSpec {
                     let count = chunks.len();
                     let mut out = Vec::with_capacity(count);
                     for (i, chunk) in chunks.iter().enumerate() {
-                        out.push(render_frame(
-                            &self.transfer.write_frame,
-                            RenderParams {
-                                device_id,
-                                bank,
-                                slot,
-                                packet_num: i,
-                                packet_count: count,
-                                addr_4b: None,
-                                size_4b: None,
-                                payload: chunk,
-                            },
-                        )?);
+                        out.push((
+                            render_frame(
+                                &self.transfer.write_frame,
+                                RenderParams {
+                                    device_id,
+                                    bank,
+                                    slot,
+                                    packet_num: i,
+                                    packet_count: count,
+                                    addr_4b: None,
+                                    size_4b: None,
+                                    payload: chunk,
+                                },
+                            )?,
+                            data_has_ck,
+                        ));
                     }
                     out
                 } else {
@@ -1195,20 +1340,23 @@ impl StorageSpec {
                                 actual: packed.len(),
                             });
                         };
-                        let addr = block.addr_for_slot(slot);
-                        out.push(render_frame(
-                            &self.transfer.write_frame,
-                            RenderParams {
-                                device_id,
-                                bank,
-                                slot,
-                                packet_num: i,
-                                packet_count: self.transfer.blocks.len(),
-                                addr_4b: Some(addr),
-                                size_4b: Some(block.size_4b),
-                                payload: &packed[cursor..end],
-                            },
-                        )?);
+                        let addr = block.addr_for_bank_slot(bank, slot);
+                        out.push((
+                            render_frame(
+                                &self.transfer.write_frame,
+                                RenderParams {
+                                    device_id,
+                                    bank,
+                                    slot,
+                                    packet_num: i,
+                                    packet_count: self.transfer.blocks.len(),
+                                    addr_4b: Some(addr),
+                                    size_4b: Some(block.size_4b),
+                                    payload: &packed[cursor..end],
+                                },
+                            )?,
+                            data_has_ck,
+                        ));
                         cursor = end;
                     }
                     out
@@ -1217,8 +1365,8 @@ impl StorageSpec {
         };
 
         let mut finalized = Vec::with_capacity(frames.len());
-        for mut frame in frames {
-            if wire_cksum {
+        for (mut frame, apply_ck) in frames {
+            if apply_ck && wire_cksum {
                 if frame.len() <= self.checksum.start_offset + end_off {
                     return Err(StorageError::InvalidLength {
                         context: "encoded frame checksum".into(),
@@ -1231,7 +1379,7 @@ impl StorageSpec {
                     .checksum
                     .compute_slice(&frame[self.checksum.start_offset..ck_idx])?;
                 frame[ck_idx] = ck;
-            } else if let Some(ck) = unpacked_to_wire_ck {
+            } else if apply_ck && let Some(ck) = unpacked_to_wire_ck {
                 if frame.len() <= end_off {
                     return Err(StorageError::InvalidLength {
                         context: "encoded frame unpacked_to_wire checksum".into(),
@@ -1338,16 +1486,70 @@ impl StorageSpec {
             .transfer
             .blocks
             .first()
-            .map(|b| b.addr_for_slot(slot));
+            .map(|b| b.addr_for_bank_slot(bank, slot));
         let size_4b = self.transfer.blocks.first().map(|b| b.size_4b);
+        self.render_single_request_frame(device_id, bank, slot, 0, 1, addr_4b, size_4b)
+    }
+
+    /// Renders all `transfer.request_frame` messages required to read a complete patch/bank:
+    /// one checksummed `RQ1` request frame per block on `MultiBlockAddressed` profiles,
+    /// or a single-element `Vec` for all other transfer kinds.
+    pub fn render_request_frames(
+        &self,
+        device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+    ) -> Result<Vec<Vec<u8>>, StorageError> {
+        if device_id == 0x7F {
+            return Err(StorageError::BroadcastIdRefused);
+        }
+        if self.transfer.request_frame.is_empty() {
+            return Err(StorageError::Unsupported(
+                "storage profile defines no transfer.request_frame".into(),
+            ));
+        }
+        if self.transfer.kind == TransferKind::MultiBlockAddressed
+            && !self.transfer.blocks.is_empty()
+        {
+            let count = self.transfer.blocks.len();
+            let mut frames = Vec::with_capacity(count);
+            for (i, block) in self.transfer.blocks.iter().enumerate() {
+                let addr = block.addr_for_bank_slot(bank, slot);
+                frames.push(self.render_single_request_frame(
+                    device_id,
+                    bank,
+                    slot,
+                    i,
+                    count,
+                    Some(addr),
+                    Some(block.size_4b),
+                )?);
+            }
+            Ok(frames)
+        } else {
+            Ok(vec![self.render_request_frame(device_id, bank, slot)?])
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_single_request_frame(
+        &self,
+        device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+        packet_num: usize,
+        packet_count: usize,
+        addr_4b: Option<[u8; 4]>,
+        size_4b: Option<[u8; 4]>,
+    ) -> Result<Vec<u8>, StorageError> {
         let mut frame = render_frame(
             &self.transfer.request_frame,
             RenderParams {
                 device_id,
                 bank,
                 slot,
-                packet_num: 0,
-                packet_count: 1,
+                packet_num,
+                packet_count,
                 addr_4b,
                 size_4b,
                 payload: &[],
@@ -1355,11 +1557,7 @@ impl StorageSpec {
         )?;
         if self.checksum.hook != "none"
             && self.checksum.over == ChecksumOver::Wire
-            && self
-                .transfer
-                .request_frame
-                .iter()
-                .any(|t| matches!(t, FrameToken::Var(v) if v == "$checksum"))
+            && frame_has_checksum_token(&self.transfer.request_frame)
         {
             let end_off = self.checksum.effective_end_offset();
             if frame.len() > self.checksum.start_offset + end_off {
@@ -1536,6 +1734,50 @@ fn run_single_storage_golden(
 // Internal Helpers
 // ---------------------------------------------------------------------------
 
+fn frame_has_checksum_token(tokens: &[FrameToken]) -> bool {
+    tokens
+        .iter()
+        .any(|t| matches!(t, FrameToken::Var(v) if v == "$checksum"))
+}
+
+/// Checks whether `msg` matches the leading command prefix of `tokens` (including any `$device_id`
+/// 1-byte wildcard up to the first non-device-id variable token) and ends with `0xF7` when the
+/// template ends with `0xF7`.
+fn frame_matches_header_prefix(msg: &[u8], tokens: &[FrameToken]) -> bool {
+    if tokens.is_empty() || msg.is_empty() {
+        return false;
+    }
+    if matches!(tokens.last(), Some(FrameToken::Byte(0xF7))) && msg.last() != Some(&0xF7) {
+        return false;
+    }
+    let mut pos = 0usize;
+    let mut matched_literal_after_f0 = false;
+    for tok in tokens {
+        match tok {
+            FrameToken::Byte(expected) => {
+                if msg.get(pos) != Some(expected) {
+                    return false;
+                }
+                if pos > 0 {
+                    matched_literal_after_f0 = true;
+                }
+                pos += 1;
+            }
+            FrameToken::Var(v) if v == "$device_id" => {
+                let Some(&b) = msg.get(pos) else {
+                    return false;
+                };
+                if b > 0x7F {
+                    return false;
+                }
+                pos += 1;
+            }
+            FrameToken::Var(_) => break,
+        }
+    }
+    matched_literal_after_f0
+}
+
 fn ensure_all_7bit(context: &str, bytes: &[u8]) -> Result<(), StorageError> {
     for &b in bytes {
         if b > 0x7F {
@@ -1688,6 +1930,9 @@ fn render_frame(tokens: &[FrameToken], p: RenderParams<'_>) -> Result<Vec<u8>, S
                 }
                 "$byte_count_14be" => {
                     out.extend_from_slice(&encode_u14_be(p.payload.len() as i32)?)
+                }
+                "$byte_count_28le" => {
+                    out.extend_from_slice(&encode_u28_le(p.payload.len() as u32)?)
                 }
                 "$addr_4b" => {
                     let addr = p.addr_4b.unwrap_or([0, 0, 0, 0]);
@@ -2040,12 +2285,14 @@ mod tests {
                         addr_base_4b: [0x11, 0x00, 0x00, 0x00],
                         size_4b: [0x00, 0x00, 0x00, 0x04],
                         payload_offset: 9,
+                        ..AddressBlockDef::default()
                     },
                     AddressBlockDef {
                         id: "tone1".into(),
                         addr_base_4b: [0x11, 0x00, 0x10, 0x00],
                         size_4b: [0x00, 0x00, 0x00, 0x06],
                         payload_offset: 9,
+                        ..AddressBlockDef::default()
                     },
                 ],
                 ..StorageTransfer::default()
@@ -2371,5 +2618,213 @@ mod tests {
             spec.unpack_dump(&[bad]),
             Err(StorageError::ChecksumMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn emu_write_header_frame_10_03_and_7f_hook_delegation() {
+        let spec = StorageSpec {
+            tier: StorageTier::SlotReadWriteWithNames,
+            verification: VerificationTier::OfficialBeta,
+            preserve_unknown_bytes: true,
+            edit_buffer: None,
+            banks: vec![make_test_bank("user0", true, StorageMedium::Flash, vec![])],
+            discovery: None,
+            transfer: StorageTransfer {
+                kind: TransferKind::MultiPacketChunked,
+                request_frame: vec![],
+                write_header_frame: vec![
+                    FrameToken::Byte(0xF0),
+                    FrameToken::Byte(0x18),
+                    FrameToken::Byte(0x0F),
+                    FrameToken::Var("$device_id".into()),
+                    FrameToken::Byte(0x55),
+                    FrameToken::Byte(0x10),
+                    FrameToken::Byte(0x03),
+                    FrameToken::Var("$slot_lsb".into()),
+                    FrameToken::Var("$slot_msb".into()),
+                    FrameToken::Var("$byte_count_28le".into()),
+                    FrameToken::Byte(0x4D),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x12),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x1C),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x04),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x22),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x03),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x0A),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x24),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Byte(0x48),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Var("$rom_id_lsb".into()),
+                    FrameToken::Var("$rom_id_msb".into()),
+                    FrameToken::Byte(0xF7),
+                ],
+                write_frame: vec![
+                    FrameToken::Byte(0xF0),
+                    FrameToken::Byte(0x18),
+                    FrameToken::Byte(0x0F),
+                    FrameToken::Var("$device_id".into()),
+                    FrameToken::Byte(0x55),
+                    FrameToken::Byte(0x10),
+                    FrameToken::Byte(0x04),
+                    FrameToken::Var("$packet_num_lsb".into()),
+                    FrameToken::Byte(0x00),
+                    FrameToken::Var("$data".into()),
+                    FrameToken::Var("$checksum".into()),
+                    FrameToken::Byte(0xF7),
+                ],
+                max_packet_payload_bytes: Some(244),
+                closed_loop: Some(ClosedLoopBytes::default()),
+                ..StorageTransfer::default()
+            },
+            packing: StoragePacking {
+                codec: PackingCodec::Raw7bit,
+                payload_offset: 9,
+                unpacked_len: 1502,
+            },
+            // Exercise `accept_7f_wildcard: false` to prove `verify_slice` delegates
+            // directly to `hooks::verify_emu_ones_comp_7f_skip` (where 0x7F is intrinsic).
+            checksum: StorageChecksum {
+                hook: "emu_ones_comp_7f_skip".into(),
+                accept_7f_wildcard: false,
+                over: ChecksumOver::Wire,
+                start_offset: 9,
+                end_offset_from_end: 2,
+            },
+            name_query: None,
+            name_format: NameFormatSpec::default(),
+            field_map: vec![],
+            quirks: StorageQuirks::default(),
+        };
+
+        let mut bank = spec.bank_by_id("user0").unwrap().clone();
+        bank.rom_id = Some(14);
+        let payload: Vec<u8> = (0..1502).map(|i| (i % 120) as u8).collect();
+        let mut frames = spec.encode_dump(0x02, &bank, 5, &payload).unwrap();
+
+        // 1 header packet (`0x10 0x03`, 36 bytes) + 7 data packets (`0x10 0x04`) = 8 frames.
+        assert_eq!(frames.len(), 8);
+        assert_eq!(frames[0].len(), 36);
+        assert_eq!(&frames[0][0..7], &[0xF0, 0x18, 0x0F, 0x02, 0x55, 0x10, 0x03]);
+        assert_eq!(&frames[0][7..9], &[0x05, 0x00]); // slot 5
+        assert_eq!(&frames[0][9..13], &[0x5E, 0x0B, 0x00, 0x00]); // 1502 in u28_le
+        assert_eq!(&frames[0][33..36], &[0x0E, 0x00, 0xF7]); // rom_id 14 untouched (no checksum overwrite!)
+
+        // Header-only buffer must return InvalidLength so LiveDinTransport keeps reading packets 1..=7.
+        assert!(matches!(
+            spec.unpack_dump(&frames[0..1]),
+            Err(StorageError::InvalidLength { .. })
+        ));
+
+        // 0x7F sentinel accepted on data packet even with `accept_7f_wildcard: false`.
+        let p2_len = frames[2].len();
+        frames[2][p2_len - 2] = 0x7F;
+
+        // Unpacks both 8-frame headered dump AND legacy 7-frame headerless dump identically.
+        assert_eq!(spec.unpack_dump(&frames).unwrap(), payload);
+        assert_eq!(spec.unpack_dump(&frames[1..]).unwrap(), payload);
+    }
+
+    #[test]
+    fn roland_jv1080_bank_and_slot_addr_bytes_and_multi_block_requests() {
+        let mut preset_b = make_test_bank("preset_b", false, StorageMedium::Rom, vec![]);
+        preset_b.wire_id = 0x13;
+        let mut user = make_test_bank("user", true, StorageMedium::Ram, vec![]);
+        user.wire_id = 0x11;
+
+        let spec = StorageSpec {
+            tier: StorageTier::SlotReadWriteWithNames,
+            verification: VerificationTier::OfficialBeta,
+            preserve_unknown_bytes: true,
+            edit_buffer: None,
+            banks: vec![user.clone(), preset_b.clone()],
+            discovery: None,
+            transfer: StorageTransfer {
+                kind: TransferKind::MultiBlockAddressed,
+                request_frame: vec![
+                    FrameToken::Byte(0xF0),
+                    FrameToken::Byte(0x41),
+                    FrameToken::Var("$device_id".into()),
+                    FrameToken::Byte(0x6A),
+                    FrameToken::Byte(0x11),
+                    FrameToken::Var("$addr_4b".into()),
+                    FrameToken::Var("$size_4b".into()),
+                    FrameToken::Var("$checksum".into()),
+                    FrameToken::Byte(0xF7),
+                ],
+                write_frame: vec![
+                    FrameToken::Byte(0xF0),
+                    FrameToken::Byte(0x41),
+                    FrameToken::Var("$device_id".into()),
+                    FrameToken::Byte(0x6A),
+                    FrameToken::Byte(0x12),
+                    FrameToken::Var("$addr_4b".into()),
+                    FrameToken::Var("$data".into()),
+                    FrameToken::Var("$checksum".into()),
+                    FrameToken::Byte(0xF7),
+                ],
+                blocks: vec![
+                    AddressBlockDef {
+                        id: "common".into(),
+                        addr_base_4b: [0x11, 0x00, 0x00, 0x00],
+                        size_4b: [0x00, 0x00, 0x00, 0x04],
+                        payload_offset: 9,
+                        bank_addr_byte: Some(0),
+                        slot_addr_byte: Some(1),
+                    },
+                    AddressBlockDef {
+                        id: "tone1".into(),
+                        addr_base_4b: [0x11, 0x00, 0x10, 0x00],
+                        size_4b: [0x00, 0x00, 0x00, 0x06],
+                        payload_offset: 9,
+                        bank_addr_byte: Some(0),
+                        slot_addr_byte: Some(1),
+                    },
+                ],
+                ..StorageTransfer::default()
+            },
+            packing: StoragePacking {
+                codec: PackingCodec::Raw7bit,
+                payload_offset: 9,
+                unpacked_len: 10,
+            },
+            checksum: StorageChecksum {
+                hook: "roland_mod128_checksum".into(),
+                accept_7f_wildcard: false,
+                over: ChecksumOver::Wire,
+                start_offset: 5,
+                end_offset_from_end: 2,
+            },
+            name_query: None,
+            name_format: NameFormatSpec::default(),
+            field_map: vec![],
+            quirks: StorageQuirks::default(),
+        };
+
+        // User bank (0x11), slot 5 modifies addr[1]=0x05 while preserving addr[2..=3] ([0x00,0x00] / [0x10,0x00]).
+        let payload: Vec<u8> = (1..=10u8).collect();
+        let dt1 = spec.encode_dump(0x10, &user, 5, &payload).unwrap();
+        assert_eq!(dt1.len(), 2);
+        assert_eq!(&dt1[0][5..9], &[0x11, 0x05, 0x00, 0x00]);
+        assert_eq!(&dt1[1][5..9], &[0x11, 0x05, 0x10, 0x00]);
+        assert_eq!(spec.unpack_dump(&dt1).unwrap(), payload);
+
+        // Preset B (0x13), slot 42 (0x2A) renders 2 distinct RQ1 request frames with valid Roland checksums.
+        let rq1 = spec.render_request_frames(0x10, &preset_b, 42).unwrap();
+        assert_eq!(rq1.len(), 2);
+        assert_eq!(&rq1[0][5..9], &[0x13, 0x2A, 0x00, 0x00]);
+        assert_eq!(&rq1[1][5..9], &[0x13, 0x2A, 0x10, 0x00]);
+        for req in &rq1 {
+            let ck_idx = req.len() - 2;
+            assert!(verify_roland_mod128_checksum(&req[5..ck_idx], req[ck_idx]));
+        }
     }
 }

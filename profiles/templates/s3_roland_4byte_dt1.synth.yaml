@@ -104,8 +104,8 @@ storage:
     request_frame: [0xF0, 0x41, "$device_id", 0x6A, 0x11, "$addr_4b", "$size_4b", "$checksum", 0xF7]
     write_frame: [0xF0, 0x41, "$device_id", 0x6A, 0x12, "$addr_4b", "$data", "$checksum", 0xF7]
     blocks:
-      - { id: common, addr_base_4b: [0x11, 0x00, 0x00, 0x00], size_4b: [0x00, 0x00, 0x00, 0x0A], payload_offset: 9 }
-      - { id: tone1,  addr_base_4b: [0x11, 0x00, 0x10, 0x00], size_4b: [0x00, 0x00, 0x00, 0x04], payload_offset: 9 }
+      - { id: common, addr_base_4b: [0x11, 0x00, 0x00, 0x00], size_4b: [0x00, 0x00, 0x00, 0x0A], payload_offset: 9, bank_addr_byte: 0, slot_addr_byte: 1 }
+      - { id: tone1,  addr_base_4b: [0x11, 0x00, 0x10, 0x00], size_4b: [0x00, 0x00, 0x00, 0x04], payload_offset: 9, bank_addr_byte: 0, slot_addr_byte: 1 }
   packing:
     codec: raw_7bit
     payload_offset: 9

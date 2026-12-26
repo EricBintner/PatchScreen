@@ -1204,8 +1204,8 @@ pub fn validate_controller_and_map(
                                     "UNVERIFIED_NRPN",
                                     format!("{bpath}.param"),
                                     format!(
-                                        "parameter '{}' uses NRPN codec '{}' without explicit fast_path_nrpn (falls back to index {})",
-                                        param.id, param.codec_ref, param.index
+                                        "parameter '{}' uses NRPN codec '{}' without explicit fast_path_nrpn or param_id_wire (hardware TX suppressed until verified)",
+                                        param.id, param.codec_ref
                                     ),
                                 );
                             }

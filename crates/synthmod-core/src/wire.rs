@@ -576,7 +576,7 @@ pub struct PatchDto {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SettingsDto {
     pub inst_id: String,
     #[serde(default)]
@@ -585,6 +585,8 @@ pub struct SettingsDto {
     pub midi_in_port: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub midi_out_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub midi_out_port_b: Option<String>,
     #[serde(default)]
     pub sysex_device_id: u8,
     #[serde(default)]
@@ -838,6 +840,7 @@ mod tests {
             display_name: "XL-7".into(),
             midi_in_port: None,
             midi_out_port: None,
+            midi_out_port_b: Some("Proteus Port B".into()),
             sysex_device_id: 0,
             packet_delay_ms: 15,
             soft_thru: "auto".into(),

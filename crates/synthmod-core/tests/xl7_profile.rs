@@ -1,8 +1,11 @@
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use synthmod_core::{
-    BinaryEncoding, GoldenDirection, LayerScope, ParamDefault, Profile, ProfileError,
-    ProfileReadiness, RxContext, ValueType, run_golden_tests, run_storage_golden_tests,
+    BinaryEncoding, ControllerMapSpec, ControllerSpec, GoldenDirection, HardwareOverlay,
+    LayerScope, PanelSpec, ParamDefault, Profile, ProfileError, ProfileReadiness, RxContext,
+    ValueType, run_golden_tests, run_storage_golden_tests, validate_controller,
+    validate_controller_and_map, validate_panel,
 };
 
 fn xl7_yaml_path() -> PathBuf {
@@ -282,4 +285,122 @@ fn loads_proteus2000_full_736_param_parity_and_32_part_decode() {
     assert_eq!(report.values[1].param_id, "multitimbral.channel_enable");
     assert_eq!(report.values[1].part, 17);
     assert_eq!(report.values[1].value, 1);
+}
+
+fn collect_yaml_files(dir: &Path, suffix: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("read_dir {}: {e}", dir.display()))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(suffix))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn validates_all_shipped_profiles_templates_overlays_panels_and_controllers() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let profiles_dir = repo_root.join("profiles");
+    let templates_dir = profiles_dir.join("templates");
+    let overlays_dir = profiles_dir.join("overlays");
+    let panels_dir = repo_root.join("panels");
+    let controllers_dir = repo_root.join("controllers");
+
+    let mut profiles_by_id = BTreeMap::new();
+    let mut profile_paths = collect_yaml_files(&profiles_dir, ".synth.yaml");
+    profile_paths.extend(collect_yaml_files(&templates_dir, ".synth.yaml"));
+    assert!(
+        profile_paths.len() >= 14,
+        "expected >=14 profiles+templates, got {}",
+        profile_paths.len()
+    );
+
+    for path in &profile_paths {
+        let profile = Profile::load_from_path(path)
+            .unwrap_or_else(|e| panic!("profile {} failed to load: {e}", path.display()));
+        let g = run_golden_tests(&profile).unwrap();
+        assert!(
+            g.is_ok(),
+            "golden failures in {}: {:?}",
+            path.display(),
+            g.failures
+        );
+        let sg = run_storage_golden_tests(&profile).unwrap();
+        assert!(
+            sg.is_ok(),
+            "storage golden failures in {}: {:?}",
+            path.display(),
+            sg.failures
+        );
+        if path.parent() == Some(profiles_dir.as_path()) {
+            profiles_by_id.insert(profile.meta.id.clone(), profile);
+        }
+    }
+
+    // Matrix-1000: all 12 live-edit parameters must have unique wire IDs (zero 0x06 collision).
+    let m1k = &profiles_by_id["oberheim.matrix_1000"];
+    assert_eq!(m1k.parameters.len(), 12);
+    let m1k_wires: BTreeSet<Vec<u8>> = m1k
+        .parameters
+        .iter()
+        .filter_map(|p| p.param_id_wire.clone())
+        .collect();
+    assert_eq!(m1k_wires.len(), 12);
+
+    // Roland JV-1080: 5-block RQ1 request frames and non-zero slot/bank address offsets.
+    let jv = &profiles_by_id["roland.jv_1080"];
+    let jv_storage = jv.storage.as_ref().unwrap();
+    let preset_b = jv_storage.bank_by_id("preset_b").unwrap();
+    let rq1_frames = jv_storage.render_request_frames(0x10, preset_b, 5).unwrap();
+    assert_eq!(rq1_frames.len(), 5);
+    assert_eq!(&rq1_frames[0][5..9], &[0x13, 0x05, 0x00, 0x00]);
+    assert_eq!(&rq1_frames[1][5..9], &[0x13, 0x05, 0x10, 0x00]);
+    assert_eq!(&rq1_frames[4][5..9], &[0x13, 0x05, 0x16, 0x00]);
+
+    // Overlays
+    let overlays = HardwareOverlay::load_dir(&overlays_dir).unwrap();
+    assert!(overlays.len() >= 3);
+
+    // Panels + display.title JSON preservation across shipped faceplates
+    let panel_paths = collect_yaml_files(&panels_dir, ".panel.yaml");
+    assert!(panel_paths.len() >= 4);
+    let mut display_titles_found = 0usize;
+    for path in &panel_paths {
+        let panel = PanelSpec::load_from_path(path).unwrap();
+        let target_profile = profiles_by_id
+            .get(&panel.profile_id)
+            .unwrap_or_else(|| panic!("missing profile '{}' for {}", panel.profile_id, path.display()));
+        let rep = validate_panel(&panel, Some(target_profile));
+        assert!(
+            rep.ok,
+            "panel {} validation errors: {:?}",
+            path.display(),
+            rep.errors
+        );
+        let json = serde_json::to_string(&panel).unwrap();
+        if json.contains("\"title\":") {
+            display_titles_found += 1;
+        }
+    }
+    assert!(display_titles_found >= 4);
+
+    // Controllers & Maps
+    let mut controllers_by_id = BTreeMap::new();
+    for path in collect_yaml_files(&controllers_dir, ".controller.yaml") {
+        let ctrl = ControllerSpec::load_from_path(&path).unwrap();
+        let rep = validate_controller(&ctrl);
+        assert!(rep.is_ok(), "controller errors in {}: {:?}", path.display(), rep.errors);
+        controllers_by_id.insert(ctrl.id.clone(), ctrl);
+    }
+    for path in collect_yaml_files(&controllers_dir, ".map.yaml") {
+        let map = ControllerMapSpec::load_from_path(&path).unwrap();
+        let ctrl = &controllers_by_id[&map.controller_id];
+        let prof = &profiles_by_id[&map.profile_id];
+        let rep = validate_controller_and_map(ctrl, &map, prof);
+        assert!(rep.is_ok(), "map errors in {}: {:?}", path.display(), rep.errors);
+    }
 }

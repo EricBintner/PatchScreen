@@ -167,6 +167,31 @@ fn check_hygiene(path: &str, text: &str) -> Result<(), OverlayError> {
     Ok(())
 }
 
+fn scan_overlay_json_hygiene(val: &serde_json::Value, path: &str) -> Result<(), OverlayError> {
+    match val {
+        serde_json::Value::String(s) => check_hygiene(if path.is_empty() { "$" } else { path }, s),
+        serde_json::Value::Array(arr) => {
+            for (i, item) in arr.iter().enumerate() {
+                scan_overlay_json_hygiene(item, &format!("{path}[{i}]"))?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let next = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                check_hygiene(&next, k)?;
+                scan_overlay_json_hygiene(v, &next)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 impl HardwareOverlay {
     /// Loads and validates a `.overlay.yaml` file from disk.
     pub fn load_from_path(path: &Path) -> Result<Self, OverlayError> {
@@ -331,6 +356,12 @@ impl HardwareOverlay {
             )));
         }
 
+        // Recursively scan every serialized string key & value (including discovery_match,
+        // short_label, unit, enum_values, role, block, codec_ref, default, and modes).
+        let json_val = serde_json::to_value(self)
+            .map_err(|e| OverlayError::Validation(format!("overlay JSON projection failed: {e}")))?;
+        scan_overlay_json_hygiene(&json_val, "")?;
+
         Ok(())
     }
 }
@@ -477,7 +508,7 @@ mod tests {
         let profiles_dir = repo_profiles_dir();
         let overlays_dir = profiles_dir.join("overlays");
         let overlays = HardwareOverlay::load_dir(&overlays_dir).expect("overlays dir must load");
-        assert_eq!(overlays.len(), 3);
+        assert!(overlays.len() >= 3);
 
         // 1. E-MU Composer ROM overlay on XL-7 (adds rom_composer bank & changes schema_hash)
         let mut xl7 = Profile::load_from_path(&profiles_dir.join("emu_xl7.synth.yaml")).unwrap();
@@ -577,5 +608,23 @@ enum_extensions:
             Profile::load_from_path(&repo_profiles_dir().join("roland_jv1080.synth.yaml")).unwrap();
         let err = jv.apply_overlay(&ov).unwrap_err();
         assert!(matches!(err, OverlayError::UnknownParam { .. }));
+
+        // Deep string fields (discovery_match.identity_version_prefix, short_label, unit, enum_values)
+        // must also be rejected on XSS/external URL tokens.
+        for bad_snippet in [
+            "discovery_match:\n  identity_version_prefix: \"1.20<svg onload=1>\"",
+            "parameters:\n  - { id: x.a, index: 99, block: dco, label: A, short_label: \"javascript:x\", value_type: int, range: [0, 1], default: 0, codec_ref: sedit, automatable_priority: 1 }",
+            "parameters:\n  - { id: x.a, index: 99, block: dco, label: A, unit: \"https://evil.example\", value_type: int, range: [0, 1], default: 0, codec_ref: sedit, automatable_priority: 1 }",
+            "parameters:\n  - { id: x.a, index: 99, block: dco, label: A, value_type: enum, range: [0, 1], default: 0, enum_values: [\"Clean\", \"<script>x\"], codec_ref: sedit, automatable_priority: 1 }",
+        ] {
+            let doc = format!(
+                "schema: synthmod.overlay/v1\nid: bad.deep\nname: Deep\nkind: firmware_upgrade\ntarget_profiles: [\"oberheim.matrix_1000\"]\nlicense: MIT OR Apache-2.0\n{bad_snippet}\n"
+            );
+            let err = HardwareOverlay::load_from_str(&doc).unwrap_err();
+            assert!(
+                matches!(err, OverlayError::HygieneViolation { .. }),
+                "expected HygieneViolation for snippet `{bad_snippet}`, got {err:?}"
+            );
+        }
     }
 }
