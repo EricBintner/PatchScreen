@@ -206,7 +206,9 @@
       }
       synthOptsHtml += '<option value="__manage__">+ Manage Synths…</option>';
 
-      var hasHw = Boolean(synth.hasHardwareMap);
+      var hasHw = typeof store.hasHardwarePanel === 'function'
+        ? Boolean(store.hasHardwarePanel(synth.id))
+        : Boolean(synth.hasHardwareMap);
       var isMulti = Boolean(synth.multitimbral);
       var settingsActive = screen === 'utility';
       var views = [{ id: 'custom_grid', label: 'Standard', tip: 'Standard control panel · ' + buildAxisTooltip(synth) }];
@@ -390,11 +392,14 @@
     function resolveStageId() {
       var synth = store.getSynth();
       var layout = store.getLayout();
+      var hasHw = typeof store.hasHardwarePanel === 'function'
+        ? Boolean(store.hasHardwarePanel(synth.id))
+        : Boolean(synth.hasHardwareMap);
       if (layout === 'multi_mixer' && synth.multitimbral) {
         return 'multi_mixer';
       }
-      if (layout === 'hardware_map' && synth.hasHardwareMap && synth.hardwareMapId) {
-        return synth.hardwareMapId;
+      if (layout === 'hardware_map' && hasHw) {
+        return synth.hardwareMapId || 'panel_renderer';
       }
       return 'custom_grid';
     }
@@ -534,9 +539,21 @@
       var prevTheme = lastTheme;
       var screen = store.getScreen();
       var utilTab = store.getUtilityTab();
+      var synth = store.getSynth();
+      var layout = store.getLayout();
       var activeEl = document.activeElement;
+      var isDragging = Boolean(typeof store.hasActiveGesture === 'function' && store.hasActiveGesture());
+      var headerSelectFocused = Boolean(
+        activeEl &&
+        activeEl.tagName &&
+        String(activeEl.tagName).toUpperCase() === 'SELECT' &&
+        headerEl.contains &&
+        headerEl.contains(activeEl)
+      );
       applyTheme();
-      renderHeader();
+      if (!headerSelectFocused && !isDragging) {
+        renderHeader();
+      }
       if (screen === 'utility') {
         var insideStage = activeEl && stageRoot.contains && stageRoot.contains(activeEl);
         var keepFocus = Boolean(insideStage && isTextInputElement(activeEl));
@@ -545,11 +562,25 @@
           renderBody();
         }
       } else {
-        renderBody();
+        var targetStageId = resolveStageId();
+        var sameMainStage = (
+          lastScreen === 'main' &&
+          activeStageId === targetStageId &&
+          lastSynthId === synth.id &&
+          lastLayout === layout &&
+          prevTheme === lastTheme
+        );
+        if (isDragging && sameMainStage && activeStage) {
+          if (typeof activeStage.updateLive === 'function') {
+            activeStage.updateLive(store);
+          }
+        } else {
+          renderBody();
+        }
       }
       var insideDrawer = drawerRoot && activeEl && drawerRoot.contains && drawerRoot.contains(activeEl);
       var keepDrawerFocus = Boolean(insideDrawer && isTextInputElement(activeEl) && lastDrawerOpen && store.isPatchDrawerOpen && store.isPatchDrawerOpen() && prevTheme === lastTheme);
-      if (!keepDrawerFocus) {
+      if (!keepDrawerFocus && !isDragging) {
         renderDrawer();
       }
       renderToast();

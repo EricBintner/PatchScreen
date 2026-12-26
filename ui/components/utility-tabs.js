@@ -1296,17 +1296,50 @@
         escapeHtml(state.vaultFallbackJson) +
         '</textarea>';
     }
+    var storage = typeof store.getHwStorageInfo === 'function' ? store.getHwStorageInfo() : { tier: 'none', banks: [] };
+    var hasHwBanks = Boolean(storage && storage.tier && storage.tier !== 'none' && Array.isArray(storage.banks) && storage.banks.length > 0);
+    var vaultInfo = typeof store.getVaultInfo === 'function' ? store.getVaultInfo() : { stats: null, entries: [], loaded: false };
+    var statsBadgeHtml = '';
+    if (vaultInfo && vaultInfo.stats) {
+      var vBlobs = typeof vaultInfo.stats.total_blobs === 'number' ? vaultInfo.stats.total_blobs : 0;
+      var vBytes = typeof vaultInfo.stats.total_bytes === 'number' ? vaultInfo.stats.total_bytes : 0;
+      var vEntries = typeof vaultInfo.stats.entry_count === 'number'
+        ? vaultInfo.stats.entry_count
+        : (Array.isArray(vaultInfo.entries) ? vaultInfo.entries.length : 0);
+      statsBadgeHtml = '<span class="sm-badge sm-td-mono" data-sm-vault-stats="1">Vault: ' +
+        escapeHtml(String(vBlobs)) + ' .syx blobs &middot; ' +
+        escapeHtml(String(vEntries)) + ' slots &middot; ' +
+        escapeHtml(String(vBytes)) + ' B</span>';
+    }
+    var syxControlsHtml = '';
+    if (hasHwBanks) {
+      var selectedVaultBank = state.vaultBankId || storage.banks[0].id;
+      var vBankOpts = '';
+      for (var bi = 0; bi < storage.banks.length; bi++) {
+        var b = storage.banks[bi];
+        var bSel = b.id === selectedVaultBank ? ' selected="selected"' : '';
+        vBankOpts += '<option value="' + escapeHtml(b.id) + '"' + bSel + '>' + escapeHtml(b.label) + '</option>';
+      }
+      syxControlsHtml =
+        '<div class="sm-hw-toolbar" style="margin-top:10px;" data-sm-vault-syx-bar="1">' +
+        '<select class="sm-select sm-hw-bank-select" data-sm-vault-bank="1" aria-label="Vault .syx bank">' + vBankOpts + '</select>' +
+        '<button type="button" class="sm-btn" data-sm-vault-capture="1">Capture Bank to .syx Vault</button>' +
+        '<button type="button" class="sm-btn" data-sm-vault-export-syx="1">Export Bank .syx</button>' +
+        statsBadgeHtml +
+        '</div>';
+    }
     return '' +
       '<section class="sm-codec-card" aria-label="Vault Insurance Backup">' +
       '<div class="sm-codec-head">' +
       '<div>' +
       '<h3 class="sm-section-title">Vault Insurance Backup</h3>' +
-      '<p class="sm-section-sub">Save a portable PatchScreen snapshot (.json) of your patches, custom labels, synth settings, and slot backups to protect against battery failure.</p>' +
+      '<p class="sm-section-sub">Save a portable PatchScreen snapshot (.json) or capture content-addressed hardware bank SysEx (.syx) dumps to protect against battery failure.</p>' +
       '</div>' +
       '<div class="sm-codec-actions">' +
       '<button type="button" class="sm-btn sm-btn-primary" data-sm-vault-download="1">Download Vault Backup</button>' +
       '</div>' +
       '</div>' +
+      syxControlsHtml +
       fallbackBoxHtml +
       '</section>';
   }
@@ -1621,7 +1654,11 @@
         btn.addEventListener('click', function () {
           var mode = btn.getAttribute('data-sm-hw-scan') === 'full' ? 'full' : 'names';
           if (typeof store.scanHwBank === 'function') {
-            store.scanHwBank(state.hwBankId, mode);
+            var scanRes = store.scanHwBank(state.hwBankId, mode);
+            if (scanRes && typeof scanRes.then === 'function') {
+              scanRes.then(function () { notify(); });
+              return;
+            }
           }
           notify();
         });
@@ -1635,7 +1672,11 @@
           var raw = btn.getAttribute('data-sm-hw-pull') || '';
           var idx = raw.lastIndexOf(':');
           if (idx > 0 && typeof store.pullHwSlot === 'function') {
-            store.pullHwSlot(raw.slice(0, idx), Number(raw.slice(idx + 1)), true);
+            var pullRes = store.pullHwSlot(raw.slice(0, idx), Number(raw.slice(idx + 1)), true);
+            if (pullRes && typeof pullRes.then === 'function') {
+              pullRes.then(function () { notify(); });
+              return;
+            }
           }
           notify();
         });
@@ -1653,13 +1694,22 @@
             var bankId = raw.slice(0, idx);
             var slotNum = Number(raw.slice(idx + 1));
             if (typeof store.previewHwWrite === 'function') {
+              var applyPreview = function (preview) {
+                state.hwPreviewResult = preview;
+                if (preview && preview.ok !== false && !preview.blocked) {
+                  state.pendingHwWrite = { bank_id: bankId, slot: slotNum };
+                } else {
+                  state.pendingHwWrite = null;
+                }
+                notify();
+              };
               var preview = store.previewHwWrite({ bank_id: bankId, slot: slotNum });
-              state.hwPreviewResult = preview;
-              if (preview && preview.ok !== false && !preview.blocked) {
-                state.pendingHwWrite = { bank_id: bankId, slot: slotNum };
-              } else {
-                state.pendingHwWrite = null;
+              if (preview && typeof preview.then === 'function') {
+                preview.then(applyPreview);
+                return;
               }
+              applyPreview(preview);
+              return;
             }
           }
           notify();
@@ -1671,16 +1721,20 @@
     if (hwConfirmBtn) {
       hwConfirmBtn.addEventListener('click', function () {
         var pending = state.pendingHwWrite;
+        state.pendingHwWrite = null;
+        state.hwPreviewResult = null;
         if (pending && typeof store.writeHwSlot === 'function') {
-          store.writeHwSlot({
+          var writeRes = store.writeHwSlot({
             bank_id: pending.bank_id,
             slot: pending.slot,
             dry_run: false,
             allow_hw_write: true
           });
+          if (writeRes && typeof writeRes.then === 'function') {
+            writeRes.then(function () { notify(); });
+            return;
+          }
         }
-        state.pendingHwWrite = null;
-        state.hwPreviewResult = null;
         notify();
       });
     }
@@ -1699,7 +1753,11 @@
       hwRestoreBtn.addEventListener('click', function () {
         var bkId = hwRestoreBtn.getAttribute('data-sm-hw-restore');
         if (typeof store.restoreHwBackup === 'function') {
-          store.restoreHwBackup(bkId || undefined);
+          var restRes = store.restoreHwBackup(bkId || undefined);
+          if (restRes && typeof restRes.then === 'function') {
+            restRes.then(function () { notify(); });
+            return;
+          }
         }
         notify();
       });
@@ -2140,14 +2198,61 @@
     if (vaultDownloadBtn) {
       vaultDownloadBtn.addEventListener('click', function () {
         if (typeof store.downloadVaultBackup === 'function') {
+          var applyVaultRes = function (vRes) {
+            if (vRes && vRes.fallback && vRes.json) {
+              state.vaultFallbackJson = vRes.json;
+            } else {
+              state.vaultFallbackJson = '';
+            }
+            notify();
+          };
           var vRes = store.downloadVaultBackup();
-          if (vRes && vRes.fallback && vRes.json) {
-            state.vaultFallbackJson = vRes.json;
-          } else {
-            state.vaultFallbackJson = '';
+          if (vRes && typeof vRes.then === 'function') {
+            vRes.then(applyVaultRes);
+            return;
           }
+          applyVaultRes(vRes);
+          return;
         } else if (typeof store.exportBackup === 'function') {
           state.vaultFallbackJson = store.exportBackup();
+        }
+        notify();
+      });
+    }
+
+    var vaultBankSel = containerEl.querySelector('[data-sm-vault-bank]');
+    if (vaultBankSel) {
+      vaultBankSel.addEventListener('change', function () {
+        state.vaultBankId = vaultBankSel.value;
+        notify();
+      });
+    }
+
+    var vaultCaptureBtn = containerEl.querySelector('[data-sm-vault-capture]');
+    if (vaultCaptureBtn) {
+      vaultCaptureBtn.addEventListener('click', function () {
+        var bankId = state.vaultBankId || (vaultBankSel ? vaultBankSel.value : '');
+        if (typeof store.captureVaultBank === 'function') {
+          var capRes = store.captureVaultBank(bankId);
+          if (capRes && typeof capRes.then === 'function') {
+            capRes.then(function () { notify(); });
+            return;
+          }
+        }
+        notify();
+      });
+    }
+
+    var vaultExportSyxBtn = containerEl.querySelector('[data-sm-vault-export-syx]');
+    if (vaultExportSyxBtn) {
+      vaultExportSyxBtn.addEventListener('click', function () {
+        var bankId = state.vaultBankId || (vaultBankSel ? vaultBankSel.value : '');
+        if (typeof store.exportVaultBankSyx === 'function') {
+          var expRes = store.exportVaultBankSyx(bankId);
+          if (expRes && typeof expRes.then === 'function') {
+            expRes.then(function () { notify(); });
+            return;
+          }
         }
         notify();
       });

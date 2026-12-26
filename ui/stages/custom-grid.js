@@ -284,12 +284,21 @@
       }
     }
 
+    function cleanupChildListeners() {
+      if (!containerEl) return;
+      var prevGrid = containerEl.querySelector('[data-sm-host="knob-grid"]');
+      if (prevGrid && typeof prevGrid._smKnobCleanup === 'function') {
+        prevGrid._smKnobCleanup();
+      }
+    }
+
     function render() {
       if (!containerEl || !storeRef) { return; }
       var store = storeRef;
       var C = SM.Components || {};
       var synth = store.getSynth ? store.getSynth() : null;
       if (!synth) {
+        cleanupChildListeners();
         containerEl.innerHTML = '<div class="sm-cg"><div class="sm-cg-bar">No synth loaded.</div></div>';
         return;
       }
@@ -308,7 +317,9 @@
       var isLearn = store.isLearnMode ? !!store.isLearnMode() : false;
       var learnTarget = store.getLearnTargetIndex ? store.getLearnTargetIndex() : -1;
       var bindings = store.getControllerBindings ? store.getControllerBindings() : {};
-      var controls = synth.controls || [];
+      var controls = (complexity === 'deep' && typeof store.getEffectiveControls === 'function')
+        ? store.getEffectiveControls(synth.id, { includeExtra: true })
+        : (synth.controls || []);
       var visibleCount = complexity === 'deep' ? controls.length : Math.min(8, controls.length);
       var hasFilter = synth.hasFilter !== false;
 
@@ -382,18 +393,27 @@
       html += '<section class="sm-cg-grid" data-sm-host="knob-grid" aria-label="Synth Controls">';
       for (var i = 0; i < visibleCount; i++) {
         var c = controls[i];
-        var ghostVal = -1;
-        if (synth.hwGhostIndex === c.index && synth.hwGhostValue >= 0) {
+        var pSpec = (typeof store.getParamSpec === 'function') ? store.getParamSpec(c.index) : null;
+        var cMin = (pSpec && typeof pSpec.min === 'number') ? pSpec.min : (typeof c.min === 'number' ? c.min : 0);
+        var cMax = (pSpec && typeof pSpec.max === 'number') ? pSpec.max : (typeof c.max === 'number' ? c.max : 127);
+        var cUnit = c.unit || (pSpec && pSpec.unit) || '';
+        var cMode = cMin < 0 ? 'bipolar' : 'unipolar';
+        var ghostVal = null;
+        if (typeof store.getGhostValue === 'function') {
+          ghostVal = store.getGhostValue(c.index);
+        } else if (synth.hwGhostIndex === c.index && synth.hwGhostValue >= 0) {
           ghostVal = synth.hwGhostValue;
-        } else if (store.ghosts && typeof store.ghosts[c.index] === 'number' && store.ghosts[c.index] >= 0) {
-          ghostVal = store.ghosts[c.index];
         }
         if (C.renderKnobCardHtml) {
           html += C.renderKnobCardHtml({
             index: c.index,
             label: store.getControlName ? store.getControlName(c.index) : c.defaultLabel,
             defaultLabel: c.defaultLabel,
-            value: clampInt(store.getParamValue(c.index), 0, 127),
+            value: clampInt(store.getParamValue(c.index), cMin, cMax),
+            min: cMin,
+            max: cMax,
+            mode: cMode,
+            unit: cUnit,
             addr: c.addr || '',
             role: c.role || 'tone',
             modAmt: c.modAmt || 0,
@@ -419,8 +439,25 @@
 
       html += '</div>';
 
+      cleanupChildListeners();
       containerEl.innerHTML = html;
       bindControls(synth, store);
+    }
+
+    function updateLive(store) {
+      storeRef = store;
+      if (!containerEl || !storeRef) return;
+      var C = SM.Components || {};
+      var cards = containerEl.querySelectorAll('[data-sm-knob-card]');
+      for (var i = 0; i < cards.length; i++) {
+        var card = cards[i];
+        if (card.classList && card.classList.contains('is-dragging')) continue;
+        var idx = parseInt(card.getAttribute('data-sm-knob-card'), 10);
+        if (!isNaN(idx) && C.updateKnobCardLive) {
+          C.updateKnobCardLive(card, store.getParamValue(idx));
+        }
+      }
+      updateCurvesLive();
     }
 
     return {
@@ -433,9 +470,15 @@
       },
       update: function (store) {
         storeRef = store;
+        if (typeof store.hasActiveGesture === 'function' && store.hasActiveGesture()) {
+          updateLive(store);
+          return;
+        }
         render();
       },
+      updateLive: updateLive,
       unmount: function () {
+        cleanupChildListeners();
         if (containerEl) {
           containerEl.innerHTML = '';
         }

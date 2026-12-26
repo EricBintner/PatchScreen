@@ -188,7 +188,9 @@
     var ls = liveState || {};
     var rawOpts = null;
     if (Array.isArray(s.options) && s.options.length > 0) {
-      rawOpts = s.options;
+      rawOpts = (Array.isArray(ls.enumValues) && ls.enumValues.length > s.options.length)
+        ? s.options.concat(ls.enumValues.slice(s.options.length))
+        : s.options;
     } else if (Array.isArray(ls.enumValues) && ls.enumValues.length > 0) {
       rawOpts = ls.enumValues;
     } else if (Array.isArray(s.stopLabels) && s.stopLabels.length > 0) {
@@ -307,7 +309,7 @@
     var label = getLabel(s, ls, index);
     var defaultLabel = getDefaultLabel(s, ls, label);
     var isRenamed = label !== defaultLabel;
-    var ghostVal = (ls.ghostVal === null || ls.ghostVal === undefined) ? null : Number(ls.ghostVal);
+    var ghostVal = (ls.ghostVal === null || ls.ghostVal === undefined || Number(ls.ghostVal) <= -32768) ? null : Number(ls.ghostVal);
     var hasGhost = ghostVal !== null && !isNaN(ghostVal) && ghostVal >= range.min && Math.abs(ghostVal - val) > Math.max(1, (range.max - range.min) * 0.015);
     var clampedGhost = hasGhost ? clampNum(ghostVal, range.min, range.max) : range.min;
     var geom = computeFaderGeom(val, range.min, range.max, mode, isHoriz);
@@ -1321,6 +1323,8 @@
                 }
               };
 
+              var faderGestureEnded = false;
+
               var cleanup = function () {
                 cardEl.classList.remove('is-dragging');
                 var finePill = cardEl.querySelector('[data-sm-fine-pill="' + index + '"]');
@@ -1334,9 +1338,16 @@
                   window.removeEventListener('mouseup', finish);
                 }
                 activeDragCleanup = null;
+                if (!faderGestureEnded) {
+                  faderGestureEnded = true;
+                  if (typeof store.endGesture === 'function') {
+                    store.endGesture(part, index, curVal);
+                  }
+                }
               };
 
               var finish = function () {
+                faderGestureEnded = true;
                 cleanup();
                 if (typeof store.endGesture === 'function') {
                   store.endGesture(part, index, curVal);
@@ -1665,6 +1676,8 @@
               }
             };
 
+            var wheelGestureEnded = false;
+
             var cleanup = function () {
               cardEl.classList.remove('is-dragging');
               var finePill = cardEl.querySelector('[data-sm-fine-pill="' + index + '"]');
@@ -1681,9 +1694,19 @@
                 window.removeEventListener('pointercancel', finish);
               }
               activeWheelCleanup = null;
+              if (!wheelGestureEnded) {
+                wheelGestureEnded = true;
+                if (typeof store.endGesture === 'function') {
+                  store.endGesture(part, index, curX);
+                  if (is2DW && indexY >= 0) {
+                    store.endGesture(part, indexY, curY);
+                  }
+                }
+              }
             };
 
             var finish = function () {
+              wheelGestureEnded = true;
               cleanup();
               if (springReturn) {
                 curX = restX;

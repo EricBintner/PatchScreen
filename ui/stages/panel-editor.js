@@ -401,8 +401,20 @@
   function collectSynthParamList(synth, store) {
     var out = [];
     var seen = {};
+    var i;
+    if (store && typeof store.getSchemaParameters === 'function') {
+      var spList = store.getSchemaParameters(synth && synth.id);
+      if (Array.isArray(spList)) {
+        for (i = 0; i < spList.length; i++) {
+          var sp = spList[i];
+          if (!sp || !sp.id || seen[sp.id]) continue;
+          seen[sp.id] = true;
+          out.push({ id: String(sp.id), label: sp.label || sp.id, min: sp.min, max: sp.max });
+        }
+      }
+    }
     if (synth && Array.isArray(synth.controls)) {
-      for (var i = 0; i < synth.controls.length; i++) {
+      for (i = 0; i < synth.controls.length; i++) {
         var c = synth.controls[i];
         if (!c) continue;
         var key = c.wireParamId || c.key;
@@ -410,9 +422,6 @@
         seen[key] = true;
         out.push({ id: String(key), label: c.defaultLabel || key, min: c.min, max: c.max });
       }
-    }
-    if (store && typeof store.getParamSpec === 'function' && synth && Array.isArray(synth.controls)) {
-      /* Already included above */
     }
     return out;
   }
@@ -439,6 +448,7 @@
     var dragPayload = null; /* { kind: 'palette'|'control', type?, secPath?, ctrlIdx? } */
     var hoverCell = null; /* { secKey, col, row, valid } */
     var keydownHandler = null;
+    var activeTouchDragCleanup = null;
 
     /* STRICTLY VOLATILE, CLOSURE-PRIVATE Trace Photo state (never persisted/exported!) */
     var traceState = {
@@ -1259,7 +1269,7 @@
       if (!containerEl || !workingPanel) return;
       var synth = getSynth();
       var report = (SM.Panels && typeof SM.Panels.validatePanel === 'function')
-        ? SM.Panels.validatePanel(workingPanel, synth)
+        ? SM.Panels.validatePanel(workingPanel, storeRef || synth)
         : { valid: true, errors: [], warnings: [], coverage: { mapped_params: 0, total_params: 0, percent: 0 } };
       var activeSkin = previewSkin || (storeRef && storeRef.getTheme ? storeRef.getTheme() : 'hardware');
 
@@ -1331,6 +1341,9 @@
               '</span>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="copy_yaml">Copy YAML</button>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="export_yaml">Export .panel.yaml</button>' +
+              (storeRef && typeof storeRef.applyControllerMapToHub === 'function'
+                ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="apply_controller_map">Apply Map to Hub</button>'
+                : '') +
               (storeRef && typeof storeRef.exportControllerMapYaml === 'function'
                 ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="export_controller_map">Export .map.yaml</button>'
                 : '') +
@@ -1384,7 +1397,24 @@
           else if (act === 'trace_toggle') { tracePanelOpen = !tracePanelOpen; render(); }
           else if (act === 'copy_yaml') copyYamlToClipboard();
           else if (act === 'export_yaml') triggerDownloadYaml();
-          else if (act === 'export_controller_map') {
+          else if (act === 'apply_controller_map') {
+            if (storeRef && typeof storeRef.applyControllerMapToHub === 'function') {
+              var applyRes = storeRef.applyControllerMapToHub();
+              if (applyRes && typeof applyRes.then === 'function') {
+                applyRes.then(function (resolved) {
+                  if (resolved && resolved.ok) {
+                    setStatus('Applied controller map (' + (resolved.map_id || '') + ') to live Hub.', 'ok');
+                  } else {
+                    setStatus((resolved && (resolved.error || resolved.detail)) || 'Controller map apply unavailable.', 'warn');
+                  }
+                  render();
+                });
+              } else {
+                setStatus((applyRes && (applyRes.detail || applyRes.error)) || 'Connect Desktop Hub to apply controller map live.', 'info');
+                render();
+              }
+            }
+          } else if (act === 'export_controller_map') {
             if (storeRef && typeof storeRef.exportControllerMapYaml === 'function') {
               var mapRes = storeRef.exportControllerMapYaml();
               setStatus('Exported controller map (' + (mapRes && mapRes.filename ? mapRes.filename : '.map.yaml') + ').', 'info');
@@ -1416,7 +1446,86 @@
         });
       }
 
-      /* Palette click (iPad 1-tap add) & desktop drag */
+      function findDropCellAtPoint(clientX, clientY) {
+        if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return null;
+        var el = document.elementFromPoint(clientX, clientY);
+        while (el && el !== containerEl) {
+          if (el.getAttribute && el.getAttribute('data-sm-pe-cell')) {
+            return el.getAttribute('data-sm-pe-cell');
+          }
+          el = el.parentNode;
+        }
+        return null;
+      }
+
+      function beginTouchDrag(startEv, payload) {
+        if (!startEv || !startEv.touches || !startEv.touches.length || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+          return;
+        }
+        if (activeTouchDragCleanup) activeTouchDragCleanup();
+        var startX = startEv.touches[0].clientX;
+        var startY = startEv.touches[0].clientY;
+        var draggingTouch = false;
+        var lastCellAttr = '';
+
+        var onTouchMove = function (mv) {
+          if (!mv || !mv.touches || !mv.touches.length) return;
+          var cx = mv.touches[0].clientX;
+          var cy = mv.touches[0].clientY;
+          if (!draggingTouch && Math.abs(cx - startX) + Math.abs(cy - startY) >= 10) {
+            draggingTouch = true;
+            dragPayload = payload;
+          }
+          if (draggingTouch) {
+            mv.preventDefault();
+            var cellAttr = findDropCellAtPoint(cx, cy);
+            lastCellAttr = cellAttr || '';
+          }
+        };
+
+        var cleanupTouch = function () {
+          window.removeEventListener('touchmove', onTouchMove);
+          window.removeEventListener('touchend', onTouchEnd);
+          window.removeEventListener('touchcancel', onTouchCancel);
+          activeTouchDragCleanup = null;
+        };
+
+        var onTouchEnd = function (endEv) {
+          var finalAttr = lastCellAttr;
+          if (draggingTouch && endEv && endEv.changedTouches && endEv.changedTouches.length) {
+            var hit = findDropCellAtPoint(endEv.changedTouches[0].clientX, endEv.changedTouches[0].clientY);
+            if (hit) finalAttr = hit;
+          }
+          cleanupTouch();
+          if (draggingTouch && finalAttr && dragPayload) {
+            if (endEv && typeof endEv.preventDefault === 'function') endEv.preventDefault();
+            var raw = String(finalAttr).split(':');
+            var targetPath = parseSecPath(raw[0]);
+            var tc = parseInt(raw[1], 10);
+            var tr = parseInt(raw[2], 10);
+            if (dragPayload.kind === 'palette') {
+              addControlToSection(targetPath, dragPayload.type, tc, tr);
+            } else if (dragPayload.kind === 'control') {
+              moveControl(dragPayload.secPath, dragPayload.ctrlIdx, tc, tr);
+            }
+          }
+          dragPayload = null;
+          hoverCell = null;
+        };
+
+        var onTouchCancel = function () {
+          cleanupTouch();
+          dragPayload = null;
+          hoverCell = null;
+        };
+
+        activeTouchDragCleanup = cleanupTouch;
+        window.addEventListener('touchmove', onTouchMove, { passive: false });
+        window.addEventListener('touchend', onTouchEnd);
+        window.addEventListener('touchcancel', onTouchCancel);
+      }
+
+      /* Palette click (iPad 1-tap add), desktop drag & Safari-12 touch-drag */
       var palBtns = containerEl.querySelectorAll('[data-sm-pe-palette]');
       for (var pi = 0; pi < palBtns.length; pi++) {
         palBtns[pi].addEventListener('click', function () {
@@ -1426,6 +1535,9 @@
           dragPayload = { kind: 'palette', type: this.getAttribute('data-sm-pe-palette') };
           if (ev.dataTransfer) { ev.dataTransfer.effectAllowed = 'copy'; }
         });
+        palBtns[pi].addEventListener('touchstart', function (ev) {
+          beginTouchDrag(ev, { kind: 'palette', type: this.getAttribute('data-sm-pe-palette') });
+        }, { passive: true });
       }
 
       /* Section select */
@@ -1438,7 +1550,7 @@
         });
       }
 
-      /* Control select & drag */
+      /* Control select, desktop drag & Safari-12 touch-drag */
       var ctrlTiles = containerEl.querySelectorAll('[data-sm-pe-ctrl]');
       for (var ct = 0; ct < ctrlTiles.length; ct++) {
         ctrlTiles[ct].addEventListener('click', function () {
@@ -1452,6 +1564,10 @@
           dragPayload = { kind: 'control', secPath: parseSecPath(raw[0]), ctrlIdx: parseInt(raw[1], 10) };
           if (ev.dataTransfer) { ev.dataTransfer.effectAllowed = 'move'; }
         });
+        ctrlTiles[ct].addEventListener('touchstart', function (ev) {
+          var raw = String(this.getAttribute('data-sm-pe-drag-ctrl') || '').split(':');
+          beginTouchDrag(ev, { kind: 'control', secPath: parseSecPath(raw[0]), ctrlIdx: parseInt(raw[1], 10) });
+        }, { passive: true });
       }
 
       /* Empty cell drop targets */
@@ -1668,7 +1784,11 @@
         }
         render();
       },
+      isPanelEditor: true,
       unmount: function () {
+        if (activeTouchDragCleanup) {
+          activeTouchDragCleanup();
+        }
         if (keydownHandler && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
           document.removeEventListener('keydown', keydownHandler);
         }

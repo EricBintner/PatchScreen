@@ -145,21 +145,44 @@
     if (instId === 'rev2') return 5;
     if (instId === 'tx81z') return 6;
     if (instId === 'ms2000') return 7;
+    if (instId === 'generic_cc') return 8;
     return 0;
   }
 
   function mapHubInstToLocalSynth(hubInstId, profileId) {
     var s = String(hubInstId || '').toLowerCase();
     var p = String(profileId || '').toLowerCase();
+    /* Match canonical profile_id FIRST so single-profile Hub launches (e.g. inst_id="xl7" + profile_id="korg.ms2000") map accurately */
+    if (p) {
+      if (SM.SYNTHS) {
+        var skeys = Object.keys(SM.SYNTHS);
+        for (var i = 0; i < skeys.length; i++) {
+          var sd = SM.SYNTHS[skeys[i]];
+          if (sd && sd.profileId && String(sd.profileId).toLowerCase() === p) {
+            return sd.id;
+          }
+        }
+      }
+      if (p.indexOf('xl7') !== -1) return 'xl7';
+      if (p.indexOf('proteus') !== -1) return 'p2000';
+      if (p.indexOf('matrix') !== -1) return 'm1000';
+      if (p.indexOf('jv1080') !== -1 || p.indexOf('jv_1080') !== -1) return 'jv1080';
+      if (p.indexOf('blofeld') !== -1) return 'blofeld';
+      if (p.indexOf('rev2') !== -1) return 'rev2';
+      if (p.indexOf('tx81z') !== -1) return 'tx81z';
+      if (p.indexOf('ms2000') !== -1) return 'ms2000';
+      if (p.indexOf('generic.cc_synth') !== -1 || p.indexOf('generic_cc') !== -1) return 'generic_cc';
+    }
     if (SM.SYNTHS && SM.SYNTHS[s]) return s;
-    if (s.indexOf('xl7') !== -1 || p.indexOf('xl7') !== -1) return 'xl7';
-    if (s.indexOf('p2000') !== -1 || s.indexOf('p2k') !== -1 || p.indexOf('proteus') !== -1) return 'p2000';
-    if (s.indexOf('m1000') !== -1 || p.indexOf('matrix') !== -1) return 'm1000';
-    if (s.indexOf('jv1080') !== -1 || s.indexOf('jv-1080') !== -1 || p.indexOf('jv1080') !== -1 || p.indexOf('jv_1080') !== -1) return 'jv1080';
-    if (s.indexOf('blofeld') !== -1 || p.indexOf('blofeld') !== -1) return 'blofeld';
-    if (s.indexOf('rev2') !== -1 || p.indexOf('rev2') !== -1) return 'rev2';
-    if (s.indexOf('tx81z') !== -1 || p.indexOf('tx81z') !== -1) return 'tx81z';
-    if (s.indexOf('ms2000') !== -1 || s.indexOf('ms-2000') !== -1 || p.indexOf('ms2000') !== -1) return 'ms2000';
+    if (s.indexOf('xl7') !== -1) return 'xl7';
+    if (s.indexOf('p2000') !== -1 || s.indexOf('p2k') !== -1 || s.indexOf('proteus') !== -1) return 'p2000';
+    if (s.indexOf('m1000') !== -1 || s.indexOf('matrix') !== -1) return 'm1000';
+    if (s.indexOf('jv1080') !== -1 || s.indexOf('jv-1080') !== -1 || s.indexOf('jv_1080') !== -1) return 'jv1080';
+    if (s.indexOf('blofeld') !== -1) return 'blofeld';
+    if (s.indexOf('rev2') !== -1) return 'rev2';
+    if (s.indexOf('tx81z') !== -1) return 'tx81z';
+    if (s.indexOf('ms2000') !== -1 || s.indexOf('ms-2000') !== -1) return 'ms2000';
+    if (s.indexOf('generic-cc') !== -1 || s.indexOf('generic_cc') !== -1) return 'generic_cc';
     return '';
   }
 
@@ -365,56 +388,83 @@
     return vals;
   }
 
+  function buildSlotsForBank(bank, bIdx, def, nameMaxLen, blankNames) {
+    var list = [];
+    var maxLen = typeof nameMaxLen === 'number' && nameMaxLen > 0 ? nameMaxLen : 16;
+    for (var slot = bank.slot_start; slot <= bank.slot_end; slot++) {
+      var reserved = isSlotReservedInBank(bank, slot);
+      var writable = Boolean(bank.writable && !reserved);
+      var seedIdx = bIdx * 17 + slot;
+      var patchSeed = (!blankNames && bIdx === 0 && def && def.patches && slot < def.patches.length) ? def.patches[slot] : null;
+      var rawName;
+      var vals;
+      var cat;
+      if (reserved) {
+        rawName = 'Scratch #' + pad3(slot);
+        vals = buildDemoValues(seedIdx, def);
+        cat = 'Reserved';
+      } else if (blankNames) {
+        rawName = '';
+        vals = buildDemoValues(seedIdx, def);
+        cat = '';
+      } else if (patchSeed) {
+        rawName = patchSeed.name;
+        vals = cloneArray(patchSeed.values);
+        cat = (patchSeed.tags && patchSeed.tags[0]) || 'User';
+      } else {
+        rawName = DEMO_SLOT_NAMES[seedIdx % DEMO_SLOT_NAMES.length] + ' ' + pad2Or3(slot);
+        vals = buildDemoValues(seedIdx, def);
+        cat = DEMO_CATEGORIES[seedIdx % DEMO_CATEGORIES.length];
+      }
+      if (rawName.length > maxLen) {
+        rawName = rawName.slice(0, maxLen);
+      }
+      list.push({
+        bank_id: bank.id,
+        bank_label: bank.label,
+        slot: slot,
+        name: rawName,
+        category: cat,
+        writable: writable,
+        reserved: reserved,
+        medium: bank.medium,
+        values: vals,
+        labels: patchSeed ? cloneObj(patchSeed.labels) : {},
+        scanned: blankNames ? false : (slot < 16 || reserved)
+      });
+    }
+    return list;
+  }
+
   function createDemoHwMemory(def) {
     var storage = cloneStorageSummary(def && def.storage);
     var slotsByBank = {};
     for (var bIdx = 0; bIdx < storage.banks.length; bIdx++) {
       var bank = storage.banks[bIdx];
-      var list = [];
-      for (var slot = bank.slot_start; slot <= bank.slot_end; slot++) {
-        var reserved = isSlotReservedInBank(bank, slot);
-        var writable = Boolean(bank.writable && !reserved);
-        var seedIdx = bIdx * 17 + slot;
-        var patchSeed = (bIdx === 0 && def.patches && slot < def.patches.length) ? def.patches[slot] : null;
-        var rawName;
-        var vals;
-        var cat;
-        if (reserved) {
-          rawName = 'Scratch #' + pad3(slot);
-          vals = buildDemoValues(seedIdx, def);
-          cat = 'Reserved';
-        } else if (patchSeed) {
-          rawName = patchSeed.name;
-          vals = cloneArray(patchSeed.values);
-          cat = (patchSeed.tags && patchSeed.tags[0]) || 'User';
-        } else {
-          rawName = DEMO_SLOT_NAMES[seedIdx % DEMO_SLOT_NAMES.length] + ' ' + pad2Or3(slot);
-          vals = buildDemoValues(seedIdx, def);
-          cat = DEMO_CATEGORIES[seedIdx % DEMO_CATEGORIES.length];
-        }
-        if (rawName.length > storage.name_max_len) {
-          rawName = rawName.slice(0, storage.name_max_len);
-        }
-        list.push({
-          bank_id: bank.id,
-          bank_label: bank.label,
-          slot: slot,
-          name: rawName,
-          category: cat,
-          writable: writable,
-          reserved: reserved,
-          medium: bank.medium,
-          values: vals,
-          labels: patchSeed ? cloneObj(patchSeed.labels) : {},
-          scanned: slot < 16 || reserved
-        });
-      }
-      slotsByBank[bank.id] = list;
+      slotsByBank[bank.id] = buildSlotsForBank(bank, bIdx, def, storage.name_max_len, false);
     }
     return {
       slotsByBank: slotsByBank,
+      hubSlotsByBank: {},
+      hubHydratedBanks: {},
       lastScan: null
     };
+  }
+
+  function ensureHwMemoryBanksForStorage(st, def, storage, isLiveHub) {
+    if (!st || !st.hwMemory || !storage || !Array.isArray(storage.banks)) return;
+    if (!st.hwMemory.slotsByBank) st.hwMemory.slotsByBank = {};
+    if (!st.hwMemory.hubSlotsByBank) st.hwMemory.hubSlotsByBank = {};
+    for (var bIdx = 0; bIdx < storage.banks.length; bIdx++) {
+      var bank = storage.banks[bIdx];
+      if (!bank || !bank.id) continue;
+      if (!st.hwMemory.slotsByBank[bank.id]) {
+        st.hwMemory.slotsByBank[bank.id] = buildSlotsForBank(bank, bIdx, def, storage.name_max_len, false);
+      }
+      if (isLiveHub && !st.hwMemory.hubSlotsByBank[bank.id]) {
+        st.hwMemory.hubSlotsByBank[bank.id] = buildSlotsForBank(bank, bIdx, def, storage.name_max_len, true);
+      }
+    }
   }
 
   function normalizeThemeId(raw) {
@@ -761,23 +811,35 @@
     };
   }
 
-  function paramsMapToValues(paramsObj, def, fallback) {
-    var count = slotCountForDef(def, 0);
+  function paramsMapToValues(paramsObj, def, fallback, st) {
+    var wmCount = (st && st.wireMaps && st.wireMaps.uiSlotToParamId) ? st.wireMaps.uiSlotToParamId.length : 0;
+    var count = slotCountForDef(def, wmCount);
     var controls = (def && def.controls) || [];
     var out = fallback ? cloneArray(fallback) : [];
     while (out.length < count) {
-      var fc = controls[out.length];
-      out.push((fc && typeof fc.defaultValue === 'number') ? fc.defaultValue : 64);
+      var idx = out.length;
+      var fc = controls[idx];
+      var spDef = (st && st.schemaParamsBySlot && st.schemaParamsBySlot[idx]) ? st.schemaParamsBySlot[idx] : null;
+      var dVal = (fc && typeof fc.defaultValue === 'number')
+        ? fc.defaultValue
+        : ((spDef && typeof spDef.defaultValue === 'number') ? spDef.defaultValue : 64);
+      out.push(dVal);
     }
     if (!paramsObj || typeof paramsObj !== 'object') return out;
-    for (var i = 0; i < controls.length; i++) {
+    for (var i = 0; i < count; i++) {
       var ctrl = controls[i];
-      var minVal = (ctrl && typeof ctrl.min === 'number') ? ctrl.min : 0;
-      var maxVal = (ctrl && typeof ctrl.max === 'number') ? ctrl.max : 127;
-      if (paramsObj[ctrl.key] != null) {
-        out[i] = clampForRange(paramsObj[ctrl.key], minVal, maxVal);
-      } else if (ctrl.wireParamId && paramsObj[ctrl.wireParamId] != null) {
+      var sp = (st && st.schemaParamsBySlot && st.schemaParamsBySlot[i]) ? st.schemaParamsBySlot[i] : null;
+      var minVal = (sp && typeof sp.min === 'number') ? sp.min : ((ctrl && typeof ctrl.min === 'number') ? ctrl.min : 0);
+      var maxVal = (sp && typeof sp.max === 'number') ? sp.max : ((ctrl && typeof ctrl.max === 'number') ? ctrl.max : 127);
+      var wmPid = (st && st.wireMaps && st.wireMaps.uiSlotToParamId && st.wireMaps.uiSlotToParamId[i]) ? st.wireMaps.uiSlotToParamId[i] : '';
+      if (wmPid && paramsObj[wmPid] != null) {
+        out[i] = clampForRange(paramsObj[wmPid], minVal, maxVal);
+      } else if (ctrl && ctrl.wireParamId && paramsObj[ctrl.wireParamId] != null) {
         out[i] = clampForRange(paramsObj[ctrl.wireParamId], minVal, maxVal);
+      } else if (ctrl && ctrl.key && paramsObj[ctrl.key] != null) {
+        out[i] = clampForRange(paramsObj[ctrl.key], minVal, maxVal);
+      } else if (sp && sp.id && paramsObj[sp.id] != null) {
+        out[i] = clampForRange(paramsObj[sp.id], minVal, maxVal);
       } else if (paramsObj[String(i)] != null) {
         out[i] = clampForRange(paramsObj[String(i)], minVal, maxVal);
       }
@@ -785,12 +847,24 @@
     return out;
   }
 
-  function valuesToParamsMap(values, def) {
+  function valuesToParamsMap(values, def, st) {
     var map = {};
     var controls = (def && def.controls) || [];
-    for (var i = 0; i < controls.length; i++) {
+    var wmIds = (st && st.wireMaps && Array.isArray(st.wireMaps.uiSlotToParamId)) ? st.wireMaps.uiSlotToParamId : null;
+    var vals = Array.isArray(values) ? values : [];
+    var total = Math.max(controls.length, wmIds ? wmIds.length : 0, vals.length);
+    for (var i = 0; i < total; i++) {
       var ctrl = controls[i];
-      map[ctrl.key] = values[i] != null ? values[i] : 0;
+      var sp = (st && st.schemaParamsBySlot && st.schemaParamsBySlot[i]) ? st.schemaParamsBySlot[i] : null;
+      var canonicalId = (wmIds && wmIds[i])
+        ? String(wmIds[i])
+        : ((ctrl && (ctrl.wireParamId || ctrl.key)) || (sp && sp.id) || '');
+      if (!canonicalId) continue;
+      if (vals[i] !== undefined && vals[i] !== null) {
+        map[canonicalId] = vals[i];
+      } else if (i < controls.length) {
+        map[canonicalId] = (ctrl && typeof ctrl.defaultValue === 'number') ? ctrl.defaultValue : 0;
+      }
     }
     return map;
   }
@@ -938,9 +1012,13 @@
         hwMemory: createDemoHwMemory(def),
         hwBackups: savedBackups,
         hubStorage: null,
+        hasHubPanels: false,
+        vaultInfo: { stats: null, entries: [], loaded: false },
         wireMaps: buildDefaultWireMaps(def),
         schemaParamsBySlot: {},
         schemaParamsByKey: {},
+        schemaParamList: [],
+        extraSchemaControls: [],
         schemaPartCount: defPartCount,
         activePart: def.parts[0] || 1,
         activeLayer: def.layers.length ? def.layers[0] : 'L1',
@@ -1019,12 +1097,68 @@
       mock_mode: true,
       loaded: false
     };
+    var GHOST_NONE = -32768;
     var pairingInfo = null;
-    var paramMeta = {}; /* wireIndex -> { min, max, signed, value_type, id } */
+    var paramMetaBySynth = {}; /* synthId -> { wireIndex -> { min, max, signed, value_type, id } } */
+    var activeUiGestures = {}; /* "part:uiSlot" -> true */
     var panelSpecs = {}; /* synthId/profileId -> runtime registered panelSpec */
     var hubPanelsBySynth = {}; /* synthId -> PanelSpec[] from Hub GET /panels */
     var userPanelsBySynth = (persisted.userPanels && typeof persisted.userPanels === 'object') ? persisted.userPanels : {};
     var activePanelIdsBySynth = (persisted.activePanelIds && typeof persisted.activePanelIds === 'object') ? cloneObj(persisted.activePanelIds) : {};
+
+    function seedDefaultParamMetaForSynth(sid) {
+      var def = SM.SYNTHS && SM.SYNTHS[sid];
+      if (!paramMetaBySynth[sid]) paramMetaBySynth[sid] = {};
+      if (!def || !Array.isArray(def.controls)) return paramMetaBySynth[sid];
+      for (var i = 0; i < def.controls.length; i++) {
+        var c = def.controls[i];
+        if (!c) continue;
+        var wIdx = typeof c.wireIndex === 'number' ? c.wireIndex : c.index;
+        var cMin = typeof c.min === 'number' ? c.min : 0;
+        var cMax = typeof c.max === 'number' ? c.max : 127;
+        if (!paramMetaBySynth[sid][wIdx]) {
+          paramMetaBySynth[sid][wIdx] = {
+            min: cMin,
+            max: cMax,
+            signed: Boolean(cMin < 0),
+            value_type: c.valueType || 'int',
+            id: c.wireParamId || c.key || String(wIdx),
+            label: c.defaultLabel || c.key || '',
+            defaultValue: typeof c.defaultValue === 'number' ? c.defaultValue : clamp(64, cMin, cMax),
+            enum_values: Array.isArray(c.enumValues) ? cloneArray(c.enumValues) : null,
+            unit: c.unit ? String(c.unit) : '',
+            fast_path_cc: typeof c.cc === 'number' ? c.cc : null,
+            wireIndex: wIdx
+          };
+        }
+      }
+      return paramMetaBySynth[sid];
+    }
+
+    for (var smIdx = 0; smIdx < synthIds.length; smIdx++) {
+      seedDefaultParamMetaForSynth(synthIds[smIdx]);
+    }
+
+    function currentParamMetaMap() {
+      if (!paramMetaBySynth[store.instId]) {
+        seedDefaultParamMetaForSynth(store.instId);
+      }
+      return paramMetaBySynth[store.instId];
+    }
+
+    function resolveLocalSynthForSlot(instSlot) {
+      if (typeof instSlot === 'number') {
+        if (instSlot === store.instSlot) return store.instId;
+        for (var i = 0; i < hubInstruments.length; i++) {
+          var hi = hubInstruments[i];
+          if (hi && hi.inst_slot === instSlot) {
+            var mapped = mapHubInstToLocalSynth(hi.inst_id, hi.profile_id);
+            if (mapped) return mapped;
+          }
+        }
+      }
+      return store.instId;
+    }
 
     function deepCloneJson(obj) {
       if (obj === null || obj === undefined) return obj;
@@ -1045,11 +1179,24 @@
       return copy;
     }
 
+    function getOfficialPanelsFor(id) {
+      var out = [];
+      if (SM.PANEL_CATALOG && id && Array.isArray(SM.PANEL_CATALOG[id])) {
+        for (var i = 0; i < SM.PANEL_CATALOG[id].length; i++) {
+          if (SM.PANEL_CATALOG[id][i]) out.push(SM.PANEL_CATALOG[id][i]);
+        }
+      }
+      if (!out.length) {
+        var def = (SM.SYNTHS && id) ? SM.SYNTHS[id] : null;
+        if (SM.PANELS && id && SM.PANELS[id]) out.push(SM.PANELS[id]);
+        else if (SM.PANELS && def && def.profileId && SM.PANELS[def.profileId]) out.push(SM.PANELS[def.profileId]);
+      }
+      return out;
+    }
+
     function getOfficialPanelFor(id) {
-      var def = (SM.SYNTHS && id) ? SM.SYNTHS[id] : null;
-      if (SM.PANELS && id && SM.PANELS[id]) return SM.PANELS[id];
-      if (SM.PANELS && def && def.profileId && SM.PANELS[def.profileId]) return SM.PANELS[def.profileId];
-      return null;
+      var list = getOfficialPanelsFor(id);
+      return list.length > 0 ? list[0] : null;
     }
 
     /* StageHost dense typed-array layout: (parts + 1) * denseParamCount */
@@ -1066,10 +1213,12 @@
       denseParamCount: initDense,
       values: new Int32Array((initParts + 1) * initDense),
       ghosts: new Int32Array((initParts + 1) * initDense),
+      hasGhost: new Uint8Array((initParts + 1) * initDense),
       unconfirmed: new Uint8Array((initParts + 1) * initDense),
       indexToSlot: new Uint16Array(initDense)
     };
-    fillInt32(store.ghosts, -1);
+    fillInt32(store.ghosts, GHOST_NONE);
+    fillUint8(store.hasGhost, 0);
     for (var idx = 0; idx < initDense; idx++) {
       store.indexToSlot[idx] = idx;
     }
@@ -1157,7 +1306,8 @@
     }
 
     function getParamRangeForSlot(uiSlot, wireIdx) {
-      var meta = paramMeta[wireIdx] || paramMeta[uiSlot];
+      var pMap = currentParamMetaMap();
+      var meta = pMap[wireIdx] || pMap[uiSlot];
       if (meta && typeof meta.min === 'number' && typeof meta.max === 'number') {
         return { min: meta.min, max: meta.max };
       }
@@ -1232,8 +1382,10 @@
       var total = (pCount + 1) * dense;
       var values = new Int32Array(total);
       var ghosts = new Int32Array(total);
+      var hasGhost = new Uint8Array(total);
       var unconfirmed = new Uint8Array(total);
-      fillInt32(ghosts, -1);
+      fillInt32(ghosts, GHOST_NONE);
+      fillUint8(hasGhost, 0);
       if (defaultUnconfirmed) {
         fillUint8(unconfirmed, 1);
       }
@@ -1242,6 +1394,7 @@
       store.indexToSlot = indexToSlot;
       store.values = values;
       store.ghosts = ghosts;
+      store.hasGhost = hasGhost;
       store.unconfirmed = unconfirmed;
     }
 
@@ -1256,6 +1409,7 @@
       existing.push(paramIndex);
       var oldValues = store.values;
       var oldGhosts = store.ghosts;
+      var oldHasGhost = store.hasGhost;
       var oldUnconf = store.unconfirmed;
       var oldLut = store.indexToSlot;
       var oldDense = store.denseParamCount;
@@ -1270,6 +1424,7 @@
             var nOff = p * store.denseParamCount + newSlot;
             store.values[nOff] = oldValues[oOff];
             store.ghosts[nOff] = oldGhosts[oOff];
+            store.hasGhost[nOff] = oldHasGhost ? oldHasGhost[oOff] : 0;
             store.unconfirmed[nOff] = oldUnconf[oOff];
           }
         }
@@ -1305,7 +1460,13 @@
           var defCtrl = def.controls ? def.controls[uiSlot] : null;
           var fallbackVal = (defCtrl && typeof defCtrl.defaultValue === 'number') ? defCtrl.defaultValue : 0;
           store.values[off] = activeBuf.values[uiSlot] != null ? activeBuf.values[uiSlot] : fallbackVal;
-          store.ghosts[off] = uiSlot === def.hwGhostIndex ? def.hwGhostValue : -1;
+          if (def.hwGhostIndex >= 0 && uiSlot === def.hwGhostIndex) {
+            store.ghosts[off] = def.hwGhostValue;
+            store.hasGhost[off] = 1;
+          } else {
+            store.ghosts[off] = GHOST_NONE;
+            store.hasGhost[off] = 0;
+          }
           store.unconfirmed[off] = def.oneWay ? 1 : 0;
         }
       }
@@ -1508,16 +1669,33 @@
       return st.patches[0];
     }
 
-    function effectiveHubInstId() {
-      if (hubInstId) return hubInstId;
+    function findHubInstrumentForLocalSynth(synthId) {
+      var sid = synthId || store.instId;
       for (var i = 0; i < hubInstruments.length; i++) {
         var entry = hubInstruments[i];
         if (!entry) continue;
-        if (entry.inst_id === store.instId) return entry.inst_id;
-        if (mapHubInstToLocalSynth(entry.inst_id, entry.profile_id) === store.instId) {
-          return entry.inst_id;
+        if (entry.inst_id === sid) return entry;
+        if (mapHubInstToLocalSynth(entry.inst_id, entry.profile_id) === sid) return entry;
+      }
+      return null;
+    }
+
+    function isInstrumentOnHub(synthId) {
+      if (!isHubConnected()) return false;
+      if (!hubInstruments || hubInstruments.length === 0) return true;
+      var sid = synthId || store.instId;
+      if (sid === store.instId && hubInstId) {
+        for (var i = 0; i < hubInstruments.length; i++) {
+          if (hubInstruments[i] && hubInstruments[i].inst_id === hubInstId) return true;
         }
       }
+      return Boolean(findHubInstrumentForLocalSynth(sid));
+    }
+
+    function effectiveHubInstId() {
+      if (hubInstId) return hubInstId;
+      var found = findHubInstrumentForLocalSynth(store.instId);
+      if (found && found.inst_id) return found.inst_id;
       return store.instId;
     }
 
@@ -1548,16 +1726,21 @@
 
     function hubHttpJson(method, path, body) {
       if (!transport || !isHubConnected()) return null;
+      if (path && path.indexOf('/v1/instruments/') === 0 && !isInstrumentOnHub(store.instId)) {
+        return null;
+      }
       return transport.httpJson(method, path, body);
     }
 
     function sendParam(part, wireIdx, value, opts) {
-      if (!transport) return encode0x53(store.instSlot, part, wireIdx, value, opts);
+      if (!transport || (isHubConnected() && !isInstrumentOnHub(store.instId))) {
+        return encode0x53(store.instSlot, part, wireIdx, value, opts);
+      }
       return transport.sendParam0x53(store.instSlot, part, wireIdx, value, opts);
     }
 
     function pushAllActiveSlotsToHub() {
-      if (!isHubConnected()) return;
+      if (!isInstrumentOnHub(store.instId)) return;
       var st = currentState();
       var buf = st.buffers[st.activeAB];
       var count = getBaseControlCount();
@@ -1568,13 +1751,29 @@
       }
     }
 
+    function inferControlRole(p) {
+      var b = String((p && (p.block || p.role)) || '').toLowerCase();
+      if (b.indexOf('lfo') !== -1 || b.indexOf('env') !== -1 || b.indexOf('mod') !== -1 || b.indexOf('cord') !== -1 || b.indexOf('arp') !== -1) {
+        return 'mod';
+      }
+      if (b.indexOf('fx') !== -1 || b.indexOf('pan') !== -1 || b.indexOf('rev') !== -1 || b.indexOf('delay') !== -1 || b.indexOf('chorus') !== -1) {
+        return 'space';
+      }
+      if (b.indexOf('vol') !== -1 || b.indexOf('amp') !== -1 || b.indexOf('mix') !== -1 || b.indexOf('global') !== -1) {
+        return 'neutral';
+      }
+      return 'tone';
+    }
+
     function bindSchemaParameters(schema) {
       if (!schema || typeof schema !== 'object') return false;
       var st = currentState();
       var def = currentSynth();
+      var pMap = currentParamMetaMap();
       if (typeof schema.schema_hash === 'string') schemaHash = schema.schema_hash;
       if (schema.storage && typeof schema.storage === 'object') {
         st.hubStorage = cloneStorageSummary(schema.storage);
+        ensureHwMemoryBanksForStorage(st, def, st.hubStorage, isInstrumentOnHub(store.instId));
       }
       var schemaParts = (schema.capabilities && typeof schema.capabilities.multitimbral_parts === 'number')
         ? Math.floor(schema.capabilities.multitimbral_parts)
@@ -1595,6 +1794,8 @@
       st.wireMaps = wm;
       st.schemaParamsBySlot = {};
       st.schemaParamsByKey = {};
+      st.schemaParamList = [];
+      st.extraSchemaControls = [];
       if (!params) {
         emit();
         return false;
@@ -1613,16 +1814,20 @@
           value_type: p.value_type || 'int',
           id: p.id || '',
           label: p.label || p.name || p.id || '',
+          short_label: p.short_label || '',
           defaultValue: typeof p.default === 'number' ? p.default : (typeof p.default_value === 'number' ? p.default_value : rMin),
           enum_values: Array.isArray(p.enum_values) ? cloneArray(p.enum_values) : null,
           unit: p.unit ? String(p.unit) : '',
           fast_path_cc: typeof p.fast_path_cc === 'number' ? p.fast_path_cc : null,
+          automatable_priority: typeof p.automatable_priority === 'number' ? p.automatable_priority : 2,
+          role: inferControlRole(p),
           wireIndex: p.index
         };
-        paramMeta[p.index] = metaObj;
+        pMap[p.index] = metaObj;
         if (metaObj.id) {
           st.schemaParamsByKey[String(metaObj.id)] = metaObj;
         }
+        st.schemaParamList.push(metaObj);
       }
 
       var newWireToSlot = {};
@@ -1681,8 +1886,8 @@
               newKeyToSlot[ctrl.key] = ctrl.index;
             }
           }
-          if (paramMeta[matched.index]) {
-            st.schemaParamsBySlot[ctrl.index] = paramMeta[matched.index];
+          if (pMap[matched.index]) {
+            st.schemaParamsBySlot[ctrl.index] = pMap[matched.index];
           }
           mappedWireIndices.push(matched.index);
           anyBound = true;
@@ -1698,14 +1903,39 @@
         nextExtraSlot += 1;
         wm.uiSlotToWireIndex[extraSlot] = ep.index;
         newWireToSlot[ep.index] = extraSlot;
+        var epMeta = pMap[ep.index];
         if (ep.id) {
           var epId = String(ep.id);
           wm.uiSlotToParamId[extraSlot] = epId;
           newParamToSlot[epId] = extraSlot;
           newKeyToSlot[epId] = extraSlot;
         }
-        if (paramMeta[ep.index]) {
-          st.schemaParamsBySlot[extraSlot] = paramMeta[ep.index];
+        if (epMeta) {
+          st.schemaParamsBySlot[extraSlot] = epMeta;
+          if (st.buffers.A.values[extraSlot] === undefined) {
+            st.buffers.A.values[extraSlot] = epMeta.defaultValue;
+            st.buffers.B.values[extraSlot] = epMeta.defaultValue;
+            st.savedValues[extraSlot] = epMeta.defaultValue;
+          }
+          if (epMeta.automatable_priority >= 1 && epMeta.automatable_priority <= 2 && st.extraSchemaControls.length < 112) {
+            st.extraSchemaControls.push({
+              index: extraSlot,
+              wireIndex: ep.index,
+              wireParamId: epMeta.id || String(ep.index),
+              key: epMeta.id || String(ep.index),
+              defaultLabel: epMeta.label || epMeta.id || ('Param ' + ep.index),
+              addr: epMeta.fast_path_cc != null ? ('CC ' + epMeta.fast_path_cc) : ('Param ' + ep.index),
+              cc: epMeta.fast_path_cc,
+              role: epMeta.role || 'tone',
+              modAmt: 0,
+              min: epMeta.min,
+              max: epMeta.max,
+              defaultValue: epMeta.defaultValue,
+              enumValues: epMeta.enum_values,
+              unit: epMeta.unit,
+              valueType: epMeta.value_type
+            });
+          }
         }
         mappedWireIndices.push(ep.index);
         anyBound = true;
@@ -1718,17 +1948,24 @@
         wm.paramIdToUiSlot = newParamToSlot;
         wm.paramKeyToSlot = newKeyToSlot;
         for (i = 0; i < mappedWireIndices.length; i++) {
-          ensureParamIndexAllocated(mappedWireIndices[i]);
+          var allocIdx = mappedWireIndices[i];
+          ensureParamIndexAllocated(allocIdx);
+          if (!hasHydratedFromHub && pMap[allocIdx]) {
+            var dOff = getDenseOffset(st.activePart, allocIdx);
+            var uSlot = newWireToSlot[allocIdx];
+            if (dOff !== -1 && uSlot >= ctrls.length) {
+              store.values[dOff] = pMap[allocIdx].defaultValue;
+            }
+          }
         }
         if (hasHydratedFromHub) {
           var buf = st.buffers[st.activeAB];
-          for (i = 0; i < ctrls.length; i++) {
-            var c = ctrls[i];
-            if (!c || newWireToSlot[wm.uiSlotToWireIndex[c.index]] !== c.index) continue;
-            var wIdx = wm.uiSlotToWireIndex[c.index];
+          for (i = 0; i < nextExtraSlot; i++) {
+            var wIdx = wm.uiSlotToWireIndex[i];
+            if (wIdx === undefined || newWireToSlot[wIdx] !== i) continue;
             var wOff = getDenseOffset(st.activePart, wIdx);
             if (wOff !== -1) {
-              buf.values[c.index] = store.values[wOff];
+              buf.values[i] = store.values[wOff];
             }
           }
         }
@@ -1739,6 +1976,7 @@
     }
 
     function fetchPanelsForCurrent() {
+      if (!isInstrumentOnHub(store.instId)) return null;
       var targetId = effectiveHubInstId();
       var reqSynthId = store.instId;
       var p = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/panels');
@@ -1757,32 +1995,35 @@
         }
         if (cleanList.length > 0) {
           hubPanelsBySynth[reqSynthId] = cleanList;
-          var preferred = cleanList[0];
-          for (var j = 0; j < cleanList.length; j++) {
-            if (cleanList[j]._source === 'ui_view') {
-              preferred = cleanList[j];
-              break;
-            }
+          if (synthStates[reqSynthId]) {
+            synthStates[reqSynthId].hasHubPanels = true;
           }
-          panelSpecs[reqSynthId] = preferred;
-          if (preferred.profile_id) panelSpecs[String(preferred.profile_id)] = preferred;
-          if (preferred.id) panelSpecs[String(preferred.id)] = preferred;
+          if (SM.SYNTHS[reqSynthId] && !SM.SYNTHS[reqSynthId].hasHardwareMap) {
+            SM.SYNTHS[reqSynthId].hasHardwareMap = true;
+            SM.SYNTHS[reqSynthId].hardwareMapId = 'panel_renderer';
+          }
+          /* Do NOT clobber user overrides or explicitly selected companion panels */
+          var resolved = store.getPanel(reqSynthId);
           emit();
-          return preferred;
+          return resolved || cleanList[0];
         }
         return null;
       });
     }
 
     function fetchSchemaForCurrent() {
-      if (!transport) return null;
+      if (!transport || !isInstrumentOnHub(store.instId)) return null;
       var targetId = effectiveHubInstId();
+      var boundViaPromise = false;
       var req = transport.fetchSchema(targetId, function (schema) {
-        bindSchemaParameters(schema);
+        if (!boundViaPromise && schema && typeof schema === 'object') {
+          bindSchemaParameters(schema);
+        }
       });
       if (req && typeof req.then === 'function') {
+        boundViaPromise = true;
         return req.then(function (schema) {
-          if (!schema || typeof schema !== 'object') return null;
+          if (!schema || typeof schema !== 'object' || schema.error) return null;
           bindSchemaParameters(schema);
           return schema;
         });
@@ -1959,7 +2200,98 @@
       });
     }
 
+    function syncHwSlotsFromHub(bankId) {
+      if (!transport || typeof transport.getHwSlots !== 'function' || !isInstrumentOnHub(store.instId)) return null;
+      var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
+      var p = transport.getHwSlots(targetId, bankId || '');
+      if (!p || typeof p.then !== 'function') return null;
+      return p.then(function (dto) {
+        if (!dto || typeof dto !== 'object' || dto.error) return null;
+        var st = synthStates[reqSynthId];
+        var def = SM.SYNTHS[reqSynthId];
+        if (!st || !def) return null;
+        var storage = st.hubStorage || cloneStorageSummary(def.storage);
+        ensureHwMemoryBanksForStorage(st, def, storage, true);
+        if (typeof dto.experimental_hw_write_enabled === 'boolean') {
+          st.settings.experimental_hw_write = dto.experimental_hw_write_enabled;
+        }
+        if (Array.isArray(dto.slots)) {
+          hydrateHubSlotsIntoState(st, def, storage, dto.slots, false);
+        }
+        emit();
+        return dto;
+      });
+    }
+
+    function hydrateHubSlotsIntoState(st, def, storage, rawSlots, markScanned) {
+      if (!st || !st.hwMemory || !Array.isArray(rawSlots)) return;
+      ensureHwMemoryBanksForStorage(st, def, storage, true);
+      for (var i = 0; i < rawSlots.length; i++) {
+        var r = rawSlots[i];
+        if (!r || !r.bank_id || typeof r.slot !== 'number') continue;
+        var bank = findBank(storage, r.bank_id);
+        var bLabel = bank ? bank.label : r.bank_id;
+        var list = st.hwMemory.hubSlotsByBank[r.bank_id];
+        if (!list) {
+          list = [];
+          st.hwMemory.hubSlotsByBank[r.bank_id] = list;
+        }
+        st.hwMemory.hubHydratedBanks[r.bank_id] = true;
+        var found = null;
+        for (var j = 0; j < list.length; j++) {
+          if (list[j].slot === r.slot) {
+            found = list[j];
+            break;
+          }
+        }
+        if (found) {
+          found.name = typeof r.name === 'string' ? r.name : found.name;
+          found.category = typeof r.category === 'string' ? r.category : found.category;
+          if (typeof r.writable === 'boolean') found.writable = r.writable;
+          if (typeof r.reserved === 'boolean') found.reserved = r.reserved;
+          if (r.medium) found.medium = String(r.medium);
+          found.scanned = Boolean(markScanned || r.last_scanned_at || r.name);
+        } else {
+          list.push({
+            bank_id: String(r.bank_id),
+            bank_label: bLabel,
+            slot: r.slot,
+            name: typeof r.name === 'string' ? r.name : '',
+            category: typeof r.category === 'string' ? r.category : '',
+            writable: typeof r.writable === 'boolean' ? r.writable : Boolean(bank && bank.writable),
+            reserved: Boolean(r.reserved),
+            medium: String(r.medium || (bank ? bank.medium : 'ram')),
+            values: [],
+            labels: {},
+            scanned: Boolean(markScanned || r.last_scanned_at || r.name)
+          });
+        }
+      }
+    }
+
+    function syncVaultFromHub(bankId) {
+      if (!transport || typeof transport.getVault !== 'function' || !isInstrumentOnHub(store.instId)) return null;
+      var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
+      var p = transport.getVault(targetId, bankId ? { bank_id: bankId } : {});
+      if (!p || typeof p.then !== 'function') return null;
+      return p.then(function (dto) {
+        if (!dto || typeof dto !== 'object' || dto.error) return null;
+        var st = synthStates[reqSynthId];
+        if (!st) return null;
+        st.vaultInfo = {
+          stats: dto.stats ? cloneObj(dto.stats) : null,
+          entries: Array.isArray(dto.entries) ? deepCloneJson(dto.entries) : [],
+          loaded: true
+        };
+        emit();
+        return deepCloneJson(st.vaultInfo);
+      });
+    }
+
     function syncPatchesFromHub() {
+      if (!isInstrumentOnHub(store.instId)) return null;
       var targetId = effectiveHubInstId();
       var p = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/patches');
       if (!p) return null;
@@ -1977,7 +2309,7 @@
               break;
             }
           }
-          var vals = paramsMapToValues(dto.params, def, existing ? existing.values : null);
+          var vals = paramsMapToValues(dto.params, def, existing ? existing.values : null, st);
           var patchObj = {
             id: String(dto.preset_id),
             name: String(dto.name || 'Untitled'),
@@ -2086,6 +2418,7 @@
             var gOff = getDenseOffset(gp, gIdx);
             if (gOff !== -1) {
               store.ghosts[gOff] = gVal;
+              store.hasGhost[gOff] = 1;
             }
           }
         }
@@ -2121,6 +2454,7 @@
       var off = getDenseOffset(frame.part, frame.paramIndex);
       if (off === -1) return;
       store.ghosts[off] = frame.value;
+      store.hasGhost[off] = 1;
       emit();
     }
 
@@ -2129,8 +2463,18 @@
       ensureParamIndexAllocated(frame.paramIndex);
       var off = getDenseOffset(frame.part, frame.paramIndex);
       if (off === -1) return;
-      store.unconfirmed[off] = frame.value ? 1 : 0;
-      if (frame.value) store.confirmed = false;
+      store.unconfirmed[off] = 1;
+      store.confirmed = false;
+      if (!frame.echoSuppressed) {
+        store.values[off] = frame.value;
+        if (frame.rev > rev) rev = frame.rev;
+        var uiSlot = wireIndexToSlot(frame.paramIndex);
+        var slotLimit = getActiveSlotCount();
+        if (uiSlot >= 0 && uiSlot < slotLimit && frame.part === store.activePart) {
+          var st = currentState();
+          st.buffers[st.activeAB].values[uiSlot] = frame.value;
+        }
+      }
       emit();
     }
 
@@ -2364,8 +2708,10 @@
     /* Wire up single Transport adapter (zero duplicate WebSocket code in store.js) */
     var transport = (typeof T.createTransport === 'function')
       ? T.createTransport({
-          getParamMeta: function (wireIdx) {
-            return paramMeta[wireIdx] || null;
+          getParamMeta: function (wireIdx, instSlot) {
+            var sid = resolveLocalSynthForSlot(instSlot);
+            var mMap = paramMetaBySynth[sid] || seedDefaultParamMetaForSynth(sid);
+            return (mMap && mMap[wireIdx]) ? mMap[wireIdx] : null;
           },
           onStatus: function (status) {
             if (status.wsStatus === 'unauthorized') {
@@ -2419,15 +2765,19 @@
                 }
               }
             }
-            transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
-            fetchSchemaForCurrent();
-            fetchPanelsForCurrent();
-            syncSettingsFromHub();
-            syncBridgeConfigFromHub();
-            syncOverlaysFromHub();
+            if (isInstrumentOnHub(store.instId)) {
+              transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
+              fetchSchemaForCurrent();
+              fetchPanelsForCurrent();
+              syncSettingsFromHub();
+              syncBridgeConfigFromHub();
+              syncOverlaysFromHub();
+              syncPatchesFromHub();
+              syncHwSlotsFromHub();
+              syncVaultFromHub();
+            }
             syncMidiPortsFromHub();
             syncPairingFromHub();
-            syncPatchesFromHub();
             setToast('Connected to Desktop Hub');
             emit();
           },
@@ -2538,7 +2888,8 @@
       }
       var ctrl = (def && def.controls) ? def.controls[uiSlot] : null;
       var wireIdx = slotToWireIndex(uiSlot);
-      var sp = (st && st.schemaParamsBySlot && st.schemaParamsBySlot[uiSlot]) || paramMeta[wireIdx] || null;
+      var pMap = currentParamMetaMap();
+      var sp = (st && st.schemaParamsBySlot && st.schemaParamsBySlot[uiSlot]) || pMap[wireIdx] || null;
       if (!ctrl && !sp) return null;
       var minVal = (sp && typeof sp.min === 'number') ? sp.min : ((ctrl && typeof ctrl.min === 'number') ? ctrl.min : 0);
       var maxVal = (sp && typeof sp.max === 'number') ? sp.max : ((ctrl && typeof ctrl.max === 'number') ? ctrl.max : 127);
@@ -2606,8 +2957,10 @@
         byId[pid] = copy;
       }
 
-      var official = getOfficialPanelFor(id);
-      if (official) upsert(official, 'panel_file');
+      var officials = getOfficialPanelsFor(id);
+      for (var ofi = 0; ofi < officials.length; ofi++) {
+        upsert(officials[ofi], 'panel_file');
+      }
 
       var hubList = hubPanelsBySynth[id];
       if (Array.isArray(hubList)) {
@@ -2696,8 +3049,14 @@
       }
       var pid = String(panelSpec.id);
       var clean = stripInternalPanelMeta(panelSpec);
-      var official = getOfficialPanelFor(sid);
-      var hasBase = Boolean(official && official.id === pid);
+      var officials = getOfficialPanelsFor(sid);
+      var hasBase = false;
+      for (var oi = 0; oi < officials.length; oi++) {
+        if (officials[oi] && officials[oi].id === pid) {
+          hasBase = true;
+          break;
+        }
+      }
       var hubList = hubPanelsBySynth[sid];
       if (!hasBase && Array.isArray(hubList)) {
         for (var i = 0; i < hubList.length; i++) {
@@ -2784,8 +3143,9 @@
       var p = part != null ? part : currentState().activePart;
       var wireIdx = slotToWireIndex(uiSlot);
       var wireId = slotToParamId(uiSlot);
+      activeUiGestures[p + ':' + uiSlot] = true;
       pushUndoSnapshot();
-      if (transport) {
+      if (transport && (!isHubConnected() || isInstrumentOnHub(store.instId))) {
         transport.sendGestureBegin(effectiveHubInstId(), p, wireId, store.instSlot, wireIdx);
       }
     };
@@ -2827,11 +3187,92 @@
         st.buffers[st.activeAB].values[uiSlot] = clamped;
       }
       st.dirty = true;
+      delete activeUiGestures[p + ':' + uiSlot];
       sendParam(p, wireIdx, clamped, { immediate: true });
-      if (transport) {
+      if (transport && (!isHubConnected() || isInstrumentOnHub(store.instId))) {
         transport.sendGestureEnd(effectiveHubInstId(), p, wireId, clamped, store.instSlot, wireIdx);
       }
       emit();
+    };
+
+    store.hasActiveGesture = function () {
+      if (Object.keys(activeUiGestures).length > 0) return true;
+      if (transport && typeof transport.hasActiveDrag === 'function' && transport.hasActiveDrag()) return true;
+      return false;
+    };
+
+    store.isInstrumentOnHub = isInstrumentOnHub;
+
+    store.hasHardwarePanel = function (synthId) {
+      var sid = synthId || store.instId;
+      var def = SM.SYNTHS && SM.SYNTHS[sid];
+      if (def && def.hasHardwareMap) return true;
+      if (synthStates[sid] && synthStates[sid].hasHubPanels) return true;
+      return store.listPanels(sid).length > 0;
+    };
+
+    store.getSchemaParameters = function (synthId) {
+      var sid = synthId || store.instId;
+      var st = synthStates[sid];
+      var def = SM.SYNTHS && SM.SYNTHS[sid];
+      var out = [];
+      var seen = {};
+      var i;
+      if (def && Array.isArray(def.controls)) {
+        for (i = 0; i < def.controls.length; i++) {
+          var c = def.controls[i];
+          if (!c) continue;
+          var cid = String(c.wireParamId || c.key || '');
+          if (!cid || seen[cid]) continue;
+          seen[cid] = true;
+          var sp = (st && st.schemaParamsBySlot && st.schemaParamsBySlot[c.index]) || null;
+          out.push({
+            id: cid,
+            key: c.key || cid,
+            index: c.index,
+            wireIndex: typeof c.wireIndex === 'number' ? c.wireIndex : c.index,
+            label: (sp && sp.label) || c.defaultLabel || cid,
+            min: (sp && typeof sp.min === 'number') ? sp.min : (typeof c.min === 'number' ? c.min : 0),
+            max: (sp && typeof sp.max === 'number') ? sp.max : (typeof c.max === 'number' ? c.max : 127),
+            enum_values: (sp && Array.isArray(sp.enum_values)) ? cloneArray(sp.enum_values) : (Array.isArray(c.enumValues) ? cloneArray(c.enumValues) : null),
+            unit: (c.unit || (sp && sp.unit)) || ''
+          });
+        }
+      }
+      if (st && Array.isArray(st.schemaParamList)) {
+        for (i = 0; i < st.schemaParamList.length; i++) {
+          var p = st.schemaParamList[i];
+          if (!p || !p.id || seen[p.id]) continue;
+          seen[p.id] = true;
+          var slot = (st.wireMaps && st.wireMaps.paramIdToUiSlot && st.wireMaps.paramIdToUiSlot[p.id] !== undefined)
+            ? st.wireMaps.paramIdToUiSlot[p.id]
+            : -1;
+          out.push({
+            id: String(p.id),
+            key: String(p.id),
+            index: slot,
+            wireIndex: p.wireIndex,
+            label: p.label || p.id,
+            min: p.min,
+            max: p.max,
+            enum_values: p.enum_values ? cloneArray(p.enum_values) : null,
+            unit: p.unit || ''
+          });
+        }
+      }
+      return out;
+    };
+
+    store.getEffectiveControls = function (synthId, opts) {
+      var sid = synthId || store.instId;
+      var st = synthStates[sid];
+      var def = SM.SYNTHS && SM.SYNTHS[sid];
+      var o = opts || {};
+      var base = (def && Array.isArray(def.controls)) ? def.controls.slice() : [];
+      if (o.includeExtra === false || !st || !Array.isArray(st.extraSchemaControls) || !st.extraSchemaControls.length) {
+        return base;
+      }
+      return base.concat(st.extraSchemaControls);
     };
 
     store.getPartCount = function () {
@@ -3091,11 +3532,19 @@
 
     store.getDenseOffset = getDenseOffset;
 
+    store.hasGhostValue = function (uiSlot, part) {
+      var p = part != null ? part : store.activePart;
+      var wireIdx = uiSlot >= 0 && uiSlot < getActiveSlotCount() ? slotToWireIndex(uiSlot) : uiSlot;
+      var off = getDenseOffset(p, wireIdx);
+      if (off === -1 || !store.hasGhost) return false;
+      return store.hasGhost[off] !== 0;
+    };
+
     store.getGhostValue = function (uiSlot, part) {
       var p = part != null ? part : store.activePart;
       var wireIdx = uiSlot >= 0 && uiSlot < getActiveSlotCount() ? slotToWireIndex(uiSlot) : uiSlot;
       var off = getDenseOffset(p, wireIdx);
-      if (off === -1) return -1;
+      if (off === -1 || !store.hasGhost || store.hasGhost[off] === 0) return null;
       return store.ghosts[off];
     };
 
@@ -3107,13 +3556,16 @@
       return store.unconfirmed[off] !== 0;
     };
 
-    store.getParamMeta = function (paramIndex) {
-      return paramMeta[paramIndex] ? cloneObj(paramMeta[paramIndex]) : null;
+    store.getParamMeta = function (paramIndex, instSlot) {
+      var sid = instSlot !== undefined ? resolveLocalSynthForSlot(instSlot) : store.instId;
+      var pMap = paramMetaBySynth[sid] || seedDefaultParamMetaForSynth(sid);
+      return pMap[paramIndex] ? cloneObj(pMap[paramIndex]) : null;
     };
 
     store.setParamMeta = function (paramIndex, meta) {
       if (typeof paramIndex !== 'number' || !meta) return;
-      paramMeta[paramIndex] = {
+      var pMap = currentParamMetaMap();
+      pMap[paramIndex] = {
         min: typeof meta.min === 'number' ? meta.min : 0,
         max: typeof meta.max === 'number' ? meta.max : 127,
         signed: Boolean(meta.signed || (typeof meta.min === 'number' && meta.min < 0)),
@@ -3230,18 +3682,21 @@
       var st = currentState();
       st.wireMaps = buildDefaultWireMaps(def);
       allocateDenseStorage(getMaxPartForState(st, def), [], Boolean(def && def.oneWay));
-      if (layoutId === 'hardware_map' && !def.hasHardwareMap) {
+      if (layoutId === 'hardware_map' && !store.hasHardwarePanel(instId)) {
         layoutId = 'custom_grid';
       } else if (layoutId === 'multi_mixer' && !def.multitimbral) {
         layoutId = 'custom_grid';
       }
       syncTypedArraysFromState();
-      if (transport && isHubConnected()) {
+      if (transport && isInstrumentOnHub(instId)) {
         transport.sendSubscribe(effectiveHubInstId(), followHwTouch);
         fetchSchemaForCurrent();
         fetchPanelsForCurrent();
         syncBridgeConfigFromHub();
         syncOverlaysFromHub();
+        syncPatchesFromHub();
+        syncHwSlotsFromHub();
+        syncVaultFromHub();
       }
       persistAll();
       setToast('Active synth: ' + def.shortName);
@@ -3270,7 +3725,7 @@
 
     store.setLayout = function (nextLayout) {
       var def = currentSynth();
-      if (nextLayout === 'hardware_map' && def && def.hasHardwareMap) {
+      if (nextLayout === 'hardware_map' && def && store.hasHardwarePanel(def.id)) {
         layoutId = 'hardware_map';
       } else if (nextLayout === 'multi_mixer' && def && def.multitimbral) {
         layoutId = 'multi_mixer';
@@ -3555,7 +4010,7 @@
       st.bridgeConfig = next;
       persistAll();
 
-      var hubSync = isHubConnected() && Boolean(transport && typeof transport.putBridgeConfig === 'function');
+      var hubSync = isInstrumentOnHub(store.instId) && Boolean(transport && typeof transport.putBridgeConfig === 'function');
       var payload = {
         inst_id: effectiveHubInstId(),
         recall_tier: next.recall_tier,
@@ -3603,7 +4058,7 @@
       st.overlays.enabled_overlays = clean;
       persistAll();
 
-      var hubSync = isHubConnected() && Boolean(transport && typeof transport.putOverlays === 'function');
+      var hubSync = isInstrumentOnHub(store.instId) && Boolean(transport && typeof transport.putOverlays === 'function');
       var payload = {
         inst_id: effectiveHubInstId(),
         enabled_overlays: cloneArray(clean),
@@ -3695,7 +4150,19 @@
 
     store.setControllerPage = function (pageId) {
       var st = currentState();
-      st.controllerMap.activePage = normalizeControllerPage(pageId);
+      var nextPage = normalizeControllerPage(pageId);
+      st.controllerMap.activePage = nextPage;
+      if (isInstrumentOnHub(store.instId) && transport && typeof transport.postControllerEvent === 'function') {
+        var tmpl = CONTROLLER_TEMPLATES[st.controllerMap.templateKey] || CONTROLLER_TEMPLATES.twister;
+        var ctrlId = st.controllerMap.controllerId || tmpl.controller_id;
+        transport.postControllerEvent({
+          action: 'select_page',
+          controller_id: ctrlId,
+          inst_id: effectiveHubInstId(),
+          page: nextPage,
+          select_page: nextPage
+        });
+      }
       persistAll();
       emit();
       return st.controllerMap.activePage;
@@ -3929,6 +4396,57 @@
         spec: spec,
         yaml: yamlStr
       };
+    };
+
+    store.applyControllerMapToHub = function (opts) {
+      var spec = store.buildControllerMapSpec(opts);
+      var yamlStr = store.serializeControllerMapToYaml(opts);
+      if (!isInstrumentOnHub(store.instId) || !transport || typeof transport.putControllerMap !== 'function') {
+        setToast('Demo mode — connect Desktop Hub to activate controller map live');
+        emit();
+        return {
+          ok: false,
+          mode: 'demo',
+          hub_sync: false,
+          map_id: spec.id,
+          spec: spec,
+          yaml: yamlStr,
+          detail: 'Demo mode — connect Desktop Hub to activate controller map live'
+        };
+      }
+      var targetId = effectiveHubInstId();
+      var req = transport.putControllerMap(targetId, spec.id, yamlStr);
+      if (req && typeof req.then === 'function') {
+        return req.then(function (resp) {
+          if (resp && !resp.error && resp.ok !== false) {
+            setToast('Applied controller map "' + spec.name + '" to Hub');
+            emit();
+            return {
+              ok: true,
+              mode: 'hub',
+              hub_sync: true,
+              map_id: spec.id,
+              spec: spec,
+              yaml: yamlStr,
+              response: resp
+            };
+          }
+          var errMsg = (resp && resp.message) ? resp.message : 'Hub does not yet accept runtime controller maps';
+          setToast('Controller map apply failed: ' + errMsg, { kind: 'warn' });
+          emit();
+          return {
+            ok: false,
+            mode: 'hub',
+            hub_sync: false,
+            code: (resp && resp.code) || 'APPLY_FAILED',
+            error: errMsg,
+            map_id: spec.id,
+            spec: spec,
+            yaml: yamlStr
+          };
+        });
+      }
+      return { ok: false, mode: 'demo', hub_sync: false, map_id: spec.id, spec: spec, yaml: yamlStr };
     };
 
     store.getPatchState = function () {
@@ -4487,7 +5005,7 @@
       st.savedValues = cloneArray(buf.values);
       st.savedLabels = cloneObj(buf.labels);
       st.dirty = false;
-      var hubLive = isHubConnected();
+      var hubLive = isInstrumentOnHub(store.instId);
       st.syncStatus = hubLive
         ? 'Saved locally (syncing…)'
         : (def.oneWay ? 'Saved locally (send-only)' : 'Saved locally');
@@ -4497,7 +5015,7 @@
         category: tags[0] || '',
         source_bank: savedObj.bank,
         tags: tags,
-        params: valuesToParamsMap(buf.values, def),
+        params: valuesToParamsMap(buf.values, def, st),
         custom_labels: cloneObj(buf.labels),
         as_copy: Boolean(o.asCopy),
         hw_link: savedObj.hwLink || null
@@ -4694,7 +5212,7 @@
             category: (cp.tags && cp.tags[0]) || '',
             source_bank: cp.bank || 'User Copy',
             tags: Array.isArray(cp.tags) ? cloneArray(cp.tags) : [],
-            params: valuesToParamsMap(cp.values, sdef),
+            params: valuesToParamsMap(cp.values, sdef, sst),
             values: cloneArray(cp.values),
             custom_labels: cloneObj(cp.labels),
             hw_link: cp.hwLink ? cloneObj(cp.hwLink) : null,
@@ -4727,10 +5245,7 @@
       }, null, 2);
     };
 
-    store.downloadVaultBackup = function (opts) {
-      var jsonStr = store.exportBackup(opts);
-      var dateTag = new Date().toISOString().slice(0, 10);
-      var filename = 'patchscreen-vault-backup-' + dateTag + '.json';
+    function triggerTextOrBinaryDownload(contentOrBuffer, filename, mimeType) {
       var downloaded = false;
       try {
         if (
@@ -4744,7 +5259,7 @@
           typeof document.body.appendChild === 'function' &&
           typeof document.body.removeChild === 'function'
         ) {
-          var blob = new Blob([jsonStr], { type: 'application/json' });
+          var blob = new Blob([contentOrBuffer], { type: mimeType || 'application/octet-stream' });
           var url = URL.createObjectURL(blob);
           var link = document.createElement('a');
           link.href = url;
@@ -4762,16 +5277,150 @@
       } catch (err) {
         downloaded = false;
       }
+      return downloaded;
+    }
+
+    store.downloadVaultBackup = function (opts) {
+      var o = opts || {};
+      var dateTag = new Date().toISOString().slice(0, 10);
+      var filename = 'patchscreen-vault-backup-' + dateTag + '.json';
+      if (isHubConnected() && transport && typeof transport.exportBackup === 'function') {
+        var reqInst = o.onlyCurrentSynth && isInstrumentOnHub(store.instId) ? effectiveHubInstId() : '';
+        var p = transport.exportBackup(reqInst);
+        if (p && typeof p.then === 'function') {
+          return p.then(function (hubBundle) {
+            var jsonStr;
+            if (hubBundle && !hubBundle.error && hubBundle.schema === 'synthmod.backup/v1') {
+              jsonStr = JSON.stringify(hubBundle, null, 2);
+            } else {
+              jsonStr = store.exportBackup(opts);
+            }
+            var dl = triggerTextOrBinaryDownload(jsonStr, filename, 'application/json');
+            setToast(dl ? ('Downloaded ' + filename) : 'Vault backup snapshot ready (.json)');
+            emit();
+            return {
+              ok: true,
+              source: (hubBundle && !hubBundle.error && hubBundle.schema === 'synthmod.backup/v1') ? 'hub' : 'local',
+              downloaded: dl,
+              fallback: !dl,
+              filename: filename,
+              bytes: jsonStr.length,
+              json: jsonStr
+            };
+          });
+        }
+      }
+      var jsonStr = store.exportBackup(opts);
+      var downloaded = triggerTextOrBinaryDownload(jsonStr, filename, 'application/json');
       setToast(downloaded ? ('Downloaded ' + filename) : 'Vault backup snapshot ready (.json)');
       emit();
       return {
         ok: true,
+        source: 'local',
         downloaded: downloaded,
         fallback: !downloaded,
         filename: filename,
         bytes: jsonStr.length,
         json: jsonStr
       };
+    };
+
+    store.getVaultInfo = function (synthId) {
+      var sid = synthId && synthStates[synthId] ? synthId : store.instId;
+      var st = synthStates[sid];
+      return (st && st.vaultInfo) ? deepCloneJson(st.vaultInfo) : { stats: null, entries: [], loaded: false };
+    };
+
+    store.refreshVault = function (bankId) {
+      return syncVaultFromHub(bankId);
+    };
+
+    store.captureVaultBank = function (bankId, opts) {
+      var o = opts || {};
+      var storage = getActiveStorage();
+      var chosenBank = bankId || (storage.banks.length ? storage.banks[0].id : '');
+      if (storage.tier === 'none' || !chosenBank) {
+        return { ok: false, code: 'STORAGE_UNSUPPORTED', error: 'This synth profile has no hardware bank storage.' };
+      }
+      if (!isInstrumentOnHub(store.instId) || !transport || typeof transport.captureVaultBank !== 'function') {
+        setToast('Demo mode — connect Desktop Hub to capture .syx bank dumps into Vault');
+        emit();
+        return { ok: false, mode: 'demo', code: 'OFFLINE', error: 'Connect Desktop Hub to capture .syx bank dumps.' };
+      }
+      var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
+      var payload = { bank_id: chosenBank };
+      if (typeof o.max_slots === 'number' && o.max_slots > 0) {
+        payload.max_slots = Math.floor(o.max_slots);
+      }
+      var req = transport.captureVaultBank(targetId, payload);
+      if (req && typeof req.then === 'function') {
+        return req.then(function (resp) {
+          if (!resp || resp.error || resp.ok === false) {
+            var errMsg = (resp && resp.message) ? resp.message : 'Vault bank capture failed';
+            setToast('Vault capture failed: ' + errMsg, { kind: 'warn' });
+            emit();
+            return { ok: false, code: (resp && resp.code) || 'CAPTURE_FAILED', error: errMsg };
+          }
+          var st = synthStates[reqSynthId];
+          if (st && resp.stats) {
+            st.vaultInfo.stats = cloneObj(resp.stats);
+            st.vaultInfo.loaded = true;
+          }
+          syncVaultFromHub();
+          var capCount = typeof resp.captured_slots === 'number' ? resp.captured_slots : 0;
+          setToast('Captured ' + capCount + ' .syx slot' + (capCount === 1 ? '' : 's') + ' from ' + chosenBank + ' into Vault');
+          emit();
+          return {
+            ok: true,
+            bank_id: resp.bank_id || chosenBank,
+            captured_slots: capCount,
+            new_blobs: resp.new_blobs || 0,
+            deduplicated_blobs: resp.deduplicated_blobs || 0,
+            total_bytes: resp.total_bytes || 0,
+            stats: resp.stats || null
+          };
+        });
+      }
+      return { ok: false, mode: 'demo', code: 'OFFLINE', error: 'Vault capture unavailable.' };
+    };
+
+    store.exportVaultBankSyx = function (bankId, opts) {
+      var storage = getActiveStorage();
+      var chosenBank = bankId || (storage.banks.length ? storage.banks[0].id : '');
+      if (storage.tier === 'none' || !chosenBank) {
+        return { ok: false, code: 'STORAGE_UNSUPPORTED', error: 'This synth profile has no hardware bank storage.' };
+      }
+      if (!isInstrumentOnHub(store.instId) || !transport || typeof transport.exportVaultBank !== 'function') {
+        setToast('Demo mode — connect Desktop Hub to export .syx bank dumps');
+        emit();
+        return { ok: false, mode: 'demo', code: 'OFFLINE', error: 'Connect Desktop Hub to export .syx bank dumps.' };
+      }
+      var targetId = effectiveHubInstId();
+      var req = transport.exportVaultBank(targetId, chosenBank, opts);
+      if (req && typeof req.then === 'function') {
+        return req.then(function (resp) {
+          if (!resp || resp.error || resp.ok === false) {
+            var errMsg = (resp && resp.message) ? resp.message : 'No captured .syx bank in Vault yet';
+            setToast('Vault .syx export: ' + errMsg, { kind: 'warn' });
+            emit();
+            return { ok: false, code: (resp && resp.code) || 'EXPORT_FAILED', error: errMsg };
+          }
+          var fn = resp.filename || (sanitizeIdToken(targetId + '_' + chosenBank, 'bank') + '.syx');
+          var dl = triggerTextOrBinaryDownload(resp.bytes, fn, 'application/octet-stream');
+          setToast(dl ? ('Exported ' + fn + ' (' + resp.byteLength + ' B)') : ('Vault .syx ready (' + fn + ', ' + resp.byteLength + ' B)'));
+          emit();
+          return {
+            ok: true,
+            downloaded: dl,
+            fallback: !dl,
+            filename: fn,
+            byteLength: resp.byteLength,
+            bytes: resp.bytes
+          };
+        });
+      }
+      return { ok: false, mode: 'demo', code: 'OFFLINE', error: 'Vault export unavailable.' };
     };
 
     store.importBackup = function (jsonInput) {
@@ -4789,19 +5438,27 @@
 
       var importedPatches = 0;
       var importedSettings = 0;
+      var importedViews = 0;
       var importedConfigs = Array.isArray(data.configs) ? data.configs.length : 0;
+
+      function resolveImportedSynthId(rawInstId, rawProfileId, fallbackId) {
+        if (rawInstId && synthStates[rawInstId]) return rawInstId;
+        var mapped = mapHubInstToLocalSynth(rawInstId, rawProfileId);
+        if (mapped && synthStates[mapped]) return mapped;
+        return fallbackId || null;
+      }
 
       if (Array.isArray(data.patches)) {
         for (var i = 0; i < data.patches.length; i++) {
           var entry = data.patches[i];
           if (!entry || typeof entry !== 'object') continue;
-          var sid = (entry.inst_id && synthStates[entry.inst_id]) ? entry.inst_id : store.instId;
+          var sid = resolveImportedSynthId(entry.inst_id, entry.inst_profile_id || entry.profile_id, store.instId);
           var sst = synthStates[sid];
           var sdef = SM.SYNTHS[sid];
           var pid = String(entry.preset_id || entry.id || (sid + '-imp-' + Date.now() + '-' + i));
           var vals = Array.isArray(entry.values)
             ? cloneArray(entry.values)
-            : paramsMapToValues(entry.params, sdef, null);
+            : paramsMapToValues(entry.params, sdef, null, sst);
           var minLen = slotCountForDef(sdef, 0);
           while (vals.length < minLen) vals.push(64);
           var patchObj = {
@@ -4833,7 +5490,7 @@
         for (var s = 0; s < data.settings.length; s++) {
           var sd = data.settings[s];
           if (!sd || typeof sd !== 'object') continue;
-          var targetSid = (sd.inst_id && synthStates[sd.inst_id]) ? sd.inst_id : null;
+          var targetSid = resolveImportedSynthId(sd.inst_id, sd.profile_id, null);
           if (!targetSid) continue;
           var tsst = synthStates[targetSid];
           if (typeof sd.sysex_device_id === 'number' && sd.sysex_device_id >= 0 && sd.sysex_device_id <= 126) {
@@ -4850,7 +5507,58 @@
         }
       }
 
-      hubHttpJson('POST', '/v1/import', data);
+      if (Array.isArray(data.views)) {
+        for (var v = 0; v < data.views.length; v++) {
+          var vd = data.views[v];
+          if (!vd || typeof vd !== 'object') continue;
+          var panelObj = vd.panel && typeof vd.panel === 'object' ? vd.panel : (vd.schema === 'synthmod.panel/v1' ? vd : null);
+          if (!panelObj || !panelObj.id) continue;
+          var vSid = resolveImportedSynthId(vd.inst_id, panelObj.profile_id, null);
+          if (!vSid) continue;
+          if (!userPanelsBySynth[vSid] || typeof userPanelsBySynth[vSid] !== 'object') {
+            userPanelsBySynth[vSid] = {};
+          }
+          var cleanView = stripInternalPanelMeta(panelObj);
+          cleanView._source = 'ui_view';
+          userPanelsBySynth[vSid][String(panelObj.id)] = cleanView;
+          importedViews += 1;
+        }
+      }
+
+      if (isHubConnected() && transport && typeof transport.importBackup === 'function') {
+        var hubPayload = deepCloneJson(data);
+        var mapLocalToHubId = function (localOrHubId, profId) {
+          var loc = resolveImportedSynthId(localOrHubId, profId, null);
+          if (loc) {
+            var hi = findHubInstrumentForLocalSynth(loc);
+            if (hi && hi.inst_id) return hi.inst_id;
+          }
+          return localOrHubId;
+        };
+        if (Array.isArray(hubPayload.patches)) {
+          for (var hp = 0; hp < hubPayload.patches.length; hp++) {
+            if (hubPayload.patches[hp] && hubPayload.patches[hp].inst_id) {
+              hubPayload.patches[hp].inst_id = mapLocalToHubId(hubPayload.patches[hp].inst_id, hubPayload.patches[hp].profile_id);
+            }
+          }
+        }
+        if (Array.isArray(hubPayload.settings)) {
+          for (var hs = 0; hs < hubPayload.settings.length; hs++) {
+            if (hubPayload.settings[hs] && hubPayload.settings[hs].inst_id) {
+              hubPayload.settings[hs].inst_id = mapLocalToHubId(hubPayload.settings[hs].inst_id, hubPayload.settings[hs].profile_id);
+            }
+          }
+        }
+        if (Array.isArray(hubPayload.views)) {
+          for (var hv = 0; hv < hubPayload.views.length; hv++) {
+            if (hubPayload.views[hv] && hubPayload.views[hv].inst_id) {
+              var vProf = hubPayload.views[hv].panel && hubPayload.views[hv].panel.profile_id;
+              hubPayload.views[hv].inst_id = mapLocalToHubId(hubPayload.views[hv].inst_id, vProf);
+            }
+          }
+        }
+        transport.importBackup(hubPayload);
+      }
       persistAll();
       setToast('Imported ' + importedPatches + ' patch' + (importedPatches === 1 ? '' : 'es'));
       emit();
@@ -4858,6 +5566,7 @@
         ok: true,
         imported_patches: importedPatches,
         imported_settings: importedSettings,
+        imported_views: importedViews,
         imported_configs: importedConfigs
       };
     };
@@ -4899,11 +5608,19 @@
 
     store.getHwSlots = function (bankId) {
       var st = currentState();
+      var def = currentSynth();
       var storage = getActiveStorage();
+      var isLive = isInstrumentOnHub(store.instId);
+      ensureHwMemoryBanksForStorage(st, def, storage, isLive);
       var chosenBank = bankId || (storage.banks.length ? storage.banks[0].id : '');
       var list = [];
-      if (storage.tier !== 'none' && st.hwMemory && st.hwMemory.slotsByBank && chosenBank && st.hwMemory.slotsByBank[chosenBank]) {
-        var raw = st.hwMemory.slotsByBank[chosenBank];
+      var sourceMap = isLive ? st.hwMemory.hubSlotsByBank : st.hwMemory.slotsByBank;
+      if (isLive && chosenBank && !st.hwMemory.hubHydratedBanks[chosenBank]) {
+        st.hwMemory.hubHydratedBanks[chosenBank] = 'fetching';
+        syncHwSlotsFromHub(chosenBank);
+      }
+      if (storage.tier !== 'none' && sourceMap && chosenBank && sourceMap[chosenBank]) {
+        var raw = sourceMap[chosenBank];
         for (var i = 0; i < raw.length; i++) {
           list.push({
             bank_id: raw[i].bank_id,
@@ -4934,17 +5651,57 @@
 
     store.scanHwBank = function (bankId, mode) {
       var st = currentState();
+      var def = currentSynth();
       var storage = getActiveStorage();
       if (storage.tier === 'none') return { ok: false, code: 'STORAGE_UNSUPPORTED', error: 'This synth profile has no hardware memory map.' };
       var targetBankId = bankId || (storage.banks.length ? storage.banks[0].id : '');
       var bank = findBank(storage, targetBankId);
       if (!bank) return { ok: false, code: 'BANK_NOT_FOUND', error: 'Unknown bank: ' + targetBankId };
       var scanMode = mode === 'full' ? 'full' : 'names';
+
+      if (isInstrumentOnHub(store.instId) && transport && typeof transport.scanHw === 'function') {
+        var targetId = effectiveHubInstId();
+        var reqSynthId = store.instId;
+        var req = transport.scanHw(targetId, { bank_id: targetBankId, mode: scanMode });
+        if (req && typeof req.then === 'function') {
+          return req.then(function (resp) {
+            var sst = synthStates[reqSynthId];
+            var sdef = SM.SYNTHS[reqSynthId];
+            if (!resp || resp.error || resp.ok === false) {
+              var errMsg = (resp && resp.message) ? resp.message : 'Hardware scan failed';
+              setToast('Scan failed: ' + errMsg, { kind: 'warn' });
+              emit();
+              return { ok: false, code: (resp && resp.code) || 'SCAN_FAILED', error: errMsg };
+            }
+            var sStorage = (sst && sst.hubStorage) || cloneStorageSummary(sdef && sdef.storage);
+            if (sst && Array.isArray(resp.slots)) {
+              hydrateHubSlotsIntoState(sst, sdef, sStorage, resp.slots, true);
+            }
+            var scannedCount = typeof resp.scanned === 'number' ? resp.scanned : (Array.isArray(resp.slots) ? resp.slots.length : 0);
+            var elapsedMs = typeof resp.elapsed_ms === 'number' ? resp.elapsed_ms : 0;
+            if (sst && sst.hwMemory) {
+              sst.hwMemory.lastScan = { bank_id: targetBankId, mode: scanMode, scanned: scannedCount, elapsed_ms: elapsedMs, ts: Date.now() };
+            }
+            setToast('Scanned ' + scannedCount + ' slots in ' + bank.label + ' (' + scanMode + ')');
+            emit();
+            return {
+              ok: true,
+              mode: scanMode,
+              source: 'hub',
+              scanned: scannedCount,
+              bank_id: resp.bank_id || targetBankId,
+              elapsed_ms: elapsedMs,
+              slots: store.getHwSlots(targetBankId).slots
+            };
+          });
+        }
+      }
+
+      ensureHwMemoryBanksForStorage(st, def, storage, false);
       var list = st.hwMemory.slotsByBank[targetBankId] || [];
       for (var i = 0; i < list.length; i++) list[i].scanned = true;
       var elapsed = scanMode === 'names' ? (storage.supports_fast_name_scan ? 420 : 1200) : 2400;
       st.hwMemory.lastScan = { bank_id: targetBankId, mode: scanMode, scanned: list.length, elapsed_ms: elapsed, ts: Date.now() };
-      hubHttpJson('POST', '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/hw/scan', { bank_id: targetBankId, mode: scanMode });
       setToast('Scanned ' + list.length + ' slots in ' + bank.label + ' (' + scanMode + ')');
       emit();
       return { ok: true, scanned: list.length, bank_id: targetBankId, mode: scanMode, elapsed_ms: elapsed, slots: store.getHwSlots(targetBankId).slots };
@@ -4955,8 +5712,103 @@
       var def = currentSynth();
       var storage = getActiveStorage();
       if (storage.tier === 'none') return { ok: false, code: 'STORAGE_UNSUPPORTED', error: 'This synth profile has no hardware memory map.' };
-      var list = st.hwMemory.slotsByBank[bankId] || [];
+      var bank = findBank(storage, bankId);
       var slotNum = Number(slot);
+      if (!bank || isNaN(slotNum) || slotNum < bank.slot_start || slotNum > bank.slot_end) {
+        return { ok: false, code: 'SLOT_NOT_FOUND', error: 'Slot not found: ' + bankId + ':' + slotNum };
+      }
+
+      if (isInstrumentOnHub(store.instId) && transport && typeof transport.pullHwSlot === 'function') {
+        var targetId = effectiveHubInstId();
+        var reqSynthId = store.instId;
+        var req = transport.pullHwSlot(targetId, {
+          bank_id: bankId,
+          slot: slotNum,
+          save_to_library: saveToLibrary !== false
+        });
+        if (req && typeof req.then === 'function') {
+          return req.then(function (resp) {
+            var sst = synthStates[reqSynthId];
+            var sdef = SM.SYNTHS[reqSynthId];
+            if (!resp || resp.error || resp.ok === false || !resp.patch) {
+              var errMsg = (resp && resp.message) ? resp.message : 'Hardware slot pull failed';
+              setToast('Load from synth failed: ' + errMsg, { kind: 'warn' });
+              emit();
+              return { ok: false, code: (resp && resp.code) || 'PULL_FAILED', error: errMsg };
+            }
+            var dto = resp.patch;
+            var pVals = paramsMapToValues(dto.params, sdef, null, sst);
+            var pLabels = dto.custom_labels ? cloneObj(dto.custom_labels) : {};
+            var realBkId = resp.backup_id || (sdef.id + '-hub-bk-' + Date.now());
+            var bytesRecv = typeof resp.bytes_received === 'number' ? resp.bytes_received : 0;
+            var pName = String(dto.name || ('Slot ' + pad3(slotNum)));
+            var bkRec = {
+              backup_id: realBkId,
+              inst_id: targetId,
+              bank_id: bank.id,
+              bank_label: bank.label,
+              slot: slotNum,
+              hw_name: pName,
+              values: cloneArray(pVals),
+              labels: cloneObj(pLabels),
+              bytes: bytesRecv,
+              created_at: new Date().toISOString()
+            };
+            sst.hwBackups.unshift(bkRec);
+            if (sst.hwBackups.length > 20) sst.hwBackups.pop();
+            hydrateHubSlotsIntoState(sst, sdef, sst.hubStorage || cloneStorageSummary(sdef.storage), [{
+              bank_id: bank.id,
+              slot: slotNum,
+              name: pName,
+              category: dto.category || '',
+              writable: Boolean(bank.writable && !isSlotReservedInBank(bank, slotNum)),
+              reserved: isSlotReservedInBank(bank, slotNum),
+              medium: bank.medium
+            }], true);
+            var hwLinkHub = { bank_id: bank.id, bank_label: bank.label, slot: slotNum, hw_name: pName, backup_id: realBkId, synced_at: new Date().toISOString() };
+            if (reqSynthId === store.instId) pushUndoSnapshot();
+            var pulledHubPatch = {
+              id: String(dto.preset_id || (sdef.id + '-hw-' + bank.id + '-' + slotNum)),
+              name: pName,
+              bank: bank.label + ' · ' + pad3(slotNum),
+              tags: Array.isArray(dto.tags) ? cloneArray(dto.tags) : (dto.category ? [dto.category] : []),
+              values: cloneArray(pVals),
+              labels: cloneObj(pLabels),
+              hwLink: hwLinkHub,
+              hwSyncState: 'synced',
+              isUser: true
+            };
+            if (saveToLibrary !== false) {
+              var f1 = false;
+              for (var j1 = 0; j1 < sst.patches.length; j1++) {
+                if (sst.patches[j1].id === pulledHubPatch.id) { sst.patches[j1] = pulledHubPatch; f1 = true; break; }
+              }
+              if (!f1) sst.patches.push(pulledHubPatch);
+              var f2 = false;
+              for (var c1 = 0; c1 < sst.customPatches.length; c1++) {
+                if (sst.customPatches[c1].id === pulledHubPatch.id) { sst.customPatches[c1] = pulledHubPatch; f2 = true; break; }
+              }
+              if (!f2) sst.customPatches.push(pulledHubPatch);
+              sst.patchId = pulledHubPatch.id;
+            }
+            sst.savedValues = cloneArray(pVals);
+            sst.savedLabels = cloneObj(pLabels);
+            sst.buffers.A = { values: cloneArray(pVals), labels: cloneObj(pLabels) };
+            sst.buffers.B = { values: cloneArray(pVals), labels: cloneObj(pLabels) };
+            sst.activeAB = 'A';
+            sst.dirty = false;
+            sst.syncStatus = 'Pulled ' + bank.id + ':' + pad3(slotNum);
+            if (reqSynthId === store.instId) syncTypedArraysFromState();
+            persistAll();
+            setToast('Pulled "' + pName + '" from ' + bank.label + ' ' + pad3(slotNum));
+            emit();
+            return { ok: true, source: 'hub', patch: cloneObj(pulledHubPatch), backup_id: realBkId, bytes_received: bytesRecv };
+          });
+        }
+      }
+
+      ensureHwMemoryBanksForStorage(st, def, storage, false);
+      var list = st.hwMemory.slotsByBank[bankId] || [];
       var slotObj = null;
       for (var i = 0; i < list.length; i++) {
         if (list[i].slot === slotNum) { slotObj = list[i]; break; }
@@ -4997,16 +5849,16 @@
       st.dirty = false;
       st.syncStatus = 'Pulled ' + slotObj.bank_id + ':' + pad3(slotObj.slot);
       syncTypedArraysFromState();
-      hubHttpJson('POST', '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/hw/pull', { bank_id: slotObj.bank_id, slot: slotObj.slot, save_to_library: saveToLibrary !== false });
       persistAll();
       setToast('Pulled "' + slotObj.name + '" from ' + slotObj.bank_label + ' ' + pad3(slotObj.slot));
       emit();
-      return { ok: true, patch: cloneObj(pulledPatch), backup_id: backup.backup_id, bytes_received: backup.bytes };
+      return { ok: true, source: 'demo', patch: cloneObj(pulledPatch), backup_id: backup.backup_id, bytes_received: backup.bytes };
     };
 
     store.previewHwWrite = function (opts) {
       var o = opts || {};
       var st = currentState();
+      var def = currentSynth();
       var storage = getActiveStorage();
       var warnings = [];
       if (storage.tier === 'none') return { ok: false, dry_run: true, blocked: true, code: 'STORAGE_UNSUPPORTED', reason: 'This synth profile has no hardware patch storage map.', warnings: warnings };
@@ -5024,10 +5876,12 @@
           bank_id: bank.id, bank_label: bank.label, slot: slotNum, warnings: warnings
         };
       }
-      var list = st.hwMemory.slotsByBank[bank.id] || [];
+      var isLive = isInstrumentOnHub(store.instId);
+      ensureHwMemoryBanksForStorage(st, def, storage, isLive);
+      var sourceSlots = isLive ? (st.hwMemory.hubSlotsByBank[bank.id] || []) : (st.hwMemory.slotsByBank[bank.id] || []);
       var slotObj = null;
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].slot === slotNum) { slotObj = list[i]; break; }
+      for (var i = 0; i < sourceSlots.length; i++) {
+        if (sourceSlots[i].slot === slotNum) { slotObj = sourceSlots[i]; break; }
       }
       var buf = st.buffers[st.activeAB];
       var srcPatch = o.preset_id ? getPatchById(st, o.preset_id) : getPatchById(st, st.patchId);
@@ -5040,6 +5894,51 @@
       if (storage.requires_memory_protect_off) warnings.push('Turn Memory Protect OFF on the synth before writing.');
       if (storage.tier === 'bank_container') warnings.push('Bank-container synth: full bank will be read, spliced, backed up, and written back.');
       var blocked = !st.settings.experimental_hw_write;
+
+      if (!blocked && isLive && transport && typeof transport.writeHwSlot === 'function' && typeof transport.savePatch === 'function') {
+        var targetId = effectiveHubInstId();
+        var presetId = srcPatch ? srcPatch.id : (def.id + '-live-edit');
+        var syncPatchReq = transport.savePatch(targetId, {
+          preset_id: presetId,
+          name: desiredName,
+          category: (srcPatch && srcPatch.tags && srcPatch.tags[0]) || '',
+          source_bank: (srcPatch && srcPatch.bank) || 'User',
+          tags: (srcPatch && Array.isArray(srcPatch.tags)) ? cloneArray(srcPatch.tags) : [],
+          params: valuesToParamsMap(buf ? buf.values : [], def, st),
+          custom_labels: buf ? cloneObj(buf.labels) : {},
+          as_copy: false
+        });
+        if (syncPatchReq && typeof syncPatchReq.then === 'function') {
+          return syncPatchReq.then(function () {
+            return transport.writeHwSlot(targetId, {
+              preset_id: presetId,
+              bank_id: bank.id,
+              slot: slotNum,
+              dry_run: true,
+              allow_hw_write: true,
+              name: desiredName
+            });
+          }).then(function (preview) {
+            if (!preview || preview.error) {
+              return {
+                ok: false,
+                dry_run: true,
+                blocked: true,
+                code: (preview && preview.code) || 'PREVIEW_FAILED',
+                reason: (preview && preview.message) || 'Hardware write preview failed.',
+                bank_id: bank.id,
+                bank_label: bank.label,
+                slot: slotNum,
+                warnings: warnings
+              };
+            }
+            preview.ok = !preview.blocked;
+            preview.bank_label = preview.bank_label || bank.label;
+            return preview;
+          });
+        }
+      }
+
       var changedParams = 0;
       var baseVals = slotObj ? slotObj.values : [];
       var nextVals = buf ? buf.values : (srcPatch ? srcPatch.values : []);
@@ -5078,6 +5977,110 @@
         setToast(gateMsg);
         return { ok: false, code: 'HARDWARE_WRITE_DISABLED', error: gateMsg };
       }
+
+      var buf = st.buffers[st.activeAB];
+      var srcPatch = o.preset_id ? getPatchById(st, o.preset_id) : getPatchById(st, st.patchId);
+      var desiredName = String(o.name || (srcPatch ? srcPatch.name : 'Untitled')).trim() || 'Untitled';
+      var hwName = desiredName.slice(0, storage.name_max_len);
+
+      if (isInstrumentOnHub(store.instId) && transport && typeof transport.writeHwSlot === 'function' && typeof transport.savePatch === 'function') {
+        var targetId = effectiveHubInstId();
+        var reqSynthId = store.instId;
+        var presetId = srcPatch ? srcPatch.id : (def.id + '-live-edit');
+        var snapVals = cloneArray(buf.values);
+        var snapLabels = cloneObj(buf.labels);
+        var syncReq = transport.savePatch(targetId, {
+          preset_id: presetId,
+          name: desiredName,
+          category: (srcPatch && srcPatch.tags && srcPatch.tags[0]) || '',
+          source_bank: (srcPatch && srcPatch.bank) || 'User',
+          tags: (srcPatch && Array.isArray(srcPatch.tags)) ? cloneArray(srcPatch.tags) : [],
+          params: valuesToParamsMap(snapVals, def, st),
+          custom_labels: cloneObj(snapLabels),
+          as_copy: false
+        });
+        if (syncReq && typeof syncReq.then === 'function') {
+          return syncReq.then(function () {
+            return transport.writeHwSlot(targetId, {
+              preset_id: presetId,
+              bank_id: bank.id,
+              slot: slotNum,
+              dry_run: false,
+              allow_hw_write: true,
+              name: desiredName
+            });
+          }).then(function (resp) {
+            var sst = synthStates[reqSynthId];
+            var sdef = SM.SYNTHS[reqSynthId];
+            if (!resp || resp.error || resp.ok === false || resp.written === false) {
+              var errMsg = (resp && resp.message) ? resp.message : 'Hardware slot write failed';
+              setToast('Write failed: ' + errMsg, { kind: 'warn' });
+              emit();
+              return { ok: false, code: (resp && resp.code) || 'WRITE_FAILED', error: errMsg };
+            }
+            var realBkId = resp.backup_id || '';
+            var finalHwName = resp.hw_name || hwName;
+            var sStorage = (sst && sst.hubStorage) || cloneStorageSummary(sdef && sdef.storage);
+            ensureHwMemoryBanksForStorage(sst, sdef, sStorage, true);
+            var hList = sst.hwMemory.hubSlotsByBank[bank.id] || [];
+            var prevName = finalHwName;
+            for (var hi = 0; hi < hList.length; hi++) {
+              if (hList[hi].slot === slotNum) {
+                prevName = hList[hi].name || finalHwName;
+                hList[hi].name = finalHwName;
+                hList[hi].values = cloneArray(snapVals);
+                hList[hi].labels = cloneObj(snapLabels);
+                hList[hi].scanned = true;
+                break;
+              }
+            }
+            if (realBkId) {
+              sst.hwBackups.unshift({
+                backup_id: realBkId,
+                inst_id: targetId,
+                bank_id: bank.id,
+                bank_label: bank.label,
+                slot: slotNum,
+                hw_name: prevName,
+                values: cloneArray(snapVals),
+                labels: cloneObj(snapLabels),
+                bytes: typeof resp.bytes_sent === 'number' ? resp.bytes_sent : 1620,
+                created_at: new Date().toISOString()
+              });
+              if (sst.hwBackups.length > 20) sst.hwBackups.pop();
+            }
+            var hwLinkLive = { bank_id: bank.id, bank_label: bank.label, slot: slotNum, hw_name: finalHwName, backup_id: realBkId, synced_at: new Date().toISOString() };
+            if (srcPatch) {
+              srcPatch.hwLink = hwLinkLive;
+              srcPatch.hwSyncState = 'synced';
+              srcPatch.values = cloneArray(snapVals);
+              srcPatch.labels = cloneObj(snapLabels);
+            }
+            sst.savedValues = cloneArray(snapVals);
+            sst.savedLabels = cloneObj(snapLabels);
+            sst.dirty = false;
+            sst.syncStatus = 'Written · ' + bank.id + ':' + pad3(slotNum);
+            persistAll();
+            setToast('Wrote "' + finalHwName + '" to ' + bank.label + ' ' + pad3(slotNum) + (realBkId ? ' (backup saved)' : ''));
+            emit();
+            return {
+              ok: true,
+              source: 'hub',
+              written: true,
+              backup_id: realBkId,
+              hw_name: finalHwName,
+              bank_id: bank.id,
+              slot: slotNum,
+              bytes_sent: resp.bytes_sent || 0,
+              elapsed_ms: resp.elapsed_ms || 0,
+              verified: resp.verified !== false,
+              warnings: Array.isArray(resp.warnings) ? resp.warnings : []
+            };
+          });
+        }
+      }
+
+      ensureHwMemoryBanksForStorage(st, def, storage, false);
       var list = st.hwMemory.slotsByBank[bank.id] || [];
       var slotObj = null;
       for (var i = 0; i < list.length; i++) {
@@ -5087,10 +6090,6 @@
       var warnings = [];
       if (storage.requires_memory_protect_off) warnings.push('Ensure Memory Protect is OFF on hardware.');
       var backup = createBackupRecord(st, def, slotObj);
-      var buf = st.buffers[st.activeAB];
-      var srcPatch = o.preset_id ? getPatchById(st, o.preset_id) : getPatchById(st, st.patchId);
-      var desiredName = String(o.name || (srcPatch ? srcPatch.name : 'Untitled')).trim() || 'Untitled';
-      var hwName = desiredName.slice(0, storage.name_max_len);
       if (desiredName.length > storage.name_max_len) warnings.push('Name truncated to ' + storage.name_max_len + ' chars.');
       slotObj.name = hwName;
       slotObj.values = cloneArray(buf.values);
@@ -5107,14 +6106,11 @@
       st.savedLabels = cloneObj(buf.labels);
       st.dirty = false;
       st.syncStatus = 'Written · ' + bank.id + ':' + pad3(slotNum);
-      hubHttpJson('POST', '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/hw/write', {
-        preset_id: srcPatch ? srcPatch.id : '', bank_id: bank.id, slot: slotNum, dry_run: false, allow_hw_write: true
-      });
       persistAll();
       setToast('Wrote "' + hwName + '" to ' + bank.label + ' ' + pad3(slotNum) + ' (backup saved)');
       emit();
       return {
-        ok: true, written: true, backup_id: backup.backup_id, hw_name: hwName, bank_id: bank.id, slot: slotNum,
+        ok: true, source: 'demo', written: true, backup_id: backup.backup_id, hw_name: hwName, bank_id: bank.id, slot: slotNum,
         bytes_sent: storage.tier === 'bank_container' ? 4096 : 1620,
         elapsed_ms: storage.tier === 'bank_container' ? 1450 : 620, verified: true, warnings: warnings
       };
@@ -5134,11 +6130,62 @@
       } else if (st.hwBackups.length > 0) {
         target = st.hwBackups[0];
       }
-      if (!target) return { ok: false, code: 'BACKUP_NOT_FOUND', error: 'No hardware backup found to restore.' };
-      var bank = findBank(storage, target.bank_id);
-      if (!bank || !isSlotWritableInBank(bank, target.slot)) {
-        return { ok: false, code: 'SLOT_READ_ONLY', error: 'Backup target slot is read-only or reserved.' };
+      if (!target && !backupId) return { ok: false, code: 'BACKUP_NOT_FOUND', error: 'No hardware backup found to restore.' };
+      if (target) {
+        var bank = findBank(storage, target.bank_id);
+        if (!bank || !isSlotWritableInBank(bank, target.slot)) {
+          return { ok: false, code: 'SLOT_READ_ONLY', error: 'Backup target slot is read-only or reserved.' };
+        }
       }
+
+      if (isInstrumentOnHub(store.instId) && transport && typeof transport.restoreHwBackup === 'function') {
+        var targetId = effectiveHubInstId();
+        var reqSynthId = store.instId;
+        var resolvedBackupId = target ? target.backup_id : String(backupId);
+        var req = transport.restoreHwBackup(targetId, {
+          backup_id: resolvedBackupId,
+          allow_hw_write: true
+        });
+        if (req && typeof req.then === 'function') {
+          return req.then(function (resp) {
+            var sst = synthStates[reqSynthId];
+            if (!resp || resp.error || resp.ok === false || resp.restored === false) {
+              var errMsg = (resp && resp.message) ? resp.message : 'Hardware backup restore failed';
+              setToast('Restore failed: ' + errMsg, { kind: 'warn' });
+              emit();
+              return { ok: false, code: (resp && resp.code) || 'RESTORE_FAILED', error: errMsg };
+            }
+            var rBankId = resp.bank_id || (target ? target.bank_id : '');
+            var rSlot = typeof resp.slot === 'number' ? resp.slot : (target ? target.slot : 0);
+            var rName = resp.hw_name || (target ? target.hw_name : '');
+            if (sst && sst.hwMemory && sst.hwMemory.hubSlotsByBank && sst.hwMemory.hubSlotsByBank[rBankId]) {
+              var hList = sst.hwMemory.hubSlotsByBank[rBankId];
+              for (var hj = 0; hj < hList.length; hj++) {
+                if (hList[hj].slot === rSlot) {
+                  if (rName) hList[hj].name = rName;
+                  if (target && target.values) hList[hj].values = cloneArray(target.values);
+                  break;
+                }
+              }
+            }
+            persistAll();
+            setToast('Restored "' + (rName || resolvedBackupId) + '" to ' + ((target && target.bank_label) || rBankId) + ' ' + pad3(rSlot));
+            emit();
+            return {
+              ok: true,
+              source: 'hub',
+              restored: true,
+              backup_id: resolvedBackupId,
+              bank_id: rBankId,
+              slot: rSlot,
+              hw_name: rName,
+              bytes_sent: resp.bytes_sent || (target ? target.bytes : 0)
+            };
+          });
+        }
+      }
+
+      if (!target) return { ok: false, code: 'BACKUP_NOT_FOUND', error: 'No hardware backup found to restore.' };
       var list = st.hwMemory.slotsByBank[target.bank_id] || [];
       for (var j = 0; j < list.length; j++) {
         if (list[j].slot === target.slot) {
@@ -5148,13 +6195,10 @@
           break;
         }
       }
-      hubHttpJson('POST', '/v1/instruments/' + encodeURIComponent(effectiveHubInstId()) + '/hw/restore-backup', {
-        backup_id: target.backup_id, allow_hw_write: true
-      });
       persistAll();
       setToast('Restored "' + target.hw_name + '" to ' + target.bank_label + ' ' + pad3(target.slot));
       emit();
-      return { ok: true, restored: true, backup_id: target.backup_id, bank_id: target.bank_id, slot: target.slot, hw_name: target.hw_name, bytes_sent: target.bytes };
+      return { ok: true, source: 'demo', restored: true, backup_id: target.backup_id, bank_id: target.bank_id, slot: target.slot, hw_name: target.hw_name, bytes_sent: target.bytes };
     };
 
     store.getLastHwBackup = function (bankId, slot) {

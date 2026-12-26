@@ -114,6 +114,7 @@
     var sandboxLastReport = null;
     var sandboxParseError = '';
     var sandboxParsedPanel = null;
+    var suppressSandboxSync = false;
     var sandboxDemoVals = {
       fader_v: 84,
       fader_h: 64,
@@ -251,11 +252,11 @@
       /* 2. Knob variants (style + mode + state) */
       var knobSpecs = [
         { idx: 0, title: 'Skirted · HW Ghost', style: 'skirted', mode: 'unipolar', size: 64, ghostVal: 64, modAmt: 0, cc: bindings[0], learn: false, target: false, renamed: false },
-        { idx: 1, title: 'Pointer · Renamed', style: 'pointer', mode: 'unipolar', size: 64, ghostVal: -1, modAmt: 0, cc: bindings[1], learn: false, target: false, renamed: true },
-        { idx: 6, title: 'Bipolar · Mod Arc', style: 'pointer', mode: 'bipolar', size: 64, ghostVal: -1, modAmt: 42, cc: bindings[6], learn: false, target: false, renamed: false },
-        { idx: 8, title: 'Miniknob · CC 16', style: 'miniknob', mode: 'unipolar', size: 48, ghostVal: -1, modAmt: 18, cc: bindings[8] != null ? bindings[8] : 16, learn: false, target: false, renamed: false },
-        { idx: 9, title: 'Stepped · Learn Active', style: 'skirted', mode: 'stepped', size: 64, ghostVal: -1, modAmt: 0, stopLabels: ['16\'', '8\'', '4\'', '2\''], cc: bindings[9], learn: true, target: false, renamed: false },
-        { idx: 10, title: 'Encoder · Learn Target', style: 'encoder', mode: 'unipolar', size: 64, ghostVal: -1, modAmt: 0, cc: bindings[10], learn: true, target: true, renamed: false }
+        { idx: 1, title: 'Pointer · Renamed', style: 'pointer', mode: 'unipolar', size: 64, ghostVal: null, modAmt: 0, cc: bindings[1], learn: false, target: false, renamed: true },
+        { idx: 6, title: 'Bipolar · Mod Arc', style: 'pointer', mode: 'bipolar', size: 64, ghostVal: null, modAmt: 42, cc: bindings[6], learn: false, target: false, renamed: false },
+        { idx: 8, title: 'Miniknob · CC 16', style: 'miniknob', mode: 'unipolar', size: 48, ghostVal: null, modAmt: 18, cc: bindings[8] != null ? bindings[8] : 16, learn: false, target: false, renamed: false },
+        { idx: 9, title: 'Stepped · Learn Active', style: 'skirted', mode: 'stepped', size: 64, ghostVal: null, modAmt: 0, stopLabels: ['16\'', '8\'', '4\'', '2\''], cc: bindings[9], learn: true, target: false, renamed: false },
+        { idx: 10, title: 'Encoder · Learn Target', style: 'encoder', mode: 'unipolar', size: 64, ghostVal: null, modAmt: 0, cc: bindings[10], learn: true, target: true, renamed: false }
       ];
       var knobsHtml = '';
       if (C.renderKnobCardHtml) {
@@ -567,7 +568,10 @@
       }
       var matchedSynth = matchSynthForPanel(sandboxParsedPanel, store.getSynth());
       if (matchedSynth && store.getSynth().id !== matchedSynth.id) {
-        /* Switch quietly without clobbering sandbox view */
+        suppressSandboxSync = true;
+        store.selectSynth(matchedSynth.id);
+        suppressSandboxSync = false;
+        renderHeader();
       }
       var factory = SM.Stages.get('panel_renderer');
       sandboxStage = factory({
@@ -586,8 +590,10 @@
         '<section class="sm-wb-section">' +
           '<div class="sm-wb-head">' +
             '<h2 class="sm-wb-title">Panel Blueprint Sandbox (Zero-Install Validator)</h2>' +
-            '<div style="display:flex;align-items:center;">' +
+            '<div style="display:flex;align-items:center;flex-wrap:wrap;">' +
               '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="xl7" style="margin-right:6px;">Load XL-7</button>' +
+              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="xl7_twister_companion" style="margin-right:6px;">Load XL-7 Twister</button>' +
+              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="p2000" style="margin-right:6px;">Load Proteus 2000</button>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="ms2000" style="margin-right:6px;">Load Korg MS2000</button>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-edit="1" style="margin-right:6px;">Edit Visually</button>' +
               '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-export="1" style="margin-right:6px;">Export YAML</button>' +
@@ -639,11 +645,15 @@
       for (var i = 0; i < loadBtns.length; i++) {
         loadBtns[i].addEventListener('click', function () {
           var sid = this.getAttribute('data-wb-sb-load');
-          if (sid && SM.SYNTHS && SM.SYNTHS[sid]) {
-            store.selectSynth(sid);
+          var targetSynthId = sid === 'xl7_twister_companion' ? 'xl7' : sid;
+          if (targetSynthId && SM.SYNTHS && SM.SYNTHS[targetSynthId]) {
+            suppressSandboxSync = true;
+            store.selectSynth(targetSynthId);
+            suppressSandboxSync = false;
           }
           sandboxText = serializeBlueprintForEditor(sid);
           runSandboxValidation();
+          renderHeader();
           renderSandbox();
         });
       }
@@ -733,9 +743,27 @@
       }
     }
 
+    function isSandboxVisualEditing() {
+      if (!sandboxStage) return false;
+      if (sandboxStage.isPanelEditor) return true;
+      if (typeof sandboxStage.isEditMode === 'function' && sandboxStage.isEditMode()) return true;
+      return false;
+    }
+
     function syncAll() {
+      if (suppressSandboxSync) return;
       applyTheme();
+      if (typeof store.hasActiveGesture === 'function' && store.hasActiveGesture()) {
+        if (activeView === 'sandbox' && sandboxStage && typeof sandboxStage.updateLive === 'function') {
+          sandboxStage.updateLive(store);
+        }
+        return;
+      }
       renderHeader();
+      if (activeView === 'sandbox' && isSandboxVisualEditing()) {
+        /* Preserve active PanelEditor workingPanel, undo stack & volatile Trace Photo across store.emit() */
+        return;
+      }
       renderActiveView();
     }
 

@@ -470,6 +470,14 @@
       }
     }
 
+    function cleanupChildListeners() {
+      if (!containerEl) return;
+      var prevKnobs = containerEl.querySelector('[data-sm-host="xl7-knobs"]');
+      if (prevKnobs && typeof prevKnobs._smKnobCleanup === 'function') {
+        prevKnobs._smKnobCleanup();
+      }
+    }
+
     function render() {
       if (!containerEl || !storeRef) { return; }
       var store = storeRef;
@@ -484,6 +492,7 @@
         fallbackHtml += '<p>Use Standard view for controls, filter/envelope curves, and MIDI Learn.</p>';
         fallbackHtml += '<button type="button" class="sm-xl7-btn sm-xl7-btn-primary" data-sm-xl7-back="1">Back to Standard</button>';
         fallbackHtml += '</div></div>';
+        cleanupChildListeners();
         containerEl.innerHTML = fallbackHtml;
         bindEvents(synth || {}, store);
         return;
@@ -560,6 +569,7 @@
 
       html += '</div>';
 
+      cleanupChildListeners();
       containerEl.innerHTML = html;
       bindEvents(synth, store);
     }
@@ -574,9 +584,13 @@
       },
       update: function (store) {
         storeRef = store;
+        if (typeof store.hasActiveGesture === 'function' && store.hasActiveGesture()) {
+          return;
+        }
         render();
       },
       unmount: function () {
+        cleanupChildListeners();
         if (containerEl) {
           containerEl.innerHTML = '';
         }

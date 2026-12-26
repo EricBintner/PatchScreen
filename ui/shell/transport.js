@@ -364,21 +364,24 @@
       }
     }
 
-    function getFrameOpts(paramIndex, explicitOpts) {
+    function getFrameOpts(paramIndex, explicitOpts, instSlot, isInboundWs) {
       if (explicitOpts && (explicitOpts.min !== undefined || explicitOpts.signed !== undefined)) {
         return explicitOpts;
       }
       if (typeof cb.getParamMeta === 'function') {
-        var meta = cb.getParamMeta(paramIndex);
+        var meta = cb.getParamMeta(paramIndex, instSlot);
         if (meta) {
           return { min: meta.min, signed: Boolean(meta.signed || meta.min < 0) };
         }
+      }
+      if (isInboundWs) {
+        return { signed: true };
       }
       return explicitOpts || null;
     }
 
     function flushBinaryFrame(instSlot, part, paramIndex, value, opts) {
-      var frameOpts = getFrameOpts(paramIndex, opts);
+      var frameOpts = getFrameOpts(paramIndex, opts, instSlot, false);
       var frame = encodeFrame0x53(instSlot, part, paramIndex, value, frameOpts);
       txCount += 1;
       q2BytesPerSec = Math.min(625, 12 * Math.max(1, Math.min(50, (txCount % 24) + 4)));
@@ -445,8 +448,9 @@
       }
       var peek = new DataView(arrayBuffer);
       if (peek.getUint8(0) !== 0x53) return;
+      var iSlot = peek.getUint8(2);
       var pIdx = peek.getUint16(4, true);
-      var metaOpts = getFrameOpts(pIdx, null);
+      var metaOpts = getFrameOpts(pIdx, null, iSlot, true);
       var frame = decodeFrame0x53(arrayBuffer, metaOpts);
       if (!frame) return;
       rxCount += 1;
@@ -458,6 +462,7 @@
       } else if (frame.frameType === 0x03) {
         if (typeof cb.onGhostUpdate === 'function') cb.onGhostUpdate(frame);
       } else if (frame.frameType === 0x04) {
+        frame.echoSuppressed = isEchoSuppressed(frame.instSlot, frame.part, frame.paramIndex);
         if (typeof cb.onUnconfirmed === 'function') cb.onUnconfirmed(frame);
       }
     }
@@ -1060,6 +1065,125 @@
       return requestJson('PUT', '/v1/instruments/' + encodeId(instId) + '/overlays', payload || {});
     }
 
+    function requestBinary(method, path, opts) {
+      var o = opts || {};
+      if (typeof fetch !== 'function') {
+        return typeof Promise === 'function'
+          ? Promise.resolve(buildErrorObj(0, 'FETCH_UNAVAILABLE', 'HTTP fetch API unavailable', true))
+          : null;
+      }
+      if (mode !== 'hub' && !o.allowOffline && !o.skipAuth) {
+        return Promise.resolve(buildErrorObj(0, 'OFFLINE', 'Not connected to Hub', true));
+      }
+      var baseUrl = o.hubUrl || hubUrl || DEFAULT_HTTP_BASE;
+      var headers = { Accept: 'application/octet-stream, application/json' };
+      var activeToken = o.token != null ? String(o.token) : token;
+      if (!o.skipAuth && activeToken) {
+        headers.Authorization = 'Bearer ' + activeToken;
+      }
+      var reqInit = {
+        method: String(method || 'GET').toUpperCase(),
+        headers: headers
+      };
+      var reqPromise;
+      try {
+        reqPromise = fetch(baseUrl + path, reqInit);
+      } catch (err) {
+        return Promise.resolve(buildErrorObj(0, 'NETWORK_ERROR', String(err && err.message ? err.message : err), true));
+      }
+      return reqPromise.then(function (res) {
+        if (!res) {
+          return buildErrorObj(0, 'EMPTY_RESPONSE', 'Empty HTTP response', false);
+        }
+        var status = typeof res.status === 'number' ? res.status : (res.ok ? 200 : 500);
+        if (!res.ok) {
+          if (typeof res.json === 'function') {
+            return res.json().then(function (data) {
+              var errCode = (data && (data.code || (data.error && data.error.code))) || ('HTTP_' + status);
+              var errMsg = (data && (data.message || (data.error && data.error.message))) || ('HTTP ' + status);
+              return buildErrorObj(status, String(errCode), String(errMsg), false);
+            }, function () {
+              return buildErrorObj(status, 'HTTP_' + status, 'HTTP ' + status, false);
+            });
+          }
+          return buildErrorObj(status, 'HTTP_' + status, 'HTTP ' + status, false);
+        }
+        var disp = '';
+        if (res.headers && typeof res.headers.get === 'function') {
+          disp = res.headers.get('Content-Disposition') || res.headers.get('content-disposition') || '';
+        }
+        var filename = '';
+        var fnMatch = /filename="?([^";]+)"?/i.exec(String(disp));
+        if (fnMatch && fnMatch[1]) {
+          filename = fnMatch[1];
+        }
+        if (typeof res.arrayBuffer === 'function') {
+          return res.arrayBuffer().then(function (ab) {
+            return {
+              ok: true,
+              status: status,
+              filename: filename,
+              bytes: ab,
+              byteLength: ab && typeof ab.byteLength === 'number' ? ab.byteLength : 0
+            };
+          });
+        }
+        if (typeof res.text === 'function') {
+          return res.text().then(function (txt) {
+            var str = String(txt || '');
+            var u8 = new Uint8Array(str.length);
+            for (var bi = 0; bi < str.length; bi++) {
+              u8[bi] = str.charCodeAt(bi) & 0xff;
+            }
+            return {
+              ok: true,
+              status: status,
+              filename: filename,
+              bytes: u8.buffer,
+              byteLength: u8.byteLength
+            };
+          });
+        }
+        return { ok: true, status: status, filename: filename, bytes: new ArrayBuffer(0), byteLength: 0 };
+      }, function (err) {
+        return buildErrorObj(0, 'NETWORK_ERROR', String(err && err.message ? err.message : err), true);
+      });
+    }
+
+    function getVault(instId, opts) {
+      var o = opts || {};
+      var params = [];
+      if (o.bank_id) params.push('bank_id=' + encodeURIComponent(String(o.bank_id)));
+      if (typeof o.limit === 'number' && o.limit > 0) params.push('limit=' + Math.floor(o.limit));
+      var qs = params.length ? ('?' + params.join('&')) : '';
+      return requestJson('GET', '/v1/instruments/' + encodeId(instId) + '/vault' + qs);
+    }
+
+    function captureVaultBank(instId, payload) {
+      return requestJson('POST', '/v1/instruments/' + encodeId(instId) + '/vault/capture', payload || {});
+    }
+
+    function exportVaultBank(instId, bankId, opts) {
+      var o = opts || {};
+      var qs = o.run_id ? ('?run_id=' + encodeURIComponent(String(o.run_id))) : '';
+      return requestBinary('GET', '/v1/instruments/' + encodeId(instId) + '/vault/export/' + encodeId(bankId) + qs);
+    }
+
+    function getControllers() {
+      return requestJson('GET', '/v1/controllers');
+    }
+
+    function postControllerEvent(payload) {
+      return requestJson('POST', '/v1/controllers/event', payload || {});
+    }
+
+    function putControllerMap(instId, mapId, yamlOrPayload) {
+      var body = typeof yamlOrPayload === 'string'
+        ? { yaml: yamlOrPayload }
+        : (yamlOrPayload || {});
+      return requestJson('PUT', '/v1/instruments/' + encodeId(instId) + '/controller-maps/' + encodeId(mapId), body);
+    }
+
     function setToken(nextToken) {
       token = String(nextToken == null ? '' : nextToken).trim();
       safeWriteToken(token);
@@ -1127,6 +1251,13 @@
       putBridgeConfig: putBridgeConfig,
       getOverlays: getOverlays,
       putOverlays: putOverlays,
+      requestBinary: requestBinary,
+      getVault: getVault,
+      captureVaultBank: captureVaultBank,
+      exportVaultBank: exportVaultBank,
+      getControllers: getControllers,
+      postControllerEvent: postControllerEvent,
+      putControllerMap: putControllerMap,
       isEchoSuppressed: isEchoSuppressed,
       markLocalWrite: markLocalWrite,
       hasActiveDrag: hasActiveDrag,

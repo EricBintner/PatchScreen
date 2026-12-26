@@ -590,7 +590,7 @@
     var stopLabels = Array.isArray(o.stopLabels) ? o.stopLabels : null;
     var showValue = o.showValue === undefined ? true : Boolean(o.showValue);
     var modAmt = Number(o.modAmt || 0);
-    var ghostVal = (o.ghostVal === null || o.ghostVal === undefined) ? -999999 : Number(o.ghostVal);
+    var ghostVal = (o.ghostVal === null || o.ghostVal === undefined || Number(o.ghostVal) <= -32768) ? -999999 : Number(o.ghostVal);
     var savedVal = (o.savedVal === null || o.savedVal === undefined) ? -999999 : Number(o.savedVal);
     var unconfirmed = Boolean(o.unconfirmed);
     var themeId = o.themeId || 'hardware';
@@ -637,8 +637,8 @@
       badgesHtml += '<span class="sm-learn-badge">' + (isLearnTarget ? 'Turn knob…' : 'Tap to map') + '</span>';
     }
     var ghostBadgeHtml = '<span class="sm-ghost-badge" data-sm-ghost-badge="' + index + '"' +
-      (hasGhost ? '' : ' style="display:none;"') +
-      ' title="Physical knob is at ' + (hasGhost ? clampVal(ghostVal, range.min, range.max) : range.min) + '">HW ' + (hasGhost ? clampVal(ghostVal, range.min, range.max) : range.min) + '</span>';
+      (hasGhost ? (' title="Physical knob is at ' + clampVal(ghostVal, range.min, range.max) + '">HW ' + clampVal(ghostVal, range.min, range.max)) : ' style="display:none;">') +
+      '</span>';
 
     var addrHtml = addr ? '<span class="sm-knob-addr">' + escapeHtml(addr) + '</span>' : '';
 
@@ -772,6 +772,7 @@
     }
     if (ghostBadge) {
       ghostBadge.style.display = hasGhost ? '' : 'none';
+      ghostBadge.textContent = hasGhost ? ('HW ' + clampVal(ghostVal, min, max)) : '';
     }
   }
 
@@ -888,7 +889,10 @@
         }
       }
 
+      var gestureEnded = false;
+
       function finish() {
+        gestureEnded = true;
         if (activeCleanup) {
           activeCleanup();
         }
@@ -913,6 +917,12 @@
           window.removeEventListener('mouseup', finish);
         }
         activeCleanup = null;
+        if (!gestureEnded) {
+          gestureEnded = true;
+          if (typeof store.endGesture === 'function') {
+            store.endGesture(part, index, currentVal);
+          }
+        }
       }
 
       activeCleanup = cleanup;
@@ -963,7 +973,9 @@
               return;
             }
             ev.preventDefault();
-            dialEl.focus();
+            if (typeof dialEl.focus === 'function') {
+              dialEl.focus();
+            }
             startDrag(cardEl, dialEl, index, ev.clientX, ev.clientY, false);
           });
 

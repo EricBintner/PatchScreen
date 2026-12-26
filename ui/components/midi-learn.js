@@ -200,6 +200,9 @@
       '</select>' +
       '</label>' +
       '<div class="sm-cmap-export-btns">' +
+      (typeof store.applyControllerMapToHub === 'function'
+        ? '<button type="button" class="sm-btn" data-sm-cmap-apply="1" style="margin-right:6px;">Apply to Hub</button>'
+        : '') +
       '<button type="button" class="sm-btn sm-btn-primary" data-sm-cmap-export="1">Export Controller Map (.map.yaml)</button>' +
       '</div>' +
       '</div>' +
@@ -216,7 +219,9 @@
     var activePageBindings = (mapCfg && mapCfg.pages && mapCfg.pages[mapCfg.activePage]) ? mapCfg.pages[mapCfg.activePage] : [];
     var tmplControls = mapCfg ? mapCfg.controls : [];
     var hasMapBuilder = Boolean(mapCfg);
-    var controls = activeSynth.controls || [];
+    var controls = (store && typeof store.getEffectiveControls === 'function')
+      ? store.getEffectiveControls(activeSynth.id, { includeExtra: true })
+      : (activeSynth.controls || []);
 
     var rowsHtml = '';
     var i;
@@ -330,6 +335,20 @@
       takeoverSel.addEventListener('change', function () {
         if (typeof store.setControllerTakeover === 'function') {
           store.setControllerTakeover(takeoverSel.value);
+        }
+        notify();
+      });
+    }
+
+    var applyMapBtn = containerEl.querySelector('[data-sm-cmap-apply]');
+    if (applyMapBtn) {
+      applyMapBtn.addEventListener('click', function () {
+        if (typeof store.applyControllerMapToHub === 'function') {
+          var applyRes = store.applyControllerMapToHub();
+          if (applyRes && typeof applyRes.then === 'function') {
+            applyRes.then(function () { notify(); });
+            return;
+          }
         }
         notify();
       });

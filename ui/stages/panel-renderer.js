@@ -429,12 +429,28 @@
     if (!synthOrSchema) {
       return { hasSource: false, known: known, total: 0 };
     }
+    var i;
+    if (typeof synthOrSchema.getSchemaParameters === 'function') {
+      var spList = synthOrSchema.getSchemaParameters();
+      if (Array.isArray(spList)) {
+        for (i = 0; i < spList.length; i++) {
+          var sp = spList[i];
+          if (!sp) continue;
+          if (sp.id) {
+            known[String(sp.id)] = true;
+            uniqueIds[String(sp.id)] = true;
+          }
+          if (sp.key) {
+            known[String(sp.key)] = true;
+          }
+        }
+      }
+    }
     var src = synthOrSchema;
     if (typeof synthOrSchema.getSynth === 'function') {
       src = synthOrSchema.getSynth();
     }
-    var i;
-    if (Array.isArray(src.parameters)) {
+    if (src && Array.isArray(src.parameters)) {
       for (i = 0; i < src.parameters.length; i++) {
         var p = src.parameters[i];
         if (p && p.id) {
@@ -443,7 +459,7 @@
         }
       }
     }
-    if (Array.isArray(src.controls)) {
+    if (src && Array.isArray(src.controls)) {
       for (i = 0; i < src.controls.length; i++) {
         var c = src.controls[i];
         if (!c) continue;
@@ -919,7 +935,7 @@
     }
     var ghostVal = (slot >= 0 && typeof store.getGhostValue === 'function')
       ? store.getGhostValue(slot)
-      : -1;
+      : null;
     var unconfirmed = (slot >= 0 && typeof store.isUnconfirmed === 'function')
       ? Boolean(store.isUnconfirmed(slot))
       : Boolean(synth && synth.oneWay);
@@ -928,6 +944,10 @@
     var patchState = (store && typeof store.getPatchState === 'function') ? store.getPatchState() : null;
 
     var paramValuesByRole = {};
+    var paramSpecsByRole = {};
+    var liveModRoutes = (SM.Components && typeof SM.Components.deriveLiveModRoutes === 'function')
+      ? SM.Components.deriveLiveModRoutes(store, synth, ctrlSpec.params)
+      : ((synth && synth.modRoutes) ? synth.modRoutes : []);
     if (isPlainObject(ctrlSpec.params)) {
       var pKeys = Object.keys(ctrlSpec.params);
       for (var k = 0; k < pKeys.length; k++) {
@@ -938,12 +958,25 @@
         } else if (refKey === 'meta.active_param_readout') {
           paramValuesByRole[rk] = o.activeReadout || '';
         } else if (refKey === 'meta.mod_routes') {
-          paramValuesByRole[rk] = (synth && synth.modRoutes) ? synth.modRoutes : [];
+          paramValuesByRole[rk] = liveModRoutes;
         } else if (typeof refKey === 'string') {
           var rSlot = resolveParamSlot(store, refKey);
+          var rSpec = (store && typeof store.getParamSpec === 'function')
+            ? (rSlot >= 0 ? store.getParamSpec(rSlot) : store.getParamSpec(refKey))
+            : null;
+          if (rSpec) {
+            paramSpecsByRole[rk] = {
+              id: rSpec.id || refKey,
+              min: rSpec.min,
+              max: rSpec.max,
+              enum_values: rSpec.enum_values || null
+            };
+          } else {
+            paramSpecsByRole[rk] = { id: refKey };
+          }
           paramValuesByRole[rk] = (rSlot >= 0 && typeof store.getParamValue === 'function')
             ? store.getParamValue(rSlot)
-            : 0;
+            : (rSpec && typeof rSpec.defaultValue === 'number' ? rSpec.defaultValue : 0);
         }
       }
     }
@@ -961,7 +994,13 @@
       savedValue: savedVal,
       label: liveLabel,
       defaultLabel: defaultLabel,
-      enumValues: Array.isArray(ctrlSpec.options) ? ctrlSpec.options : (spec && spec.enum_values ? spec.enum_values : null),
+      enumValues: (spec && Array.isArray(spec.enum_values) && spec.enum_values.length > 0)
+        ? (Array.isArray(ctrlSpec.options) && ctrlSpec.options.length > 0
+            ? (spec.enum_values.length > ctrlSpec.options.length
+                ? ctrlSpec.options.concat(spec.enum_values.slice(ctrlSpec.options.length))
+                : ctrlSpec.options)
+            : spec.enum_values)
+        : (Array.isArray(ctrlSpec.options) ? ctrlSpec.options : null),
       ghostVal: ghostVal,
       unconfirmed: unconfirmed,
       boundCC: boundCC,
@@ -972,9 +1011,11 @@
       unit: ctrlSpec.unit || (spec ? spec.unit : ''),
       modAmt: spec && typeof spec.modAmt === 'number' ? spec.modAmt : 0,
       paramValuesByRole: paramValuesByRole,
+      paramSpecsByRole: paramSpecsByRole,
+      store: store,
       patchName: patchState ? patchState.patchName : '',
       activeReadout: o.activeReadout || '',
-      modRoutes: (synth && synth.modRoutes) ? synth.modRoutes : [],
+      modRoutes: liveModRoutes,
       statusFlags: {
         online: wsLive,
         two_way: wsLive && !(synth && synth.oneWay),
@@ -996,17 +1037,31 @@
     var activeReadout = '';
     var editMode = false;
     var activeEditor = null;
+    var activeEditorSynthId = '';
+    var activeEditorPanelId = '';
     var uiState = {
       saveOpen: false,
       saveDraftName: '',
       saveDraftTags: []
     };
 
+    function cleanupControlListeners() {
+      if (!containerEl) return;
+      if (typeof containerEl._smKnobCleanup === 'function') {
+        containerEl._smKnobCleanup();
+      }
+      if (typeof containerEl._smBasicCleanup === 'function') {
+        containerEl._smBasicCleanup();
+      }
+    }
+
     function teardownEditor() {
       if (activeEditor && typeof activeEditor.unmount === 'function') {
         try { activeEditor.unmount(); } catch (err) { /* ignore */ }
       }
       activeEditor = null;
+      activeEditorSynthId = '';
+      activeEditorPanelId = '';
     }
 
     function getActivePanel(store, synth) {
@@ -1339,7 +1394,14 @@
       }
 
       if (editMode && SM.PanelEditor && typeof SM.PanelEditor.createEditor === 'function') {
+        var curPid = String(panelSpec.id || '');
+        if (activeEditor && activeEditorSynthId === synth.id && activeEditorPanelId === curPid) {
+          return;
+        }
+        cleanupControlListeners();
         teardownEditor();
+        activeEditorSynthId = synth.id;
+        activeEditorPanelId = curPid;
         activeEditor = SM.PanelEditor.createEditor({
           onExit: function () {
             teardownEditor();
@@ -1363,6 +1425,7 @@
       }
 
       teardownEditor();
+      cleanupControlListeners();
       var themeId = store.getTheme ? store.getTheme() : 'hardware';
       var chassis = isPlainObject(panelSpec.chassis) ? panelSpec.chassis : {};
       var cols = clampNum(chassis.columns || 12, 1, 24);
@@ -1435,6 +1498,43 @@
       bindEvents(panelSpec, store, synth);
     }
 
+    function updateLive(store) {
+      storeRef = store;
+      if (!containerEl || !storeRef || editMode) return;
+      var C = SM.Components || {};
+      var synth = store.getSynth ? store.getSynth() : null;
+      var panelSpec = getActivePanel(store, synth);
+      var themeId = store.getTheme ? store.getTheme() : 'hardware';
+      var cards = containerEl.querySelectorAll('[data-sm-knob-card]');
+      for (var i = 0; i < cards.length; i++) {
+        var card = cards[i];
+        if (card.classList && card.classList.contains('is-dragging')) continue;
+        var idx = parseInt(card.getAttribute('data-sm-knob-card'), 10);
+        if (!isNaN(idx) && C.updateKnobCardLive) {
+          C.updateKnobCardLive(card, idx, store.getParamValue(idx));
+        }
+      }
+      var basics = containerEl.querySelectorAll('[data-sm-hw-control="1"][data-sm-param-index]');
+      var updatedBasicIdx = {};
+      for (var b = 0; b < basics.length; b++) {
+        var bEl = basics[b];
+        if (bEl.classList && bEl.classList.contains('is-dragging')) continue;
+        var bIdx = parseInt(bEl.getAttribute('data-sm-param-index'), 10);
+        if (!isNaN(bIdx) && bIdx >= 0 && !updatedBasicIdx[bIdx] && C.updateBasicControlLive) {
+          updatedBasicIdx[bIdx] = true;
+          C.updateBasicControlLive(containerEl, bIdx, store.getParamValue(bIdx));
+        }
+        var bIdxY = parseInt(bEl.getAttribute('data-sm-param-index-y') || '-1', 10);
+        if (!isNaN(bIdxY) && bIdxY >= 0 && !updatedBasicIdx[bIdxY] && C.updateBasicControlLive) {
+          updatedBasicIdx[bIdxY] = true;
+          C.updateBasicControlLive(containerEl, bIdxY, store.getParamValue(bIdxY));
+        }
+      }
+      if (panelSpec && C.updateDisplaysLive) {
+        C.updateDisplaysLive(containerEl, store, panelSpec, themeId, -1, 0);
+      }
+    }
+
     return {
       mount: function (container, store) {
         containerEl = container;
@@ -1445,8 +1545,20 @@
       },
       update: function (store) {
         storeRef = store;
+        if (editMode && activeEditor) {
+          var synth = store && store.getSynth ? store.getSynth() : null;
+          var panelSpec = getActivePanel(store, synth);
+          if (synth && panelSpec && activeEditorSynthId === synth.id && activeEditorPanelId === String(panelSpec.id || '')) {
+            return;
+          }
+        }
+        if (typeof store.hasActiveGesture === 'function' && store.hasActiveGesture()) {
+          updateLive(store);
+          return;
+        }
         render();
       },
+      updateLive: updateLive,
       setPreviewMode: function (mode) {
         opts.previewMode = mode || '';
         render();
@@ -1473,6 +1585,7 @@
         return Boolean(editMode);
       },
       unmount: function () {
+        cleanupControlListeners();
         teardownEditor();
         editMode = false;
         if (containerEl) {

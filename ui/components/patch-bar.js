@@ -820,6 +820,23 @@
           dry_run: false,
           allow_hw_write: true
         });
+        if (hwRes && typeof hwRes.then === 'function') {
+          hwRes.then(function (resolved) {
+            if (resolved && !resolved.ok) {
+              state.saveDryRunResult = {
+                blocked: true,
+                code: resolved.code,
+                reason: resolved.error || 'Write blocked',
+                warnings: []
+              };
+            } else {
+              state.saveOpen = false;
+              state.saveDryRunResult = null;
+            }
+            notify();
+          });
+          return;
+        }
         if (hwRes && !hwRes.ok) {
           state.saveDryRunResult = {
             blocked: true,
@@ -873,12 +890,20 @@
         var rawName = nameInput ? nameInput.value : state.saveDraftName;
         var trimmed = rawName ? String(rawName).replace(/^\s+|\s+$/g, '') : '';
         if (typeof store.previewHwWrite === 'function') {
-          state.saveDryRunResult = store.previewHwWrite({
+          var drRes = store.previewHwWrite({
             preset_id: ps.patchId,
             name: trimmed || ps.patchName || 'Untitled',
             bank_id: state.saveHwBankId,
             slot: Number(state.saveHwSlot)
           });
+          if (drRes && typeof drRes.then === 'function') {
+            drRes.then(function (resolved) {
+              state.saveDryRunResult = resolved;
+              notify();
+            });
+            return;
+          }
+          state.saveDryRunResult = drRes;
         }
         notify();
       });
