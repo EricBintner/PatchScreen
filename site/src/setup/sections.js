@@ -75,7 +75,6 @@ export const SECTIONS = [
     subsections: [
       { id: 'rack-keys', label: 'MIDI Keys' },
       { id: 'rack-pad', label: 'Drum Pad' },
-      { id: 'local-overhead', label: 'Overhead', isOverhead: true },
     ],
   },
   {
@@ -92,7 +91,6 @@ export const SECTIONS = [
     },
     subsections: [
       { id: 'daw-desk', label: 'Studio' },
-      { id: 'daw-overhead', label: 'Overhead', isOverhead: true },
       { id: 'rear-ports-3d', label: 'Rear Ports', isDetail: true },
     ],
   },

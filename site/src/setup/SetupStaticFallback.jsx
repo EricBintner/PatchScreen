@@ -1,6 +1,5 @@
 const INK = '#1E2228';
 const HAIR = '#737B87';
-const GRID = '#B4BBC5';
 const RAISE = '#C6CCD4';
 const CANVAS = '#D2D7DE';
 const ACCENT = '#D94E28';
@@ -8,21 +7,6 @@ const CYAN = '#1496B8';
 const OLED_CYAN = '#29B6D8';
 const OLED = '#0C0F13';
 const OLED_INK = '#EEF2F6';
-
-function DraftingGrid() {
-  const xs = [60, 120, 180, 240, 300, 360, 420, 480, 540, 600];
-  const ys = [60, 120, 180, 240, 300, 360];
-  return (
-    <g opacity="0.45">
-      {xs.map((x) => (
-        <line key={`vx-${x}`} x1={x} y1={24} x2={x} y2={396} stroke={GRID} strokeWidth="1" strokeDasharray="3 5" />
-      ))}
-      {ys.map((y) => (
-        <line key={`hy-${y}`} x1={24} y1={y} x2={616} y2={y} stroke={GRID} strokeWidth="1" strokeDasharray="3 5" />
-      ))}
-    </g>
-  );
-}
 
 function SynthKeysStrip({ x, y, w, h, keysCount = 12 }) {
   const kw = w / keysCount;
@@ -295,7 +279,6 @@ function ClassicSynthScenario({ subsectionId, synthFormFactor, detailActive }) {
 }
 
 function LocalDevicesScenario({ subsectionId, synthFormFactor, synth2FormFactor, detailActive }) {
-  const isOverhead = subsectionId === 'local-overhead';
   const padMode = subsectionId === 'rack-pad';
   const ctrlVariant = padMode ? 'drumpad' : 'keyboard';
   const showCtrl1 = synthFormFactor === 'rack';
@@ -303,8 +286,7 @@ function LocalDevicesScenario({ subsectionId, synthFormFactor, synth2FormFactor,
 
   return (
     <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="Two synths paired with dedicated local screens including a wireless iPad">
-      {isOverhead && <DraftingGrid />}
-      {detailActive && !isOverhead && (
+      {detailActive && (
         <rect x="26" y="26" width="588" height="368" rx="4" fill="none" stroke={CYAN} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.5" />
       )}
 
@@ -347,7 +329,6 @@ function LocalDevicesScenario({ subsectionId, synthFormFactor, synth2FormFactor,
 
 function DawWorkflowScenario({ subsectionId, synthFormFactor, synth2FormFactor, detailActive }) {
   const isRearDetail = subsectionId === 'rear-ports-3d';
-  const isOverhead = subsectionId === 'daw-overhead';
   const showCtrl1 = synthFormFactor === 'rack';
   const showCtrl2 = !showCtrl1;
   const ctrl2Variant = synth2FormFactor === 'rack' ? 'keyboard' : 'drumpad';
@@ -386,8 +367,7 @@ function DawWorkflowScenario({ subsectionId, synthFormFactor, synth2FormFactor, 
 
   return (
     <svg viewBox="0 0 640 420" className="w-full h-full" role="img" aria-label="DAW workflow keeping classic controllers and live 1 to 1 synth screens together">
-      {isOverhead && <DraftingGrid />}
-      {detailActive && !isOverhead && (
+      {detailActive && (
         <rect x="26" y="26" width="588" height="368" rx="4" fill="none" stroke={CYAN} strokeWidth="1.2" strokeDasharray="6 6" opacity="0.5" />
       )}
 

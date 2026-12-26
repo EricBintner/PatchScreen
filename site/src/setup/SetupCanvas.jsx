@@ -337,13 +337,7 @@ export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
       <canvas
         ref={canvasRef}
         className="block w-full h-full"
-        aria-label={
-          pose?.isOverhead
-            ? 'Interactive overhead studio connection diagram'
-            : detailActive
-              ? 'Interactive 3D setup diagram'
-              : 'Interactive technical setup diagram'
-        }
+        aria-label={detailActive ? 'Interactive 3D setup diagram' : 'Interactive technical setup diagram'}
       />
 
       {/* Pre-allocated DOM callout chip overlay (updated via refs, zero React re-renders/frame) */}
@@ -403,43 +397,37 @@ export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
         className="absolute top-4 left-4 lg:top-5 lg:left-5 z-30 flex items-center gap-2"
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {pose?.isOverhead ? (
-          <span className="pointer-events-none inline-flex items-center px-2 py-0.5 rounded-[4px] border border-hairline-strong/80 bg-canvas/90 font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase text-ink-secondary">
-            2D
-          </span>
-        ) : (
-          <div
-            role="group"
-            aria-label="View mode"
-            className="inline-flex items-center rounded-[4px] border border-hairline-strong/80 bg-canvas/92 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)]"
+        <div
+          role="group"
+          aria-label="View mode"
+          className="inline-flex items-center rounded-[4px] border border-hairline-strong/80 bg-canvas/92 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)]"
+        >
+          <button
+            type="button"
+            onClick={() => onToggleDetail?.(false)}
+            aria-pressed={!detailActive}
+            className={`px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase transition-colors ${
+              !detailActive
+                ? 'bg-ink text-canvas font-semibold'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
           >
-            <button
-              type="button"
-              onClick={() => onToggleDetail?.(false)}
-              aria-pressed={!detailActive}
-              className={`px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase transition-colors ${
-                !detailActive
-                  ? 'bg-ink text-canvas font-semibold'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              2D
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleDetail?.(true)}
-              aria-pressed={detailActive}
-              className={`px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase transition-colors ${
-                detailActive
-                  ? 'bg-ink text-canvas font-semibold'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              3D
-            </button>
-          </div>
-        )}
-        {detailActive && !pose?.isOverhead && (
+            2D
+          </button>
+          <button
+            type="button"
+            onClick={() => onToggleDetail?.(true)}
+            aria-pressed={detailActive}
+            className={`px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase transition-colors ${
+              detailActive
+                ? 'bg-ink text-canvas font-semibold'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            3D
+          </button>
+        </div>
+        {detailActive && (
           <span className="pointer-events-none hidden sm:inline-flex items-center px-2 py-0.5 rounded-[3px] border border-hairline bg-canvas/90 font-mono text-[10px] tracking-[0.05em] text-ink-secondary">
             Drag to orbit
           </span>

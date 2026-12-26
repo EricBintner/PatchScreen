@@ -9,9 +9,9 @@ All copy and links match the actual `v0.1 Alpha` repo state ([`../docs/CUSTOMER-
 - **`/` (`index.html`)** — 5-stop pinned scroll story (`hero`, `screen`, `edit`, `recall`, `close`) linking directly to `/setup/`, GitHub (`EricBintner/PatchScreen`), `SYNTHS.md`, Synth Requests, and `SPEC.md`. Loads **0 KB** of WebGL.
 - **`/setup/` (`setup/index.html`)** — Non-linear **3-Scenario World B WebGL showcase** (`three@0.188.0`, dynamically imported only on `/setup/`) with responsive large-screen spatial scaling:
   - **`Classic Synth`** — One synth paired 1:1 with a live Filter Curve screen; `Direct Audio` sits at **50% opacity**. Switching to `Rack` automatically adds a **50% opacity** `MIDI Keys` or `4×4` `Drum Pad` controller out front (**Rack Completeness Rule**).
-  - **`Local Devices`** — Two synths sharing one central `2-PORT MIDI` hub with a **100% cable-free wireless iPad** (Filter Curve vs. 4-stage ADSR Envelope), automatic front controller on any `Rack` synth, and an `89.5°` `Overhead` plan.
-  - **`DAW & Studio`** — Full studio rig showing a **50% opacity** `DAW` and front controller alongside **100% opacity** hero synths and 1:1 screens, plus `Overhead` and 3D `Rear Ports` views exposing all four symmetric DIN loops.
-  - Features a compact **`2D | 3D`** toggle (bounded drag-to-orbit in 3D), live **`Groovebox | Rack | Keys`** switcher, bottom **Scenario Switcher bar**, dot-only signal legend, single-line chips (muted at `0.58` opacity on `50%` supporting gear), and inline SVG fallbacks for SSR prerendering, `prefers-reduced-motion`, and no-WebGL environments.
+  - **`Local Devices`** — Two synths sharing one central `2-PORT MIDI` hub with a **100% cable-free wireless iPad** (Filter Curve vs. 4-stage ADSR Envelope) and automatic front controller on any `Rack` synth.
+  - **`DAW & Studio`** — Full studio rig showing a **50% opacity** `DAW` and front controller alongside **100% opacity** hero synths and 1:1 screens, plus the 3D `Rear Ports` view exposing all four symmetric DIN loops.
+  - Features an always-direct **`2D | 3D`** toggle (bounded drag-to-orbit in 3D), live **`Groovebox | Rack | Keys`** switcher, bottom **Scenario Switcher bar**, variation pills restricted to hardware/rig choices (`Direct`, `MIDI Keys`, `Drum Pad`) or port inspection (`Rear Ports` — no `"Overhead"` camera-mode pills), dot-only signal legend, single-line chips (muted at `0.58` opacity on `50%` supporting gear), and inline SVG fallbacks for SSR prerendering, `prefers-reduced-motion`, and no-WebGL environments.
 
 > **Earlier Wiring Manual Template:** Git commit `1df01b5` preserves the earlier 2-guide step-by-step wiring manual (`Single Synth` + `Two Synths + iPad`, `$5` cable check, rear `OUT → IN` crossover plumbing, `← Prev` / `Next →` navigation) as a parked starting point for the future **`/how-to/`** section.
 
@@ -32,7 +32,7 @@ src/setup/
 │   ├── cables.js              # 10 CatmullRom routes, front-aisle keysRight, narrowed Wi-Fi arcs, 36×36 grid
 │   └── createSetupEngine.js   # GSAP tweens, variant forwarding, muted anchor sig, aspect auto-fit & dispose()
 └── __tests__/
-    └── sections.test.js       # 3-scenario, Rack Completeness, 50% opacity, spread, matrix, tablet & jargon lint
+    └── sections.test.js       # 3-scenario, Rack Completeness, 50% opacity, spread, matrix, tablet & jargon/'overhead' lint
 ```
 
 ## Commands

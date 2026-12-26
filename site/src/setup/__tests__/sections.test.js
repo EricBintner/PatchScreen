@@ -36,6 +36,7 @@ const BANNED_TERMS = [
   'vermilion',
   'cyan',
   'ortho',
+  'overhead',
 ];
 
 const TABLET_ALLOWED_SOCKETS = new Set(['top', 'center']);
@@ -103,17 +104,13 @@ describe('Phase 7 scenario-first setup showcase', () => {
     expect(SECTIONS[1].subsections.map((s) => s.id)).toEqual([
       'rack-keys',
       'rack-pad',
-      'local-overhead',
     ]);
-    expect(SECTIONS[1].subsections[2].isOverhead).toBe(true);
 
     expect(SECTIONS[2].subsections.map((s) => s.id)).toEqual([
       'daw-desk',
-      'daw-overhead',
       'rear-ports-3d',
     ]);
-    expect(SECTIONS[2].subsections[1].isOverhead).toBe(true);
-    expect(SECTIONS[2].subsections[2].isDetail).toBe(true);
+    expect(SECTIONS[2].subsections[1].isDetail).toBe(true);
 
     expect(getSectionById('daw-workflow').shortLabel).toBe('DAW & Studio');
     expect(getDefaultSubsection('classic-synth')).toBe('controller-auto');
@@ -234,7 +231,7 @@ describe('Phase 7 scenario-first setup showcase', () => {
     }
   });
 
-  it('enforces 3D detail rules and keeps overhead plans strictly flat', () => {
+  it('enforces 3D detail rules across all three scenarios', () => {
     for (const cfg of [
       {
         sectionId: 'classic-synth',
@@ -254,27 +251,9 @@ describe('Phase 7 scenario-first setup showcase', () => {
     ]) {
       const pose = resolveScenePose(cfg);
       expect(pose.detailActive).toBe(true);
+      expect(pose.isOverhead).toBe(false);
+      expect(pose.gridOpacity).toBe(0);
       expect(pose.camera.perspFactor).toBeGreaterThanOrEqual(0.88);
-    }
-
-    for (const cfg of [
-      {
-        sectionId: 'local-devices',
-        subsectionId: 'local-overhead',
-        detailActive: true,
-      },
-      {
-        sectionId: 'daw-workflow',
-        subsectionId: 'daw-overhead',
-        detailActive: true,
-      },
-    ]) {
-      const pose = resolveScenePose(cfg);
-      expect(pose.isOverhead).toBe(true);
-      expect(pose.detailActive).toBe(false);
-      expect(pose.camera.perspFactor).toBe(0);
-      expect(pose.camera.elevationDeg).toBe(89.5);
-      expect(pose.gridOpacity).toBe(0.36);
     }
   });
 

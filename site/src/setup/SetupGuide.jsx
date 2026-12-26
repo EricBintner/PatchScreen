@@ -119,14 +119,13 @@ export function SetupGuide() {
     synthFormFactor,
   );
   const activeSubObj = activeSection.subsections?.find((s) => s.id === activeSubsectionId);
-  const isOverheadSub = Boolean(activeSubObj?.isOverhead);
 
   const pose = useMemo(
     () =>
       resolveScenePose({
         sectionId: activeSectionId,
         subsectionId: activeSubsectionId,
-        detailActive: !isOverheadSub && Boolean(activeSection.detailView) && detailActive,
+        detailActive: Boolean(activeSection.detailView) && detailActive,
         synthFormFactor,
         synth2FormFactor,
         spread: stageSpread,
@@ -135,7 +134,6 @@ export function SetupGuide() {
       activeSectionId,
       activeSubsectionId,
       activeSection.detailView,
-      isOverheadSub,
       detailActive,
       synthFormFactor,
       synth2FormFactor,
@@ -145,16 +143,13 @@ export function SetupGuide() {
 
   const handleToggleDetail = useCallback(
     (nextDetail) => {
-      if (isOverheadSub) return;
       if (nextDetail) {
         setDetailActive(true);
         return;
       }
       setDetailActive(false);
       if (activeSubObj?.isDetail) {
-        const nonDetailSubs = (activeSection.subsections || []).filter(
-          (s) => !s.isDetail && !s.isOverhead,
-        );
+        const nonDetailSubs = (activeSection.subsections || []).filter((s) => !s.isDetail);
         const exitTarget = nonDetailSubs[nonDetailSubs.length - 1] || activeSection.subsections?.[0];
         if (exitTarget) {
           setSubsectionBySection((prev) => ({
@@ -164,7 +159,7 @@ export function SetupGuide() {
         }
       }
     },
-    [isOverheadSub, activeSubObj, activeSection],
+    [activeSubObj, activeSection],
   );
 
   const selectSection = useCallback(
@@ -449,16 +444,14 @@ export function SetupGuide() {
                               e.stopPropagation();
                               selectSection(section.id, { scroll: false });
                               setSubsectionBySection((prev) => ({ ...prev, [section.id]: sub.id }));
-                              if (!sub.isDetail || sub.isOverhead) {
+                              if (!sub.isDetail) {
                                 setDetailActive(false);
                               }
                             }}
                             aria-pressed={isSubActive}
                             className={`px-3 py-1.5 rounded-[4px] border font-mono text-xs transition-colors ${
                               isActive && isSubActive
-                                ? sub.isOverhead
-                                  ? 'bg-[#1496B8] text-white border-[#0F7490] font-semibold'
-                                  : 'bg-accent text-accent-ink border-[#B53E1E] font-semibold'
+                                ? 'bg-accent text-accent-ink border-[#B53E1E] font-semibold'
                                 : isSubActive
                                   ? 'bg-raised text-ink border-ink font-medium'
                                   : 'bg-canvas text-ink-secondary border-hairline-strong hover:border-ink hover:text-ink'

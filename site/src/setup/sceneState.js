@@ -213,18 +213,16 @@ export function resolveScenePose({
   const activeSub = section.subsections.find(
     (sub) => sub.id === resolvedSubsectionId,
   );
-  const isOverhead = Boolean(activeSub?.isOverhead || section.isOverhead);
-  const hasClickableDetail = Boolean(section.detailView) && !isOverhead;
+  const hasClickableDetail = Boolean(section.detailView);
   const resolvedDetailActive =
-    !isOverhead &&
-    ((hasClickableDetail && Boolean(detailActive)) ||
-      Boolean(activeSub?.isDetail));
+    (hasClickableDetail && Boolean(detailActive)) ||
+    Boolean(activeSub?.isDetail);
 
   const actors = createBaseActors();
   const cables = createBaseCables();
 
   let camera;
-  let gridOpacity = 0;
+  const gridOpacity = 0;
   const screenActive = true;
   let knobSyncActive = true;
   let synth2KnobSyncActive = false;
@@ -423,7 +421,7 @@ export function resolveScenePose({
       visible: true,
       opacity: 1,
       position: [-colX, 0, lerp(-1.35, -2.1, s)],
-      rotationYDeg: isOverhead ? 0 : 4,
+      rotationYDeg: 4,
       emphasis: 'active',
       variant: 'laptop',
     });
@@ -446,7 +444,7 @@ export function resolveScenePose({
       visible: true,
       opacity: 1,
       position: [colX, 0, lerp(-1.25, -2.0, s)],
-      rotationYDeg: isOverhead ? 0 : -4,
+      rotationYDeg: -4,
       emphasis: 'active',
     });
     setActor(actors, 'largeKeys1', {
@@ -509,7 +507,6 @@ export function resolveScenePose({
       pulse: 'none',
     });
 
-    gridOpacity = isOverhead ? 0.36 : 0;
     synth2KnobSyncActive = true;
     keys1Active = showKeys1;
     keys2Active = showKeys2;
@@ -520,32 +517,23 @@ export function resolveScenePose({
       tone: 'cyan',
     };
 
-    camera = isOverhead
+    camera = resolvedDetailActive
       ? {
-          target: [0, 0, hasCtrl ? lerp(0.35, 0.45, s) : -0.15],
-          azimuthDeg: 0,
-          elevationDeg: 89.5,
-          distance: lerp(16, 18, s),
-          frustumHeight: lerp(10.6, 12.8, s),
-          perspFactor: 0,
+          target: [0, 0.32, hasCtrl ? 0.25 : -0.15],
+          azimuthDeg: 18,
+          elevationDeg: 17,
+          distance: lerp(9.6, 11.4, s),
+          frustumHeight: lerp(5.3, 6.4, s),
+          perspFactor: 0.88,
         }
-      : resolvedDetailActive
-        ? {
-            target: [0, 0.32, hasCtrl ? 0.25 : -0.15],
-            azimuthDeg: 18,
-            elevationDeg: 17,
-            distance: lerp(9.6, 11.4, s),
-            frustumHeight: lerp(5.3, 6.4, s),
-            perspFactor: 0.88,
-          }
-        : {
-            target: [0, 0.32, hasCtrl ? 0.25 : -0.15],
-            azimuthDeg: 14,
-            elevationDeg: 27,
-            distance: lerp(14.2, 16.2, s),
-            frustumHeight: lerp(6.7, 8.0, s),
-            perspFactor: 0,
-          };
+      : {
+          target: [0, 0.32, hasCtrl ? 0.25 : -0.15],
+          azimuthDeg: 14,
+          elevationDeg: 27,
+          distance: lerp(14.2, 16.2, s),
+          frustumHeight: lerp(6.7, 8.0, s),
+          perspFactor: 0,
+        };
 
     callouts = [
       {
@@ -575,7 +563,7 @@ export function resolveScenePose({
         sublabel: '',
         actor: showKeys1 ? 'largeKeys1' : 'largeKeys2',
         socket: 'top',
-        offset: [0, 0.25, isOverhead ? 1.15 : 0.72],
+        offset: [0, 0.25, 0.72],
         tone: 'ink',
       });
     }
@@ -613,7 +601,7 @@ export function resolveScenePose({
       visible: true,
       opacity: isRearDetail ? 0.24 : 1,
       position: [-colX, 0, lerp(-1.35, -2.1, s)],
-      rotationYDeg: isOverhead ? 0 : 4,
+      rotationYDeg: 4,
       emphasis: 'active',
       variant: 'laptop',
     });
@@ -636,7 +624,7 @@ export function resolveScenePose({
       visible: true,
       opacity: isRearDetail ? 0.24 : 1,
       position: [colX, 0, lerp(-1.25, -2.0, s)],
-      rotationYDeg: isOverhead ? 0 : -4,
+      rotationYDeg: -4,
       emphasis: 'active',
     });
     setActor(actors, 'workstation', {
@@ -713,7 +701,6 @@ export function resolveScenePose({
       pulse: 'none',
     });
 
-    gridOpacity = isOverhead ? 0.36 : 0;
     knobSyncActive = !isRearDetail;
     synth2KnobSyncActive = !isRearDetail;
     keys1Active = showKeys1 && !isRearDetail;
@@ -734,32 +721,23 @@ export function resolveScenePose({
           frustumHeight: lerp(5.2, 6.45, s),
           perspFactor: 0.9,
         }
-      : isOverhead
+      : resolvedDetailActive
         ? {
-            target: [lerp(-0.75, -1.05, s), 0, lerp(0.35, 0.45, s)],
-            azimuthDeg: 0,
-            elevationDeg: 89.5,
-            distance: lerp(16, 18, s),
-            frustumHeight: lerp(11.4, 13.8, s),
-            perspFactor: 0,
+            target: [lerp(-0.85, -1.15, s), 0.32, 0.15],
+            azimuthDeg: 20,
+            elevationDeg: 17,
+            distance: lerp(10.4, 12.4, s),
+            frustumHeight: lerp(5.8, 7.0, s),
+            perspFactor: 0.88,
           }
-        : resolvedDetailActive
-          ? {
-              target: [lerp(-0.85, -1.15, s), 0.32, 0.15],
-              azimuthDeg: 20,
-              elevationDeg: 17,
-              distance: lerp(10.4, 12.4, s),
-              frustumHeight: lerp(5.8, 7.0, s),
-              perspFactor: 0.88,
-            }
-          : {
-              target: [lerp(-0.85, -1.15, s), 0.34, 0.15],
-              azimuthDeg: 16,
-              elevationDeg: 28,
-              distance: lerp(14.8, 16.8, s),
-              frustumHeight: lerp(7.3, 8.75, s),
-              perspFactor: 0,
-            };
+        : {
+            target: [lerp(-0.85, -1.15, s), 0.34, 0.15],
+            azimuthDeg: 16,
+            elevationDeg: 28,
+            distance: lerp(14.8, 16.8, s),
+            frustumHeight: lerp(7.3, 8.75, s),
+            perspFactor: 0,
+          };
 
     if (isRearDetail) {
       callouts = [
@@ -819,7 +797,7 @@ export function resolveScenePose({
           sublabel: '',
           actor: ctrlId,
           socket: 'top',
-          offset: [0, 0.25, isOverhead ? 1.15 : 0.72],
+          offset: [0, 0.25, 0.72],
           tone: 'ink',
         },
       ];
@@ -841,7 +819,7 @@ export function resolveScenePose({
     sectionId: resolvedSectionId,
     subsectionId: resolvedSubsectionId,
     detailActive: resolvedDetailActive,
-    isOverhead,
+    isOverhead: false,
     spread: s,
     synthFormFactor: resolvedSynthFormFactor,
     synth2FormFactor: resolvedSynth2FormFactor,
