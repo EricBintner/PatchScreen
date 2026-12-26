@@ -1,7 +1,7 @@
 # Clean-room starter template: S3 Roland 4-Byte Addressed RQ1/DT1 + Fast Name Scan
 # Demonstrates multi_block_addressed transfer, roland_mod128_checksum, and name_query (S3).
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.1
+schema: patchscreen.profile/v0.1
 meta:
   id: template.s3_roland_4byte_dt1
   manufacturer: Roland

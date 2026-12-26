@@ -1,15 +1,15 @@
-# Synth Modernizer — UI Concepts, "Named Views" & Shell-and-Stage Architecture Plan
+# PatchScreen — UI Concepts, "Named Views" & Shell-and-Stage Architecture Plan
 
 > **Status:** Locked Blue-Sky UI Direction & Phase 2 Architecture · Zero-Throwaway `ES2017` Shell Scaffold Adopted (`Variant A` Core Priority Preserved)  
 > **Date:** December 2026  
 > **Companion Docs:** [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) · [ui-component-plan.md](ui-component-plan.md) · [product-variants-and-decision.md](decisions/product-variants-and-decision.md) · [oss-ecosystem-and-universal-screen-research.md](research/oss-ecosystem-and-universal-screen-research.md) · [xl7-original-question-and-guide.md](research/xl7-original-question-and-guide.md)  
-> **Normative Constraints:** Zero WebMIDI/WebUSB/SysEx in UI · Zero pixel coordinates in `synthmod.profile/v0.1` (`*.synth.yaml`) · Zero-Node `ES2017` (`target: safari12`, no ES modules / `?.` / `??` / `#private` / `ResizeObserver` / Flexbox `gap` / `:where()`) · Strict `Variant A` focus on core Hub + DAW Bridge in Phase 1A/1B.
+> **Normative Constraints:** Zero WebMIDI/WebUSB/SysEx in UI · Zero pixel coordinates in `patchscreen.profile/v0.1` (`*.synth.yaml`) · Zero-Node `ES2017` (`target: safari12`, no ES modules / `?.` / `??` / `#private` / `ResizeObserver` / Flexbox `gap` / `:where()`) · Strict `Variant A` focus on core Hub + DAW Bridge in Phase 1A/1B.
 
 ---
 
 ## 1. Executive Decision & Core Philosophy
 
-Rather than forcing an artificial either/or choice between a **universal synth shape** and **1:1 hardware mimicry**—or duplicating Patch Finder, Saved Configs, and Hub Diagnostics inside every community faceplate—Synth Modernizer locks in a **calm, musician-first 2-Layout model** backed by the **Arch 2 + Arch 3 Hybrid** shell-and-stage architecture:
+Rather than forcing an artificial either/or choice between a **universal synth shape** and **1:1 hardware mimicry**—or duplicating Patch Finder, Saved Configs, and Hub Diagnostics inside every community faceplate—PatchScreen locks in a **calm, musician-first 2-Layout model** backed by the **Arch 2 + Arch 3 Hybrid** shell-and-stage architecture:
 
 1. **Locked Blue-Sky UI Model (Calm Musical Surface, Zero Protocol Clutter):**
    - **2-Layout Model per Synth:**
@@ -22,16 +22,16 @@ Rather than forcing an artificial either/or choice between a **universal synth s
    - **3-Synth Reference Triad:** **E-MU XL-7** (knob-rich multitimbral groovebox, 2-way, `hasHardwareMap: true`), **E-MU Proteus 2000** (knobless 1U multitimbral rack, 2-way, `hasHardwareMap: false`), and **Oberheim Matrix-1000** (knobless 1U monotimbral 1-way rack, `hasHardwareMap: false`, `oneWay: true`).
 2. **UI Architecture — Arch 2 + Arch 3 Hybrid ("Permanent Utility Shell + Declarative Wireframe Views + Optional JS Stage Escape Hatch"):**
    - **One Permanent Utility Shell (Arch 2 Host):** Owns the 1-line `42–44 px` **"What's What" Identity Header**, the single persistent WebSocket + zero-GC `Int32Array` state store + `150–250 ms` echo suppression, the Pin/Follow state machine (`origin: "synth_hw"` only), and the universal **Utility Screen** (`Patches` · `Synths` · `Diagnostics` in the zero-Node scaffold, expanding cleanly to `Patches` · `Configs & Views` · `Synths` · `Hub & DAW / Diagnostics` in Phase 2).
-   - **Declarative Named Views as Default Main Stage (Arch 3):** Keeps `*.synth.yaml` profiles **100% layout-free** (preserving `SPEC.md` §1.2) while placing layout blueprints in a separate, optional **`synthmod.view/v0.1`** YAML/JSON format rendered by **one ultra-thin wireframe engine** using a closed vocabulary of **7 logical primitives**.
+   - **Declarative Named Views as Default Main Stage (Arch 3):** Keeps `*.synth.yaml` profiles **100% layout-free** (preserving `SPEC.md` §1.2) while placing layout blueprints in a separate, optional **`patchscreen.view/v0.1`** YAML/JSON format rendered by **one ultra-thin wireframe engine** using a closed vocabulary of **7 logical primitives**.
    - **Optional JS Stage Cartridge Escape Hatch (Arch 2 Cartridge):** Both the locked zero-Node stages (`custom_grid`, `xl7_hardware_map`) and community bespoke canvases ship as classic `ES2017` IIFE scripts mounting into `<main id="sm-stage-root">` and inherit the Utility Shell, Layout/View Switcher, and `Int32Array` store for free. *(Full-page `SPEC.md` v0.1 `"mode": "standalone"` remains supported for backward compatibility.)*
 3. **Strict Variant A Phase Protection (Zero Throwaway, Zero-Node Scaffold):**
-   - **Phase 1A (`M1A.4`, Weeks 1–3, ≤2–3 days frontend cap):** Build **only** the Permanent Utility Shell skeleton as **plain `ES2017` JS/HTML/CSS** (**zero Node, zero npm, zero Homebrew, zero `esbuild` required!**) preserving the exact `window.SynthMod.*` / `StageHost` / `Int32Array` store seam documented in [ui-component-plan.md](ui-component-plan.md).
+   - **Phase 1A (`M1A.4`, Weeks 1–3, ≤2–3 days frontend cap):** Build **only** the Permanent Utility Shell skeleton as **plain `ES2017` JS/HTML/CSS** (**zero Node, zero npm, zero Homebrew, zero `esbuild` required!**) preserving the exact `window.PatchScreen.*` / `StageHost` / `Int32Array` store seam documented in [ui-component-plan.md](ui-component-plan.md).
    - **Phase 1B (~3–4 Wks Post-1A, `+~120 LOC`):** Add only read-only DAW Bridge, `soft_thru` indicator, and cancelable Tier 2B scratch Flash (`User 496..511`, `~1.72 s/ch` / `~27.5 s` for 16 cold ch @ `150 ms` empirical upload pause w/ ROM-ID-preserving `0A 01` unlock footer) status panels inside existing Utility tabs.
-   - **Phase 2 (Post-1B):** Plug the Declarative Wireframe Engine (`synthmod.view/v0.1`), `Configs & Views` tab + 4-field picker, and optional `esbuild --target=safari12` tooling (only if introducing `preact@^10.26.6` + `@preact/signals` + 3-line `queueMicrotask` polyfill) straight into `<main id="sm-stage-root">`—with **zero rewrite** of the Shell or `StageHost`/`Int32Array` store.
+   - **Phase 2 (Post-1B):** Plug the Declarative Wireframe Engine (`patchscreen.view/v0.1`), `Configs & Views` tab + 4-field picker, and optional `esbuild --target=safari12` tooling (only if introducing `preact@^10.26.6` + `@preact/signals` + 3-line `queueMicrotask` polyfill) straight into `<main id="sm-stage-root">`—with **zero rewrite** of the Shell or `StageHost`/`Int32Array` store.
 
 ```mermaid
 flowchart LR
-    HUB["synthmod-hub (Rust · :48100)<br/>Q0-Q3 MUX · Shadow State · SQLite FTS5<br/>*.synth.yaml (HW Truth) + *.view.yaml (Grids)"]
+    HUB["patchscreen-hub (Rust · :48100)<br/>Q0-Q3 MUX · Shadow State · SQLite FTS5<br/>*.synth.yaml (HW Truth) + *.view.yaml (Grids)"]
 
     subgraph SHELL["Permanent Utility Shell (shell/index.html · ES2017/safari12)"]
         HDR["1-Line 42px Identity Header<br/>Synth + Lock · Named UI · Part/Patch/Cfg · MAIN|UTILITY · Health"]
@@ -44,8 +44,8 @@ flowchart LR
     end
 
     subgraph STAGES["Pluggable Main Stages (Zero Utility Duplication)"]
-        WFE["Default: Declarative Wireframe Engine<br/>(synthmod.view/v0.1 · 7 frozen primitives)<br/>Universal Flow · XL-7 4x4 Twin · Custom Rigs"]
-        JSC["Escape Hatch: JS Stage Cartridge<br/>(synthmod.ui/v0.2 mode: stage · stage.js IIFE)"]
+        WFE["Default: Declarative Wireframe Engine<br/>(patchscreen.view/v0.1 · 7 frozen primitives)<br/>Universal Flow · XL-7 4x4 Twin · Custom Rigs"]
+        JSC["Escape Hatch: JS Stage Cartridge<br/>(patchscreen.ui/v0.2 mode: stage · stage.js IIFE)"]
     end
 
     HUB <-->|"HTTP /v1/* + RFC 6455 WS<br/>(Zero WebMIDI · Zero SysEx)"| STORE
@@ -57,12 +57,12 @@ flowchart LR
 
 ## 2. The "What's What" Mental Model (4 Orthogonal Nouns & 1-Line Identity Header)
 
-A classic failure in multi-synth editors is **mode blindness**—looking at a screen and not knowing *which synth*, *which MIDI channel*, *which layout*, or *which patch/config* is active. Synth Modernizer enforces **four strictly orthogonal, plain-English nouns**:
+A classic failure in multi-synth editors is **mode blindness**—looking at a screen and not knowing *which synth*, *which MIDI channel*, *which layout*, or *which patch/config* is active. PatchScreen enforces **four strictly orthogonal, plain-English nouns**:
 
 | Noun | Plain-English Meaning | Concrete Example | Where It Lives | Touches Synth Flash? |
 | :--- | :--- | :--- | :--- | :---: |
 | **1. Synth** *(Instrument)* | Physical hardware box managed by the Hub | `E-MU XL-7` (`xl7-main`) · `Matrix-1000` (`m1k-rack`) | Hub config + `*.synth.yaml` profile | Never |
-| **2. UI / View** *(Named View or Stage)* | **How the Main Screen looks & which controls are shown** (layout only—zero sound data!) | `XL-7 4×4 Wireframe Twin` · `Universal Signal Flow` · `Live Acid 8-Knob` | `~/.synthmod/views/*.view.yaml`, SQLite `ui_views`, or `~/.synthmod/uis/` JS Stage | **Never** |
+| **2. UI / View** *(Named View or Stage)* | **How the Main Screen looks & which controls are shown** (layout only—zero sound data!) | `XL-7 4×4 Wireframe Twin` · `Universal Signal Flow` · `Live Acid 8-Knob` | `~/.patchscreen/views/*.view.yaml`, SQLite `ui_views`, or `~/.patchscreen/uis/` JS Stage | **Never** |
 | **3. Patch** *(Preset)* | One voice/program loaded onto a channel/part | `Ch 01 · Acid Bass 04` (Bank `ROM 1`, Cat `Bass`) | Hub SQLite + FTS5 (`presets`) | **Never on audition** (RAM edit buffer only) |
 | **4. Saved Config** *(Snapshot / Rig Config)* | A named, persisted Hub-side state recall—either a **Synth Snapshot** (parameter/multi state), a **Studio Rig Config** (Synth + Preferred View + Snapshot + prefs), or a read-only **DAW Recall** blob | `Techno Live Set` · `XL-7 Init 16-Ch Multi` · `Reason Song #4 Snapshot` | Hub SQLite (`saved_configs`) | **Opt-in only** (Tier 1/2A = RAM; Tier 2B scratch Flash opt-in) |
 
@@ -100,10 +100,10 @@ Phase 1A Bare MVP (exact same header skeleton — zero throwaway chrome!):
 
 ### 2.2 Bookmarkable Multi-Screen URLs (`SPEC.md` §4.2 Compatible)
 
-- `http://synthmod.local:48100/screen/xl7-main` → Pinned (`locked = true`) to `xl7-main`; loads its saved `default_view_id` (e.g., `builtin.emu_xl7_4x4_twin`).
-- `http://synthmod.local:48100/screen/xl7-main?view=xl7_mixer` → Park an old iPad on `"XL-7 16-Ch Mixer"` while an Intel iMac simultaneously displays `"XL-7 4×4 Wireframe Twin"` against the exact same Hub state!
-- `http://synthmod.local:48100/screen/xl7-main?ui=community.teal_stage` → Loads a specific JS Stage cartridge inside the permanent Utility Shell.
-- `http://synthmod.local:48100/screen/follow` → Unpinned Follow Physical Touch (`origin: "synth_hw"` only, `500 ms` debounce + active-drag guard; **DAW playback never hijacks**). Automatically loads each touched synth's last-used Named View with `<16 ms` instant switch and zero WebSocket drop.
+- `http://patchscreen.local:48100/screen/xl7-main` → Pinned (`locked = true`) to `xl7-main`; loads its saved `default_view_id` (e.g., `builtin.emu_xl7_4x4_twin`).
+- `http://patchscreen.local:48100/screen/xl7-main?view=xl7_mixer` → Park an old iPad on `"XL-7 16-Ch Mixer"` while an Intel iMac simultaneously displays `"XL-7 4×4 Wireframe Twin"` against the exact same Hub state!
+- `http://patchscreen.local:48100/screen/xl7-main?ui=community.teal_stage` → Loads a specific JS Stage cartridge inside the permanent Utility Shell.
+- `http://patchscreen.local:48100/screen/follow` → Unpinned Follow Physical Touch (`origin: "synth_hw"` only, `500 ms` debounce + active-drag guard; **DAW playback never hijacks**). Automatically loads each touched synth's last-used Named View with `<16 ms` instant switch and zero WebSocket drop.
 
 ---
 
@@ -123,7 +123,7 @@ Every synth presents a **maximum of 2 primary layouts** (avoiding mode bloat whi
 | **Layout 1: `Custom Grid`** | **Always available** on every synth (Day-1 default) | `Simple (8)` / `Deep (16)` toggle + live **Filter & Envelope SVG curves** + sparse active **Mod Matrix** (Deep) + **inline click-to-rename** + optional **MIDI-Learn** pairing for a 2nd physical knob/fader controller | **XL-7** (16 Quick-Edit/Macro controls, 16 ch, L1–L4) · **Proteus 2000** (16 virtual macros, 16 ch, L1–L4, MIDI-Learn ready) · **Matrix-1000** (16 analog controls, 1 ch, Part/Layer auto-collapsed, `Send to Hardware` bar) |
 | **Layout 2: `1:1 Hardware Map`** | **Opt-in only** when `hasHardwareMap === true` *(gracefully hidden on knobless 1U racks unless paired with a physical knob box)* | Spatial mirror of the physical sound-engine surface (sequencer, drum pads & transport **intentionally hidden** — DAW boundary) + Expanded Vector Display replacing tiny hardware LCDs | **XL-7**: `4×4` knobs (`A–P`, Quick Edit / Mixer Vol toggle) + Expanded Vector Display (`Z-Plane Filter` / `Envelope` / `PatchCords`) + `16-Track` strip. **Proteus 2000 & Matrix-1000**: hidden by default (`hasHardwareMap: false`), optional `Controller Map` indicator when bound to a 2nd knob box |
 
-> **Explicit DAW Boundary:** Notes, drum pads, clip recording, and sequencing stay inside the **DAW**. Synth Modernizer focuses strictly on **knobs, faders, custom naming, modulation inspection, and patch recall**.
+> **Explicit DAW Boundary:** Notes, drum pads, clip recording, and sequencing stay inside the **DAW**. PatchScreen focuses strictly on **knobs, faders, custom naming, modulation inspection, and patch recall**.
 
 **3-Tier Community Authoring Ladder (underlying the 2-Layout Model):**
 
@@ -131,7 +131,7 @@ Every synth presents a **maximum of 2 primary layouts** (avoiding mode bloat whi
 | :--- | :--- | :--- | :--- | :---: |
 | **Tier A: Direct Physical Twin** | Knob-rich / fader-rich desktop or keyboard synths | **E-MU XL-7 / MP-7 / PX-7**, Access Virus, JP-8000, JD-800, Nord Lead, MS2000 | **Layout 2: 1:1 Hardware Map** mirroring physical knob/track zones + **Expanded Vector Display** | **~2–6 hrs** *(30–60 line `.view.yaml` or Stage cartridge)* |
 | **Tier B: Vintage Programmer Twin** *(Optional)* | Iconic knobless racks with a famous historical programmer or clear engine topology | **Oberheim Matrix-1000** (→ *Matrix Programmer*), **E-MU Proteus 2000** (→ *XL-7/2K macro deck*), **MKS-50/JX-8P**, **TX81Z**, **JV-1080** | Optional programmer map or **2nd-Controller MIDI-Learn Map** (honoring `two_way: false` / unconfirmed shadow state) | **~2–6 hrs** *(optional)* |
-| **Tier C: Universal Custom Grid Fallback** *(Always Available)* | Every synth profile on Day 1 (especially knobless 1U/2U racks & new community PRs) | Any `synthmod.profile/v0.1` YAML with zero view file | **Layout 1: `Custom Grid`** (`Simple 8` / `Deep 16` + Filter/Env curves + active Mod Matrix + MIDI-Learn) | **0 hrs / synth** (`O(1)` scaling) |
+| **Tier C: Universal Custom Grid Fallback** *(Always Available)* | Every synth profile on Day 1 (especially knobless 1U/2U racks & new community PRs) | Any `patchscreen.profile/v0.1` YAML with zero view file | **Layout 1: `Custom Grid`** (`Simple 8` / `Deep 16` + Filter/Env curves + active Mod Matrix + MIDI-Learn) | **0 hrs / synth** (`O(1)` scaling) |
 
 **3-Synth Reference Triad (Locked Verification Set):**
 
@@ -311,9 +311,9 @@ Every synth presents a **maximum of 2 primary layouts** (avoiding mode bloat whi
 
 ---
 
-## 5. Declarative Named View Standard (`synthmod.view/v0.1` — Phase 2 Additive Spec)
+## 5. Declarative Named View Standard (`patchscreen.view/v0.1` — Phase 2 Additive Spec)
 
-Strictly separated from `synthmod.profile/v0.1`: references **only** canonical `parameters[].id` / `semantic_blocks[].id` and **logical grid coordinates** (zero SysEx bytes, zero pixel coordinates).
+Strictly separated from `patchscreen.profile/v0.1`: references **only** canonical `parameters[].id` / `semantic_blocks[].id` and **logical grid coordinates** (zero SysEx bytes, zero pixel coordinates).
 
 ### 5.1 Frozen 7-Primitive Wireframe Widget Vocabulary
 
@@ -330,20 +330,20 @@ No arbitrary CSS nesting or freeform X/Y pixel coordinates—one thin engine ren
 ### 5.2 Anti-Mini-Figma Guardrail (How Views Are Created)
 
 Users do **not** get a drag-and-drop CAD canvas builder in MVP or Phase 2. Custom Named Views are created in exactly two simple ways:
-1. **Git-friendly YAML files** (`~/.synthmod/views/*.view.yaml`) — trivially shareable and AI-authorable.
+1. **Git-friendly YAML files** (`~/.patchscreen/views/*.view.yaml`) — trivially shareable and AI-authorable.
 2. **4-Field Picker Form** inside `Utility → Configs & Views`: **`Name`** → **`Target Synth (or Universal *)`** → **`Template` (`Universal Signal Flow`, `4×4 Grid`, `8-Knob Live Rig`, `16-Ch Mixer`)** → **`Parameter Picker` (searchable checklist)** → **`Save`**.
 
 ### 5.3 Concrete Examples
 
-**Built-in Spatial Twin (`~/.synthmod/views/emu_xl7_4x4_twin.view.yaml`):**
+**Built-in Spatial Twin (`~/.patchscreen/views/emu_xl7_4x4_twin.view.yaml`):**
 ```yaml
-schema: synthmod.view/v0.1
+schema: patchscreen.view/v0.1
 id: builtin.emu_xl7_4x4_twin
 name: "XL-7 4×4 Wireframe Twin"        # Printed verbatim: [UI: XL-7 4×4 Wireframe Twin ▾]
 description: "Spatial mirror of XL-7 16 knobs + 16-track strip + Z-Plane/DAHDSR vector cards."
 targets: ["emu.xl7_command_station", "family:proteus_2000"] # or ["*"] for Universal views
 renderer: "wireframe/v0.1"
-author: "Synth Modernizer"
+author: PatchScreen
 editable: true                         # User can Duplicate -> Rename -> Edit in Utility
 
 layout:
@@ -381,7 +381,7 @@ layout:
 **User-Created Custom Live Rig (`user.live_acid_8knob`, stored in Hub SQLite `ui_views`):**
 ```json
 {
-  "schema": "synthmod.view/v0.1",
+  "schema": "patchscreen.view/v0.1",
   "id": "user.live_acid_8knob",
   "name": "Live Acid 8-Knob",
   "targets": ["emu.xl7_command_station"],
@@ -410,7 +410,7 @@ layout:
 
 ## 6. Swappable JS Stage Cartridge Contract (`ES2017/safari12`)
 
-Trusted local/bundled custom Stages load via classic `<script src="/uis/<ui_id>/stage.js">` (IIFE/UMD compiled to `ES2017/safari12`, avoiding ES module dynamic-import / Shadow DOM quirks on iOS 12), registering onto `window.SynthModStages.register(uiId, factory)` with optional stylesheet scoped strictly under `#sm-stage-root` (Shell uses `.sm-shell-*`).
+Trusted local/bundled custom Stages load via classic `<script src="/uis/<ui_id>/stage.js">` (IIFE/UMD compiled to `ES2017/safari12`, avoiding ES module dynamic-import / Shadow DOM quirks on iOS 12), registering onto `window.PatchScreenStages.register(uiId, factory)` with optional stylesheet scoped strictly under `#sm-stage-root` (Shell uses `.sm-shell-*`).
 
 ```ts
 // Compiled to ES2017/safari12 — zero WebMIDI, zero SysEx, zero GC per frame
@@ -468,7 +468,7 @@ Because E-MU Proteus 2000 / XL-7 hardware reuses the exact same SysEx parameter 
    const unconf     = host.unconfirmed[offset];            // 1 = 0x04 dashed 1-way state
    ```
    - **Example (Part 1, switch `[L1]` → `[L2]`, drag Cutoff to `84`):** Widget resolves `layer2.filter.cutoff` → `paramIndex = 12` → emits standard **12-byte `0x53` frame** `[0x53, 0x01, instSlot, 1, 0x0C, 0x00, 0x54, 0x00, 0x00, 0x00, 0x00, 0x00]` (**zero extra `layer` byte**!).
-3. **Atomic `Q2` Context-Prefixed Serialization (Hub Side):** `synthmod-engine`'s `Q2` serializer looks up `paramIndex = 12` → `layer_context = 1`, checks `tx_context` (lives exclusively inside `Q2`), and **atomically prepends any changed context pair(s)** (`01 01` channel, `01 07` preset, `02 07` layer) into the **same** SysEx `param_edit` packet:
+3. **Atomic `Q2` Context-Prefixed Serialization (Hub Side):** `patchscreen-engine`'s `Q2` serializer looks up `paramIndex = 12` → `layer_context = 1`, checks `tx_context` (lives exclusively inside `Q2`), and **atomically prepends any changed context pair(s)** (`01 01` channel, `01 07` preset, `02 07` layer) into the **same** SysEx `param_edit` packet:
    - First drag frame after switching L1 → L2 (layer changed only): **`K = 2` (`16 B = 5.12 ms`)** — `F0 18 0F 00 55 01 04 02 07 01 00 02 0C 54 00 F7`
    - Next drag frame on L2 (steady-state): **`K = 1` (`12 B = 3.84 ms`)** — `F0 18 0F 00 55 01 02 02 0C 54 00 F7`
    - Full Ch + Preset + Layer switch: **`K = 4` (`24 B = 7.68 ms` max HOL)** — zero round-robin race across concurrent channels/layers!
@@ -500,11 +500,11 @@ Because E-MU Proteus 2000 / XL-7 hardware reuses the exact same SysEx parameter 
 | **1. `Patches`** | FTS5 `preset_search` (`query` + `category`), results table, 1-click RAM-only `preset_audition`, local `.syx` / CLI dump note. | Unchanged (zero UI distraction). | Bank/tag/favorite facet chips (`W1`), Setlists, **Set as B** compare, live `Q3` dump trigger + cancelable progress (`W2`). |
 | **2. `Configs & Views`** | **Omitted** *(keeps Phase 1A to 3 bare tabs; 1-click `snapshot_push` inline in `Synths` / header).* | Minimal read-only **DAW Recall Snapshot** preview (Tier 1 / 2A / opt-in Tier 2B scratch Flash status & `slot_leases` hits per `project_key`). | Full **Named UIs / Views + Saved Configs**: list/rename/duplicate/set-default, **4-field Picker Form**, user Studio Configs (diff-only `0 B` unchanged; **`daw_recall` entries strictly read-only / clone-only**), JS Stage manager. |
 | **3. `Synths`** | Hub instruments list, online/2-way/confirmed badges, read-only `setup_checklist`, MIDI port display, **`soft_thru` mode readout (`auto` / `on` / `off`)**, 1-click `snapshot_push`. | Per-channel `daw_ownership` pills (`Logic Track 3`, `Reason Ext MIDI`) + live `soft_thru: auto` active/suppressed badge (prevents silent pads when DAW closed & double-notes when armed). | Interactive `setup_checklist` persistence (`W3`), **`soft_thru` toggle (`auto`/`on`/`off`)**, Pin/Follow toggle, inline rename, MIDI port/device-ID editor, printable QR stickers. |
-| **4. `Hub & DAW`** | Hub version, WS status, live `Q0–Q3` wire meter (`B/s` vs `625 B/s`, `K=1`/`K=8`, `Q3` paused), `"SynthMod XL-7"` virtual port status (**E-MU `F0 18 0F ... F7` SysEx strip active** + **`soft_thru` state**), `golden_tests[]` badge, `#token=` pairing info. | **DAW Bridge Panel:** connected AUv2/VST3/CLAP instances, active Master Multi-Bridge `project_key`, Tier 1/2A/2B status, **cancelable Tier 2B scratch Flash (`User 496..511`, `~1.72 s/ch` / `~27.5 s` for 16 cold ch @ `150 ms` empirical upload pause w/ ROM-ID-preserving `0A 01` unlock footer) dump progress bar** + `slot_leases` cache hit counter. | Rolling `Q0–Q3` sparklines (`W3`), zero-deploy `ui_bundle_hash` reload prompt, Topology B `synthmod-agent` status (Phase 3 ready). |
+| **4. `Hub & DAW`** | Hub version, WS status, live `Q0–Q3` wire meter (`B/s` vs `625 B/s`, `K=1`/`K=8`, `Q3` paused), `"PatchScreen XL-7"` virtual port status (**E-MU `F0 18 0F ... F7` SysEx strip active** + **`soft_thru` state**), `golden_tests[]` badge, `#token=` pairing info. | **DAW Bridge Panel:** connected AUv2/VST3/CLAP instances, active Master Multi-Bridge `project_key`, Tier 1/2A/2B status, **cancelable Tier 2B scratch Flash (`User 496..511`, `~1.72 s/ch` / `~27.5 s` for 16 cold ch @ `150 ms` empirical upload pause w/ ROM-ID-preserving `0A 01` unlock footer) dump progress bar** + `slot_leases` cache hit counter. | Rolling `Q0–Q3` sparklines (`W3`), zero-deploy `ui_bundle_hash` reload prompt, Topology B `patchscreen-agent` status (Phase 3 ready). |
 
 ### 7.2 Canonical Unified SQLite DDL (Single Source of Truth — All 6 Tables)
 
-> **Normative Reference:** `IMPLEMENTATION-PLAN.md` and `SPEC.md` defer to this exact DDL for `crates/synthmod-engine` (`rusqlite` bundled + `fts5`). Run `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;` on connection open. Zero copyrighted factory banks are ever bundled inside `presets`.
+> **Normative Reference:** `IMPLEMENTATION-PLAN.md` and `SPEC.md` defer to this exact DDL for `crates/patchscreen-engine` (`rusqlite` bundled + `fts5`). Run `PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;` on connection open. Zero copyrighted factory banks are ever bundled inside `presets`.
 
 | Table | Phase | Purpose |
 | :--- | :---: | :--- |
@@ -513,7 +513,7 @@ Because E-MU Proteus 2000 / XL-7 hardware reuses the exact same SysEx parameter 
 | **`instrument_prefs`** | **1A → 2** | Per-synth MIDI ports, unicast `sysex_device_id`, `soft_thru` policy, `default_view_id`, checklist state. |
 | **`saved_configs`** | **1B → 2** | Named snapshots, Studio Rig Configs, and **immutable** `daw_recall` blobs (`readonly = 1`). |
 | **`slot_leases`** | **1B** | Tier 2B SHA-256 scratch Flash cache lease ledger (`User Bank 3`, slots `112..127` = global `User 496..511`). |
-| **`ui_views`** | **2** | User-created `synthmod.view/v0.1` views merged at runtime with `~/.synthmod/views/*.view.yaml`. |
+| **`ui_views`** | **2** | User-created `patchscreen.view/v0.1` views merged at runtime with `~/.patchscreen/views/*.view.yaml`. |
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -617,12 +617,12 @@ CREATE TABLE IF NOT EXISTS slot_leases (
 );
 CREATE INDEX IF NOT EXISTS idx_slot_leases_sha256 ON slot_leases (inst_id, blob_sha256);
 
--- 6. ui_views (Phase 2): User-created Named Views merged with ~/.synthmod/views/*.view.yaml
+-- 6. ui_views (Phase 2): User-created Named Views merged with ~/.patchscreen/views/*.view.yaml
 CREATE TABLE IF NOT EXISTS ui_views (
     view_id      TEXT PRIMARY KEY,
     name         TEXT NOT NULL,
     targets_json TEXT NOT NULL,                     -- JSON array: ["emu.xl7_command_station"] or ["*"]
-    view_json    TEXT NOT NULL,                     -- serialized synthmod.view/v0.1 document
+    view_json    TEXT NOT NULL,                     -- serialized patchscreen.view/v0.1 document
     is_builtin   INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
     updated_at   INTEGER NOT NULL
 );
@@ -632,7 +632,7 @@ CREATE TABLE IF NOT EXISTS ui_views (
 
 - `GET /v1/views?inst_id=...` · `POST /v1/views` · `PATCH /v1/views/{view_id}` · `DELETE /v1/views/{view_id}`
 - `GET /v1/configs?inst_id=...` · `POST /v1/configs` · `DELETE /v1/configs/{config_id}` · WS `config_apply { inst_id, config_id, apply_view?: bool }` *(Hub MUST reject `PATCH`/`DELETE` on `saved_configs` where `readonly = 1` / `kind = 'daw_recall'` with HTTP `403`/`409`.)*
-- **Auth Invariant (Already Normative in `SPEC.md` §3.1):** Every mutating HTTP endpoint and WS write enforces `Host`/`Origin` allowlist + constant-time bearer token (`~/.synthmod/hub.token` `0600` for loopback CLI/DAW Bridge; **`#token=` URL fragment only** for LAN/local screens—never `?token=` query parameters; WS `4401` timeout `5 s`).
+- **Auth Invariant (Already Normative in `SPEC.md` §3.1):** Every mutating HTTP endpoint and WS write enforces `Host`/`Origin` allowlist + constant-time bearer token (`~/.patchscreen/hub.token` `0600` for loopback CLI/DAW Bridge; **`#token=` URL fragment only** for LAN/local screens—never `?token=` query parameters; WS `4401` timeout `5 s`).
 
 ---
 
@@ -655,7 +655,7 @@ The main instrument surface replaces dense protocol readouts with a **calm music
   - **Zero-Node Scaffold (`M1A.4` / `U1`):** Plain hand-authored **`ES2017` JS/HTML/CSS** (`ui/shell/`, `ui/components/`, `ui/stages/` — **zero Node/npm/Homebrew/build step**).
   - **Optional Phase 2 Bundle (`M2.1+`):** `~40 KB` gzipped core only if introducing `preact@^10.26.6` + `@preact/signals` + 3-line `queueMicrotask` polyfill + **`esbuild --target=safari12`** transpiling `node_modules`.
 - **60 fps Zero-GC & Safari 12 Rules (iPad Air 1/2 & Old Intel iMac Proof):**
-  - Classic IIFEs registering on `window.SynthMod` (no ES module `import`/`export`), zero `?.`, zero `??`, zero `#private` fields, zero `ResizeObserver`.
+  - Classic IIFEs registering on `window.PatchScreen` (no ES module `import`/`export`), zero `?.`, zero `??`, zero `#private` fields, zero `ResizeObserver`.
   - Flat `Int32Array` store sized to `(multitimbral_parts + 1) * denseParamCount` + `Uint16Array` sparse-index LUT (`0xFFFF` sentinel).
   - Pre-allocated 12-byte `ArrayBuffer` outbound `0x01` frame (`SPEC.md` §3.4), throttled `30–60 Hz` with guaranteed JSON `gesture_end`.
   - Direct SVG curve updates inside `onDragValue` + dirty-flag shared `rAF` paint loop (`≈0%` idle CPU when untouched).
@@ -668,9 +668,9 @@ The main instrument surface replaces dense protocol readouts with a **calm music
 
 | Phase | Frontend Budget | Exact Deliverables | Explicitly **NOT** Built Yet |
 | :--- | :---: | :--- | :--- |
-| **Phase 1A** *(Variant A · Wks 1–3)* | **≤2–3 days** (`~500–700 LOC`, `~20 KB` gz, **plain `ES2017` JS/HTML/CSS — zero Node/Homebrew!**) | • Permanent **Utility Shell skeleton** (`ui/shell/index.html`) + 1-line `42 px` Identity Header + `<main id="sm-stage-root">`<br>• Persistent WS client + `Int32Array` / `Uint16Array` store (`StageHost` shape) + `0x53` 12-byte codec + `150–250 ms` echo suppression + `#token=` pairing<br>• **3 bare HTML Utility tabs:** `Patches`, `Synths` (incl. `soft_thru`), `Hub & DAW` (incl. SysEx strip & `soft_thru`)<br>• **`~150 LOC` flat HTML diagnostic stub** (`<input type="range">` / `<select>` grouped by `semantic_blocks[]`) | ❌ No Node/npm/`esbuild` build step<br>❌ No `synthmod.view/v0.1` engine or `ui_views` table<br>❌ No Canvas curves or rotary knobs<br>❌ No XL-7 `4×4` Twin<br>❌ No `Configs & Views` tab or JS Stage loader |
+| **Phase 1A** *(Variant A · Wks 1–3)* | **≤2–3 days** (`~500–700 LOC`, `~20 KB` gz, **plain `ES2017` JS/HTML/CSS — zero Node/Homebrew!**) | • Permanent **Utility Shell skeleton** (`ui/shell/index.html`) + 1-line `42 px` Identity Header + `<main id="sm-stage-root">`<br>• Persistent WS client + `Int32Array` / `Uint16Array` store (`StageHost` shape) + `0x53` 12-byte codec + `150–250 ms` echo suppression + `#token=` pairing<br>• **3 bare HTML Utility tabs:** `Patches`, `Synths` (incl. `soft_thru`), `Hub & DAW` (incl. SysEx strip & `soft_thru`)<br>• **`~150 LOC` flat HTML diagnostic stub** (`<input type="range">` / `<select>` grouped by `semantic_blocks[]`) | ❌ No Node/npm/`esbuild` build step<br>❌ No `patchscreen.view/v0.1` engine or `ui_views` table<br>❌ No Canvas curves or rotary knobs<br>❌ No XL-7 `4×4` Twin<br>❌ No `Configs & Views` tab or JS Stage loader |
 | **Phase 1B** *(Variant A · ~3–4 Wks Post-1A)* | **`+~120 LOC`** (existing tabs only) | • `Hub & DAW`: connected Bridges, `project_key`, Tier 1/2A/2B status, `slot_leases` hits, cancelable Tier 2B scratch Flash (`User 496..511`, `~1.72 s/ch` / `~27.5 s` for 16 cold ch @ `150 ms` pause w/ ROM-ID-preserving `0A 01` unlock footer) progress bar<br>• `Synths`: per-channel `daw_ownership` pills, `soft_thru: auto` live state + read-only `daw_recall` inspection | ❌ Still **zero** Phase 2 visual UI work (95%+ focus stays on Rust `nih-plug` + `clap-wrapper-rs 0.18.0` AUv2/VST3/CLAP, `auval`, Logic/Reason) |
-| **Phase 2** *(Variant B Layer · Post-1B)* | **`+~1,200–1,800 LOC`** (plugs straight into `#sm-stage-root`) | • `ui/package.json`: `esbuild --target=safari12` (transpiling `node_modules`) + `preact@^10.26.6` + `@preact/signals` + 3-line `queueMicrotask` polyfill<br>• Declarative Wireframe Engine (`synthmod.view/v0.1`, 7 frozen primitives)<br>• **4 built-in Named Views:** `"Universal Signal Flow"`, `"XL-7 4×4 Wireframe Twin"`, `"XL-7 16-Ch Mixer"`, `"Quick 8 Macros"`<br>• `Configs & Views` tab + `[UI: <Name> ▾]` switcher + 4-field Picker Form (`daw_recall` strictly read-only)<br>• Optional JS Stage Cartridge loader (`synthmod.ui/v0.2` `"mode": "stage"`) + `W1–W3` Utility polish + QR stickers | ❌ No mini-Figma drag-and-drop IDE<br>❌ No photorealistic/raster skeuomorphic skins<br>❌ No WebMIDI/WebUSB/WebGPU/`SharedArrayBuffer` |
+| **Phase 2** *(Variant B Layer · Post-1B)* | **`+~1,200–1,800 LOC`** (plugs straight into `#sm-stage-root`) | • `ui/package.json`: `esbuild --target=safari12` (transpiling `node_modules`) + `preact@^10.26.6` + `@preact/signals` + 3-line `queueMicrotask` polyfill<br>• Declarative Wireframe Engine (`patchscreen.view/v0.1`, 7 frozen primitives)<br>• **4 built-in Named Views:** `"Universal Signal Flow"`, `"XL-7 4×4 Wireframe Twin"`, `"XL-7 16-Ch Mixer"`, `"Quick 8 Macros"`<br>• `Configs & Views` tab + `[UI: <Name> ▾]` switcher + 4-field Picker Form (`daw_recall` strictly read-only)<br>• Optional JS Stage Cartridge loader (`patchscreen.ui/v0.2` `"mode": "stage"`) + `W1–W3` Utility polish + QR stickers | ❌ No mini-Figma drag-and-drop IDE<br>❌ No photorealistic/raster skeuomorphic skins<br>❌ No WebMIDI/WebUSB/WebGPU/`SharedArrayBuffer` |
 
 > See [ui-component-plan.md](ui-component-plan.md) §6 for the granular **`U1 → U2 → U3 → U4`** UI implementation checklist (Zero-Node Scaffold & Mock Mode → Hub `:48100` Live Binding → DAW/MIDI-CI/OSC Name Broadcast → 2nd-Controller MIDI-Learn & Community Hardware Maps) mapped cleanly onto `M1A.4 → M2` in [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md).
 
@@ -678,8 +678,8 @@ The main instrument surface replaces dense protocol readouts with a **calm music
 
 ## 10. Non-Breaking `SPEC.md` Evolution Path *(Deferred to Phase 2)*
 
-**Zero breaking changes to [SPEC.md](SPEC.md) are required to start Phase 1A.** *(Note: `SPEC.md` §3.1 is **already hardened** with `Host`/`Origin` allowlists, `~/.synthmod/hub.token` `0600`, constant-time bearer auth, `4401` WS timeout, and `#token=` fragment-only pairing — no auth rework remains!)* When Phase 2 begins, `SPEC.md` evolves cleanly with 100% backward compatibility:
+**Zero breaking changes to [SPEC.md](SPEC.md) are required to start Phase 1A.** *(Note: `SPEC.md` §3.1 is **already hardened** with `Host`/`Origin` allowlists, `~/.patchscreen/hub.token` `0600`, constant-time bearer auth, `4401` WS timeout, and `#token=` fragment-only pairing — no auth rework remains!)* When Phase 2 begins, `SPEC.md` evolves cleanly with 100% backward compatibility:
 
-1. **`synthmod.profile/v0.1`:** **Zero breaking changes** (remains 100% hardware truth, zero pixels; `param_table_csv` already includes `layer_context`, `emu_ones_comp_7f_skip` uses the 7-bit arithmetic sum, and `unlock_footer` restores per-channel `0A 01` ROM/User bank ID). Optionally add `P1` (`oscillator`/`operator`/`amp_voice`) and `P3` (`scope`/`layers`/`grid`) block metadata in `v0.2` so `"Universal Signal Flow"` requires zero heuristic inference.
-2. **`synthmod.ui/v0.1` → `v0.2`:** Add one optional field in `ui.manifest.json`: `"mode": "stage" | "standalone"` (defaults to `"standalone"`). When `"stage"`, `"entry"` points to `stage.js` implementing `StageCartridge` against `StageHost`.
-3. **New Optional Spec `synthmod.view/v0.1`:** Standardizes the declarative logical-grid Named Views schema (7 frozen primitives, YAML/JSON) and references **§7.2** of this doc as the canonical 6-table SQLite DDL.
+1. **`patchscreen.profile/v0.1`:** **Zero breaking changes** (remains 100% hardware truth, zero pixels; `param_table_csv` already includes `layer_context`, `emu_ones_comp_7f_skip` uses the 7-bit arithmetic sum, and `unlock_footer` restores per-channel `0A 01` ROM/User bank ID). Optionally add `P1` (`oscillator`/`operator`/`amp_voice`) and `P3` (`scope`/`layers`/`grid`) block metadata in `v0.2` so `"Universal Signal Flow"` requires zero heuristic inference.
+2. **`patchscreen.ui/v0.1` → `v0.2`:** Add one optional field in `ui.manifest.json`: `"mode": "stage" | "standalone"` (defaults to `"standalone"`). When `"stage"`, `"entry"` points to `stage.js` implementing `StageCartridge` against `StageHost`.
+3. **New Optional Spec `patchscreen.view/v0.1`:** Standardizes the declarative logical-grid Named Views schema (7 frozen primitives, YAML/JSON) and references **§7.2** of this doc as the canonical 6-table SQLite DDL.

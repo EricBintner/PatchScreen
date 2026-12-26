@@ -155,7 +155,7 @@ Legend: **`PRIMARY`** = default/essential · **`YES`** = available when relevant
 ## §4. Top-Bar Navigation Options & Simplicity Guardrails
 
 ### Hard Guardrails (Preserving a Calm Instrument Surface)
-1. **Never** add a `"Panel"` button, wordy `"Custom Grid"` / `"1:1 Hardware Map"` prose, or `"SYNTHMOD"` branding in the top header.
+1. **Never** add a `"Panel"` button or wordy `"Custom Grid"` / `"1:1 Hardware Map"` prose in the top header.
 2. Left side stays anchored to **`Active Device ▾`** (with online/demo/1-way status indicator clearly visible—fixing `W-01`).
 3. **Never** show disabled dead buttons for unavailable views (e.g., hide `Hardware` on Proteus 2000 / Matrix-1000 and hide `Mixer` on Matrix-1000 rather than greying them out with swallowed tooltips).
 4. **Keep top bar 1 single line (`~42–44 px`)** with generous whitespace on `1024 px` iPads.

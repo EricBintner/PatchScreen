@@ -1,4 +1,4 @@
-# Clean-room Korg MS2000 / MS2000R profile (synthmod.profile/v0.2)
+# Clean-room Korg MS2000 / MS2000R profile (patchscreen.profile/v0.2)
 # Verified against the official Korg MS2000 / MS2000R Owner's Manual MIDI Implementation
 # (0x58 family, Tables 1-8 & Notes 1-7, pp. 95-107), Korg MS2000 Service Manual hardware
 # architecture (KLM-2167 Main PCB: Hitachi H8S/2350 HD6412350F20 MCU, 2x Motorola DSP56362,
@@ -6,7 +6,7 @@
 # KLM-2181/2182/2183 35-pot / 16x2-LCD / LED-ladder front panel), and the shared Korg 0x58
 # 254-byte unpacked / 291-byte 7-to-8 LSB packed program dump layout in
 # eclab/edisyn KorgMicroKorg (d17e899, Apache-2.0, Copyright 2017-2020 Sean Luke).
-# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Modified by PatchScreen — see THIRD_PARTY_NOTICES.md.
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
 #
 # Protocol Notes:
@@ -20,7 +20,7 @@
 #    [19..29], DWGS index [48], 3x16 Mod Sequencer [90..145], and Timbre 2 / 16-band Vocoder [146..253]) are
 #    preserved bit-for-bit across 0x40 dumps via preserve_unknown_bytes: true. (0x41 Parameter Change requires prior
 #    0x4E 01 00 Mode Change and proprietary Table 8 logical indices; omitted per clean-room non-fabrication rules.)
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: korg.ms2000
   manufacturer: Korg

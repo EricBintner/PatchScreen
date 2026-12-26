@@ -1,9 +1,9 @@
-# Clean-room Oberheim Matrix-1000 profile (synthmod.profile/v0.2)
+# Clean-room Oberheim Matrix-1000 profile (patchscreen.profile/v0.2)
 # Adapted from eclab/edisyn OberheimMatrix1000 (d17e899, Apache-2.0, Copyright 2022 Sean Luke).
-# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Modified by PatchScreen — see THIRD_PARTY_NOTICES.md.
 # Single-packet 275 B nibblize_le dump; sum_mod128 over 134 unpacked bytes stored at wire byte 273.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: oberheim.matrix_1000
   manufacturer: Oberheim

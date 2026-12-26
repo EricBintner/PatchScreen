@@ -1,7 +1,7 @@
-# Synth Modernizer — Universal Synth Screen, GitHub OSS Audit & Distribution Strategy
+# PatchScreen — Universal Synth Screen, GitHub OSS Audit & Distribution Strategy
 
 > **Date:** December 2026 | **Status:** Verified Swarm Research + Licensing & Distribution Analysis  
-> **Companion Docs:** [PLAN.md](../PLAN.md) · [SPEC.md](../SPEC.md) · [competitor-research.md](competitor-research.md) · [synth-modernizer-research-and-architecture.md](synth-modernizer-research-and-architecture.md)  
+> **Companion Docs:** [PLAN.md](../PLAN.md) · [SPEC.md](../SPEC.md) · [competitor-research.md](competitor-research.md) · [patchscreen-research-and-architecture.md](patchscreen-research-and-architecture.md)  
 > **Scope Note:** Part 1 validates the "universal screen for any synth" niche. Part 2 maps reusable GitHub/OSS building blocks (the 80/20 split) and flags license/compatibility landmines. Part 3 preserves a **deferred future reference concept** for a razor-thin 2-screen UI (UI design is intentionally parked while focusing on core). Part 4 documents the optional **OSS + paid convenience distribution** analysis.
 
 ---
@@ -31,7 +31,7 @@
 | **DIY / Pi / MCU** | **MIDIbox NG** *(uCapps)* | STM32F4/LPC17 MIOS32, `.NGC` scripts, multi-OLED/GLCD, SysEx | Requires soldering custom HW + complex `.NGC` scripts per rig; not BYO-screen. |
 | **DIY / Pi / MCU** | **Zynthian** | Pi 3/4/5 + HAT + touchscreen + 4 encoders (Debian) | Softsynth/FX appliance first; external MIDI is secondary (CC + raw `.syx` sender). |
 | **DIY / Pi / MCU** | **Monome Norns** | Pi + 128×64 OLED + 3 encoders (Lua + SuperCollider) | Tiny screen; bespoke Lua script per external synth; no universal librarian. |
-| **DIY / Pi / MCU** | **Patchbox OS** *(Blokas)* | Real-time Pi Linux base OS (JACK, Pisound, Pd) | OS infrastructure only *(could host `synthmod-agent` or kiosk browser)*. |
+| **DIY / Pi / MCU** | **Patchbox OS** *(Blokas)* | Real-time Pi Linux base OS (JACK, Pisound, Pd) | OS infrastructure only *(could host `patchscreen-agent` or kiosk browser)*. |
 | **DIY / Pi / MCU** | **Dirtywave M8 Headless** (`m8c` / `m8.run`) | Teensy 4.1 engine mirrored to any cheap BYO screen/browser | **Single-synth only** — validates headless HW → BYO screen UX brilliantly. |
 | **DIY / Pi / MCU** | **ESP32 CYD / Teensy TFTs / Pi Bridges** (`SequencerPi`, `FB01-CC2Sysex`, `mt32-pi`) | 2.8–3.5" TFTs, Node/Python/PyQt one-off tools | Fragmented single-synth hacks or softsynth modules; no universal Composer + Finder. |
 | **Tablet / Web** | **Patch Base 4** *(Coffeeshopped)* | macOS / iPadOS; \$49.99 + \$24.99/ea or ~\$79.99/yr; 107+ synths | Apple-only, closed vendor-coded catalog, no DAW recall, fights raw MIDI ports. |
@@ -42,7 +42,7 @@
 | **HW Surface** | **Electra One Mk II/III + Virtual Suite** | 8" 1280×800 touch + 12 encoders (**€599+VAT**, ships Feb 2027); Mini €359; Virtual €49 (Win/Mac) | No universal Patch Finder (Snapshots only); fixed 12-encoder paging; Lua couples UI/protocol; no iPad/Pi kiosk or DAW recall. |
 | **HW Surface** | **Velours Devices KARL** | HD display directly under 24 magnetic encoders + 44 keys (**~€990+VAT**) | CC/NRPN/OSC/DMX focused; no SysEx dump engine or Patch Finder; ~€990+ BOM. |
 | **HW Surface** | **MP MIDI Controller** *(Model 1A / 1A+ / 2A)* | **15.6" 1080p** IPS touchscreen + 32 encoders (**€650+ / \$700–\$900+**) *(21.5" was 2020 prototype only)* | **VST3/AU/AAX softsynth plugins only** (`MP Host` wrapper); zero hardware DIN/SysEx support. |
-| **HW Surface** | **Melbourne Roto-Control** | 8 motorized haptic knobs + 9 LCDs + DIN MIDI (**\$379–\$420**; Bitwig Ed. \$499) | CC/NRPN only (no SysEx editor/Finder). *Great tactile companion to Synth Modernizer!* |
+| **HW Surface** | **Melbourne Roto-Control** | 8 motorized haptic knobs + 9 LCDs + DIN MIDI (**\$379–\$420**; Bitwig Ed. \$499) | CC/NRPN only (no SysEx editor/Finder). *Great tactile companion to PatchScreen!* |
 | **HW Surface** | **NI Kontrol Mk3 / NKS** | High-res screen + 8 encoders (**\$749–\$1,299**) | NKS auto-map & browser work for **plugins only**; external HW gets static CC templates. |
 | **HW Surface** | **Korg Keystage** | 8 parameter OLEDs via MIDI-CI PE (**\$599–\$699**) | Works on new MIDI 2.0 PE gear only; vintage DIN synths stay dark without a Hub. |
 | **HW Surface** | **Ableton Push 3 / Move** | Push 3 (\$999–\$1,999), Move (\$449) | Locked to Ableton Live; no universal SysEx librarian/editor or BYO screen. |
@@ -73,8 +73,8 @@ Target permissive license envelope: **Specs/Schemas `CC0-1.0`** · **Hub & Agent
 | # | Landmine | Impact | Mitigation |
 | :---: | :--- | :--- | :--- |
 | **1** | **`rtpmidi` crate is `GPL-3.0-or-later`** | Linking it violates `MIT OR Apache-2.0` and blocks permissive commercial/App Store builds. | Use **`Zetaohm/zetaohm-midi`** (`zmidi-net` + `zmidi-ump`, **`MIT`**) for Network MIDI 2.0 (`M2-124-UM` UDP). Write clean-room ~500 LOC `tokio` UDP only if RFC 6295 fallback is ever needed. |
-| **2** | **`nih-plug` legacy `vst3-sys` + maintenance mode + AUv2 `RestoreState`** | Direct VST3 export via old `vst3-sys` carried GPLv3 risk. *(Steinberg relicensed **VST3 SDK v3.8.0 under MIT on Oct 20, 2025**.)* `nih-plug` is now in **maintenance mode**; upstream `free-audio/clap-wrapper` `v0.18.0` `RestoreState()` does not call `setupParameters()` itself (Issue #490 nuance). | Export **CLAP-only** from `nih-plug` (`ISC`, **`default-features = false`**, pinned `de42101`; backups: **`nice-plug`** / **`prokopyl/clack`** `MIT OR Apache-2.0`) and wrap to **VST3 + AUv2** via **`blepfx/clap-wrapper-rs` `0.18.0` (`MIT OR Apache-2.0`, embeds SDKs, max 4 AUv2/binary)** emitting **`Task::RescanParamValues`** on state load *(fallback: `CLAP_WRAPPER_CPP_DIR` patch or direct CMake)*. Use **plain sync `tungstenite` on 1 `std::thread`** (zero `tokio` in plugin!) and explicit `Info.auv2.plist` `sandboxSafe = true` + `network.client = true` + `~/.synthmod/hub.token` read exception. Enforce **`cargo-deny`** from Day 1. |
-| **3** | **`pencilresearch/midi` (`midi.guide`) is `CC-BY-SA-4.0`** | ShareAlike prevents copying `midi.guide` CSVs directly into `CC0-1.0` / `MIT OR Apache-2.0` official profiles. | Bootstrap official clean-room profiles from **`CC0-1.0`** sources (`endlesscoil/hapax-instruments`; *note: `roomi-fields/open-synth-descriptors` confirmed HTTP 404 / removed*) and manuals; ship an optional **user-run local CLI importer** (`synthmod import midi-guide`). |
+| **2** | **`nih-plug` legacy `vst3-sys` + maintenance mode + AUv2 `RestoreState`** | Direct VST3 export via old `vst3-sys` carried GPLv3 risk. *(Steinberg relicensed **VST3 SDK v3.8.0 under MIT on Oct 20, 2025**.)* `nih-plug` is now in **maintenance mode**; upstream `free-audio/clap-wrapper` `v0.18.0` `RestoreState()` does not call `setupParameters()` itself (Issue #490 nuance). | Export **CLAP-only** from `nih-plug` (`ISC`, **`default-features = false`**, pinned `de42101`; backups: **`nice-plug`** / **`prokopyl/clack`** `MIT OR Apache-2.0`) and wrap to **VST3 + AUv2** via **`blepfx/clap-wrapper-rs` `0.18.0` (`MIT OR Apache-2.0`, embeds SDKs, max 4 AUv2/binary)** emitting **`Task::RescanParamValues`** on state load *(fallback: `CLAP_WRAPPER_CPP_DIR` patch or direct CMake)*. Use **plain sync `tungstenite` on 1 `std::thread`** (zero `tokio` in plugin!) and explicit `Info.auv2.plist` `sandboxSafe = true` + `network.client = true` + `~/.patchscreen/hub.token` read exception. Enforce **`cargo-deny`** from Day 1. |
+| **3** | **`pencilresearch/midi` (`midi.guide`) is `CC-BY-SA-4.0`** | ShareAlike prevents copying `midi.guide` CSVs directly into `CC0-1.0` / `MIT OR Apache-2.0` official profiles. | Bootstrap official clean-room profiles from **`CC0-1.0`** sources (`endlesscoil/hapax-instruments`; *note: `roomi-fields/open-synth-descriptors` confirmed HTTP 404 / removed*) and manuals; ship an optional **user-run local CLI importer** (`patchscreen import midi-guide`). |
 | **4** | **Strong-copyleft, unlicensed & closed editors** | `open-stage-control` (Framagit, `GPL-3.0`), `KnobKraft-orm` (`AGPL-3.0`), `prodatum` (`GPL-3.0`), `JSynthLib` (`GPL-2.0`), `synth-is` (`AGPL-3.0`), `NexusUI2` fork (`AGPL-3.0`), `CtrlrX` (JUCE copyleft/commercial drag), `haxloader` (**no license = All Rights Reserved**), `sicmind/sysx` (**no license = All Rights Reserved**), `f0f7.net` (**closed**). | **Strict clean-room boundary:** UX/architecture reference only — **do not copy code or lookup tables**. *(Apache-2.0 `eclab/edisyn` and MIT `adamjansch/Proteusific` are legally compatible for algorithm/workflow inspiration; anchor P2K byte maps to the official E-MU SysEx Spec v2.2.)* |
 | **5** | **iOS 12 Safari breaks ES2020 & Svelte 5** | iOS 12.5 Safari lacks `?.`/`??` (Safari 13.4+), `PointerEvent` (13.0+), `ResizeObserver` (13.4+), Flexbox `gap` (14.5+), CSS `:where()` (14.0+), `#private` class fields, and ES2019 runtime APIs (`Object.fromEntries`). **Svelte 5 requires Safari 15.2+.** | Author in TypeScript and compile **`Preact v10` (`MIT`)** or **Vanilla TS + Canvas 2D/SVG** to **`ES2017/ES2018` + `target: safari12`** with Touch+Mouse fallback (avoiding unpolyfilled ES2019+ runtime APIs). |
 
@@ -90,7 +90,7 @@ Target permissive license envelope: **Specs/Schemas `CC0-1.0`** · **Hub & Agent
 | Wait-free RT ring buffer | `rtrb` (`v0.4.1`) | `MIT OR Apache-2.0` | Mandatory lock-free SPSC bridge between RT `process()` & WS worker thread |
 | Network MIDI 2.0 (`M2-124-UM`) | `Zetaohm/zetaohm-midi` (`zmidi-net`, `zmidi-ump`) | `MIT` | Pure-Rust sans-IO UDP transport (`0.1.0-alpha.1` — **alpha maturity**, Phase 3 Topology B) |
 | MIDI 2.0 UMP types | `midi2-dev/bl-midi2-rs` (`midi2`) | `MIT OR Apache-2.0` | Strongly typed UMP builders/parsers (MIDI 2.0 v1.1 revision, `#![no_std]`) |
-| mDNS / Bonjour | `mdns-sd` (`v0.23.0`) | `MIT OR Apache-2.0` | `_synthmod._tcp.local` (`v=0.1`), pure Rust, no async runtime |
+| mDNS / Bonjour | `mdns-sd` (`v0.23.0`) | `MIT OR Apache-2.0` | `_patchscreen._tcp.local` (`v=0.1`), pure Rust, no async runtime |
 | HTTP + WebSocket server | `tokio-rs/axum` + `snapview/tokio-tungstenite` | `MIT` | REST `/v1/*`, static UIs, RFC 6455 WS `:48100` |
 | Librarian DB + FTS5 | `rusqlite/rusqlite` (`bundled`, `fts5`) | `MIT` | Zero-dependency full-text patch search |
 | YAML profile parser | `yaml_serde` (`yaml/yaml-serde`) *(alt: `serde-saphyr`)* | `MIT OR Apache-2.0` | Active official fork of archived `serde_yaml` (`unsafe-libyaml`). *Pure-Rust `#![forbid(unsafe_code)]` alt: `serde-saphyr`.* **Ban `serde_yaml` & deprecated `serde_yml` (`RUSTSEC-2025-0068`) via `cargo-deny`.** |
@@ -124,14 +124,14 @@ Target permissive license envelope: **Specs/Schemas `CC0-1.0`** · **Hub & Agent
 | **Fork or Adapt** | **~10%** | `francoisgeorgy/svg-knob` (archived, MIT) or `HowdyMoto/Knobs` (MIT) for ghost arcs; `audiocontrol-org/audiocontrol` (**Apache-2.0**) Roland patterns; `krevis/MIDIApps` (BSD-3) pacing & 3B rounding lessons; `QutritLogic/P12-Librarian` (MIT, pure Rust) safe SysEx transaction patterns. |
 | **Import Data From** | **~15%** | Repo bootstrap: `hapax-instruments` (`CC0-1.0`) (*`open-synth-descriptors` confirmed HTTP 404*). User-local CLI importers only: `midi.guide` (`CC-BY-SA-4.0`), `.epr`, `.midnam`, `.reabank`. |
 | **Reference Only / Banned** | — | Do **not** copy code/tables from `GPL`/`AGPL`/unlicensed/closed repos (`rtpmidi`, `open-stage-control`, `KnobKraft-orm`, `prodatum`, `JSynthLib`, `synth-is`, `NexusUI2` fork, `electraone-cli`, `haxloader`, `sicmind/sysx`, `f0f7.net`, `DrivenByMoss` `LGPL-3.0`, legacy `vst3-sys`). **Also ban via `cargo-deny`:** archived `serde_yaml` & deprecated `serde_yml` (`RUSTSEC-2025-0068`). |
-| **Must Build Custom (Secret Sauce)** | **~20%** | 1. **`Q0–Q3` 31.25 kbps Priority MUX + Virtual Port** (`"SynthMod XL-7"` CoreMIDI/ALSA; coalescing, `625 B/s` play cap, `K=1`/`K=8`, `Q3` pause)<br>2. **Declarative YAML Profile Engine** (`synthmod.profile/v0.1` + pure hooks + `golden_tests[]`)<br>3. **Shadow State + Two-Tier Recall + 12-byte Binary WS Wire** (`0x53`, `Host`/`Origin` + `hub.token` `0600` + `#token=` fragment)<br>4. **Thin DAW Bridge Plugin Logic** (0-latency pass-through, lock-free `rtrb` RT thread, 128 static canonical + `User Macro 1..96` slots, active Master Multi-Bridge `project_key` over `ws://127.0.0.1:48100`)<br>5. **Razor-Thin Web UI & Custom Hardware Widgets** (6-stage DAHDSR, Z-Plane curve, `0x03` ghost arc)<br>6. **Phase 3 MIDI-CI PE v1.1 Virtual Gateway** |
+| **Must Build Custom (Secret Sauce)** | **~20%** | 1. **`Q0–Q3` 31.25 kbps Priority MUX + Virtual Port** (`"PatchScreen XL-7"` CoreMIDI/ALSA; coalescing, `625 B/s` play cap, `K=1`/`K=8`, `Q3` pause)<br>2. **Declarative YAML Profile Engine** (`patchscreen.profile/v0.1` + pure hooks + `golden_tests[]`)<br>3. **Shadow State + Two-Tier Recall + 12-byte Binary WS Wire** (`0x53`, `Host`/`Origin` + `hub.token` `0600` + `#token=` fragment)<br>4. **Thin DAW Bridge Plugin Logic** (0-latency pass-through, lock-free `rtrb` RT thread, 128 static canonical + `User Macro 1..96` slots, active Master Multi-Bridge `project_key` over `ws://127.0.0.1:48100`)<br>5. **Razor-Thin Web UI & Custom Hardware Widgets** (6-stage DAHDSR, Z-Plane curve, `0x03` ghost arc)<br>6. **Phase 3 MIDI-CI PE v1.1 Virtual Gateway** |
 
 ---
 
 ## Part 3 — Future Reference Starting Point: Razor-Thin 2-Screen Universal UI *(Deferred)*
 
 > [!NOTE]
-> **Deferred Scope — Reference Only:** UI design and implementation are **intentionally parked** while focusing on core (`synthmod-hub` + `emu_xl7.synth.yaml`). This section preserves the verified starting blueprint for future discussions (full ASCII wireframes remain in the swarm scratch file `ux-architect.md`).
+> **Deferred Scope — Reference Only:** UI design and implementation are **intentionally parked** while focusing on core (`patchscreen-hub` + `emu_xl7.synth.yaml`). This section preserves the verified starting blueprint for future discussions (full ASCII wireframes remain in the swarm scratch file `ux-architect.md`).
 
 ### 3.1 Core Concept & Adaptive Complexity Collapsing
 
@@ -160,7 +160,7 @@ Only the **§4.3 `safari12` bug fix** has been applied to [SPEC.md](../SPEC.md).
 | **P5** | Profile | Optional `library: { categories?, banks? }` metadata + `setup_checklist` `menu_path` / `verify_param_id` / `verify_value`. |
 | **W1** | Wire | Extended `preset_search` filters (`bank`, `tags`, `setlist_id`, `favorite`, `offset`), `GET /v1/instruments/{inst_id}/facets`, `preset_meta_update`, `snapshot_save`. |
 | **W2** | Wire | `Q3` transfer control: `dump_start`, `dump_cancel`, `dump_progress`. |
-| **W3** | Wire | `hub_telemetry` message + `PATCH /v1/instruments/{inst_id}/settings` (**must enforce `SPEC.md` §3.1 auth:** `Host`/`Origin` allowlist, `~/.synthmod/hub.token` `0600` for loopback `daw_bridge`/CLI — *no unauthenticated loopback writes!* — and `#token=` URL fragment pairing for LAN clients, never `?token=` query strings). |
+| **W3** | Wire | `hub_telemetry` message + `PATCH /v1/instruments/{inst_id}/settings` (**must enforce `SPEC.md` §3.1 auth:** `Host`/`Origin` allowlist, `~/.patchscreen/hub.token` `0600` for loopback `daw_bridge`/CLI — *no unauthenticated loopback writes!* — and `#token=` URL fragment pairing for LAN clients, never `?token=` query strings). |
 | **W4** | Wire | Optional Hub-side `edit_undo`, `edit_redo`, `patch_mutate`, `patch_morph`. |
 
 ---
@@ -170,7 +170,7 @@ Only the **§4.3 `safari12` bug fix** has been applied to [SPEC.md](../SPEC.md).
 ### 4.1 Licensing Verdict: 100% Clean for Optional Paid Builds
 
 - **Why GPL projects get blocked on Apple's App Store:** App Store DRM terms conflict with `GPLv2`/`GPLv3` unless one entity owns 100% of copyrights or requires contributor CLAs.
-- **Why Synth Modernizer stays completely free of that trap:** Because the stack is strictly permissive — **`CC0-1.0`** (specs/schemas), **`MIT OR Apache-2.0`** (Rust Hub, Agent, Web UI), **`ISC`** (`nih-plug` CLAP-only), **`MIT`** (`clap-wrapper` + Steinberg VST3 SDK 3.8+), and **`Apache-2.0`** (Apple AudioUnitSDK) — anyone (including the project maintainer) can legally distribute signed, notarized, or App Store paid convenience builds **with zero CLAs and zero license conflict**, provided `cargo-deny` blocks GPL/AGPL crates in CI.
+- **Why PatchScreen stays completely free of that trap:** Because the stack is strictly permissive — **`CC0-1.0`** (specs/schemas), **`MIT OR Apache-2.0`** (Rust Hub, Agent, Web UI), **`ISC`** (`nih-plug` CLAP-only), **`MIT`** (`clap-wrapper` + Steinberg VST3 SDK 3.8+), and **`Apache-2.0`** (Apple AudioUnitSDK) — anyone (including the project maintainer) can legally distribute signed, notarized, or App Store paid convenience builds **with zero CLAs and zero license conflict**, provided `cargo-deny` blocks GPL/AGPL crates in CI.
 
 ### 4.2 Community Goodwill Rule: "Paid Convenience," Never Paywalled Code
 
@@ -181,9 +181,9 @@ Only the **§4.3 `safari12` bug fix** has been applied to [SPEC.md](../SPEC.md).
 
 ### 4.3 Apple Distribution Paths Compared
 
-| Path | Fit w/ Synth Modernizer Core | Technical & Economic Trade-Offs |
+| Path | Fit w/ PatchScreen Core | Technical & Economic Trade-Offs |
 | :--- | :---: | :--- |
-| **1. Direct Signed & Notarized Installer** (`.dmg`/`.pkg` + **Sparkle** auto-updater) | **Best Fit (Zero Friction)** | Installs `synthmod-hub` daemon + **AUv2** (Logic) + **VST3** (Reason) + **CLAP** cleanly into `/Library/Audio/Plug-Ins/`. Zero sandbox restrictions, no 15–30% Apple cut, no App Store review delays. |
+| **1. Direct Signed & Notarized Installer** (`.dmg`/`.pkg` + **Sparkle** auto-updater) | **Best Fit (Zero Friction)** | Installs `patchscreen-hub` daemon + **AUv2** (Logic) + **VST3** (Reason) + **CLAP** cleanly into `/Library/Audio/Plug-Ins/`. Zero sandbox restrictions, no 15–30% Apple cut, no App Store review delays. |
 | **2. Mac App Store (`MAS`)** | **Poor Fit for DAW Plugins** | Mandatory **App Sandbox** **forbids** installing AUv2/VST3/CLAP bundles into `/Library/Audio/Plug-Ins/`. MAS only permits sandboxed **AUv3** extensions (extra wrapper burden, and Reason does not load AUv3). |
 | **3. Optional iPadOS / iOS App Store Thin Kiosk Companion** *(e.g., \$4.99–\$9.99)* | **Great Fit Later** | Free Safari keeps working on old iPads; a tiny fullscreen `WKWebView` wrapper with mDNS auto-discovery + wake-lock + zero Safari chrome has **no sandbox or MIDI issues** and doubles as an effortless tip-jar/kiosk app. |
 

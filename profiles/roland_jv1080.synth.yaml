@@ -1,10 +1,10 @@
-# Clean-room Roland JV-1080 profile (synthmod.profile/v0.2)
+# Clean-room Roland JV-1080 profile (patchscreen.profile/v0.2)
 # Clean-room protocol references:
 # - audiocontrol (3917367, Apache-2.0, Copyright (c) 2025 Orion Letizi)
 # - eclab/edisyn RolandJV880 (d17e899, Apache-2.0, Copyright 2022 Sean Luke)
-# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Modified by PatchScreen — see THIRD_PARTY_NOTICES.md.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: roland.jv_1080
   manufacturer: Roland

@@ -189,9 +189,9 @@ Every future `/setup/` or `/how-to/` animation MUST uphold these rules ([BRAND-A
 1. **Wireless iPad / Tablet Law:** NEVER draw any cable, wire, port cutout, or dongle touching `tablet` on any of its 4 edges (only `top` and `center` sockets exist; asserted automatically in `sections.test.js`).
 2. **One Synth = One Hub:** One computer wired to a synth owns that synth's physical MIDI port. No competing-hub diagrams.
 3. **Direct Analog Audio Law (`+0.00 ms`):** ¼" audio always goes straight from synth to speakers, mixer, or audio interface. PatchScreen never streams audio, and sleeping the iPad adds zero latency.
-4. **MIDI & Local-Network Truths:** Rear-panel 5-pin DIN `OUT → IN` / `IN → OUT` crossover required for 2-way sync; buffered class-compliant interfaces vs unbranded `$5` cables; ignore legacy synth USB 1.0 jacks; Hub owns physical MIDI while DAW uses virtual MIDI (raw port disabled in DAW prefs, recall plugin opens zero raw ports); wireless UI uses plain browsers (Safari 12+ floor) over local Wi-Fi/Ethernet (zero cloud, zero WebMIDI, zero inline Wi-Fi note streaming); honest positioning (*free & open source on GitHub, signed `$19` Mac & Windows installers coming soon — no subscription, no cloud*).
+4. **MIDI & Local-Network Truths:** Rear-panel 5-pin DIN `OUT → IN` / `IN → OUT` crossover required for 2-way sync; buffered class-compliant interfaces vs unbranded `$5` cables; ignore legacy synth USB 1.0 jacks; Hub owns physical MIDI while DAW uses virtual MIDI (raw port disabled in DAW prefs, recall plugin opens zero raw ports); wireless UI uses plain browsers (Safari 12+ floor) over local Wi-Fi/Ethernet (zero cloud, zero WebMIDI, zero inline Wi-Fi note streaming); honest positioning (*free & open source on GitHub, free Mac, Windows & Linux desktop installers + optional `$9.99` iPad & Android companion apps coming soon — no subscription, no cloud*).
 5. **Show, Don't Name Colors, Numbers, or Camera Modes:** Never write `"vermilion"`, `"cyan"`, `"orange"`, `"ortho"`, `"overhead"`, `"Synth 1"`, or `"Synth 2"` in user-facing UI text — let the colored dots, wires, and role-based chips (`Main Synth · MIDI Hub`, `Aux Synth · Wireless`) speak directly, and keep variation pills strictly to hardware/rig choices or port inspection (enforced automatically by `BANNED_TERMS` in [`sections.test.js`](../site/src/setup/__tests__/sections.test.js#L15)).
-6. **Zero Internal Jargon:** `BANNED_TERMS` also blocks `SynthMod`, `synthmod`, `MidiPortPool`, `Gate R4`, `Q0`–`Q3`, `Tier 2B`, `S0`–`S3`, `0x53`, `SQLite`, `midir`, `#token=`.
+6. **Zero Internal Jargon:** `BANNED_TERMS` also blocks `PatchScreen`, `patchscreen`, `MidiPortPool`, `Gate R4`, `Q0`–`Q3`, `Tier 2B`, `S0`–`S3`, `0x53`, `SQLite`, `midir`, `#token=`.
 
 ---
 
@@ -262,8 +262,8 @@ Register `howto/index.html` in [`site/vite.config.js`](../site/vite.config.js) a
 2. **Standalone Legacy Rig Case-Study Page:** Full editorial companion page for the `E-MU XL-7 + MOTU 828mkII + 2011 Intel iMac` story ([CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md)).
 3. **Engineering & Packaging Gates (`R0 → R4` in [`TODO.md`](../TODO.md)):**
    - Live E-MU XL-7 MIDI hardware soak & DAW Total Recall verification (`R1` / `R2`).
-   - Simultaneous multi-port `MidiPortPool` runtime in `synthmod-hub` (`R4` — note: `/setup/` depicts the target multi-synth architecture cleanly without claiming unreleased installer features ship today).
-   - Signed/notarized `$19` Universal Binary macOS & Windows installers before adding any `/download` route.
+   - Simultaneous multi-port `MidiPortPool` runtime in `patchscreen-hub` (`R4` — note: `/setup/` depicts the target multi-synth architecture cleanly without claiming unreleased installer features ship today).
+   - Free signed/notarized Universal Binary macOS & cross-OS desktop installers before adding any `/download` route.
 4. **Minor UX Consideration:** On narrow stacked viewports (~`554×701`), sticky header + sticky top stage leaves a modest vertical window when jumping via anchors; worth tuning mobile sticky stage height if adding longer `/how-to/` pages.
 
 ---

@@ -7,7 +7,7 @@
 (function (window) {
   'use strict';
 
-  var SM = (window.SynthMod = window.SynthMod || {});
+  var SM = (window.PatchScreen = window.PatchScreen || {});
 
   /* ISO/IEC 18004 Table 9 — ECC Level L (01) parameters for Versions 1..8 */
   var VERSION_TABLE_L = [

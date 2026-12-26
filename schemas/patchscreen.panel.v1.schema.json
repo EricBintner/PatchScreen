@@ -1,0 +1,805 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://patchscreen.org/schemas/patchscreen.panel.v1.schema.json",
+  "title": "PatchScreen Declarative Panel Blueprint (patchscreen.panel/v1)",
+  "description": "Closed declarative hardware front-panel layout schema. Contains layout geometry, official Design System control primitives, and canonical parameter ID references only — zero MIDI bytes, zero SysEx, zero custom JS/CSS.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "profile_id",
+    "name",
+    "description",
+    "author",
+    "verification",
+    "chassis",
+    "sections"
+  ],
+  "properties": {
+    "schema": {
+      "const": "patchscreen.panel/v1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9._-]+$"
+    },
+    "profile_id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9._-]+$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string"
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["panel_fidelity"],
+      "properties": {
+        "panel_fidelity": {
+          "type": "string",
+          "enum": ["ai_draft", "visual_verified", "hardware_matched"]
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    },
+    "chassis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["columns"],
+      "properties": {
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "default_skin": {
+          "type": "string",
+          "enum": ["hardware", "metal", "vector"]
+        },
+        "show_part_strip": {
+          "type": "boolean"
+        },
+        "part_strip_mode": {
+          "type": "string",
+          "enum": ["compact", "tracks"]
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/sectionOrTabGroup"
+      }
+    }
+  },
+  "definitions": {
+    "accentRole": {
+      "type": "string",
+      "enum": ["tone", "mod", "space", "neutral"]
+    },
+    "ledColor": {
+      "type": "string",
+      "enum": ["accent", "green", "amber", "red"]
+    },
+    "iconId": {
+      "type": "string",
+      "enum": [
+        "wave_saw",
+        "wave_sqr",
+        "wave_tri",
+        "wave_sin",
+        "wave_vox",
+        "wave_dwgs",
+        "wave_noise",
+        "wave_sh",
+        "wave_ext",
+        "flt_lpf24",
+        "flt_lpf12",
+        "flt_lpf",
+        "flt_bpf",
+        "flt_hpf"
+      ]
+    },
+    "gridSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cols", "rows"],
+      "properties": {
+        "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        }
+      }
+    },
+    "section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "grid", "controls"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "const": "section"
+        },
+        "col": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "colSpan": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 4
+        },
+        "rowSpan": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "accent": {
+          "$ref": "#/definitions/accentRole"
+        },
+        "collapsible": {
+          "type": "boolean"
+        },
+        "visibleByDefault": {
+          "type": "boolean"
+        },
+        "grid": {
+          "$ref": "#/definitions/gridSpec"
+        },
+        "controls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/controlSpec"
+          }
+        }
+      }
+    },
+    "tabItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "sections"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bindContext": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "object" }
+          ]
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/section"
+          }
+        }
+      }
+    },
+    "tabGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "type", "tabs"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9._-]+$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "const": "tab_group"
+        },
+        "col": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "colSpan": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 24,
+          "default": 4
+        },
+        "rowSpan": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "accent": {
+          "$ref": "#/definitions/accentRole"
+        },
+        "collapsible": {
+          "type": "boolean"
+        },
+        "visibleByDefault": {
+          "type": "boolean"
+        },
+        "tabs": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/tabItem"
+          }
+        }
+      }
+    },
+    "sectionOrTabGroup": {
+      "oneOf": [
+        { "$ref": "#/definitions/section" },
+        { "$ref": "#/definitions/tabGroup" }
+      ]
+    },
+    "controlSpec": {
+      "oneOf": [
+        { "$ref": "#/definitions/knobControl" },
+        { "$ref": "#/definitions/faderControl" },
+        { "$ref": "#/definitions/selectorControl" },
+        { "$ref": "#/definitions/toggleControl" },
+        { "$ref": "#/definitions/buttonControl" },
+        { "$ref": "#/definitions/displayControl" },
+        { "$ref": "#/definitions/dividerControl" },
+        { "$ref": "#/definitions/spacerControl" },
+        { "$ref": "#/definitions/silkscreenLabelControl" },
+        { "$ref": "#/definitions/signalArrowControl" },
+        { "$ref": "#/definitions/ledIndicatorControl" },
+        { "$ref": "#/definitions/wheelControl" },
+        { "$ref": "#/definitions/patchBayControl" }
+      ]
+    },
+    "knobControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "param"],
+      "properties": {
+        "type": { "const": "knob" },
+        "style": {
+          "type": "string",
+          "enum": ["skirted", "pointer", "miniknob", "encoder"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["unipolar", "bipolar", "stepped"]
+        },
+        "size": {
+          "type": "string",
+          "enum": ["sm", "md", "lg"]
+        },
+        "param": { "type": "string", "minLength": 1 },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "unit": { "type": "string" },
+        "showValue": { "type": "boolean" },
+        "ticks": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "stopLabels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "lines": { "type": "integer", "minimum": 1 },
+        "digits": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "faderControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "param"],
+      "properties": {
+        "type": { "const": "fader" },
+        "style": {
+          "type": "string",
+          "enum": ["vertical", "horizontal", "compact_bank"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["unipolar", "bipolar"]
+        },
+        "capStyle": {
+          "type": "string",
+          "enum": ["bar", "led_slit"]
+        },
+        "param": { "type": "string", "minLength": 1 },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "unit": { "type": "string" },
+        "showValue": { "type": "boolean" },
+        "ticks": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "stopLabels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "lines": { "type": "integer", "minimum": 1 },
+        "digits": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "selectorControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "param"],
+      "properties": {
+        "type": { "const": "selector" },
+        "style": {
+          "type": "string",
+          "enum": ["rotary_detent", "segmented", "led_cycle"]
+        },
+        "options": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "iconSet": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/iconId" }
+        },
+        "param": { "type": "string", "minLength": 1 },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "unit": { "type": "string" },
+        "showValue": { "type": "boolean" },
+        "ticks": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "stopLabels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "lines": { "type": "integer", "minimum": 1 },
+        "digits": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "toggleControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "param"],
+      "properties": {
+        "type": { "const": "toggle" },
+        "style": {
+          "type": "string",
+          "enum": ["bat_vertical", "rocker", "slide_switch"]
+        },
+        "positions": {
+          "type": "integer",
+          "enum": [2, 3]
+        },
+        "positionLabels": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": { "type": "string" }
+        },
+        "param": { "type": "string", "minLength": 1 },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "unit": { "type": "string" },
+        "showValue": { "type": "boolean" },
+        "ticks": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "stopLabels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "lines": { "type": "integer", "minimum": 1 },
+        "digits": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "buttonControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "param"],
+      "properties": {
+        "type": { "const": "button" },
+        "style": {
+          "type": "string",
+          "enum": ["latching", "momentary", "step_key"]
+        },
+        "ledColor": { "$ref": "#/definitions/ledColor" },
+        "activeValue": {
+          "type": ["integer", "boolean", "string"]
+        },
+        "inactiveValue": {
+          "type": ["integer", "boolean", "string"]
+        },
+        "param": { "type": "string", "minLength": 1 },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "unit": { "type": "string" },
+        "showValue": { "type": "boolean" },
+        "ticks": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "stopLabels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "lines": { "type": "integer", "minimum": 1 },
+        "digits": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "displayControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "anyOf": [
+        { "required": ["params"] },
+        { "required": ["param"] }
+      ],
+      "properties": {
+        "type": { "const": "display" },
+        "style": {
+          "type": "string",
+          "enum": [
+            "lcd_2line",
+            "seven_seg",
+            "curve_filter",
+            "curve_env",
+            "fm_algo",
+            "mod_matrix"
+          ]
+        },
+        "title": { "type": "string" },
+        "variant": { "type": "string" },
+        "param": { "type": "string", "minLength": 1 },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "unit": { "type": "string" },
+        "showValue": { "type": "boolean" },
+        "ticks": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "stopLabels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "lines": { "type": "integer", "minimum": 1 },
+        "digits": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "dividerControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "divider" },
+        "style": {
+          "type": "string",
+          "enum": ["hairline", "groove"]
+        },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] }
+      }
+    },
+    "spacerControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "spacer" },
+        "style": {
+          "type": "string",
+          "enum": ["empty"]
+        },
+        "id": { "type": "string" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 }
+      }
+    },
+    "silkscreenLabelControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "type": { "const": "silkscreen_label" },
+        "style": {
+          "type": "string",
+          "enum": ["plain", "badge", "header"]
+        },
+        "text": { "type": "string" },
+        "muted": { "type": "boolean" },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] }
+      }
+    },
+    "signalArrowControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "direction"],
+      "properties": {
+        "type": { "const": "signal_arrow" },
+        "style": {
+          "type": "string",
+          "enum": ["inline"]
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["right", "left", "down", "up"]
+        },
+        "text": { "type": "string" },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 }
+      }
+    },
+    "ledIndicatorControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label"],
+      "properties": {
+        "type": { "const": "led_indicator" },
+        "style": {
+          "type": "string",
+          "enum": ["jewel"]
+        },
+        "label": { "type": "string" },
+        "ledColor": { "$ref": "#/definitions/ledColor" },
+        "bindStatus": {
+          "type": "string",
+          "enum": ["online", "two_way", "one_way", "dirty", "midi_activity"]
+        },
+        "id": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 }
+      }
+    },
+    "jackSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "kind"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["in", "out"] },
+        "role": { "$ref": "#/definitions/accentRole" }
+      }
+    },
+    "wheelControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "wheel" },
+        "style": {
+          "type": "string",
+          "enum": ["pitch_wheel", "mod_wheel", "xy_pad", "joystick"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["unipolar", "bipolar"]
+        },
+        "springReturn": { "type": "boolean" },
+        "param": { "type": "string", "minLength": 1 },
+        "paramY": { "type": "string", "minLength": 1 },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "unit": { "type": "string" },
+        "showValue": { "type": "boolean" },
+        "ticks": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "stopLabels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "lines": { "type": "integer", "minimum": 1 },
+        "digits": { "type": "integer", "minimum": 1 }
+      },
+      "if": {
+        "required": ["style"],
+        "properties": {
+          "style": { "enum": ["xy_pad", "joystick"] }
+        }
+      },
+      "then": {
+        "anyOf": [
+          { "required": ["param"] },
+          { "required": ["params"] }
+        ]
+      },
+      "else": {
+        "required": ["param"]
+      }
+    },
+    "patchBayControl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "patch_bay" },
+        "style": {
+          "type": "string",
+          "enum": ["jack_grid", "virtual_cords"]
+        },
+        "param": { "type": "string", "minLength": 1 },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "jacks": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/jackSpec" }
+        },
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "subLabel": { "type": "string" },
+        "role": { "$ref": "#/definitions/accentRole" },
+        "col": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "row": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "colSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "rowSpan": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "unit": { "type": "string" },
+        "showValue": { "type": "boolean" },
+        "ticks": {
+          "oneOf": [
+            { "type": "boolean" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "stopLabels": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "orientation": { "type": "string", "enum": ["vertical", "horizontal"] },
+        "lines": { "type": "integer", "minimum": 1 },
+        "digits": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

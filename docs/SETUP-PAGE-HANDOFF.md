@@ -88,7 +88,7 @@ Every future `/setup/` or `/how-to/` update must preserve these realities:
 1. **Zero Cables on the iPad:** Never depict any MIDI cable, USB dongle, port cutout, or power cord touching the wireless tablet on any of its four edges.
 2. **Direct Analog Audio (`+0.00 ms`):** Audio flows straight from the synth's ¼" jacks to speakers, a mixer, or an audio interface. PatchScreen never streams audio, so sleeping a tablet adds zero audio latency.
 3. **One Computer Owns a Synth's Physical MIDI Port:** One hub connects physically to the synth; DAWs link virtually without competing for raw MIDI ports, and wireless browsers connect over local Wi-Fi/Ethernet.
-4. **Honest Open-Source & Browser Positioning:** Runs in plain local browsers (Safari 12+ floor)—no cloud account, no subscription, and no WebMIDI requirement. Free & open source on GitHub; signed `$19` Mac & Windows installers are coming soon.
+4. **Honest Open-Source & Browser Positioning:** Runs in plain local browsers (Safari 12+ floor)—no cloud account, no subscription, and no WebMIDI requirement. Free & open source on GitHub; free Mac, Windows & Linux desktop installers and optional `$9.99` iPad & Android companion apps are coming soon.
 
 ---
 

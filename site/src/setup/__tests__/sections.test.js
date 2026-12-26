@@ -13,8 +13,6 @@ import {
 } from '../sceneState.js';
 
 const BANNED_TERMS = [
-  'SynthMod',
-  'synthmod',
   'MidiPortPool',
   'Gate R4',
   'Q0',

@@ -1,7 +1,7 @@
 # Clean-room declarative faceplate for Korg MS2000 / MS2000R (KLM-2181/2182/2183 layout).
 # Dual-licensed MIT OR Apache-2.0.
 # Layout truth only — all MIDI CC/NRPN and 0x58 storage definitions live in profiles/korg_ms2000.synth.yaml.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.korg_ms2000.hardware
 profile_id: korg.ms2000
 name: "Korg MS2000 Hardware Map"

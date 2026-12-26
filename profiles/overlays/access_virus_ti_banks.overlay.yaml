@@ -1,8 +1,8 @@
-# Clean-room Access Virus TI / TI2 Extended Bank & Saturation Overlay (synthmod.overlay/v1).
+# Clean-room Access Virus TI / TI2 Extended Bank & Saturation Overlay (patchscreen.overlay/v1).
 # Adapted from CC0-1.0 endlesscoil/hapax-instruments access/virus_TI.txt (fd4d9df: CC0=0, CC32=0..3 RAM-A..D,
 # CC32=4..29 ROM-A..Z) and public Access Virus TI MIDI & SysEx Implementation.
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.overlay/v1
+schema: patchscreen.overlay/v1
 id: access.virus.ti_banks
 name: "Access Virus TI / TI2 Extended RAM C-D & ROM A-Z Bank Map"
 kind: firmware_upgrade

@@ -1,9 +1,9 @@
-# Clean-room E-MU Proteus 2000 1U Rack profile (synthmod.profile/v0.2)
+# Clean-room E-MU Proteus 2000 1U Rack profile (patchscreen.profile/v0.2)
 # Adapted from eclab/edisyn (d17e899, Apache-2.0) and adamjansch/Proteusific (dd86cc6, MIT).
-# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Modified by PatchScreen — see THIRD_PARTY_NOTICES.md.
 # Shares emu_xl7_params.csv across all 736 parameters with 2x MIDI IN (A/B, 32-part multitimbral) rack topology.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: emu.proteus_2000
   manufacturer: E-MU Systems

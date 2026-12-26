@@ -57,7 +57,7 @@ body:
     id: panel_yaml
     attributes:
       label: "Panel YAML (panels/<mfr>_<model>.panel.yaml)"
-      description: "Paste your validated synthmod.panel/v1 .panel.yaml file here."
+      description: "Paste your validated patchscreen.panel/v1 .panel.yaml file here."
       render: yaml
     validations:
       required: true

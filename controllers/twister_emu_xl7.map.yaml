@@ -1,7 +1,7 @@
 # Clean-room Midi Fighter Twister <-> E-MU XL-7 Command Station 4-page programmer map.
 # Dual-licensed MIT OR Apache-2.0 — zero USB port strings, zero SysEx bytes, zero layout pixels.
 # Paired companion scribble-strip layout: panels/emu_xl7_twister_companion.panel.yaml.
-schema: synthmod.controller_map/v1
+schema: patchscreen.controller_map/v1
 id: official.twister.emu_xl7
 name: "Midi Fighter Twister · E-MU XL-7 Programmer (Pages A-D)"
 description: "64-control 4-page hands-on programmer mapping Quick Edit Knobs A-P, 4-Layer Z-Plane Filters, Envelopes & LFOs, and PatchCords + FX/Arp."

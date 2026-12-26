@@ -1,4 +1,4 @@
-/* Universal Declarative Faceplate Renderer (synthmod.panel/v1)
+/* Universal Declarative Faceplate Renderer (patchscreen.panel/v1)
  * Zero-Node ES2017 classic IIFE, Safari 12-safe.
  * Exports:
  *   SM.Stages.register('panel_renderer', factory)
@@ -7,7 +7,7 @@
 (function (window) {
   'use strict';
 
-  var SM = (window.SynthMod = window.SynthMod || {});
+  var SM = (window.PatchScreen = window.PatchScreen || {});
   var Dom = SM.Dom || {};
 
   SM.Stages = SM.Stages || (function () {
@@ -609,8 +609,8 @@
 
     scanStringsForHygiene(panelSpec, '', errors);
 
-    if (panelSpec.schema !== 'synthmod.panel/v1') {
-      errors.push({ code: 'INVALID_SCHEMA', path: 'schema', message: 'Expected schema "synthmod.panel/v1", got "' + String(panelSpec.schema || '') + '".' });
+    if (panelSpec.schema !== 'patchscreen.panel/v1') {
+      errors.push({ code: 'INVALID_SCHEMA', path: 'schema', message: 'Expected schema "patchscreen.panel/v1", got "' + String(panelSpec.schema || '') + '".' });
     }
     if (!panelSpec.id || !/^[a-z0-9._-]+$/.test(String(panelSpec.id))) {
       errors.push({ code: 'INVALID_ID', path: 'id', message: 'Panel id must match [a-z0-9._-]+.' });

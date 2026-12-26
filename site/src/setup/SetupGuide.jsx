@@ -373,10 +373,10 @@ export function SetupGuide() {
           <section className="mt-8 rounded-[6px] border border-hairline-strong bg-raised p-6 sm:p-7">
             <p className="eyebrow">Open Source</p>
             <h2 className="mt-2 text-2xl font-bold tracking-[var(--tracking-display)] text-ink">
-              Free from source. $19 installer soon.
+              Free on desktop. Optional tablet apps soon.
             </h2>
             <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary">
-              Build from source today. Signed Mac and Windows installers are coming soon—no subscription, no cloud.
+              Build from source today—free Mac, Windows, and Linux installers are on the way. Any tablet browser works free, with optional $9.99 iPad and Android apps coming soon. No subscription, no cloud.
             </p>
             <div className="mt-5 flex flex-wrap gap-2.5">
               <a href={GITHUB_URL} className="btn-primary h-10 px-4 text-sm">

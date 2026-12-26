@@ -1,9 +1,9 @@
 (function (window) {
   'use strict';
 
-  var SynthMod = window.SynthMod = window.SynthMod || {};
-  var Components = SynthMod.Components = SynthMod.Components || {};
-  var Dom = SynthMod.Dom || {};
+  var PatchScreen = window.PatchScreen = window.PatchScreen || {};
+  var Components = PatchScreen.Components = PatchScreen.Components || {};
+  var Dom = PatchScreen.Dom || {};
 
   var START_DEG = -135;
   var SWEEP_DEG = 270;

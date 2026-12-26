@@ -1,9 +1,9 @@
-# Clean-room Clavia Nord Lead 2 / Nord Lead 2X / Nord Rack 2X profile (synthmod.profile/v0.2)
+# Clean-room Clavia Nord Lead 2 / Nord Lead 2X / Nord Rack 2X profile (patchscreen.profile/v0.2)
 # Bootstrapped from CC0-1.0 endlesscoil/hapax-instruments clavia/nord_lead_2x.txt (fd4d9df) and
 # functional facts from the official Clavia Nord Lead 2 / 2X User Manual (MIDI Controller List &
 # 139-byte Patch Dump Format specification).
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: clavia.nord_lead_2x
   manufacturer: Clavia

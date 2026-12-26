@@ -1,4 +1,4 @@
-# Clean-room Access Virus C (B / C / TI single-patch compatible flagship) profile (synthmod.profile/v0.2)
+# Clean-room Access Virus C (B / C / TI single-patch compatible flagship) profile (patchscreen.profile/v0.2)
 # Adapted from CC0-1.0 endlesscoil/hapax-instruments access/virus_TI.txt (fd4d9df)
 # and the public Access Virus C Reference Manual & MIDI/SysEx Implementation (Manufacturer ID 00 20 33, Product 01,
 # DSP56362 @ 120 MHz, 32-voice dynamic polyphony, 24-bit D/A + 18-bit A/D, 32 knobs / 35 buttons / 69 LEDs,
@@ -6,7 +6,7 @@
 # Single Dump Request 0x30 & Single Dump 0x10: 267B wire / 256B raw_7bit Page A + Page B payload,
 # 10-char ASCII name at B112..B121 = offset 240..249, sum_mod128 checksum from Device ID through payload end).
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: access.virus
   manufacturer: Access

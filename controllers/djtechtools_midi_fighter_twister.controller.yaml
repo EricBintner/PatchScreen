@@ -1,8 +1,8 @@
-# Clean-room DJ TechTools Midi Fighter Twister (4x4) controller blueprint (synthmod.controller/v1).
+# Clean-room DJ TechTools Midi Fighter Twister (4x4) controller blueprint (patchscreen.controller/v1).
 # Adapted from public Midi Fighter Twister MIDI Implementation (Ch 1 Encoders CC 0-15,
 # Ch 1 LED Ring feedback CC 0-15, Ch 2 RGB Color feedback CC 0-15, Ch 4 Side Bank Buttons).
 # Dual-licensed MIT OR Apache-2.0 — zero synth parameters or copyrighted assets.
-schema: synthmod.controller/v1
+schema: patchscreen.controller/v1
 id: djtechtools.midi_fighter_twister
 name: "Midi Fighter Twister (4x4)"
 manufacturer: "DJ TechTools"

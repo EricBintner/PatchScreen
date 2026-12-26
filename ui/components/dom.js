@@ -1,7 +1,7 @@
 (function (window) {
   'use strict';
 
-  var SynthMod = window.SynthMod = window.SynthMod || {};
+  var PatchScreen = window.PatchScreen = window.PatchScreen || {};
 
   function escapeHtml(value) {
     if (value === null || value === undefined) {
@@ -96,7 +96,7 @@
     return Math.round(hz) + ' Hz';
   }
 
-  SynthMod.Dom = {
+  PatchScreen.Dom = {
     escapeHtml: escapeHtml,
     clamp: clamp,
     pad2: pad2,

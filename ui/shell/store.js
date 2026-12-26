@@ -1,4 +1,4 @@
-/* SynthMod StageHost & Reactive UI Store (U1 Demo + U2 Live Hub :48100)
+/* PatchScreen StageHost & Reactive UI Store (U1 Demo + U2 Live Hub :48100)
  * Strict ES2017, zero modules, zero Node, Safari 12-safe.
  * Delegates ALL WebSocket, Bearer HTTP, 0x53 framing, #token= pairing, reconnect
  * backoff, 200 ms echo suppression, and 30-60 Hz throttling to SM.Transport.
@@ -7,8 +7,8 @@
 (function () {
   'use strict';
 
-  var SM = (window.SynthMod = window.SynthMod || {});
-  var STORAGE_KEY = 'synthmod.ui.v1';
+  var SM = (window.PatchScreen = window.PatchScreen || {});
+  var STORAGE_KEY = 'patchscreen.ui.v1';
   var MAX_UNDO = 30;
   var DEFAULT_WS_URL = 'ws://127.0.0.1:48100/v1/ws';
   var FOLLOW_DEBOUNCE_MS = 500;
@@ -2168,7 +2168,7 @@
         return null;
       }
       if (typeof item !== 'object') return null;
-      if (item.schema === 'synthmod.panel/v1' || Array.isArray(item.sections)) {
+      if (item.schema === 'patchscreen.panel/v1' || Array.isArray(item.sections)) {
         return deepCloneJson(item);
       }
       if (item.panel && typeof item.panel === 'object') {
@@ -2190,7 +2190,7 @@
       } else if (typeof data === 'object') {
         if (Array.isArray(data.panels)) rawList = data.panels;
         else if (data.panel) rawList = [data.panel];
-        else if (data.schema === 'synthmod.panel/v1' || Array.isArray(data.sections) || typeof data.yaml === 'string') rawList = [data];
+        else if (data.schema === 'patchscreen.panel/v1' || Array.isArray(data.sections) || typeof data.yaml === 'string') rawList = [data];
       }
       var clean = [];
       for (var i = 0; i < rawList.length; i++) {
@@ -4610,7 +4610,7 @@
 
       var synthTitle = sanitizeCleanRoomString(def.shortName || def.name || def.id);
       return {
-        schema: 'synthmod.controller_map/v1',
+        schema: 'patchscreen.controller_map/v1',
         id: mapId,
         name: sanitizeCleanRoomString(tmpl.name + ' · ' + synthTitle),
         description: sanitizeCleanRoomString('Clean-room controller mapping exported from PatchScreen.'),
@@ -4626,7 +4626,7 @@
     store.serializeControllerMapToYaml = function (opts) {
       var spec = store.buildControllerMapSpec(opts);
       var lines = [
-        '# Exported by PatchScreen Controller Map Builder (synthmod.controller_map/v1).',
+        '# Exported by PatchScreen Controller Map Builder (patchscreen.controller_map/v1).',
         '# Clean-room hardware controller mapping — dual-licensed MIT OR Apache-2.0.',
         'schema: ' + yamlQuoteScalar(spec.schema),
         'id: ' + yamlQuoteScalar(spec.id),
@@ -5543,7 +5543,7 @@
         }
       }
       return JSON.stringify({
-        schema: 'synthmod.backup/v1',
+        schema: 'patchscreen.backup/v1',
         exported_at: new Date().toISOString(),
         patches: patchesOut,
         settings: settingsOut,
@@ -5598,7 +5598,7 @@
         if (p && typeof p.then === 'function') {
           return p.then(function (hubBundle) {
             var jsonStr;
-            if (hubBundle && !hubBundle.error && hubBundle.schema === 'synthmod.backup/v1') {
+            if (hubBundle && !hubBundle.error && hubBundle.schema === 'patchscreen.backup/v1') {
               jsonStr = JSON.stringify(hubBundle, null, 2);
             } else {
               jsonStr = store.exportBackup(opts);
@@ -5608,7 +5608,7 @@
             emit();
             return {
               ok: true,
-              source: (hubBundle && !hubBundle.error && hubBundle.schema === 'synthmod.backup/v1') ? 'hub' : 'local',
+              source: (hubBundle && !hubBundle.error && hubBundle.schema === 'patchscreen.backup/v1') ? 'hub' : 'local',
               downloaded: dl,
               fallback: !dl,
               filename: filename,
@@ -5740,8 +5740,8 @@
           return { ok: false, error: 'Invalid JSON backup file.' };
         }
       }
-      if (!data || typeof data !== 'object' || data.schema !== 'synthmod.backup/v1') {
-        return { ok: false, error: 'Unsupported backup schema (expected "synthmod.backup/v1").' };
+      if (!data || typeof data !== 'object' || data.schema !== 'patchscreen.backup/v1') {
+        return { ok: false, error: 'Unsupported backup schema (expected "patchscreen.backup/v1").' };
       }
 
       var importedPatches = 0;
@@ -5819,7 +5819,7 @@
         for (var v = 0; v < data.views.length; v++) {
           var vd = data.views[v];
           if (!vd || typeof vd !== 'object') continue;
-          var panelObj = vd.panel && typeof vd.panel === 'object' ? vd.panel : (vd.schema === 'synthmod.panel/v1' ? vd : null);
+          var panelObj = vd.panel && typeof vd.panel === 'object' ? vd.panel : (vd.schema === 'patchscreen.panel/v1' ? vd : null);
           if (!panelObj || !panelObj.id) continue;
           var vSid = resolveImportedSynthId(vd.inst_id, panelObj.profile_id, null);
           if (!vSid) continue;

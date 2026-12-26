@@ -35,7 +35,7 @@
 
 ### Hard Physical Cabling Rule (All Art, Photos & Diagrams)
 Never depict a MIDI cable, USB dongle, or wire plugged into the iPad:
-- **Vintage hardware synth rear panel:** Two black 5-pin DIN MIDI cables plug into MIDI IN/OUT on the **rear** of the synth and route cleanly off-frame toward the studio computer / MIDI interface running `synthmod-hub`.
+- **Vintage hardware synth rear panel:** Two black 5-pin DIN MIDI cables plug into MIDI IN/OUT on the **rear** of the synth and route cleanly off-frame toward the studio computer / MIDI interface running `patchscreen-hub`.
 - **Audio path:** Direct ¼" analog audio from the synth straight to the audio interface → DAW.
 - **Old iPad / spare screen:** **100% wireless local browser** resting cleanly on a minimalist aluminum stand with visible open space around all four edges (zero cables, zero dongles).
 

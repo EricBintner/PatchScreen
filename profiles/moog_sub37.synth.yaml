@@ -1,4 +1,4 @@
-# Clean-room Moog Sub 37 / Subsequent 37 profile (synthmod.profile/v0.2)
+# Clean-room Moog Sub 37 / Subsequent 37 profile (patchscreen.profile/v0.2)
 # Cross-checked against functional MIDI specification facts in the official Moog Subsequent 37
 # User's Manual (MIDI Implementation & NRPN Appendix pp. 54-65) and CC0-1.0 endlesscoil/hapax-instruments
 # (moog/sub37.txt, correcting the upstream community CC 73/74 off-by-one bug to Arp On CC 73,
@@ -12,7 +12,7 @@
 # Note: Moog Music (SysEx ID 0x04, Model 0x0C) does not publicly document internal bit-packed .syx preset
 #       byte offsets or CRC polynomials. Storage tier is explicitly set to S0 (none) with honest
 #       two_way: false / readiness: draft per AGENTS.md Rule 3.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: moog.sub37
   manufacturer: Moog

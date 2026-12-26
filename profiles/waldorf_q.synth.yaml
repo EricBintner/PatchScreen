@@ -1,4 +1,4 @@
-# Clean-room Waldorf Q / Q+ / Q Rack profile (synthmod.profile/v0.2)
+# Clean-room Waldorf Q / Q+ / Q Rack profile (patchscreen.profile/v0.2)
 # Reverse-engineered against public Waldorf Q User Manual MIDI Implementation (Model ID 0x0F, 58 endless encoders),
 # Achim Gratz's Waldorf MIDI Implementations (stromeko.net: Q OS 3.00 / Q+ OS 3.50 / microQ OS 2.20 CC map,
 # 10-byte SNDP 0x20 u14_be with SNDL $channel 0x00..0x0F, Fast Mod Matrix Slots 1F-4F at 261..272 = 0x02 0x05..0x10),
@@ -14,7 +14,7 @@
 #   byte-verified against a physical Q OS v3.x hardware SNDD capture.
 #   Note on Waldorf Q+ OS 3.50: Filter Types 12 ("Analog LP 24dB") and 13 ("Analog LP 12dB") route through the
 #   4x4 discrete AFM analog filter daughterboards on Q+ only; base Q / Q Rack exposes verified digital types 0..11.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: waldorf.q
   manufacturer: Waldorf

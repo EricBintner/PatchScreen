@@ -1,7 +1,7 @@
-# Clean-room Arturia BeatStep (8x2 Encoders) controller blueprint (synthmod.controller/v1).
+# Clean-room Arturia BeatStep (8x2 Encoders) controller blueprint (patchscreen.controller/v1).
 # Adapted from public Arturia BeatStep Control Mode default CC chart (Relative Mode #1: 0x40 center).
 # Dual-licensed MIT OR Apache-2.0 — zero synth parameters or copyrighted assets.
-schema: synthmod.controller/v1
+schema: patchscreen.controller/v1
 id: arturia.beatstep
 name: "Arturia BeatStep (8x2 Encoders)"
 manufacturer: "Arturia"

@@ -1,7 +1,7 @@
 (function (window) {
   'use strict';
 
-  var SM = window.SynthMod = window.SynthMod || {};
+  var SM = window.PatchScreen = window.PatchScreen || {};
   var Dom = SM.Dom;
   SM.Stages = SM.Stages || (function () {
     var registry = {};

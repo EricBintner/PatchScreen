@@ -1,8 +1,8 @@
 # Clean-room companion scribble-strip panel for Midi Fighter Twister + E-MU XL-7.
 # Dual-licensed MIT OR Apache-2.0.
-# Pure synthmod.panel/v1 layout truth — zero MIDI bytes, zero CC/SysEx numbers, zero custom JS/CSS.
+# Pure patchscreen.panel/v1 layout truth — zero MIDI bytes, zero CC/SysEx numbers, zero custom JS/CSS.
 # Mirrors Pages A-D of controllers/twister_emu_xl7.map.yaml 1-for-1 for wireless iPad scribble display.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.emu_xl7.twister_companion
 profile_id: emu.xl7_command_station
 name: "E-MU XL-7 · Twister 4x4 Scribble-Strip Companion"

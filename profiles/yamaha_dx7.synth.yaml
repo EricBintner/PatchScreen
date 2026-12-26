@@ -1,12 +1,12 @@
-# Clean-room Yamaha DX7 / TX7 / TX802 6-Op FM profile (synthmod.profile/v0.2)
+# Clean-room Yamaha DX7 / TX7 / TX802 6-Op FM profile (patchscreen.profile/v0.2)
 # Adapted from eclab/edisyn YamahaDX7 (d17e899, Apache-2.0, Copyright 2017 Sean Luke)
 # and the public Yamaha DX7 MIDI Data Format Specification (145/145 VCED Group 0/1 live SysEx,
 # 163-byte VCED single-voice edit buffer, and 4,104-byte 32-voice VMEM bank container).
-# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Modified by PatchScreen — see THIRD_PARTY_NOTICES.md.
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
 # Note: Yamaha VMEM & VCED store operators in reverse order OP6 (op=0) down to OP1 (op=5),
 #       21 unpacked VCED parameters / 17 packed VMEM bytes per operator.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: yamaha.dx7
   manufacturer: Yamaha

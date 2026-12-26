@@ -1,7 +1,7 @@
 # Clean-room Generic CC Synth profile (S0: software-only library, no hardware dumps)
 # Official Beta starter profile for CC-only synthesizers and community contributors.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: generic.cc_synth
   manufacturer: Generic

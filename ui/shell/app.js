@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var SM = (window.SynthMod = window.SynthMod || {});
+  var SM = (window.PatchScreen = window.PatchScreen || {});
 
   function escapeHtml(str) {
     if (SM.Dom && typeof SM.Dom.escapeHtml === 'function') {

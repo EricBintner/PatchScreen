@@ -1,9 +1,9 @@
-# Clean-room Oberheim Matrix-1000 v1.20 Firmware Upgrade overlay (synthmod.overlay/v1).
+# Clean-room Oberheim Matrix-1000 v1.20 Firmware Upgrade overlay (patchscreen.overlay/v1).
 # Models public Matrix-1000 v1.20 EPROM UART & real-time SysEx pacing improvements
 # (lowering safe Q2 inter-packet delay from stock 6809 v1.11 50 ms to 30 ms) plus additional
 # verified Remote Parameter Edit (F0 10 06 06) controls from Oberheim Matrix-6/1000 SysEx spec.
 # Dual-licensed MIT OR Apache-2.0 — no firmware binaries, ROM dumps, or copyrighted banks bundled.
-schema: synthmod.overlay/v1
+schema: patchscreen.overlay/v1
 id: oberheim.matrix1000.v120
 name: "Oberheim Matrix-1000 Firmware v1.20"
 kind: firmware_upgrade

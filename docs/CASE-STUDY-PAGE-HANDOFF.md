@@ -97,8 +97,8 @@ Per [`site/README.md`](../site/README.md) and [`marketing-site-plan.md`](marketi
 
 | Status | What Is True Today (`v0.1 Alpha`) |
 | :--- | :--- |
-| **Implemented Today** | Native Rust Hub daemon (`synthmod-hub`) with CoreMIDI/ALSA `midir` (`Ignore::None`), Safari-12-safe ES2017 UI (`ui/`), golden-verified E-MU XL-7 profile, virtual DAW port, and mDNS advertisement (`_synthmod._tcp.local.`). |
-| **Active Gates / Packaging (`R1`–`R4`)** | Live 5-pin DIN Librarian transport (`R1` — currently `VirtualSynthSim` for scan/pull/write/restore), High Sierra `x86_64` Universal Binary `.app` installer, multi-port `MidiPortPool` for simultaneous multi-synth on one Hub (`R4`), in-UI live MIDI port dropdowns & QR/LAN pairing, inbound Network MIDI (RTP-MIDI) listener, and configurable remote LAN Hub selection in `synthmod-bridge`. |
+| **Implemented Today** | Native Rust Hub daemon (`patchscreen-hub`) with CoreMIDI/ALSA `midir` (`Ignore::None`), Safari-12-safe ES2017 UI (`ui/`), golden-verified E-MU XL-7 profile, virtual DAW port, and mDNS advertisement (`_patchscreen._tcp.local.`). |
+| **Active Gates / Packaging (`R1`–`R4`)** | Live 5-pin DIN Librarian transport (`R1` — currently `VirtualSynthSim` for scan/pull/write/restore), High Sierra `x86_64` Universal Binary `.app` installer, multi-port `MidiPortPool` for simultaneous multi-synth on one Hub (`R4`), in-UI live MIDI port dropdowns & QR/LAN pairing, inbound Network MIDI (RTP-MIDI) listener, and configurable remote LAN Hub selection in `patchscreen-bridge`. |
 
 ---
 

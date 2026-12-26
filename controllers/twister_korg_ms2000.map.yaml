@@ -1,7 +1,7 @@
 # Clean-room Midi Fighter Twister <-> Korg MS2000 4-page programmer map.
 # Dual-licensed MIT OR Apache-2.0 — zero USB port strings, zero SysEx bytes, zero layout pixels.
 # Maps 100% live-verified Korg MS2000 factory MIDI CCs and Table 3 0x58 NRPNs across Pages A-D.
-schema: synthmod.controller_map/v1
+schema: patchscreen.controller_map/v1
 id: official.twister.korg_ms2000
 name: "Midi Fighter Twister · Korg MS2000 Programmer (Pages A-D)"
 description: "4-page hands-on virtual analog programmer covering Oscillators (with OSC 2 Ring/Sync Mod) & Mixer, Filter & Envelopes, LFOs/FX/Arp, and Virtual Patch 1-4."

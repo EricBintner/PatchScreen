@@ -1,8 +1,8 @@
-# Clean-room E-MU XL-7 Command Station profile (synthmod.profile/v0.1)
+# Clean-room E-MU XL-7 Command Station profile (patchscreen.profile/v0.1)
 # Adapted from eclab/edisyn (d17e899, Apache-2.0) and adamjansch/Proteusific (dd86cc6, MIT).
-# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Modified by PatchScreen — see THIRD_PARTY_NOTICES.md.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.1
+schema: patchscreen.profile/v0.1
 meta:
   id: emu.xl7_command_station
   manufacturer: E-MU Systems

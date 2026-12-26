@@ -2,7 +2,7 @@
 # Copy to profiles/<manufacturer>_<model>.synth.yaml and replace manufacturer ID / offsets.
 # Uses non-commercial manufacturer ID 0x7D for synthetic clean-room golden tests.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.1
+schema: patchscreen.profile/v0.1
 meta:
   id: template.s2_single_packet_7bit
   manufacturer: Generic

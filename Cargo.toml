@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/synthmod-core",
-    "crates/synthmod-engine",
-    "crates/synthmod-hub",
-    "plugins/synthmod-bridge",
+    "crates/patchscreen-core",
+    "crates/patchscreen-engine",
+    "crates/patchscreen-hub",
+    "plugins/patchscreen-bridge",
 ]
 
 [workspace.package]
@@ -13,8 +13,8 @@ edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-synthmod-core = { path = "crates/synthmod-core" }
-synthmod-engine = { path = "crates/synthmod-engine" }
+patchscreen-core = { path = "crates/patchscreen-core" }
+patchscreen-engine = { path = "crates/patchscreen-engine" }
 
 # Core / serialization / profiles
 serde = { version = "1", features = ["derive"] }

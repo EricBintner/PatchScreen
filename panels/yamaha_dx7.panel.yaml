@@ -1,7 +1,7 @@
 # Clean-room declarative faceplate for Yamaha DX7 / TX7 / TX802.
 # Dual-licensed MIT OR Apache-2.0.
 # Layout truth only — all 145 VCED Group 0/1 and 32-voice VMEM definitions live in profiles/yamaha_dx7.synth.yaml.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.yamaha_dx7.hardware
 profile_id: yamaha.dx7
 name: "Yamaha DX7 6-Operator FM Console"

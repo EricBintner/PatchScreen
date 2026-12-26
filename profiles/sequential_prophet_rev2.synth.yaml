@@ -1,11 +1,11 @@
-# Clean-room Sequential / DSI Prophet Rev2 profile (synthmod.profile/v0.2)
+# Clean-room Sequential / DSI Prophet Rev2 profile (patchscreen.profile/v0.2)
 # Adapted from:
 # - QutritLogic/P12-Librarian pack.rs (19a13cb, MIT, Copyright (c) 2026 Daniel Sandberg)
 # - eclab/edisyn SequentialProphetRev2 (d17e899, Apache-2.0, Copyright 2022 Sean Luke)
 # - endlesscoil/hapax-instruments (fd4d9df, CC0-1.0)
-# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Modified by PatchScreen — see THIRD_PARTY_NOTICES.md.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.2
+schema: patchscreen.profile/v0.2
 meta:
   id: sequential.prophet_rev2
   manufacturer: Sequential

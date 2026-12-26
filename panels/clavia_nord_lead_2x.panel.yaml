@@ -1,7 +1,7 @@
 # Clean-room declarative faceplate for Clavia Nord Lead 2 / 2X / Rack 2X.
 # Dual-licensed MIT OR Apache-2.0.
 # Layout truth only — all 43 MIDI CC & S2 SysEx definitions live in profiles/clavia_nord_lead_2x.synth.yaml.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.clavia_nord_lead_2x.hardware
 profile_id: clavia.nord_lead_2x
 name: "Clavia Nord Lead 2X Hardware Map"

@@ -1,7 +1,7 @@
 # Clean-room declarative faceplate for Access Virus C (B / C / TI desktop flagship layout).
 # Dual-licensed MIT OR Apache-2.0.
 # Layout truth only — all Page A CC and Page A/B/Dump SysEx definitions live in profiles/access_virus.synth.yaml.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.access_virus.hardware
 profile_id: access.virus
 name: "Access Virus C Desktop Flagship Map"

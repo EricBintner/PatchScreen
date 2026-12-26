@@ -100,17 +100,17 @@ jobs:
         run: cargo test --workspace
 
       - name: Validate all synth profiles & overlays (profile test --all)
-        run: cargo run -p synthmod-hub -- profile test --all
+        run: cargo run -p patchscreen-hub -- profile test --all
 
       - name: Validate all hardware controllers & maps (controller test --all)
-        run: cargo run -p synthmod-hub -- controller test --all
+        run: cargo run -p patchscreen-hub -- controller test --all
 
       - name: Validate all hardware panels (panel test --all --markdown-summary)
         shell: bash
         run: |
           set -euo pipefail
           status=0
-          cargo run -p synthmod-hub -- panel test --all --markdown-summary > /tmp/panel_summary.md || status=$?
+          cargo run -p patchscreen-hub -- panel test --all --markdown-summary > /tmp/panel_summary.md || status=$?
           cat /tmp/panel_summary.md
           cat /tmp/panel_summary.md >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

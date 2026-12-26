@@ -39,11 +39,11 @@
 | `L-11` | `ui/components/utility-tabs.js:216` | `bundle: <14-char hash>` | Build artifact hash meaningless outside engineering bug reports. | Hide from Setup/Synths; show only under `Diagnostics` as `UI Version: <short hash>` |
 | `L-12` | `ui/components/utility-tabs.js:424` | `experimental_hw_write: ON` / `OFF` | Exposes the raw internal feature-flag name in uppercase boolean style. | `Synth Memory Writes: On` / `Off (Safe Mode)` |
 | `L-13` | `ui/components/utility-tabs.js:233,242,550` | `Hub SQLite` / `live SQLite preset search & RAM audition` / `synced to Hub SQLite` | Leaks the embedded database engine (`SQLite`) and volatile-memory concept (`RAM audition`). Musicians care *where* patches live (Hub vs. Synth), not the DB engine. | `Hub Library` / `full Hub library search and live synth preview` / `synced to Hub` |
-| `L-14` | `ui/components/utility-tabs.js:491-492` | `Paste a synthmod.backup/v1 JSON backup below.` / `placeholder="{ "schema": "synthmod.backup/v1", ... }"` | Exposes internal schema URI, raw JSON requirement, and old codename `synthmod`. | `Choose a PatchScreen backup file (.json) or paste backup data below.` |
+| `L-14` | `ui/components/utility-tabs.js:491-492` | `Paste a patchscreen.backup/v1 JSON backup below.` / `placeholder="{ "schema": "patchscreen.backup/v1", ... }"` | Exposes internal schema URI and raw JSON requirement. | `Choose a PatchScreen backup file (.json) or paste backup data below.` |
 | `L-15` | `ui/components/utility-tabs.js:861-862` | `0x53 12-Byte Codec Round-Trip Check` / `Frame for slot 0, part 1, UI slot 0 → wire index 18` | Unit-test UI for the binary wire protocol (`0x53` magic byte, `wireIdx`). Fine only inside a collapsed developer section—never mixed into musician setup. | Move under collapsed `Developer Diagnostics` as `Internal Link Self-Test (0x53)` |
 | `L-16` | `ui/shell/app.js:162` | `title="New UI bundle available on Hub"` | Dev deployment jargon ("UI bundle", "Hub"). | `title="An updated interface is ready — click to reload"` |
 | `L-17` | `ui/shell/app.js:317` | `Stage "<targetStageId>" is not registered.` | Raw frontend framework error referencing internal stage ID. | `Couldn't open this view. Switch to Standard view or reload.` |
-| `L-18` | `ui/components/utility-tabs.js:578` | `Warning: Hardware writes are experimental. SynthMod always creates a backup before writing...` | Exposes working codename `SynthMod` instead of `PatchScreen` and mixes safety copy with `Tier 2B`. | `PatchScreen saves a backup before every write, keeps hidden synth settings intact, and locks read-only ROM and recall slots. Turn Memory Protect off on your synth first.` |
+| `L-18` | `ui/components/utility-tabs.js:578` | `Warning: Hardware writes are experimental. PatchScreen always creates a backup before writing...` | Technical safety copy leaks `Tier 2B` and internal phrasing instead of plain English. | `PatchScreen saves a backup before every write, keeps hidden synth settings intact, and locks read-only ROM and recall slots. Turn Memory Protect off on your synth first.` |
 
 ### 1.3 Protocol Dumps on User-Facing Synth & Knob Cards
 
@@ -350,7 +350,7 @@
 | `337` / `433` | `Scan Names` / `Scan Bank` | `Refresh Names` / `Read Full Bank` |
 | `353` | `Preview Push → <bank> <slot>` | `Preview Write → <bank> · <slot>` |
 | `380,388` | `Reserved (Tier 2B)` / `Reserved for Tier 2B recall` | `Recall Slot (Locked)` / `Reserved for automatic session recall` |
-| `491-492` | `Paste a synthmod.backup/v1 JSON backup below.` | `Choose a PatchScreen backup (.json) or paste backup data below.` |
+| `491-492` | `Paste a patchscreen.backup/v1 JSON backup below.` | `Choose a PatchScreen backup (.json) or paste backup data below.` |
 | `550` | `synced to Hub SQLite` / `Storage tier:` | `synced to Hub` / `Memory support:` |
 | `553` | `HW Write ENABLED` / `Software-Only Safe` | `Writes Enabled` / `Safe Mode (Read-Only)` |
 | `558,562,570` | `SysEx Device ID (0–126)` / `MIDI Soft Thru` / `Packet Delay (ms)` | Add plain sub-labels: `Match your synth's MIDI/SysEx ID` · `Forward incoming MIDI` · `Slow down writes for older synths` |
@@ -369,7 +369,7 @@
 
 | Concept | Use This | Do NOT Use |
 |---|---|---|
-| Product brand | **PatchScreen** | `SynthMod`, `SYNTHMOD`, `synthmod` *(see brand note below)* |
+| Product brand | **PatchScreen** | Internal crate names, schema URIs, or ALL-CAPS variants in user copy |
 | Connected instrument | **Synth** | `Device` (unless mixed with controllers), `HW`, `Instrument` |
 | External MIDI knob box | **External Controller** | `2nd Box`, `2nd MIDI Knob-Controller`, `(Ctrl)` |
 | Single saved sound | **Patch** | `Preset` *(except quoting a hardware ROM bank name like `Preset A`)* |
@@ -391,8 +391,8 @@
 | Follow-on-hardware-touch toggle | **Lock View** / **Auto-Follow** | `Pin` / `Follow`, `Pinned` / `Follow HW Touch` |
 | Synth dropdown inclusion toggle | **In Switcher ✓** / **+ Add to Switcher** | `In Top Bar ✓` / `+ Add to Top Bar` |
 
-### 5.2 Brand Name Hygiene (`PatchScreen` vs. `synthmod`)
-Per repository [README.md](../../README.md#L1-L5), the user-facing product name is **PatchScreen**, while `"Synth Modernizer"` / `synthmod` / `SynthMod` is strictly the internal working codename for Rust crates, CLI flags, JS namespaces (`window.SynthMod`), and early design docs. **Never expose `"SYNTHMOD"`, `"SynthMod"`, or `"synthmod"` in user-facing UI strings** (currently leaked at `ui/components/utility-tabs.js:491-492` and `ui/components/utility-tabs.js:578`).
+### 5.2 Brand Name Hygiene
+The product name is **PatchScreen** everywhere across code, crates, schemas, and user-facing UI strings. Avoid leaking internal schema URIs (like `patchscreen.backup/v1`) or raw technical flags into musician-facing copy.
 
 ### 5.3 Musician Copy vs. Diagnostics Copy Boundary
 - **Main screens (`Standard`, `Panel`, `Patch Bar`, `Patches`, `Setup`):**

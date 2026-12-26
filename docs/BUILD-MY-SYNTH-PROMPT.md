@@ -13,8 +13,8 @@ Attach or paste pages from your synth's public **MIDI Implementation Chart** (an
 
 ````text
 You are drafting TWO clean-room declarative YAML files for PatchScreen:
-1. profiles/<manufacturer>_<model>.synth.yaml  (MIDI/SysEx truth — schema: synthmod.profile/v0.1)
-2. panels/<manufacturer>_<model>.panel.yaml    (Front-panel layout — schema: synthmod.panel/v1)
+1. profiles/<manufacturer>_<model>.synth.yaml  (MIDI/SysEx truth — schema: patchscreen.profile/v0.1)
+2. panels/<manufacturer>_<model>.panel.yaml    (Front-panel layout — schema: patchscreen.panel/v1)
 
 Synthesizer to build: [REPLACE WITH MANUFACTURER & MODEL, e.g., Korg MS2000]
 
@@ -28,12 +28,12 @@ Synthesizer to build: [REPLACE WITH MANUFACTURER & MODEL, e.g., Korg MS2000]
 - Every `param` (and `display.params.<role>`) in `.panel.yaml` MUST exactly match a parameter `id` defined in `.synth.yaml` (except the 3 reserved display meta keys below).
 
 === .synth.yaml RULES ===
-- Include: `schema: synthmod.profile/v0.1`, `meta` (`id`, `manufacturer`, `model`, `rom_disclaimer`), `capabilities`, `addressing`, `codecs`, `semantic_blocks`, `parameters`, and `golden_tests[]` with hand-verified hex bytes.
+- Include: `schema: patchscreen.profile/v0.1`, `meta` (`id`, `manufacturer`, `model`, `rom_disclaimer`), `capabilities`, `addressing`, `codecs`, `semantic_blocks`, `parameters`, and `golden_tests[]` with hand-verified hex bytes.
 - If using `storage:` (bulk dump / write), keep `preserve_unknown_bytes: true`, set `verification: draft`, and add at least one clean-room `storage_golden_tests[]` round-trip test.
 
-=== .panel.yaml EXACT COMPONENT WHITELIST (synthmod.panel/v1) ===
+=== .panel.yaml EXACT COMPONENT WHITELIST (patchscreen.panel/v1) ===
 Top-level fields:
-- `schema: synthmod.panel/v1`
+- `schema: patchscreen.panel/v1`
 - `id`: `[a-z0-9._-]+` (e.g., `community.korg_ms2000.hardware`)
 - `profile_id`: must match `meta.id` in `.synth.yaml`
 - `name`, `description`, `author`

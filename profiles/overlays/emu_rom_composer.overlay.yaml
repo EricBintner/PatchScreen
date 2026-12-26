@@ -1,8 +1,8 @@
-# Clean-room E-MU Composer SIMM ROM (ROM ID 4) hardware expansion overlay (synthmod.overlay/v1).
+# Clean-room E-MU Composer SIMM ROM (ROM ID 4) hardware expansion overlay (patchscreen.overlay/v1).
 # Adapted from E-MU Proteus 2000 SysEx Specification v2.2 (0x0A -> 0x09 Hardware Config)
 # and eclab/edisyn EmuProteus2000 (d17e899, Apache-2.0).
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted banks bundled.
-schema: synthmod.overlay/v1
+schema: patchscreen.overlay/v1
 id: emu.rom.composer
 name: "E-MU Composer SIMM ROM (ID 4 · 32 MB)"
 kind: rom_expansion

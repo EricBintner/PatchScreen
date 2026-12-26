@@ -1,7 +1,7 @@
 # Clean-room declarative faceplate for Moog Subsequent 37 / Sub 37.
 # Dual-licensed MIT OR Apache-2.0.
 # Layout truth only — all 76 verified MIDI CC & 14-bit NRPN definitions live in profiles/moog_sub37.synth.yaml.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.moog_sub37.hardware
 profile_id: moog.sub37
 name: "Moog Subsequent 37 Hardware Map"

@@ -13,7 +13,7 @@
 (function (window) {
   'use strict';
 
-  var SM = (window.SynthMod = window.SynthMod || {});
+  var SM = (window.PatchScreen = window.PatchScreen || {});
   var Dom = SM.Dom || {};
   SM.Panels = SM.Panels || {};
 
@@ -307,7 +307,7 @@
   function serializePanelToYaml(panelSpec) {
     var clean = stripInternalKeys(panelSpec || {});
     var header = [
-      '# Exported by PatchScreen Visual Panel Editor (synthmod.panel/v1).',
+      '# Exported by PatchScreen Visual Panel Editor (patchscreen.panel/v1).',
       '# Dual-licensed MIT OR Apache-2.0.'
     ];
     var body = emitMapping(clean, 0, TOP_KEYS, orderForKey);
@@ -870,7 +870,7 @@
       var pid = (synth && synth.profileId) || (synth && synth.id) || 'custom.synth';
       pushHistory();
       workingPanel = {
-        schema: 'synthmod.panel/v1',
+        schema: 'patchscreen.panel/v1',
         id: 'community.' + slugId((synth && synth.id) || 'custom') + '.custom_' + (Date.now() % 10000),
         profile_id: pid,
         name: ((synth && synth.shortName) || 'Custom') + ' Custom Panel',

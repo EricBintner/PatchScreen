@@ -10,11 +10,11 @@
 
 ## 1. Simplified Site Architecture & Locked Positioning
 
-Keep the website simple and truthful: **free and open source on GitHub (`EricBintner/PatchScreen`, in early alpha), with signed, auto-updating Mac and Windows installers coming soon — `$19`, no subscription**.
+Keep the website simple and truthful: **free and open source on GitHub (`EricBintner/PatchScreen`, in early alpha), with free Mac, Windows, and Linux desktop installers coming soon, plus optional `$9.99` iPad and Android companion apps (no subscription, no cloud)**.
 
 | Route | Purpose | Notes |
 | :--- | :--- | :--- |
-| **`/`** | Single scroll-choreographed landing page | 5-stop pinned stage (`hero`, `screen`, `edit`, `recall`, `close`) showing how PatchScreen connects a classic synth over a MIDI cable, runs on a studio computer or spare laptop (or wirelessly on an iPad), edits patches visually, offers optional DAW recall, and links to GitHub with `$19` installers coming soon. |
+| **`/`** | Single scroll-choreographed landing page | 5-stop pinned stage (`hero`, `screen`, `edit`, `recall`, `close`) showing how PatchScreen connects a classic synth over a MIDI cable, runs on a studio computer or spare laptop (or wirelessly on an iPad or tablet), edits patches visually, offers optional DAW recall, and links to GitHub with free desktop installers and optional `$9.99` tablet companion apps coming soon. |
 
 - **Header (`64 px`):** `[B6 mark] PATCHSCREEN` left · desktop `Request a Synth` (`REQUEST_URL`) + `[GitHub]` (`https://github.com/EricBintner/PatchScreen`) right; mobile shows only `[B6 mark] PATCHSCREEN` and `[GitHub]`.
 - **Footer:** Compact single-row bar: `PatchScreen` left · `Synth Profiles` · `Request a Synth` · `GitHub` right.
@@ -28,11 +28,11 @@ Built later by lifting Applivation's `src/story/Story.jsx`, `Stage.jsx`, `stageE
 
 | Beat | Title / Hook Draft | What the Animated Screen *Shows* |
 | :-: | :--- | :--- |
-| **0 · `hero`** | *"A modern UI for your classic synth."*<br>Sub: *"Connect your synth to your computer with a MIDI cable and control the whole instrument on screen—no more paging through a tiny display."* | Split asymmetric layout: left-aligned headline, body, CTAs (`View on GitHub` · `Request a Synth`), and note (`Free and open source on GitHub. Mac and Windows installers coming soon — $19, no subscription.`) beside a photographic studio plate (`hero-setup.jpg`) on the right (hardware synth with **rear MIDI cables** routed off-frame + **100% cable-free iPad** on an aluminum stand). BrandMark stays in the Header. |
-| **1 · `screen`** | *"Run it on your desk—or right on the synth."*<br>Sub: *"Use PatchScreen on your studio computer or a spare laptop. Want a hands-on display sitting on the keyboard? Open the same screen wirelessly on an iPad."* | Physical **Knob A** on the hardware synth rotates → the **optional wireless** iPad display (`#0C0F13`) responds at `60 fps`: crisp off-white/vermilion **filter curve** bends live while visual level bars track the turn. |
+| **0 · `hero`** | *"A modern UI for your classic synth."*<br>Sub: *"Connect your synth to your computer with a MIDI cable and control the whole instrument on screen—no more paging through a tiny display."* | Split asymmetric layout: left-aligned headline, body, CTAs (`View on GitHub` · `Request a Synth`), and note (`Free and open source for Mac, Windows, and Linux. Optional $9.99 iPad and Android apps coming soon — no subscription.`) beside a photographic studio plate (`hero-setup.jpg`) on the right (hardware synth with **rear MIDI cables** routed off-frame + **100% cable-free iPad** on an aluminum stand). BrandMark stays in the Header. |
+| **1 · `screen`** | *"Run it on your desk—or right on the synth."*<br>Sub: *"Use PatchScreen on your studio computer or a spare laptop. Want a hands-on display sitting on the keyboard? Open the same screen wirelessly on an iPad or tablet."* | Physical **Knob A** on the hardware synth rotates → the **optional wireless** iPad display (`#0C0F13`) responds at `60 fps`: crisp off-white/vermilion **filter curve** bends live while visual level bars track the turn. |
 | **2 · `edit`** | *"See the whole sound at once."*<br>Sub: *"Shape filters, envelopes, and modulation visually, and browse all your patches in one place. Turn a knob on the hardware or drag on screen—both stay in sync."* | Stage zooms into the control screen (`metal` skin): switches cleanly between `Controls` and `Envelope` cards with `Patch Library` / `Synced with Synth` footer. |
 | **3 · `recall`** | *"Save patches with your song."*<br>Sub: *"Drop the optional plugin onto a track in your DAW. Next time you open the project, your hardware synth jumps right back to the sound you used."* | Minimal DAW track strip (`Optional Plugin` / `PatchScreen`) docks beside the control screen; opening the project restores the patch automatically. |
-| **4 · `close`** | *"Free from source. $19 installer soon."*<br>Sub: *"PatchScreen is open source and in early alpha on GitHub. Build it yourself anytime, or pick up the auto-updating Mac and Windows installer when it ships — $19, no subscription."* | Synth + wireless iPad pair settle right-of-center beside simple CTAs (`View on GitHub` · `Request a Synth`) and compact metadata (`New synth profiles are being added · Request yours on GitHub`). |
+| **4 · `close`** | *"Free on desktop. Tablet apps coming soon."*<br>Sub: *"PatchScreen is free and open source on GitHub (early alpha). Free Mac, Windows, and Linux installers are on the way—plus optional $9.99 iPad and Android companion apps, with no subscription."* | Synth + wireless iPad pair settle right-of-center beside simple CTAs (`View on GitHub` · `Request a Synth`) and compact metadata (`New synth profiles are being added · Request yours on GitHub`). |
 
 ### Physical Cabling Rule (Applies to All Animation Beats)
 - **Synth rear panel:** Two black MIDI cables leave the rear of the synth toward the USB-MIDI interface / local computer.
@@ -57,26 +57,28 @@ Built later by lifting Applivation's `src/story/Story.jsx`, `Stage.jsx`, `stageE
 
 - **Name collision check:** Zero existing synth, MIDI, or DAW product named **PatchScreen** (closest neighbor is *Patch Base* by Coffeeshopped; World B + dotless `B6` visual identity stays clearly distinct).
 
-### 3.2 Is a Paid Convenience Version of the Open-Source App Viable?
+### 3.2 Distribution & Monetization Strategy (Free Desktop + Paid Native Tablet Companion)
 
 - **License cleanliness:** **100% viable.** Specs/schemas are `CC0-1.0`, code & profiles are `MIT OR Apache-2.0`, `nih-plug` (CLAP-only) is `ISC`, `clap-wrapper`/VST3 SDK 3.8+ are `MIT`, Apple AudioUnitSDK is `Apache-2.0`, and `cargo-deny` blocks GPL/AGPL — **zero CLAs needed**, zero App Store DRM conflict.
-- **Market reality:** Hardware MIDI synth + DAW users are a focused niche, and an *Ardour / UTM*-style **Paid Convenience Binary** fits well because >90% of musicians prefer a signed installer over a manual build of the desktop app and AU / VST3 / CLAP plugins from source:
+- **Why free desktop + paid native tablet companion:** Hardware MIDI synth + DAW users are a focused niche, and the ecosystem grows fastest when the desktop Hub + DAW Bridge are **completely free** with zero checkout, license keys, or paywall friction — while musicians who want a dedicated studio tablet screen can optionally buy a polished native companion app through the App Store or Google Play (one-time purchase, no subscription).
 
 | Distribution Path | Price Anchor | Viability & Technical Constraint |
 | :--- | :---: | :--- |
-| **1. Direct Signed & Notarized `.pkg` / `.msi` + Auto-Updater** *(Coming Soon)* | **`$19`** *(no subscription)* | **Confirmed target.** Installs `PatchScreen.app` + `.component`/`.vst3`/`.clap` into `/Library/Audio/Plug-Ins/` (and Windows equivalents). Zero sandbox limits, no 15–30% store cut. Look at **Azure Trusted Signing** (~`$10/mo` = `$120/yr`) for Windows code signing instead of `$300–$450/yr` EV tokens (or ship notarized macOS Universal first). |
-| **2. Optional iPadOS App Store Fullscreen Kiosk (`WKWebView`)** | `~$4.99–$9.99` | **Great secondary fit later.** Free Safari continues working forever for older iPads. Native wrapper adds fullscreen (no URL bar), mDNS 1-tap discovery, and wake-lock. |
-| **3. Mac App Store (`MAS`)** | — | **Poor fit — skip.** Mandatory MAS App Sandbox forbids installs of AU / VST3 / CLAP bundles to `/Library/Audio/Plug-Ins/`. |
+| **1. Desktop Hub + DAW Bridge (`macOS Universal 2`, `Windows`, `Linux / Pi`)** | **Free** *(OSS + GitHub Releases)* | **Primary launch path.** Free prebuilt archives/installers ship on GitHub Releases after `H1`/`H2` (no checkout, no license keys, no desktop paywall). Apple Developer ID codesigning + `xcrun notarytool` stapling for macOS `.pkg`/`.dmg` (`P1`) removes Gatekeeper warnings and installs `PatchScreen.app` + `.component`/`.vst3`/`.clap` into `/Library/Audio/Plug-Ins/`. Zero friction accelerates adoption and community synth profiles; add an optional, non-intrusive GitHub Sponsors link for desktop-only users. |
+| **2. Browser Screen (`Safari 12+`, Chrome, Firefox, vintage `iOS 12–14` iPads)** | **Free forever** | Served locally by the Hub over Wi-Fi/Ethernet with zero install, zero WebMIDI, and zero cloud. Honors the "old synth + old iPad" mission permanently, including older iPads that modern Xcode/App Store SDKs no longer target. |
+| **3. Optional Native Tablet Companion Apps (`iPadOS` first, then `Android`)** | **`$9.99`** *one-time each* *(no subscription)* | **Primary monetization path.** App Store / Google Play handle global billing, VAT/sales tax, refunds, and updates (15% Small Business cut). To satisfy **Apple App Review Guideline 4.2** and justify `$9.99` over free Safari, each native wrapper must add real companion capabilities beyond a bare `WKWebView`/WebView: **1-tap Bonjour/mDNS (NSD) automatic Hub discovery** (`NWBrowser` on iPadOS), **true edge-to-edge fullscreen**, **screen wake-lock**, **Keychain/Keystore-backed persistent pairing token**, and **subtle haptic detents** (CoreHaptics on iPadOS). **Phase Android second** after iPadOS + real user community exists so Google Play's **14-day / 12-tester closed-beta** requirement for new personal developer accounts is fulfilled organically without slowing v1 launch. *(Future upside: optional on-iPad Rust/CoreMIDI standalone Hub mode.)* |
+| **4. Mac App Store (`MAS`)** | — | **Poor fit — skip.** Mandatory MAS App Sandbox forbids installs of AU / VST3 / CLAP bundles to `/Library/Audio/Plug-Ins/`. |
 
 ### 3.3 Carrying Cost & Operational Risk
-- **Fixed annual cost is tiny (`~$110/yr`):**
+- **Fixed annual cost is tiny (`~$110/yr` recurring):**
   - Domain (`patchscreen.com`): `~$10–$12/yr`
   - Static website host (Cloudflare Pages / GitHub Pages): **`$0/mo`**
-  - Apple Developer ID (needed anyway for notarized macOS plugin binaries without Gatekeeper malware popups): `$99/yr` *(breaks even at ~5–6 paid installers/yr)*.
-- **Main risk to manage:** **Hardware/USB-MIDI support burden** (cheap Amazon USB-MIDI cables dropping long MIDI dumps, router AP isolation blocking iPad LAN access). Keep source free on GitHub and frame paid installers clearly as *"1-Click Signed Installer & Project Support"* with a curated tested-interface note.
+  - Apple Developer Program (`$99/yr`): covers **both** macOS Developer ID notarization (gatekeeper-free `.pkg`/`.dmg` + DAW plugins) **and** publishing the **`$9.99` iPadOS App Store companion app** *(breaks even at ~12–13 iPad app sales/yr after Apple's 15% Small Business cut)*.
+  - Google Play Developer registration: **`$25` one-time** *(paid only when the Android companion app starts its closed beta)*.
+- **Main risk to manage:** **Hardware/USB-MIDI support burden** (cheap Amazon USB-MIDI cables dropping long MIDI dumps, router AP isolation blocking tablet LAN access). Keep desktop and browser mode 100% free and open source, frame the optional `$9.99` tablet apps honestly as *"1-Tap Native Studio Companion & Project Support"*, and publish a curated tested-interface note.
 
 ### 3.4 Recommended Execution Order
 1. **Now:** Register **`patchscreen.com`** (~`$10–$12/yr`) directly on Cloudflare Registrar or Porkbun.
-2. **Park website build** until **`Gate R0 → R1 → R2`** (live E-MU XL-7 MIDI cable + live Logic Pro / Reason Total Recall) pass on real hardware.
-3. **In parallel or after `R2`:** Run the dedicated logo session to finalize dotless **`B6`** (plus compare against dotless `B2`) into clean SVG assets.
-4. **Ship the lean site (`/`):** Static landing page built with Vite and hosted free on Cloudflare Pages or GitHub Pages.
+2. **Complete `H1` / `H2` & ship free Desktop GitHub Releases ASAP:** Verify E-MU XL-7 live MIDI (`H1`) and Logic Pro / Reason Total Recall (`H2`), then publish free Universal Binary macOS, Windows, and Linux/Pi builds on GitHub Releases.
+3. **Finalize logo & deploy lean site (`/` + `/setup/`):** Refine dotless **`B6`** (compared against `B2`) into clean SVG assets and deploy the static Vite site free on GitHub Pages or Cloudflare Pages.
+4. **Ship macOS notarization (`P1`) → `$9.99` iPadOS app (`P4a`) → `$9.99` Android app (`P4b`):** Enroll in Apple Developer Program (`$99/yr`) to notarize free `PatchScreen.app` + DAW plugins and ship the iPadOS companion app under the same membership; follow with the Android companion app once the community can organically fill Google Play's 14-day / 12-tester closed beta.

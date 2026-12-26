@@ -1,11 +1,11 @@
 # AGENTS.md — Authoritative Guide for AI Coding Agents
 
-Welcome to **PatchScreen** (`synthmod`). This file is the single source of truth for **Claude Code, Codex, Cursor, Gemini CLI, and Antigravity**. Follow it verbatim when adding or updating synthesizers, profiles, or hardware faceplates.
+Welcome to **PatchScreen** (`patchscreen`). This file is the single source of truth for **Claude Code, Codex, Cursor, Gemini CLI, and Antigravity**. Follow it verbatim when adding or updating synthesizers, profiles, or hardware faceplates.
 
 > **Companion References:**
-> - JSON Schemas: [`schemas/synthmod.panel.v1.schema.json`](schemas/synthmod.panel.v1.schema.json) · [`schemas/synthmod.controller.v1.schema.json`](schemas/synthmod.controller.v1.schema.json) · [`schemas/synthmod.controller_map.v1.schema.json`](schemas/synthmod.controller_map.v1.schema.json)
+> - JSON Schemas: [`schemas/patchscreen.panel.v1.schema.json`](schemas/patchscreen.panel.v1.schema.json) · [`schemas/patchscreen.controller.v1.schema.json`](schemas/patchscreen.controller.v1.schema.json) · [`schemas/patchscreen.controller_map.v1.schema.json`](schemas/patchscreen.controller_map.v1.schema.json)
 > - Reference Flagship & Companion Panels: [`panels/emu_xl7.panel.yaml`](panels/emu_xl7.panel.yaml) · [`panels/emu_proteus2000.panel.yaml`](panels/emu_proteus2000.panel.yaml) · [`panels/korg_ms2000.panel.yaml`](panels/korg_ms2000.panel.yaml) · [`panels/emu_xl7_twister_companion.panel.yaml`](panels/emu_xl7_twister_companion.panel.yaml)
-> - Expansion Overlays & Controller Packs: [`profiles/overlays/`](profiles/overlays/) (`synthmod.overlay/v1`) · [`controllers/`](controllers/) (`synthmod.controller/v1` & `synthmod.controller_map/v1`)
+> - Expansion Overlays & Controller Packs: [`profiles/overlays/`](profiles/overlays/) (`patchscreen.overlay/v1`) · [`controllers/`](controllers/) (`patchscreen.controller/v1` & `patchscreen.controller_map/v1`)
 > - Live Control Catalog & Browser Sandbox: [`ui/showcase/index.html`](ui/showcase/index.html)
 > - Profile & Overlay Authoring Guide: [`docs/CONTRIBUTING_PROFILES.md`](docs/CONTRIBUTING_PROFILES.md)
 > - Browser-Only (No-CLI) Prompt: [`docs/BUILD-MY-SYNTH-PROMPT.md`](docs/BUILD-MY-SYNTH-PROMPT.md)
@@ -19,13 +19,13 @@ PatchScreen separates **hardware protocol truth** from **front-panel visual layo
 | Layer | Path | Responsibility |
 | :--- | :--- | :--- |
 | **Protocol Profile** | `profiles/<mfr>_<model>.synth.yaml` *(+ optional CSV)* | MIDI CCs, NRPNs, SysEx codecs, checksums, parameter ranges, `enum_values`, `storage:` dump specs, and byte-exact `golden_tests[]`. **Zero UI/layout fields.** |
-| **Expansion Overlay** | `profiles/overlays/<name>.overlay.yaml` | Declarative `synthmod.overlay/v1` add-ons (SIMM ROMs, wave/synth boards, firmware upgrades) merging additive `banks[]`, `enum_extensions`, `parameters[]`, and `packet_delay_ms`. |
-| **Panel Blueprint** | `panels/<mfr>_<model>.panel.yaml` | Declarative `synthmod.panel/v1` rack-grid layout referencing canonical `param` IDs from the profile. **Zero MIDI bytes, zero SysEx, zero JS/CSS.** |
-| **Controller & Map Packs** | `controllers/*.controller.yaml` · `controllers/*.map.yaml` | Clean-room `synthmod.controller/v1` knob-box hardware definitions & `synthmod.controller_map/v1` `Pages A–D` synth bindings (3-file separation from `.panel.yaml`). |
-| **JSON Schemas** | `schemas/synthmod.{panel,controller,controller_map}.v1.schema.json` | Closed contracts validating panels, controller definitions, controller maps, hygiene rules, and grid bounds. |
-| **Rust Core & Hub** | `crates/synthmod-core/`, `crates/synthmod-engine/`, `crates/synthmod-hub/` | Profile/overlay/panel/controller loaders & CLI validators (`profile test`, `panel test`, `controller test`), `Q0–Q3` MUX, `MidiPortPool`, `ControllerRouter`, `VaultEngine`, HTTP/WS `:48100` Hub. |
-| **DAW Bridge & Packaging** | `plugins/synthmod-bridge/`, `scripts/` | CLAP/AUv2 (`aumf`)/VST3 total-recall bridge (`rtrb` + sync WebSocket; no `tokio`) + `bundle-bridge.sh`, `build-universal-macos.sh`, and `build-macos-app.sh` (`PatchScreen.app`). |
-| **Safari-12 UI** | `ui/` | Zero-Node classic `ES2017` IIFEs (`window.SynthMod.*`, `3 CSS + 21 JS`), 3 skins (`hardware`, `metal`, `vector`), `panel-renderer.js`, `panel-editor.js`, and `/showcase/` sandbox. |
+| **Expansion Overlay** | `profiles/overlays/<name>.overlay.yaml` | Declarative `patchscreen.overlay/v1` add-ons (SIMM ROMs, wave/synth boards, firmware upgrades) merging additive `banks[]`, `enum_extensions`, `parameters[]`, and `packet_delay_ms`. |
+| **Panel Blueprint** | `panels/<mfr>_<model>.panel.yaml` | Declarative `patchscreen.panel/v1` rack-grid layout referencing canonical `param` IDs from the profile. **Zero MIDI bytes, zero SysEx, zero JS/CSS.** |
+| **Controller & Map Packs** | `controllers/*.controller.yaml` · `controllers/*.map.yaml` | Clean-room `patchscreen.controller/v1` knob-box hardware definitions & `patchscreen.controller_map/v1` `Pages A–D` synth bindings (3-file separation from `.panel.yaml`). |
+| **JSON Schemas** | `schemas/patchscreen.{panel,controller,controller_map}.v1.schema.json` | Closed contracts validating panels, controller definitions, controller maps, hygiene rules, and grid bounds. |
+| **Rust Core & Hub** | `crates/patchscreen-core/`, `crates/patchscreen-engine/`, `crates/patchscreen-hub/` | Profile/overlay/panel/controller loaders & CLI validators (`profile test`, `panel test`, `controller test`), `Q0–Q3` MUX, `MidiPortPool`, `ControllerRouter`, `VaultEngine`, HTTP/WS `:48100` Hub. |
+| **DAW Bridge & Packaging** | `plugins/patchscreen-bridge/`, `scripts/` | CLAP/AUv2 (`aumf`)/VST3 total-recall bridge (`rtrb` + sync WebSocket; no `tokio`) + `bundle-bridge.sh`, `build-universal-macos.sh`, and `build-macos-app.sh` (`PatchScreen.app`). |
+| **Safari-12 UI** | `ui/` | Zero-Node classic `ES2017` IIFEs (`window.PatchScreen.*`, `3 CSS + 21 JS`), 3 skins (`hardware`, `metal`, `vector`), `panel-renderer.js`, `panel-editor.js`, and `/showcase/` sandbox. |
 
 ---
 
@@ -50,19 +50,19 @@ PatchScreen separates **hardware protocol truth** from **front-panel visual layo
 4. **No External URLs or XSS Payloads in Panels:**
    - Panel YAML strings are strictly plain text. The validator rejects `<script`, `<svg`, `onerror=`, `javascript:`, `http://`, `https://`, and `data:image/` in every string field.
 5. **No Custom Runtime Assumptions:**
-   - The `ui/` runtime targets **Safari 12+ (`ES2017`)** with zero bundler and zero Node. Every control in `synthmod.panel/v1` is already implemented with `>=44px` touch targets, dual mouse+touch+keyboard physics, `SM.Dom.escapeHtml()`, and 3-skin CSS token support (`hardware`, `metal`, `vector`).
+   - The `ui/` runtime targets **Safari 12+ (`ES2017`)** with zero bundler and zero Node. Every control in `patchscreen.panel/v1` is already implemented with `>=44px` touch targets, dual mouse+touch+keyboard physics, `SM.Dom.escapeHtml()`, and 3-skin CSS token support (`hardware`, `metal`, `vector`).
 
 ---
 
-## 3. Hardware Control Component Cheat Sheet (`synthmod.panel/v1`)
+## 3. Hardware Control Component Cheat Sheet (`patchscreen.panel/v1`)
 
-Every `.panel.yaml` **must** conform strictly to [`schemas/synthmod.panel.v1.schema.json`](schemas/synthmod.panel.v1.schema.json). Do not invent unlisted types, styles, modes, or icon IDs.
+Every `.panel.yaml` **must** conform strictly to [`schemas/patchscreen.panel.v1.schema.json`](schemas/patchscreen.panel.v1.schema.json). Do not invent unlisted types, styles, modes, or icon IDs.
 
 ### 3.1 Top-Level Fields
 
 | Field | Type / Values | Required | Notes |
 | :--- | :--- | :---: | :--- |
-| `schema` | `"synthmod.panel/v1"` | Yes | Exact literal string. |
+| `schema` | `"patchscreen.panel/v1"` | Yes | Exact literal string. |
 | `id` | string matching `[a-z0-9._-]+` | Yes | Convention: `official.<mfr>_<model>.hardware` or `community.<mfr>_<model>.<name>`. |
 | `profile_id` | string | Yes | Must match `meta.id` in the target `profiles/*.synth.yaml`. |
 | `name` | string | Yes | Human-readable panel name (e.g., `"Korg MS2000 Hardware Map"`). |
@@ -143,7 +143,7 @@ Container-specific fields:
    
    Add hand-checked `golden_tests[]` (and clean-room `storage_golden_tests[]` if `storage:` is present). Validate immediately:
    ```zsh
-   cargo run -p synthmod-hub -- profile test profiles/<mfr>_<model>.synth.yaml
+   cargo run -p patchscreen-hub -- profile test profiles/<mfr>_<model>.synth.yaml
    ```
 
 3. **Step 3 — Author Panel (`panels/<mfr>_<model>.panel.yaml`)**
@@ -154,11 +154,11 @@ Container-specific fields:
 4. **Step 4 — Validate Everything Locally**
    Run all three checks and fix every error until every command exits `0`:
    ```zsh
-   cargo run -p synthmod-hub -- profile test profiles/<mfr>_<model>.synth.yaml
-   cargo run -p synthmod-hub -- panel test panels/<mfr>_<model>.panel.yaml --profile profiles/<mfr>_<model>.synth.yaml
+   cargo run -p patchscreen-hub -- profile test profiles/<mfr>_<model>.synth.yaml
+   cargo run -p patchscreen-hub -- panel test panels/<mfr>_<model>.panel.yaml --profile profiles/<mfr>_<model>.synth.yaml
    /System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc ui/tests/smoke-jsc.js
    ```
-   *(Pass `--markdown-summary` to `panel test` to emit a GFM coverage table + ASCII section layout map. If you added an expansion overlay under `profiles/overlays/` or a controller pack under `controllers/`, also run `cargo run -p synthmod-hub -- profile test --all` and `cargo run -p synthmod-hub -- controller test --all`. On Linux without `jsc`, run `node --check` on `ui/**/*.js` and rely on GitHub Actions PR CI for full cross-checks. If your profile has `storage:`, also run `cargo run -p synthmod-hub -- profile sim profiles/<mfr>_<model>.synth.yaml`.)*
+   *(Pass `--markdown-summary` to `panel test` to emit a GFM coverage table + ASCII section layout map. If you added an expansion overlay under `profiles/overlays/` or a controller pack under `controllers/`, also run `cargo run -p patchscreen-hub -- profile test --all` and `cargo run -p patchscreen-hub -- controller test --all`. On Linux without `jsc`, run `node --check` on `ui/**/*.js` and rely on GitHub Actions PR CI for full cross-checks. If your profile has `storage:`, also run `cargo run -p patchscreen-hub -- profile sim profiles/<mfr>_<model>.synth.yaml`.)*
 
 5. **Step 5 — Branch, Commit, Push & Open PR**
    - Create branch: `git checkout -b synth/<mfr>-<model>`
@@ -177,7 +177,7 @@ Container-specific fields:
 
 ## 5. Self-Healing Validator Error Guide
 
-When `synthmod panel test` or `synthmod profile test` fails, fix the root cause directly instead of looping:
+When `patchscreen panel test` or `patchscreen profile test` fails, fix the root cause directly instead of looping:
 
 | Error Code / Pattern | Meaning | Exact Fix |
 | :--- | :--- | :--- |

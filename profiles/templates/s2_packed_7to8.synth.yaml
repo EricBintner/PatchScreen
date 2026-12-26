@@ -2,7 +2,7 @@
 # Every 7 unpacked 8-bit bytes become 1 high-bit byte (0 G7 F7 E7 D7 C7 B7 A7) + 7 masked bytes.
 # Uses non-commercial manufacturer ID 0x7D for synthetic clean-room golden tests.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.1
+schema: patchscreen.profile/v0.1
 meta:
   id: template.s2_packed_7to8
   manufacturer: Generic

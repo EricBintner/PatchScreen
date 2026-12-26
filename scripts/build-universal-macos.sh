@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PatchScreen / SynthMod — macOS Universal 2 Binary & Plugin Bundler (`x86_64` + `arm64`)
+# PatchScreen — macOS Universal 2 Binary & Plugin Bundler (`x86_64` + `arm64`)
 #
 # Modes:
 #   ./scripts/build-universal-macos.sh --check   # Validate toolchain + print MACOSX_DEPLOYMENT_TARGET (exit 0)
@@ -9,10 +9,10 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-10.15}"
-PROFILE="${SYNTHMOD_UNIVERSAL_PROFILE:-release}"
-TARGET_DIR="${SYNTHMOD_UNIVERSAL_TARGET_DIR:-${REPO_ROOT}/target/macos-universal-build}"
-OUT_DIR="${SYNTHMOD_UNIVERSAL_OUT_DIR:-${REPO_ROOT}/target/universal}"
-PLIST_SRC="${REPO_ROOT}/plugins/synthmod-bridge/Info.auv2.plist"
+PROFILE="${PATCHSCREEN_UNIVERSAL_PROFILE:-release}"
+TARGET_DIR="${PATCHSCREEN_UNIVERSAL_TARGET_DIR:-${REPO_ROOT}/target/macos-universal-build}"
+OUT_DIR="${PATCHSCREEN_UNIVERSAL_OUT_DIR:-${REPO_ROOT}/target/universal}"
+PLIST_SRC="${REPO_ROOT}/plugins/patchscreen-bridge/Info.auv2.plist"
 
 MODE="universal"
 for arg in "$@"; do
@@ -107,27 +107,27 @@ PROFILE_FLAG="$(cargo_profile_flag)"
 
 build_target_slice() {
   local triple="$1"
-  echo "[build-universal-macos] Compiling synthmod-hub + synthmod-bridge for ${triple} (MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}) ..."
+  echo "[build-universal-macos] Compiling patchscreen-hub + patchscreen-bridge for ${triple} (MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}) ..."
   if [[ -n "${PROFILE_FLAG}" ]]; then
-    "${CARGO_BIN}" build -p synthmod-hub -p synthmod-bridge "${PROFILE_FLAG}" --target "${triple}" --target-dir "${TARGET_DIR}"
+    "${CARGO_BIN}" build -p patchscreen-hub -p patchscreen-bridge "${PROFILE_FLAG}" --target "${triple}" --target-dir "${TARGET_DIR}"
   else
-    "${CARGO_BIN}" build -p synthmod-hub -p synthmod-bridge --target "${triple}" --target-dir "${TARGET_DIR}"
+    "${CARGO_BIN}" build -p patchscreen-hub -p patchscreen-bridge --target "${triple}" --target-dir "${TARGET_DIR}"
   fi
 }
 
-rm -rf "${OUT_DIR}/synthmod" \
-       "${OUT_DIR}/SynthModBridge.clap" \
-       "${OUT_DIR}/SynthModBridge.vst3" \
-       "${OUT_DIR}/SynthModBridge.component"
+rm -rf "${OUT_DIR}/patchscreen" \
+       "${OUT_DIR}/PatchScreenBridge.clap" \
+       "${OUT_DIR}/PatchScreenBridge.vst3" \
+       "${OUT_DIR}/PatchScreenBridge.component"
 mkdir -p "${OUT_DIR}"
 
-MERGED_HUB="${OUT_DIR}/synthmod"
-MERGED_DYLIB="${TARGET_DIR}/libsynthmod_bridge_merged.dylib"
+MERGED_HUB="${OUT_DIR}/patchscreen"
+MERGED_DYLIB="${TARGET_DIR}/libpatchscreen_bridge_merged.dylib"
 
 if [[ "${MODE}" == "native" ]]; then
   build_target_slice "${HOST_TRIPLE}"
-  cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/synthmod" "${MERGED_HUB}"
-  cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/libsynthmod_bridge.dylib" "${MERGED_DYLIB}"
+  cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/patchscreen" "${MERGED_HUB}"
+  cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/libpatchscreen_bridge.dylib" "${MERGED_DYLIB}"
 else
   if command -v rustup >/dev/null 2>&1; then
     INSTALLED_TARGETS="$(rustup target list --installed || true)"
@@ -143,10 +143,10 @@ else
   build_target_slice "aarch64-apple-darwin"
   build_target_slice "x86_64-apple-darwin"
 
-  ARM_HUB="${TARGET_DIR}/aarch64-apple-darwin/${PROFILE_DIR}/synthmod"
-  X86_HUB="${TARGET_DIR}/x86_64-apple-darwin/${PROFILE_DIR}/synthmod"
-  ARM_DYLIB="${TARGET_DIR}/aarch64-apple-darwin/${PROFILE_DIR}/libsynthmod_bridge.dylib"
-  X86_DYLIB="${TARGET_DIR}/x86_64-apple-darwin/${PROFILE_DIR}/libsynthmod_bridge.dylib"
+  ARM_HUB="${TARGET_DIR}/aarch64-apple-darwin/${PROFILE_DIR}/patchscreen"
+  X86_HUB="${TARGET_DIR}/x86_64-apple-darwin/${PROFILE_DIR}/patchscreen"
+  ARM_DYLIB="${TARGET_DIR}/aarch64-apple-darwin/${PROFILE_DIR}/libpatchscreen_bridge.dylib"
+  X86_DYLIB="${TARGET_DIR}/x86_64-apple-darwin/${PROFILE_DIR}/libpatchscreen_bridge.dylib"
 
   echo "[build-universal-macos] Merging Universal 2 Mach-O binaries via lipo -create ..."
   "${LIPO_BIN}" -create "${ARM_HUB}" "${X86_HUB}" -output "${MERGED_HUB}"
@@ -167,11 +167,11 @@ write_generic_plist() {
 <plist version="1.0">
   <dict>
     <key>CFBundleExecutable</key>
-    <string>SynthModBridge</string>
+    <string>PatchScreenBridge</string>
     <key>CFBundleIdentifier</key>
     <string>${bundle_id}</string>
     <key>CFBundleName</key>
-    <string>SynthMod Bridge</string>
+    <string>PatchScreen Bridge</string>
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleShortVersionString</key>
@@ -189,28 +189,28 @@ write_generic_plist() {
 PLIST
 }
 
-CLAP_DIR="${OUT_DIR}/SynthModBridge.clap"
+CLAP_DIR="${OUT_DIR}/PatchScreenBridge.clap"
 mkdir -p "${CLAP_DIR}/Contents/MacOS"
-cp "${MERGED_DYLIB}" "${CLAP_DIR}/Contents/MacOS/SynthModBridge"
-write_generic_plist "${CLAP_DIR}/Contents/Info.plist" "com.patchscreen.synthmod-bridge.clap"
+cp "${MERGED_DYLIB}" "${CLAP_DIR}/Contents/MacOS/PatchScreenBridge"
+write_generic_plist "${CLAP_DIR}/Contents/Info.plist" "com.patchscreen.bridge.clap"
 printf "BNDL????" > "${CLAP_DIR}/Contents/PkgInfo"
 
-VST3_DIR="${OUT_DIR}/SynthModBridge.vst3"
+VST3_DIR="${OUT_DIR}/PatchScreenBridge.vst3"
 mkdir -p "${VST3_DIR}/Contents/MacOS"
-cp "${MERGED_DYLIB}" "${VST3_DIR}/Contents/MacOS/SynthModBridge"
-write_generic_plist "${VST3_DIR}/Contents/Info.plist" "com.patchscreen.synthmod-bridge.vst3"
+cp "${MERGED_DYLIB}" "${VST3_DIR}/Contents/MacOS/PatchScreenBridge"
+write_generic_plist "${VST3_DIR}/Contents/Info.plist" "com.patchscreen.bridge.vst3"
 printf "BNDL????" > "${VST3_DIR}/Contents/PkgInfo"
 
-AU_DIR="${OUT_DIR}/SynthModBridge.component"
+AU_DIR="${OUT_DIR}/PatchScreenBridge.component"
 mkdir -p "${AU_DIR}/Contents/MacOS"
-cp "${MERGED_DYLIB}" "${AU_DIR}/Contents/MacOS/SynthModBridge"
+cp "${MERGED_DYLIB}" "${AU_DIR}/Contents/MacOS/PatchScreenBridge"
 cp "${PLIST_SRC}" "${AU_DIR}/Contents/Info.plist"
 printf "BNDL????" > "${AU_DIR}/Contents/PkgInfo"
 
 # ---------------------------------------------------------------------------
 # Verify Mach-O slices & deployment target load commands (`lipo -info` + `otool -l`)
 # ---------------------------------------------------------------------------
-for mach_bin in "${MERGED_HUB}" "${CLAP_DIR}/Contents/MacOS/SynthModBridge"; do
+for mach_bin in "${MERGED_HUB}" "${CLAP_DIR}/Contents/MacOS/PatchScreenBridge"; do
   INFO_OUT="$("${LIPO_BIN}" -info "${mach_bin}")"
   echo "[build-universal-macos] lipo -info: ${INFO_OUT}"
   if [[ "${MODE}" == "universal" ]]; then

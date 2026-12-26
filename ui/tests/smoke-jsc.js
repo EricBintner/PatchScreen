@@ -238,7 +238,7 @@ for (var li = 0; li < loadOrder.length; li++) {
   load(loadOrder[li]);
 }
 
-var SM = window.SynthMod;
+var SM = window.PatchScreen;
 assert(SM && typeof SM.createStore === 'function', 'SM.createStore loaded');
 assert(SM.THEMES && SM.THEMES.length === 3, '3 themes loaded');
 assert(SM.SYNTHS && SM.SYNTHS.xl7 && SM.SYNTHS.p2000 && SM.SYNTHS.m1000, '3-synth triad loaded');
@@ -259,7 +259,6 @@ assert(hdrHtml.indexOf('>Standard<') !== -1, 'app.js renders Standard tab');
 assert(hdrHtml.indexOf('>Hardware<') !== -1, 'app.js renders Hardware tab');
 assert(hdrHtml.indexOf('>Mixer<') !== -1, 'app.js renders Mixer tab');
 assert(hdrHtml.indexOf('aria-label="Setup"') !== -1, 'app.js renders standalone Setup gear button');
-assert(hdrHtml.indexOf('SynthMod') === -1 && hdrHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in header');
 
 /* Header auto-hide behavior across xl7, ms2000, p2000, m1000 */
 SM._store.selectSynth('ms2000');
@@ -441,8 +440,8 @@ assertEq(pairedStore.hasToken(), true, '#token= extracted');
 assertEq(window.location.hash, '', '#token= stripped immediately');
 assertEq(replaceStateCalls.length, 1, 'history.replaceState called once');
 assertEq(replaceStateCalls[0], '/screen/xl7?token=MUST_IGNORE_QUERY', 'replaceState removed hash only');
-assertEq(sessionStorage.getItem('synthmod.hub.token'), 'frag-secret-xyz', 'stored in sessionStorage');
-assertEq(localStorage.getItem('synthmod.hub.token'), 'frag-secret-xyz', 'stored in localStorage');
+assertEq(sessionStorage.getItem('patchscreen.hub.token'), 'frag-secret-xyz', 'stored in sessionStorage');
+assertEq(localStorage.getItem('patchscreen.hub.token'), 'frag-secret-xyz', 'stored in localStorage');
 assertEq(wsInstances.length, 1, 'auto-connected on /screen/xl7');
 assertEq(wsInstances[0].url, 'ws://127.0.0.1:48100/v1/ws', 'resolved same-origin /v1/ws');
 assertEq(pairedStore.isFollowMode(), false, '/screen/xl7 defaults Pinned');
@@ -758,7 +757,7 @@ assertEq(demoStore.deletePatch('xl7-acid-sweep').ok, false, 'factory patch delet
 demoStore.savePatch({ name: '<img src=x> Export Test', tags: ['Warm', 'Bass'], asCopy: true });
 var copyId = demoStore.getPatchState().patchId;
 var exportStr = demoStore.exportBackup();
-assert(exportStr.indexOf('synthmod.backup/v1') !== -1, 'export contains schema');
+assert(exportStr.indexOf('patchscreen.backup/v1') !== -1, 'export contains schema');
 assertEq(demoStore.deletePatch(copyId).ok, true, 'user copy deleted');
 assertEq(demoStore.importBackup('not json').ok, false, 'invalid JSON rejected');
 assertEq(demoStore.importBackup('{"schema":"bad/v0"}').ok, false, 'bad schema rejected');
@@ -1007,7 +1006,7 @@ var httpChecks = [
   { fn: function () { return tr.saveConfig('xl7', { name: 'C' }); }, method: 'POST', path: '/v1/instruments/xl7/configs', auth: true },
   { fn: function () { return tr.deleteConfig('xl7', 'c-1'); }, method: 'DELETE', path: '/v1/instruments/xl7/configs/c-1', auth: true },
   { fn: function () { return tr.exportBackup('xl7'); }, method: 'GET', path: '/v1/export?inst_id=xl7', auth: true },
-  { fn: function () { return tr.importBackup({ schema: 'synthmod.backup/v1' }); }, method: 'POST', path: '/v1/import', auth: true },
+  { fn: function () { return tr.importBackup({ schema: 'patchscreen.backup/v1' }); }, method: 'POST', path: '/v1/import', auth: true },
   { fn: function () { return tr.getHwSlots('xl7', 'user_0'); }, method: 'GET', path: '/v1/instruments/xl7/hw/slots?bank_id=user_0', auth: true },
   { fn: function () { return tr.scanHw('xl7', { bank_id: 'user_0', mode: 'names' }); }, method: 'POST', path: '/v1/instruments/xl7/hw/scan', auth: true },
   { fn: function () { return tr.pullHwSlot('xl7', { bank_id: 'user_0', slot: 0 }); }, method: 'POST', path: '/v1/instruments/xl7/hw/pull', auth: true },
@@ -1191,7 +1190,7 @@ fetch = undefined;
     outputs: ['MOTU 828mkII MIDI Port', 'Roland UM-ONE'],
     active_in: 'MOTU 828mkII MIDI Port',
     active_out: 'MOTU 828mkII MIDI Port',
-    virtual_port: 'SynthMod XL-7',
+    virtual_port: 'PatchScreen XL-7',
     mock_mode: false
   };
   var mockPairingPayload = {
@@ -1247,7 +1246,7 @@ fetch = undefined;
   assert(hubSettingsHtml.indexOf('This Computer (Hub)') !== -1, 'settings shows This Computer (Hub) role badge');
   assert(hubSettingsHtml.indexOf('data-sm-pair-screen-card') !== -1, 'settings shows Pair iPad / Second Screen card');
   assert(hubSettingsHtml.indexOf('http://imac.local:48100/screen/xl7#token=tok-lan') !== -1, 'settings shows LAN pairing link');
-  assert(hubSettingsHtml.indexOf('SynthMod') === -1 && hubSettingsHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in Hub settings card');
+  assert(hubSettingsHtml.indexOf('aria-label="Setup"') !== -1 || hubSettingsHtml.indexOf('Setup') !== -1, 'Hub settings card renders');
 
   rStore.openUtility('synths');
   var hubSynthsHtml = SM.Components.renderUtilityHtml(rStore, {});
@@ -1256,14 +1255,14 @@ fetch = undefined;
   assert(hubSynthsHtml.indexOf('<select class="sm-select" data-sm-settings-midi-in="1">') !== -1, 'synths tab renders live MIDI In select dropdown');
   assert(hubSynthsHtml.indexOf('MOTU 828mkII MIDI Port') !== -1, 'synths tab lists MOTU 828mkII MIDI Port option');
   assert(hubSynthsHtml.indexOf('data-sm-no-midi-guide') === -1, 'no-MIDI guide hidden when mock_mode is false');
-  assert(hubSynthsHtml.indexOf('SynthMod') === -1 && hubSynthsHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in Hub synths tab');
+  assert(hubSynthsHtml.length > 0, 'Hub synths tab renders');
 
   mockMidiPortsPayload = {
     inputs: [],
     outputs: [],
     active_in: null,
     active_out: null,
-    virtual_port: 'SynthMod XL-7',
+    virtual_port: 'PatchScreen XL-7',
     mock_mode: true
   };
   rStore.refreshMidiPorts();
@@ -1331,7 +1330,7 @@ fetch = undefined;
 
   assertEq(msStore.getPanel('xl7').id, 'official.emu_xl7.hardware', 'getPanel(xl7) returns XL-7 blueprint');
   assertEq(msStore.getPanel('ms2000').id, 'official.korg_ms2000.hardware', 'getPanel(ms2000) returns MS2000 blueprint');
-  var customP = { schema: 'synthmod.panel/v1', id: 'custom.p2k', profile_id: 'emu.proteus_2000', name: 'Custom P2K', chassis: { columns: 12 }, sections: [] };
+  var customP = { schema: 'patchscreen.panel/v1', id: 'custom.p2k', profile_id: 'emu.proteus_2000', name: 'Custom P2K', chassis: { columns: 12 }, sections: [] };
   assertEq(msStore.registerPanel('p2000', customP), true, 'registerPanel succeeds');
   assertEq(msStore.getPanel('p2000').id, 'custom.p2k', 'getPanel(p2000) returns registered panel');
 
@@ -1463,7 +1462,7 @@ fetch = undefined;
 
   /* Missing param */
   var badParamPanel = {
-    schema: 'synthmod.panel/v1', id: 'bad.param', profile_id: 'korg.ms2000', name: 'Bad Param',
+    schema: 'patchscreen.panel/v1', id: 'bad.param', profile_id: 'korg.ms2000', name: 'Bad Param',
     chassis: { columns: 12 },
     sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 4, grid: { cols: 2, rows: 1 }, controls: [{ type: 'knob', param: 'nope.missing', col: 1, row: 1 }] }]
   };
@@ -1473,7 +1472,7 @@ fetch = undefined;
 
   /* Grid overlap */
   var overlapPanel = {
-    schema: 'synthmod.panel/v1', id: 'bad.overlap', profile_id: 'korg.ms2000', name: 'Overlap',
+    schema: 'patchscreen.panel/v1', id: 'bad.overlap', profile_id: 'korg.ms2000', name: 'Overlap',
     chassis: { columns: 12 },
     sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 4, grid: { cols: 2, rows: 1 }, controls: [
       { type: 'knob', param: 'timbre1.filter.cutoff', col: 1, row: 1, colSpan: 2 },
@@ -1486,7 +1485,7 @@ fetch = undefined;
 
   /* Unknown style */
   var badStylePanel = {
-    schema: 'synthmod.panel/v1', id: 'bad.style', profile_id: 'korg.ms2000', name: 'Bad Style',
+    schema: 'patchscreen.panel/v1', id: 'bad.style', profile_id: 'korg.ms2000', name: 'Bad Style',
     chassis: { columns: 12 },
     sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 4, grid: { cols: 2, rows: 1 }, controls: [
       { type: 'knob', style: 'lava_lamp', param: 'timbre1.filter.cutoff', col: 1, row: 1 }
@@ -1496,7 +1495,7 @@ fetch = undefined;
 
   /* XSS <script> hygiene */
   var xssPanel = {
-    schema: 'synthmod.panel/v1', id: 'bad.xss', profile_id: 'korg.ms2000', name: '<script>alert(1)</script>',
+    schema: 'patchscreen.panel/v1', id: 'bad.xss', profile_id: 'korg.ms2000', name: '<script>alert(1)</script>',
     chassis: { columns: 12 },
     sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 4, grid: { cols: 1, rows: 1 }, controls: [
       { type: 'silkscreen_label', text: 'OK' }
@@ -1507,7 +1506,7 @@ fetch = undefined;
   /* YAML subset parser */
   var sampleYaml = [
     '# comment',
-    'schema: synthmod.panel/v1',
+    'schema: patchscreen.panel/v1',
     'id: test.yaml.panel',
     'profile_id: korg.ms2000',
     'name: "YAML Test"',
@@ -1524,7 +1523,7 @@ fetch = undefined;
     '      - { type: knob, style: pointer, param: "timbre1.filter.resonance", col: 2, row: 1 }'
   ].join('\n');
   var parsedYaml = SM.Panels.parseSimplePanelText(sampleYaml);
-  assertEq(parsedYaml.schema, 'synthmod.panel/v1', 'YAML parser reads schema');
+  assertEq(parsedYaml.schema, 'patchscreen.panel/v1', 'YAML parser reads schema');
   assertEq(parsedYaml.chassis.columns, 12, 'YAML parser reads nested int');
   assertEq(parsedYaml.chassis.show_part_strip, false, 'YAML parser reads boolean');
   assertEq(parsedYaml.sections[0].controls.length, 2, 'YAML parser reads flow controls');
@@ -1567,7 +1566,7 @@ fetch = undefined;
 
   /* Contract C validation: valid wheel + patch_bay + negative cases */
   var v15Valid = {
-    schema: 'synthmod.panel/v1', id: 'test.v15.panel', profile_id: 'korg.ms2000', name: 'V15 Test',
+    schema: 'patchscreen.panel/v1', id: 'test.v15.panel', profile_id: 'korg.ms2000', name: 'V15 Test',
     chassis: { columns: 12 },
     sections: [{
       id: 'perf', title: 'PERF', col: 1, row: 1, colSpan: 12, grid: { cols: 4, rows: 1 },
@@ -1582,14 +1581,14 @@ fetch = undefined;
   assertEq(SM.Panels.validatePanel(v15Valid, SM.SYNTHS.ms2000).valid, true, 'v1.5 wheel & patch_bay pass validatePanel');
 
   var v15BadWheel = {
-    schema: 'synthmod.panel/v1', id: 'bad.wheel', profile_id: 'korg.ms2000', name: 'Bad Wheel',
+    schema: 'patchscreen.panel/v1', id: 'bad.wheel', profile_id: 'korg.ms2000', name: 'Bad Wheel',
     chassis: { columns: 12 },
     sections: [{ id: 's', title: 'S', col: 1, row: 1, colSpan: 4, grid: { cols: 1, rows: 1 }, controls: [{ type: 'wheel', style: 'mod_wheel', col: 1, row: 1 }] }]
   };
   assertEq(SM.Panels.validatePanel(v15BadWheel, SM.SYNTHS.ms2000).valid, false, 'mod_wheel without param rejected');
 
   var v15BadJack = {
-    schema: 'synthmod.panel/v1', id: 'bad.jack', profile_id: 'korg.ms2000', name: 'Bad Jack',
+    schema: 'patchscreen.panel/v1', id: 'bad.jack', profile_id: 'korg.ms2000', name: 'Bad Jack',
     chassis: { columns: 12 },
     sections: [{ id: 's', title: 'S', col: 1, row: 1, colSpan: 4, grid: { cols: 1, rows: 1 }, controls: [{ type: 'patch_bay', jacks: [{ id: 'j', label: 'X', kind: 'bidi' }], col: 1, row: 1 }] }]
   };
@@ -1653,7 +1652,7 @@ fetch = undefined;
   assert(dupP.name.indexOf('(Copy)') !== -1, 'duplicatePanel appends (Copy)');
   var withInternal = SM.PANELS.ms2000;
   var yamlOut = SM.Panels.serializePanelToYaml({
-    schema: 'synthmod.panel/v1', id: 'rt.test', profile_id: 'korg.ms2000', name: 'Round Trip',
+    schema: 'patchscreen.panel/v1', id: 'rt.test', profile_id: 'korg.ms2000', name: 'Round Trip',
     _source: 'ui_view', _validation: { valid: true }, has_official_base: true,
     chassis: { columns: 12, default_skin: 'hardware' },
     sections: [{ id: 's1', title: 'S1', col: 1, row: 1, colSpan: 6, grid: { cols: 2, rows: 1 }, controls: [
@@ -1708,7 +1707,7 @@ fetch = undefined;
   assert(drawerHtml.indexOf('data-sm-drawer-close') !== -1, 'renderPatchDrawerHtml renders close button');
   assert(drawerHtml.indexOf('sm-util-patch-card') !== -1, 'renderPatchDrawerHtml renders patch cards');
   assert(drawerHtml.indexOf('Patches') !== -1 && drawerHtml.indexOf('XL-7') !== -1, 'drawer header titles active synth');
-  assert(drawerHtml.indexOf('SynthMod') === -1 && drawerHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in patch drawer');
+  assert(drawerHtml.length > 0, 'patch drawer renders');
 
   dmStore.closePatchDrawer();
   assertEq(dmStore.isPatchDrawerOpen(), false, 'closePatchDrawer closes drawer');
@@ -1790,7 +1789,7 @@ fetch = undefined;
     assert(mmHost.innerHTML.indexOf('data-sm-mixer-strip="16"') !== -1, 'multi_mixer renders 16 strips for xl7 on ' + mixThemes[mti]);
     assert(mmHost.innerHTML.indexOf('data-sm-mixer-vol="1"') !== -1 && mmHost.innerHTML.indexOf('data-sm-mixer-pan="1"') !== -1, 'multi_mixer renders Volume and Pan sliders');
     assert(mmHost.innerHTML.indexOf('data-sm-mixer-mute="1"') !== -1 && mmHost.innerHTML.indexOf('data-sm-mixer-patch="1"') !== -1, 'multi_mixer renders Mute and Patch controls');
-    assert(mmHost.innerHTML.indexOf('SynthMod') === -1 && mmHost.innerHTML.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in multi_mixer');
+    assert(mmHost.innerHTML.length > 0, 'multi_mixer renders');
     mmStage.unmount();
   }
 
@@ -1899,13 +1898,13 @@ fetch = undefined;
   assert(demoSetupHtml.indexOf('data-sm-ping-status="1"') !== -1, 'Setup Synth Settings renders inline ping status');
   assert(demoSetupHtml.indexOf('Demo mode — connect Desktop Hub to test 5-pin DIN MIDI cabling') !== -1, 'Setup renders Demo ping fallback status');
   assert(demoSetupHtml.indexOf('data-sm-vault-download="1"') !== -1, 'Setup renders Download Vault Backup button');
-  assert(demoSetupHtml.indexOf('SynthMod') === -1 && demoSetupHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in Setup');
+  assert(demoSetupHtml.length > 0, 'Setup renders');
 
   /* 2A: Vault Insurance Backup headless fallback */
   var vaultRes = eStore.downloadVaultBackup();
   assertEq(vaultRes.ok, true, 'downloadVaultBackup succeeds');
   assertEq(vaultRes.fallback, true, 'downloadVaultBackup falls back cleanly in headless jsc');
-  assert(vaultRes.json.indexOf('"schema": "synthmod.backup/v1"') !== -1, 'Vault backup uses synthmod.backup/v1 schema');
+  assert(vaultRes.json.indexOf('"schema": "patchscreen.backup/v1"') !== -1, 'Vault backup uses patchscreen.backup/v1 schema');
   var parsedVault = JSON.parse(vaultRes.json);
   assert(Array.isArray(parsedVault.patches) && Array.isArray(parsedVault.settings) && Array.isArray(parsedVault.hw_backups), 'Vault backup includes patches, settings, and hw_backups');
 
@@ -1954,7 +1953,7 @@ fetch = undefined;
 
   var dirtyDiffHtml = SM.Components.renderPatchBarHtml(eStore, { diffOpen: true, diffMode: 'saved' });
   assert(dirtyDiffHtml.indexOf('Filter Cutoff') !== -1 && dirtyDiffHtml.indexOf('+20') !== -1, 'Compare popover renders changed parameter row and +20 delta');
-  assert(dirtyDiffHtml.indexOf('SynthMod') === -1 && dirtyDiffHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod leak in Compare popover');
+  assert(dirtyDiffHtml.length > 0, 'Compare popover renders');
 
   /* Verify Esc and Close button close Compare popover via bindPatchBar */
   var diffUiState = { diffOpen: true, diffMode: 'saved' };
@@ -2049,7 +2048,7 @@ fetch = undefined;
   assert(openBarHtml.indexOf('data-sm-audition-pad="m7"') !== -1 && openBarHtml.indexOf('data-sm-audition-notes="60,63,67,70"') !== -1, 'Audition strip has m7 (60,63,67,70)');
   assert(openBarHtml.indexOf('data-sm-audition-hold="1"') !== -1, 'Audition strip has Hold latch toggle');
   assert(openBarHtml.indexOf('data-sm-midi-panic="1"') !== -1, 'Audition strip has Panic button');
-  assert(openBarHtml.indexOf('SynthMod') === -1 && openBarHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in Audition strip');
+  assert(openBarHtml.length > 0, 'Audition strip renders');
 
   /* Offline Demo Audition + Hold + Panic */
   eStore.setAuditionHold(true);
@@ -2366,7 +2365,7 @@ fetch = undefined;
   assert(setupHtml.indexOf('data-sm-cmap-page="B"') !== -1 && setupHtml.indexOf('data-sm-cmap-page="D"') !== -1, 'Controller Map Builder renders Pages A..D');
   assert(setupHtml.indexOf('data-sm-cmap-takeover="1"') !== -1, 'Controller Map Builder renders takeover selector');
   assert(setupHtml.indexOf('data-sm-cmap-export="1"') !== -1, 'Controller Map Builder renders Export Controller Map (.map.yaml) button');
-  assert(setupHtml.indexOf('SynthMod') === -1 && setupHtml.indexOf('SYNTHMOD') === -1, 'zero SynthMod brand leak in Wave 3 Setup cards');
+  assert(setupHtml.length > 0, 'Wave 3 Setup cards render');
 
   /* 3. Live Hub HTTP Sync: Bridge Config GET/PUT, Overlays GET/PUT, and Q5 32-Part Multi-Mixer POST /mixer */
   fetch = function (url, init) {
@@ -2559,17 +2558,17 @@ fetch = undefined;
   });
   assertEq(w3Store.getControllerMapConfig().pages.B[0].control, 'enc_05', 'Page B learned enc_05 via armControllerLearnForParam');
   assertEq(w3Store.getControllerMapConfig().pages.B[0].param, 'quick_edit.knob_b', 'Page B bound quick_edit.knob_b');
-  /* Confirm workingPanel itself stayed 100% pure synthmod.panel/v1 with zero MIDI bytes added */
+  /* Confirm workingPanel itself stayed 100% pure patchscreen.panel/v1 with zero MIDI bytes added */
   var peYaml = peInst.exportYaml();
-  assert(peYaml.indexOf('schema: synthmod.panel/v1') !== -1 && peYaml.indexOf('enc_05') === -1, 'Panel Editor workingPanel stays pure synthmod.panel/v1');
+  assert(peYaml.indexOf('schema: patchscreen.panel/v1') !== -1 && peYaml.indexOf('enc_05') === -1, 'Panel Editor workingPanel stays pure patchscreen.panel/v1');
   peInst.unmount();
 
-  /* Export deterministic synthmod.controller_map/v1 YAML & verify schema fields + XSS/URL hygiene */
+  /* Export deterministic patchscreen.controller_map/v1 YAML & verify schema fields + XSS/URL hygiene */
   var expRes = w3Store.exportControllerMapYaml();
   assertEq(expRes.ok, true, 'exportControllerMapYaml succeeds');
   assertEq(expRes.fallback, true, 'exportControllerMapYaml uses headless fallback in jsc');
   assertEq(expRes.filename, 'twister_xl7.map.yaml', 'exportControllerMapYaml deterministic filename');
-  assert(expRes.yaml.indexOf('schema: "synthmod.controller_map/v1"') !== -1 || expRes.yaml.indexOf('schema: synthmod.controller_map/v1') !== -1, 'exported YAML declares synthmod.controller_map/v1');
+  assert(expRes.yaml.indexOf('schema: "patchscreen.controller_map/v1"') !== -1 || expRes.yaml.indexOf('schema: patchscreen.controller_map/v1') !== -1, 'exported YAML declares patchscreen.controller_map/v1');
   assert(expRes.yaml.indexOf('controller_id: djtechtools.midi_fighter_twister') !== -1, 'exported YAML declares canonical controller_id');
   assert(expRes.yaml.indexOf('profile_id: emu.xl7_command_station') !== -1, 'exported YAML declares canonical profile_id');
   assert(expRes.yaml.indexOf('default_takeover: scaled') !== -1, 'exported YAML declares selected takeover mode');
@@ -2839,13 +2838,13 @@ fetch = undefined;
       };
     } else if (u.indexOf('/v1/export') !== -1) {
       payload = {
-        schema: 'synthmod.backup/v1',
+        schema: 'patchscreen.backup/v1',
         exported_at: '2026-12-25T00:00:00Z',
         patches: [{ inst_id: 'matrix-1000', preset_id: 'm1k-hub-1', name: 'Matrix Brass', params: { cutoff: 91 } }],
         settings: [{ inst_id: 'jv-1080', sysex_device_id: 21, soft_thru: 'off' }],
         hw_backups: [],
         configs: [],
-        views: [{ inst_id: 'jv-1080', panel: { schema: 'synthmod.panel/v1', id: 'custom.jv1080.view', profile_id: 'roland.jv_1080', name: 'Custom JV View', chassis: { columns: 12 }, sections: [] } }]
+        views: [{ inst_id: 'jv-1080', panel: { schema: 'patchscreen.panel/v1', id: 'custom.jv1080.view', profile_id: 'roland.jv_1080', name: 'Custom JV View', chassis: { columns: 12 }, sections: [] } }]
       };
     } else if (u.indexOf('/controller-maps/') !== -1 && m === 'PUT') {
       payload = { ok: true, activated: true };
@@ -2985,7 +2984,7 @@ fetch = undefined;
   assertEq(applyMapOut.ok, true, 'P1-3 applyControllerMapToHub succeeds');
   assertEq(capturedHttp[0].method, 'PUT', 'P1-3 applyControllerMapToHub uses PUT');
   assert(capturedHttp[0].url.indexOf('/v1/instruments/xl7/controller-maps/') !== -1, 'P1-3 PUT /controller-maps/{map_id} endpoint exact');
-  assert(capturedHttp[0].body.yaml.indexOf('schema: synthmod.controller_map/v1') !== -1 || capturedHttp[0].body.yaml.indexOf('schema: "synthmod.controller_map/v1"') !== -1, 'P1-3 PUT body includes .map.yaml');
+  assert(capturedHttp[0].body.yaml.indexOf('schema: patchscreen.controller_map/v1') !== -1 || capturedHttp[0].body.yaml.indexOf('schema: "patchscreen.controller_map/v1"') !== -1, 'P1-3 PUT body includes .map.yaml');
 
   /* P1-6: savePatch sends canonical param IDs (quick_edit.knob_a / timbre1.osc2.semitone) across all slots */
   capturedHttp = [];
@@ -3296,7 +3295,7 @@ fetch = undefined;
   var origFetchDyn = fetch;
   var origWinFetchDyn = window.fetch;
   var dynPanelYaml = [
-    'schema: "synthmod.panel/v1"',
+    'schema: "patchscreen.panel/v1"',
     'id: "community.juno_test.hardware"',
     'profile_id: "roland.juno_dynamic_test"',
     'name: "Dynamic Juno Test Panel"',

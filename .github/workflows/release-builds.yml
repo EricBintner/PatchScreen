@@ -41,20 +41,20 @@ jobs:
       - name: Build Universal 2 Hub + DAW Bridge bundles (CLAP, VST3, AUv2)
         run: ./scripts/build-universal-macos.sh --universal
 
-      - name: Validate Universal 2 AUv2 component (plutil + auval aumf smbr SMod)
+      - name: Validate Universal 2 AUv2 component (plutil + auval aumf psbr PScr)
         shell: bash
         run: |
           set -euo pipefail
-          plutil -lint target/universal/SynthModBridge.component/Contents/Info.plist
-          plutil -lint target/universal/SynthModBridge.clap/Contents/Info.plist
-          plutil -lint target/universal/SynthModBridge.vst3/Contents/Info.plist
-          grep -q "<string>aumf</string>" target/universal/SynthModBridge.component/Contents/Info.plist
+          plutil -lint target/universal/PatchScreenBridge.component/Contents/Info.plist
+          plutil -lint target/universal/PatchScreenBridge.clap/Contents/Info.plist
+          plutil -lint target/universal/PatchScreenBridge.vst3/Contents/Info.plist
+          grep -q "<string>aumf</string>" target/universal/PatchScreenBridge.component/Contents/Info.plist
           mkdir -p "${HOME}/Library/Audio/Plug-Ins/Components"
-          rm -rf "${HOME}/Library/Audio/Plug-Ins/Components/SynthModBridge.component"
-          cp -R target/universal/SynthModBridge.component "${HOME}/Library/Audio/Plug-Ins/Components/SynthModBridge.component"
+          rm -rf "${HOME}/Library/Audio/Plug-Ins/Components/PatchScreenBridge.component"
+          cp -R target/universal/PatchScreenBridge.component "${HOME}/Library/Audio/Plug-Ins/Components/PatchScreenBridge.component"
           killall -9 AudioComponentRegistrar 2>/dev/null || true
-          auval -v aumf smbr SMod
-          rm -rf "${HOME}/Library/Audio/Plug-Ins/Components/SynthModBridge.component"
+          auval -v aumf psbr PScr
+          rm -rf "${HOME}/Library/Audio/Plug-Ins/Components/PatchScreenBridge.component"
 
       - name: Assemble Universal 2 PatchScreen.app
         run: ./scripts/build-macos-app.sh --universal
@@ -67,10 +67,10 @@ jobs:
           rm -rf "${STAGE}" target/release-dist/PatchScreen-macos-universal2.zip
           mkdir -p "${STAGE}/DAW-Plugins"
           cp -R target/macos-app/PatchScreen.app "${STAGE}/PatchScreen.app"
-          cp target/universal/synthmod "${STAGE}/synthmod"
-          cp -R target/universal/SynthModBridge.clap "${STAGE}/DAW-Plugins/SynthModBridge.clap"
-          cp -R target/universal/SynthModBridge.vst3 "${STAGE}/DAW-Plugins/SynthModBridge.vst3"
-          cp -R target/universal/SynthModBridge.component "${STAGE}/DAW-Plugins/SynthModBridge.component"
+          cp target/universal/patchscreen "${STAGE}/patchscreen"
+          cp -R target/universal/PatchScreenBridge.clap "${STAGE}/DAW-Plugins/PatchScreenBridge.clap"
+          cp -R target/universal/PatchScreenBridge.vst3 "${STAGE}/DAW-Plugins/PatchScreenBridge.vst3"
+          cp -R target/universal/PatchScreenBridge.component "${STAGE}/DAW-Plugins/PatchScreenBridge.component"
           cp README.md SYNTHS.md "${STAGE}/"
           ditto -c -k --sequesterRsrc --keepParent "${STAGE}" target/release-dist/PatchScreen-macos-universal2.zip
           ls -lh target/release-dist/PatchScreen-macos-universal2.zip
@@ -139,7 +139,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Build synthmod-hub & synthmod-bridge (${{ matrix.target }})
+      - name: Build patchscreen-hub & patchscreen-bridge (${{ matrix.target }})
         shell: bash
         run: |
           set -euo pipefail
@@ -151,7 +151,7 @@ jobs:
             export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
             export CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
           fi
-          cargo build --release -p synthmod-hub -p synthmod-bridge --target "${{ matrix.target }}"
+          cargo build --release -p patchscreen-hub -p patchscreen-bridge --target "${{ matrix.target }}"
 
       - name: Package Linux release tarball
         shell: bash
@@ -160,12 +160,12 @@ jobs:
           NAME="${{ matrix.archive_name }}"
           STAGE="target/release-dist/${NAME}"
           rm -rf "${STAGE}" "target/release-dist/${NAME}.tar.gz"
-          mkdir -p "${STAGE}/DAW-Plugins/SynthModBridge.vst3/Contents/${{ matrix.vst3_arch }}"
-          cp "target/${{ matrix.target }}/release/synthmod" "${STAGE}/synthmod"
-          chmod +x "${STAGE}/synthmod"
-          cp "target/${{ matrix.target }}/release/libsynthmod_bridge.so" "${STAGE}/DAW-Plugins/SynthModBridge.clap"
-          cp "target/${{ matrix.target }}/release/libsynthmod_bridge.so" \
-            "${STAGE}/DAW-Plugins/SynthModBridge.vst3/Contents/${{ matrix.vst3_arch }}/SynthModBridge.so"
+          mkdir -p "${STAGE}/DAW-Plugins/PatchScreenBridge.vst3/Contents/${{ matrix.vst3_arch }}"
+          cp "target/${{ matrix.target }}/release/patchscreen" "${STAGE}/patchscreen"
+          chmod +x "${STAGE}/patchscreen"
+          cp "target/${{ matrix.target }}/release/libpatchscreen_bridge.so" "${STAGE}/DAW-Plugins/PatchScreenBridge.clap"
+          cp "target/${{ matrix.target }}/release/libpatchscreen_bridge.so" \
+            "${STAGE}/DAW-Plugins/PatchScreenBridge.vst3/Contents/${{ matrix.vst3_arch }}/PatchScreenBridge.so"
           cp -R ui "${STAGE}/ui"
           rm -rf "${STAGE}/ui/tests"
           cp -R profiles "${STAGE}/profiles"
@@ -199,8 +199,8 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Build synthmod-hub & synthmod-bridge (Windows x86_64)
-        run: cargo build --release -p synthmod-hub -p synthmod-bridge --target x86_64-pc-windows-msvc
+      - name: Build patchscreen-hub & patchscreen-bridge (Windows x86_64)
+        run: cargo build --release -p patchscreen-hub -p patchscreen-bridge --target x86_64-pc-windows-msvc
 
       - name: Package Windows release zip
         shell: pwsh
@@ -209,10 +209,10 @@ jobs:
           $Name = "PatchScreen-windows-x86_64"
           $Stage = "target/release-dist/$Name"
           if (Test-Path $Stage) { Remove-Item -Recurse -Force $Stage }
-          New-Item -ItemType Directory -Force -Path "$Stage/DAW-Plugins/SynthModBridge.vst3/Contents/x86_64-win" | Out-Null
-          Copy-Item "target/x86_64-pc-windows-msvc/release/synthmod.exe" "$Stage/synthmod.exe"
-          Copy-Item "target/x86_64-pc-windows-msvc/release/synthmod_bridge.dll" "$Stage/DAW-Plugins/SynthModBridge.clap"
-          Copy-Item "target/x86_64-pc-windows-msvc/release/synthmod_bridge.dll" "$Stage/DAW-Plugins/SynthModBridge.vst3/Contents/x86_64-win/SynthModBridge.vst3"
+          New-Item -ItemType Directory -Force -Path "$Stage/DAW-Plugins/PatchScreenBridge.vst3/Contents/x86_64-win" | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/patchscreen.exe" "$Stage/patchscreen.exe"
+          Copy-Item "target/x86_64-pc-windows-msvc/release/patchscreen_bridge.dll" "$Stage/DAW-Plugins/PatchScreenBridge.clap"
+          Copy-Item "target/x86_64-pc-windows-msvc/release/patchscreen_bridge.dll" "$Stage/DAW-Plugins/PatchScreenBridge.vst3/Contents/x86_64-win/PatchScreenBridge.vst3"
           Copy-Item -Recurse "ui" "$Stage/ui"
           if (Test-Path "$Stage/ui/tests") { Remove-Item -Recurse -Force "$Stage/ui/tests" }
           Copy-Item -Recurse "profiles" "$Stage/profiles"

@@ -1217,6 +1217,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "patchscreen-bridge"
+version = "0.1.0"
+dependencies = [
+ "atomic_float 1.1.0",
+ "clap-wrapper",
+ "nih_plug",
+ "patchscreen-core",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "tungstenite 0.26.2",
+]
+
+[[package]]
+name = "patchscreen-core"
+version = "0.1.0"
+dependencies = [
+ "csv",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "yaml_serde",
+]
+
+[[package]]
+name = "patchscreen-engine"
+version = "0.1.0"
+dependencies = [
+ "patchscreen-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "patchscreen-hub"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "futures-util",
+ "mdns-sd",
+ "midir",
+ "patchscreen-core",
+ "patchscreen-engine",
+ "rand",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "tower-http",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1622,66 +1682,6 @@ name = "sync_wrapper"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
-
-[[package]]
-name = "synthmod-bridge"
-version = "0.1.0"
-dependencies = [
- "atomic_float 1.1.0",
- "clap-wrapper",
- "nih_plug",
- "rtrb",
- "serde",
- "serde_json",
- "synthmod-core",
- "tungstenite 0.26.2",
-]
-
-[[package]]
-name = "synthmod-core"
-version = "0.1.0"
-dependencies = [
- "csv",
- "serde",
- "serde_json",
- "sha2",
- "thiserror",
- "yaml_serde",
-]
-
-[[package]]
-name = "synthmod-engine"
-version = "0.1.0"
-dependencies = [
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "synthmod-core",
- "thiserror",
-]
-
-[[package]]
-name = "synthmod-hub"
-version = "0.1.0"
-dependencies = [
- "axum",
- "clap",
- "futures-util",
- "mdns-sd",
- "midir",
- "rand",
- "serde",
- "serde_json",
- "sha2",
- "subtle",
- "synthmod-core",
- "synthmod-engine",
- "thiserror",
- "tokio",
- "tokio-tungstenite 0.26.2",
- "tower-http",
-]
 
 [[package]]
 name = "termcolor"

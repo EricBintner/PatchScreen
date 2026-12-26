@@ -1,8 +1,8 @@
-# Clean-room Roland SR-JV80-04 Vintage Synth expansion board overlay (synthmod.overlay/v1).
+# Clean-room Roland SR-JV80-04 Vintage Synth expansion board overlay (patchscreen.overlay/v1).
 # Adapted from public Roland JV-1080 MIDI Implementation (Bank Select CC0=84, Tone Wave Group DT1 03 00 10 01..02)
 # and eclab/edisyn RolandJV880 (d17e899, Apache-2.0).
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted banks bundled.
-schema: synthmod.overlay/v1
+schema: patchscreen.overlay/v1
 id: roland.sr_jv80.vintage
 name: "Roland SR-JV80-04 Vintage Synth Expansion Board"
 kind: synth_board

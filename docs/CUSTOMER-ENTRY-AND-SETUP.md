@@ -13,10 +13,10 @@
 
 PatchScreen deliberately **does not** wrap itself in Electron or Tauri:
 
-1. **PatchScreen Hub (`synthmod`):** A tiny, standalone **native Rust background binary** (a few megabytes, zero bundled Chromium/WebView runtime). It owns the USB-to-MIDI port directly via OS MIDI (`CoreMIDI` on macOS, `ALSA` on Linux, Windows MIDI) and serves a local HTTP + WebSocket endpoint on port `48100`.
+1. **PatchScreen Hub (`patchscreen`):** A tiny, standalone **native Rust background binary** (a few megabytes, zero bundled Chromium/WebView runtime). It owns the USB-to-MIDI port directly via OS MIDI (`CoreMIDI` on macOS, `ALSA` on Linux, Windows MIDI) and serves a local HTTP + WebSocket endpoint on port `48100`.
 2. **Browser Control Surface (`ui/`):** Zero-build, zero-dependency **HTML / CSS / ES2017 JavaScript** served directly by the Hub. Because it avoids modern framework bloat and avoids browser `WebMIDI` (which Apple blocks in iPad/macOS Safari), **any browser as old as Safari 12** (10-year-old iPads, 2012 Intel Macs, Linux kiosks) runs the interface at 60 fps.
 3. **Lightweight Native Launcher (`.app` / Menu-Bar Helper — Customer Packaging Target):** Non-technical musicians never open Terminal. On macOS, a tiny Universal Binary `.app` wrapper starts the Hub daemon in the background, auto-detects the USB-to-MIDI port, and opens the paired browser window (or displays a QR code for a secondary tablet/laptop).
-4. **Optional DAW Bridge (`SynthModBridge.component` / `.vst3` / `.clap`):** Standard audio plugin bundles that talk to the Hub over localhost WebSockets (`127.0.0.1:48100`) so Logic Pro, Reason, Ableton, or REAPER can save and recall hardware patches with the song project—without opening or fighting over MIDI ports.
+4. **Optional DAW Bridge (`PatchScreenBridge.component` / `.vst3` / `.clap`):** Standard audio plugin bundles that talk to the Hub over localhost WebSockets (`127.0.0.1:48100`) so Logic Pro, Reason, Ableton, or REAPER can save and recall hardware patches with the song project—without opening or fighting over MIDI ports.
 
 ---
 
@@ -65,7 +65,7 @@ Customers arrive with one of two studio setups (plus the natural hybrid bridge b
 ```text
 [ Vintage 5-Pin Synth ] ◄──(DIN IN/OUT)──► [ USB-to-MIDI ] ──(USB)──► [ Main Studio Computer ]
          │                                                               ├── PatchScreen Hub (:48100)
-   (1/4" Analog Audio)                                                   ├── Virtual Port ("SynthMod <Synth>")
+   (1/4" Analog Audio)                                                   ├── Virtual Port ("PatchScreen <Synth>")
          ▼                                                               └── DAW + PatchScreen Bridge Plugin
 [ Audio Interface ──► DAW ]                                                       ▲
                                                                                   │ (Local Wi-Fi / Ethernet WS)
@@ -100,7 +100,7 @@ Customers arrive with one of two studio setups (plus the natural hybrid bridge b
 4. **Open Locally or Pair a Second Screen:**
    - Clicking **Open Screen** launches the default browser already authenticated via a `#token=` URL fragment (stripped immediately from the URL bar into browser storage).
    - Clicking **Pair Tablet / Old Laptop** displays a local LAN link and QR code (`http://<host>.local:48100/screen/follow#token=...`) when LAN mode is enabled.
-5. **Optional DAW Routing:** If using a DAW on the Hub computer, the customer disables the raw USB-MIDI input in DAW preferences (preventing MIDI loops) and sends DAW MIDI tracks to the Hub's **`"SynthMod <Synth>"`** virtual MIDI port, where the `Q0–Q3` priority traffic cop guarantees notes and clock always preempt SysEx knob sweeps and bulk dumps.
+5. **Optional DAW Routing:** If using a DAW on the Hub computer, the customer disables the raw USB-MIDI input in DAW preferences (preventing MIDI loops) and sends DAW MIDI tracks to the Hub's **`"PatchScreen <Synth>"`** virtual MIDI port, where the `Q0–Q3` priority traffic cop guarantees notes and clock always preempt SysEx knob sweeps and bulk dumps.
 
 ---
 
@@ -111,8 +111,8 @@ To honor the **"old synth + old computer"** mission, release builds must never a
 | Platform | Target Artifact | Architecture & Minimum Baseline | Notes |
 | :--- | :--- | :--- | :--- |
 | **macOS Hub + Launcher** | `PatchScreen.app` inside signed/notarized `.pkg` / `.dmg` | **Universal 2 Binary (`x86_64` + `arm64`)** via `lipo`; target **`MACOSX_DEPLOYMENT_TARGET=10.13`** (High Sierra) or **`10.15`** (Catalina — verify lowest floor supported by `rustc` std + `CoreMIDI` crates) | Lets 2011–2019 Intel Macs run the native Hub directly alongside Apple Silicon (`M1`–`M4+`). |
-| **macOS DAW Plugins** | `SynthModBridge.component` (AUv2), `.vst3`, `.clap` | **Universal 2 Binary (`x86_64` + `arm64`)** via `lipo` | Required so both Intel DAW hosts, Rosetta 2 hosts, and native Apple Silicon `AUHostingService` load the same bundle. |
-| **Linux (Old PCs & Pi)** | `synthmod` tarball / `.deb` + `systemd --user` unit | `x86_64-unknown-linux-gnu` + `aarch64-unknown-linux-gnu` (Raspberry Pi 3/4/5) | Ideal for repurposing 10–15-year-old laptops or headless Pi MIDI appliances. |
+| **macOS DAW Plugins** | `PatchScreenBridge.component` (AUv2), `.vst3`, `.clap` | **Universal 2 Binary (`x86_64` + `arm64`)** via `lipo` | Required so both Intel DAW hosts, Rosetta 2 hosts, and native Apple Silicon `AUHostingService` load the same bundle. |
+| **Linux (Old PCs & Pi)** | `patchscreen` tarball / `.deb` + `systemd --user` unit | `x86_64-unknown-linux-gnu` + `aarch64-unknown-linux-gnu` (Raspberry Pi 3/4/5) | Ideal for repurposing 10–15-year-old laptops or headless Pi MIDI appliances. |
 | **Windows** | `PatchScreen-Setup.exe` / `.msi` | `x86_64-pc-windows-msvc` (Win 10+) | Uses `midir` WinMM (+ `loopMIDI` or Windows MIDI Services `winmidi2` for virtual DAW ports). |
 | **Any Browser Screen** | Served by Hub (`ui/`) | **ES2017 / Safari 12+ baseline** (zero Node/bundler required; no WebMIDI, no ResizeObserver, no Flexbox `gap`) | Covers iOS 12–15 vintage iPads, old macOS Safari/Chrome/Firefox, and lightweight Linux kiosk browsers. |
 

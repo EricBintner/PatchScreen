@@ -1,4 +1,4 @@
-/* SynthMod Backend Transport Adapter (synthmod.wire/v0.1)
+/* PatchScreen Backend Transport Adapter (patchscreen.wire/v0.1)
  * Single source of truth for all Hub WebSocket, Bearer HTTP, 0x53 framing,
  * fragment-only pairing token handling, reconnect backoff, echo suppression,
  * and outbound 30-60 Hz throttling (docs/SPEC.md §3.1-§3.5).
@@ -7,8 +7,8 @@
 (function () {
   'use strict';
 
-  var SM = (window.SynthMod = window.SynthMod || {});
-  var TOKEN_STORAGE_KEY = 'synthmod.hub.token';
+  var SM = (window.PatchScreen = window.PatchScreen || {});
+  var TOKEN_STORAGE_KEY = 'patchscreen.hub.token';
   var ECHO_WINDOW_MS = 200;
   var THROTTLE_MS = 20; /* ~50 Hz (within 30-60 Hz spec window) */
   var RECONNECT_BASE_MS = 500;
@@ -784,7 +784,7 @@
       });
     }
 
-    /* Matches WireMessage::ControlRename in crates/synthmod-core/src/wire.rs verbatim */
+    /* Matches WireMessage::ControlRename in crates/patchscreen-core/src/wire.rs verbatim */
     function sendControlRename(instId, paramIndex, label, meta) {
       var m = meta || {};
       var paramId = m.paramId || m.key || String(paramIndex);

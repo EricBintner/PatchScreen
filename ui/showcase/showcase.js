@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var SM = (window.SynthMod = window.SynthMod || {});
+  var SM = (window.PatchScreen = window.PatchScreen || {});
 
   function esc(str) {
     if (SM.Dom && typeof SM.Dom.escapeHtml === 'function') {
@@ -44,7 +44,7 @@
 
   function makeFallbackSampleBlueprint() {
     return JSON.stringify({
-      schema: 'synthmod.panel/v1',
+      schema: 'patchscreen.panel/v1',
       id: 'sandbox.demo.panel',
       profile_id: 'emu.xl7_command_station',
       name: 'Sandbox Demo Faceplate',

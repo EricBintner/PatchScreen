@@ -1,7 +1,7 @@
 # Clean-room starter template: S0 Generic CC-Only Synth (software-only patch library)
 # Copy to profiles/<manufacturer>_<model>.synth.yaml and customize.
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.1
+schema: patchscreen.profile/v0.1
 meta:
   id: template.s0_cc_only
   manufacturer: Generic

@@ -2,7 +2,7 @@
 # Demonstrates bank_container: pull entire bank -> backup -> splice 1 slot -> recompute checksum -> write bank.
 # Synthetic 2-slot mini-bank for clean-room golden verification; replace with real bank geometry (e.g. 32 slots).
 # No factory ROM waveforms, firmware, or copyrighted patch banks bundled.
-schema: synthmod.profile/v0.1
+schema: patchscreen.profile/v0.1
 meta:
   id: template.s2_bank_container
   manufacturer: Generic

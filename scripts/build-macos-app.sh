@@ -8,7 +8,7 @@
 #       PkgInfo                    (APPL????)
 #       MacOS/
 #         PatchScreen              (Native/Universal 2 Mach-O launcher starting Hub & opening :48100)
-#         synthmod                 (Native/Universal 2 synthmod Hub daemon & CLI binary)
+#         patchscreen                 (Native/Universal 2 patchscreen Hub daemon & CLI binary)
 #       Resources/
 #         ui/                      (Safari-12 ES2017 web faceplate runtime)
 #         profiles/                (Clean-room .synth.yaml profiles, CSVs & overlays)
@@ -23,11 +23,11 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-10.15}"
-PROFILE="${SYNTHMOD_APP_PROFILE:-release}"
-TARGET_DIR="${SYNTHMOD_APP_TARGET_DIR:-${REPO_ROOT}/target/macos-app-build}"
-OUT_DIR="${SYNTHMOD_APP_OUT_DIR:-${REPO_ROOT}/target/macos-app}"
+PROFILE="${PATCHSCREEN_APP_PROFILE:-release}"
+TARGET_DIR="${PATCHSCREEN_APP_TARGET_DIR:-${REPO_ROOT}/target/macos-app-build}"
+OUT_DIR="${PATCHSCREEN_APP_OUT_DIR:-${REPO_ROOT}/target/macos-app}"
 APP_DIR="${OUT_DIR}/PatchScreen.app"
-APP_VERSION="${SYNTHMOD_APP_VERSION:-0.1.0}"
+APP_VERSION="${PATCHSCREEN_APP_VERSION:-0.1.0}"
 
 MODE="native"
 for arg in "$@"; do
@@ -121,11 +121,11 @@ PROFILE_FLAG="$(cargo_profile_flag)"
 
 build_hub_slice() {
   local triple="$1"
-  echo "[build-macos-app] Compiling synthmod-hub for ${triple} (MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}) ..."
+  echo "[build-macos-app] Compiling patchscreen-hub for ${triple} (MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}) ..."
   if [[ -n "${PROFILE_FLAG}" ]]; then
-    "${CARGO_BIN}" build -p synthmod-hub "${PROFILE_FLAG}" --target "${triple}" --target-dir "${TARGET_DIR}"
+    "${CARGO_BIN}" build -p patchscreen-hub "${PROFILE_FLAG}" --target "${triple}" --target-dir "${TARGET_DIR}"
   else
-    "${CARGO_BIN}" build -p synthmod-hub --target "${triple}" --target-dir "${TARGET_DIR}"
+    "${CARGO_BIN}" build -p patchscreen-hub --target "${triple}" --target-dir "${TARGET_DIR}"
   fi
 }
 
@@ -162,7 +162,7 @@ extern char **environ;
 
 static volatile sig_atomic_t g_child_pid = 0;
 static volatile sig_atomic_t g_stop_requested = 0;
-static char g_synthmod_bin[PATH_MAX];
+static char g_patchscreen_bin[PATH_MAX];
 
 static int hub_port_is_listening(unsigned short port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -202,8 +202,8 @@ static void redirect_logs_if_gui_launch(void) {
     }
 }
 
-/* Spawns `synthmod token --url --port 48100` directly via posix_spawn (ZERO /bin/sh). */
-static int capture_pairing_url(const char *synthmod_bin, char *out_url, size_t out_cap) {
+/* Spawns `patchscreen token --url --port 48100` directly via posix_spawn (ZERO /bin/sh). */
+static int capture_pairing_url(const char *patchscreen_bin, char *out_url, size_t out_cap) {
     if (!out_url || out_cap == 0) {
         return 0;
     }
@@ -225,7 +225,7 @@ static int capture_pairing_url(const char *synthmod_bin, char *out_url, size_t o
     posix_spawn_file_actions_addclose(&actions, pipefd[1]);
 
     char *tok_argv[] = {
-        (char *)synthmod_bin,
+        (char *)patchscreen_bin,
         "token",
         "--url",
         "--port",
@@ -234,7 +234,7 @@ static int capture_pairing_url(const char *synthmod_bin, char *out_url, size_t o
     };
 
     pid_t pid = 0;
-    int rc = posix_spawn(&pid, synthmod_bin, &actions, NULL, tok_argv, environ);
+    int rc = posix_spawn(&pid, patchscreen_bin, &actions, NULL, tok_argv, environ);
     posix_spawn_file_actions_destroy(&actions);
     close(pipefd[1]);
 
@@ -283,16 +283,16 @@ static void open_browser_url(const char *url) {
     }
 }
 
-static void open_authenticated_hub_in_browser(const char *synthmod_bin) {
+static void open_authenticated_hub_in_browser(const char *patchscreen_bin) {
     char url[1024];
-    if (capture_pairing_url(synthmod_bin, url, sizeof(url))) {
+    if (capture_pairing_url(patchscreen_bin, url, sizeof(url))) {
         open_browser_url(url);
     } else {
         open_browser_url("http://127.0.0.1:48100/shell/");
     }
 }
 
-/* Gracefully stops the supervised `synthmod hub` child via SIGINT -> SIGTERM -> SIGKILL. */
+/* Gracefully stops the supervised `patchscreen hub` child via SIGINT -> SIGTERM -> SIGKILL. */
 static void terminate_hub_child(void) {
     pid_t pid = (pid_t)g_child_pid;
     if (pid <= 0) {
@@ -346,7 +346,7 @@ static void tty_signal_handler(int sig) {
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
     (void)sender;
     (void)flag;
-    open_authenticated_hub_in_browser(g_synthmod_bin);
+    open_authenticated_hub_in_browser(g_patchscreen_bin);
     return NO;
 }
 
@@ -385,7 +385,7 @@ int main(int argc, char **argv) {
     char resources_dir[PATH_MAX];
     char ui_dir[PATH_MAX];
     char profiles_dir[PATH_MAX];
-    snprintf(g_synthmod_bin, sizeof(g_synthmod_bin), "%s/synthmod", macos_dir);
+    snprintf(g_patchscreen_bin, sizeof(g_patchscreen_bin), "%s/patchscreen", macos_dir);
     snprintf(resources_dir, sizeof(resources_dir), "%s/../Resources", macos_dir);
     snprintf(ui_dir, sizeof(ui_dir), "%s/ui", resources_dir);
     snprintf(profiles_dir, sizeof(profiles_dir), "%s/profiles", resources_dir);
@@ -397,9 +397,9 @@ int main(int argc, char **argv) {
         if (getcwd(cwd_buf, sizeof(cwd_buf)) && strcmp(cwd_buf, "/") == 0) {
             (void)chdir(resources_dir);
         }
-        argv[0] = g_synthmod_bin;
-        execv(g_synthmod_bin, argv);
-        perror("[PatchScreen] execv synthmod failed");
+        argv[0] = g_patchscreen_bin;
+        execv(g_patchscreen_bin, argv);
+        perror("[PatchScreen] execv patchscreen failed");
         return 1;
     }
 
@@ -408,12 +408,12 @@ int main(int argc, char **argv) {
 
     /* If Hub is already listening on 127.0.0.1:48100, open the authenticated pairing URL and exit. */
     if (hub_port_is_listening(48100)) {
-        open_authenticated_hub_in_browser(g_synthmod_bin);
+        open_authenticated_hub_in_browser(g_patchscreen_bin);
         return 0;
     }
 
     char *hub_argv[] = {
-        g_synthmod_bin,
+        g_patchscreen_bin,
         "hub",
         "--port",
         "48100",
@@ -426,14 +426,14 @@ int main(int argc, char **argv) {
     };
 
     pid_t child = 0;
-    int spawn_rc = posix_spawn(&child, g_synthmod_bin, NULL, NULL, hub_argv, environ);
+    int spawn_rc = posix_spawn(&child, g_patchscreen_bin, NULL, NULL, hub_argv, environ);
     if (spawn_rc != 0) {
-        fprintf(stderr, "[PatchScreen] posix_spawn synthmod hub failed: %s\n", strerror(spawn_rc));
+        fprintf(stderr, "[PatchScreen] posix_spawn patchscreen hub failed: %s\n", strerror(spawn_rc));
         return 1;
     }
     g_child_pid = child;
 
-    const char *no_gui = getenv("SYNTHMOD_LAUNCHER_NO_GUI");
+    const char *no_gui = getenv("PATCHSCREEN_LAUNCHER_NO_GUI");
     if (isatty(STDERR_FILENO) || (no_gui && no_gui[0] == '1')) {
         struct sigaction sa;
         memset(&sa, 0, sizeof(sa));
@@ -502,12 +502,12 @@ int main(int argc, char **argv) {
 }
 LAUNCHER_M
 
-BUNDLED_HUB="${APP_DIR}/Contents/MacOS/synthmod"
+BUNDLED_HUB="${APP_DIR}/Contents/MacOS/patchscreen"
 BUNDLED_LAUNCHER="${APP_DIR}/Contents/MacOS/PatchScreen"
 
 if [[ "${MODE}" == "native" ]]; then
   build_hub_slice "${HOST_TRIPLE}"
-  cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/synthmod" "${BUNDLED_HUB}"
+  cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/patchscreen" "${BUNDLED_HUB}"
   "${CLANG_BIN}" -O2 -Wall -Wextra -fobjc-arc \
     "-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}" \
     -framework Cocoa \
@@ -528,8 +528,8 @@ else
   build_hub_slice "x86_64-apple-darwin"
 
   "${LIPO_BIN}" -create \
-    "${TARGET_DIR}/aarch64-apple-darwin/${PROFILE_DIR}/synthmod" \
-    "${TARGET_DIR}/x86_64-apple-darwin/${PROFILE_DIR}/synthmod" \
+    "${TARGET_DIR}/aarch64-apple-darwin/${PROFILE_DIR}/patchscreen" \
+    "${TARGET_DIR}/x86_64-apple-darwin/${PROFILE_DIR}/patchscreen" \
     -output "${BUNDLED_HUB}"
 
   "${CLANG_BIN}" -O2 -Wall -Wextra -fobjc-arc \

@@ -1,9 +1,9 @@
 (function (window) {
   'use strict';
 
-  var SynthMod = window.SynthMod = window.SynthMod || {};
-  var Components = SynthMod.Components = SynthMod.Components || {};
-  var Dom = SynthMod.Dom || {};
+  var PatchScreen = window.PatchScreen = window.PatchScreen || {};
+  var Components = PatchScreen.Components = PatchScreen.Components || {};
+  var Dom = PatchScreen.Dom || {};
 
   var MOOD_TAGS = ['Acid', 'Warm', 'Bass', 'Pad', 'Lead', 'Analog', 'Airy', 'Z-Plane'];
 
@@ -37,7 +37,7 @@
   }
 
   function getAllSynths() {
-    var map = SynthMod.SYNTHS || {};
+    var map = PatchScreen.SYNTHS || {};
     var order = ['xl7', 'p2000', 'm1000', 'jv1080', 'blofeld', 'rev2', 'tx81z'];
     var list = [];
     var seen = {};
@@ -1030,9 +1030,9 @@
         ? String(pInfo.lan_urls[0])
         : '';
       if (lanUrl) {
-        var qrSvgHtml = (SynthMod.QrCode && typeof SynthMod.QrCode.renderSvg === 'function')
+        var qrSvgHtml = (PatchScreen.QrCode && typeof PatchScreen.QrCode.renderSvg === 'function')
           ? ('<div class="sm-pair-qr" data-sm-pair-qr="1">' +
-              SynthMod.QrCode.renderSvg(lanUrl, { pxSize: 132, ariaLabel: 'Pairing QR Code' }) +
+              PatchScreen.QrCode.renderSvg(lanUrl, { pxSize: 132, ariaLabel: 'Pairing QR Code' }) +
               '</div>')
           : '';
         pairSectionHtml = '' +
@@ -1125,8 +1125,8 @@
 
     var decodeFn = typeof store.decodeFrame0x53 === 'function'
       ? store.decodeFrame0x53
-      : (SynthMod.Transport && typeof SynthMod.Transport.decodeFrame0x53 === 'function'
-        ? SynthMod.Transport.decodeFrame0x53
+      : (PatchScreen.Transport && typeof PatchScreen.Transport.decodeFrame0x53 === 'function'
+        ? PatchScreen.Transport.decodeFrame0x53
         : null);
     var decoded = (buf && decodeFn) ? decodeFn(buf, { min: 0 }) : null;
     var roundTripOk = Boolean(
@@ -1238,8 +1238,8 @@
   }
 
   function getThemesList() {
-    if (Array.isArray(SynthMod.THEMES) && SynthMod.THEMES.length > 0) {
-      return SynthMod.THEMES;
+    if (Array.isArray(PatchScreen.THEMES) && PatchScreen.THEMES.length > 0) {
+      return PatchScreen.THEMES;
     }
     return [
       { id: 'hardware', name: 'Classic Hardware', desc: 'Dark charcoal faceplate, gold silkscreen & recessed OLED', swatches: ['#15161A', '#1E2026', '#EAB308', '#0A1215'] },

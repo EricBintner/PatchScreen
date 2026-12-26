@@ -2,7 +2,7 @@
 
 > **Status:** **Implemented (`C1 → C3` Shipped in Dec 25 Waves 3–4)** & Adversarial Stress-Test Reference  
 > **Date:** December 2026  
-> **Original Audit Baseline:** `feat/ux-lockin-and-controller-roadmap` (`d09b8a8`) → **Shipped Across Workspace (`105+` Rust tests, `1,735+` `smoke-jsc.js` assertions, `synthmod controller test --all` PASS)**  
+> **Original Audit Baseline:** `feat/ux-lockin-and-controller-roadmap` (`d09b8a8`) → **Shipped Across Workspace (`105+` Rust tests, `1,735+` `smoke-jsc.js` assertions, `patchscreen controller test --all` PASS)**  
 > **Product Concept:** Turn any affordable class-compliant knob/fader box (`$100–$220`) + **PatchScreen** + an old laptop/Pi/iPad into a **portable, DAW-independent synth programmer** (*"BYO Electra One / Stereoping"*) that also hands off seamlessly to DAW Total Recall.  
 > **Companion Docs:** [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [IMPLEMENTATION-PLAN.md](IMPLEMENTATION-PLAN.md) · [TODO.md](../TODO.md) · [HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md](HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md) · [ux-review/05-implementation-progress-and-open-questions.md](ux-review/05-implementation-progress-and-open-questions.md)
 
@@ -12,23 +12,23 @@
 
 All 4 prerequisite hardening cracks and all `C1 → C3` controller programmer deliverables identified below are now **implemented and verified on disk**:
 - **Prerequisites Closed (`Waves 1–3`):** Multi-vendor `is_sysex_frame` strip (`sysex_asm.rs`/`soft_thru.rs`), tightened `Profile::readiness()` (`profile.rs`), `Q2` `packet_delay_ms` floor (`mux.rs`), `Q2Serializer` `MidiNrpn` + `$addr_4b` `dt1_write` + Matrix-1000 `12/12` `sedit` + TX81Z `11/11` `vced_edit` + multi-vendor `decode_live_edit_sysex`, crossed-interval pickup (`shadow_state.rs`), Bridge `GestureBegin`/`GestureEnd` + wait-free `WsToAudioEvent` write-back, and `MidiPortPool` (`Port A+B` + `ControllerPort` + ALSA/WinMM normalization).
-- **`C1` Shipped:** [`crates/synthmod-core/src/controller.rs`](../crates/synthmod-core/src/controller.rs) + [`schemas/synthmod.controller.v1.schema.json`](../schemas/synthmod.controller.v1.schema.json) & [`schemas/synthmod.controller_map.v1.schema.json`](../schemas/synthmod.controller_map.v1.schema.json), [`crates/synthmod-engine/src/controller_router.rs`](../crates/synthmod-engine/src/controller_router.rs), and live Hub `ControllerRouter` + `controller_activity` WS broadcast (`crates/synthmod-hub/src/server.rs`).
+- **`C1` Shipped:** [`crates/patchscreen-core/src/controller.rs`](../crates/patchscreen-core/src/controller.rs) + [`schemas/patchscreen.controller.v1.schema.json`](../schemas/patchscreen.controller.v1.schema.json) & [`schemas/patchscreen.controller_map.v1.schema.json`](../schemas/patchscreen.controller_map.v1.schema.json), [`crates/patchscreen-engine/src/controller_router.rs`](../crates/patchscreen-engine/src/controller_router.rs), and live Hub `ControllerRouter` + `controller_activity` WS broadcast (`crates/patchscreen-hub/src/server.rs`).
 - **`C2` Shipped:** `ControllerRouter::poll_led_feedback` (`150 ms` active-turn TX suppression + `last_sent_ring_val` diff cache) and [`panels/emu_xl7_twister_companion.panel.yaml`](../panels/emu_xl7_twister_companion.panel.yaml) (`64/736` params across Pages `A–D`, zero MIDI bytes).
-- **`C3` Shipped:** Controller Map Builder (`ui/components/midi-learn.js`) + `Learn Knob` / `Export .map.yaml` (`ui/stages/panel-editor.js`), `synthmod controller test --all` CLI + `validate-synth-pr.yml` CI, and clean-room starter packs in [`controllers/`](../controllers/) (`djtechtools_midi_fighter_twister`, `arturia_beatstep`, `novation_launch_control_xl`, `twister_emu_xl7.map.yaml`, `twister_korg_ms2000.map.yaml`). *(The sections below preserve the original adversarial investigation and wire-math rationale.)*
+- **`C3` Shipped:** Controller Map Builder (`ui/components/midi-learn.js`) + `Learn Knob` / `Export .map.yaml` (`ui/stages/panel-editor.js`), `patchscreen controller test --all` CLI + `validate-synth-pr.yml` CI, and clean-room starter packs in [`controllers/`](../controllers/) (`djtechtools_midi_fighter_twister`, `arturia_beatstep`, `novation_launch_control_xl`, `twister_emu_xl7.map.yaml`, `twister_korg_ms2000.map.yaml`). *(The sections below preserve the original adversarial investigation and wire-math rationale.)*
 
 ---
 
 ## Executive Feasibility Verdict
 
-> **VERDICT: YES — Physically, architecturally, and economically feasible** without breaking PatchScreen's 4-crate acyclic Rust workspace, zero-Node `ES2017` Safari 12 UI, or `synthmod.panel/v1` clean-room contract — **provided** 10 explicit hardware, wire-budget, concurrency, and OS traps (plus **2 bonus code-verified cracks** discovered in the December 2026 adversarial audit) are engineered around and sequenced strictly **after** Gates `R1` and `R2`.
+> **VERDICT: YES — Physically, architecturally, and economically feasible** without breaking PatchScreen's 4-crate acyclic Rust workspace, zero-Node `ES2017` Safari 12 UI, or `patchscreen.panel/v1` clean-room contract — **provided** 10 explicit hardware, wire-budget, concurrency, and OS traps (plus **2 bonus code-verified cracks** discovered in the December 2026 adversarial audit) are engineered around and sequenced strictly **after** Gates `R1` and `R2`.
 
 **Summary of the two bonus code-verified cracks caught by the audit:**
-1. **Non-E-MU SysEx Leak on DAW Virtual Out** ([`sysex_asm.rs:98–100`](../crates/synthmod-engine/src/sysex_asm.rs#L98-L100), [`soft_thru.rs:112`](../crates/synthmod-engine/src/soft_thru.rs#L112)): `is_emu_sysex` strips **only** `F0 18 0F ... F7`. Roland (`F0 41 ...`), Yamaha (`F0 43 ...`), and Oberheim (`F0 10 ...`) SysEx frames pass straight through unfiltered to `to_daw_virtual_out`.
-2. **False-`full` Readiness Heuristic on Draft/NRPN Profiles** ([`profile.rs:820–835`](../crates/synthmod-core/src/profile.rs#L820-L835)): `Profile::readiness()` automatically returns `ProfileReadiness::Full` whenever `parameters.len() >= 25` — causing `korg_ms2000` (`81` params, `storage.verification: draft`, `44` unserialized NRPNs) to falsely report `full` readiness.
+1. **Non-E-MU SysEx Leak on DAW Virtual Out** ([`sysex_asm.rs:98–100`](../crates/patchscreen-engine/src/sysex_asm.rs#L98-L100), [`soft_thru.rs:112`](../crates/patchscreen-engine/src/soft_thru.rs#L112)): `is_emu_sysex` strips **only** `F0 18 0F ... F7`. Roland (`F0 41 ...`), Yamaha (`F0 43 ...`), and Oberheim (`F0 10 ...`) SysEx frames pass straight through unfiltered to `to_daw_virtual_out`.
+2. **False-`full` Readiness Heuristic on Draft/NRPN Profiles** ([`profile.rs:820–835`](../crates/patchscreen-core/src/profile.rs#L820-L835)): `Profile::readiness()` automatically returns `ProfileReadiness::Full` whenever `parameters.len() >= 25` — causing `korg_ms2000` (`81` params, `storage.verification: draft`, `44` unserialized NRPNs) to falsely report `full` readiness.
 
 **What works out of the box vs. what fails on `HEAD` today:**
-- **Already rock-solid (~75–80% of platform):** MIDI byte framing & port hot-rebind, `Q0 > Q1 > Q2 > Q3` arbitration, transport precedence, `handle_daw_virtual_in` single-owner fix (`c923a00`), `0x53` 12-byte binary WS framing, uncapped `store.js` parameter tables, `synthmod.panel/v1` renderer, and inline visual layout editor.
-- **Must be fixed before `C1` ships:** `Q2Serializer` lacks `CodecKind::MidiNrpn` and `Hierarchical4ByteAddr` (`dt1_write`) serialization; `PriorityMux::poll_tx` ignores `packet_delay_ms` on `Q2`; `oberheim_matrix1000` (`0/12`) and `yamaha_tx81z` (`0/11`) lack `fast_path_cc` and SysEx edit codecs; `ShadowState::hw_ghost_values` / `gesture_locks` are scalar `(part, param_index)` with exact-equality pickup matching; `synthmod-bridge` `ws_thread.rs` never forwards `GestureBegin`/`GestureEnd`.
+- **Already rock-solid (~75–80% of platform):** MIDI byte framing & port hot-rebind, `Q0 > Q1 > Q2 > Q3` arbitration, transport precedence, `handle_daw_virtual_in` single-owner fix (`c923a00`), `0x53` 12-byte binary WS framing, uncapped `store.js` parameter tables, `patchscreen.panel/v1` renderer, and inline visual layout editor.
+- **Must be fixed before `C1` ships:** `Q2Serializer` lacks `CodecKind::MidiNrpn` and `Hierarchical4ByteAddr` (`dt1_write`) serialization; `PriorityMux::poll_tx` ignores `packet_delay_ms` on `Q2`; `oberheim_matrix1000` (`0/12`) and `yamaha_tx81z` (`0/11`) lack `fast_path_cc` and SysEx edit codecs; `ShadowState::hw_ghost_values` / `gesture_locks` are scalar `(part, param_index)` with exact-equality pickup matching; `patchscreen-bridge` `ws_thread.rs` never forwards `GestureBegin`/`GestureEnd`.
 
 ---
 
@@ -69,14 +69,14 @@ Every claim below was verified directly against `HEAD` (`d09b8a8`) on disk:
 
 | Existing Capability | Verified File & Exact Line Citations | Current Strength & Reuse Role |
 | :--- | :--- | :--- |
-| **MIDI Byte Framing & Live Port Discovery / Hot-Rebind** | [`crates/synthmod-hub/src/midi_io.rs`](../crates/synthmod-hub/src/midi_io.rs) — `MidiStreamParser` (`L23`), `list_hardware_ports` (`L149`), `rebind_hardware_ports` (`L420`), `process_din_in_for_mux` (`L491`), `parse_daw_in` (`L540`) | Reuses exact byte parser, OS hot-plug enumeration, and runtime port rebinding without restarting the Hub. |
-| **Priority MUX & Vintage SysEx Rate Limiting** | [`crates/synthmod-engine/src/mux.rs`](../crates/synthmod-engine/src/mux.rs) — `PriorityMux` (`L241`), `DEFAULT_PLAYING_BPS = 625` (`L29`), `DEFAULT_IDLE_BPS = 1_250` (`L30`), `Q1_IDLE_FOR_Q2_BOOST_MS = 100` (`L31`), `Q1_IDLE_FOR_K8_BATCH_MS = 150` (`L32`), `q2_budget_bps` (`L456`), `poll_tx` (`L473–588`), `RunningStatusEncoder` (`L69–115`) | Strict `Q0 > Q1 > Q2 > Q3`, DAW transport override > `0xFA`/`0xFB`/`0xFC` (ignoring `0xF8`/`0xFE`), dirty-map coalescing (`K=1` playing / `K=8` idle). *(Gap: `Q2` lacks `packet_delay_ms` — see §3.1.)* |
-| **Authoritative State & `0x03` Ghost Pickup** | [`crates/synthmod-engine/src/shadow_state.rs`](../crates/synthmod-engine/src/shadow_state.rs) — `ShadowState` (`L74`), `values` (`L75`), `hw_ghost_values` (`L77`), `gesture_locks` (`L86`), `echo_window` (`L87`, `200 ms`), `apply_hw_param` (`L280–323`), `to_state_snapshot` (`L459–522`) | Existing `0x03` ghost lane & 200 ms echo suppression provide the wire semantics. *(Gap: scalar `(part, param_index)` key + exact-equality check — see §3.2.)* |
-| **Atomic Context-Prefixed `Q2` Serializer** | [`crates/synthmod-engine/src/q2_serializer.rs`](../crates/synthmod-engine/src/q2_serializer.rs) — `Q2Serializer` (`L59`), `compute_pairs` (`L90–172`), `serialize_single` (`L176–221`), `serialize_batch` (`L225–335`) | Ready for `MidiCc` and `StatefulContextSelect` SysEx (`param_edit`). *(Gap: lacks `MidiNrpn` & `Hierarchical4ByteAddr` — see §3.1.)* |
-| **SQLite + FTS5 Persistence** | [`crates/synthmod-engine/src/db.rs`](../crates/synthmod-engine/src/db.rs) — **7 relational tables** (`presets` `L24`, `instrument_prefs` `L64`, `saved_configs` `L81`, `slot_leases` `L98`, `ui_views` `L116`, `hw_slots` `L125`, `hw_slot_backups` `L140`) + **1 FTS5 virtual table** (`presets_fts` `L41`) = **8 DDL tables** | Existing `instrument_prefs` and `ui_views` patterns make adding controller preferences/mappings trivial (zero breaking migration). |
-| **Profile Schema & Addressed SysEx Helper** | [`crates/synthmod-core/src/profile.rs`](../crates/synthmod-core/src/profile.rs) — `ProfileReadiness` (`L85–90`), `AddressingStrategy` (`L211–217`), `CodecKind` (`L238–242`), `readiness()` (`L820–835`), `encode_param_edit` (`L857–901`), `encode_addressed_sysex` (`L940–996`), `decode_sysex_frame` (`L1003–1070`) | `encode_addressed_sysex` (`$addr_4b`, `$data`, `$checksum`) **already exists** and only needs wiring into `Q2Serializer`. |
-| **Single-Owner DAW Virtual In Routing** | [`crates/synthmod-hub/src/server.rs`](../crates/synthmod-hub/src/server.rs) — `handle_daw_virtual_in` (`L466–468`), `handle_daw_virtual_in_for` (`L474–517`, fixed in `c923a00`), `handle_raw_din_in` (`L258–462`), `drain_mux_locked` (`L533–541`) | Eliminated N× note duplication by routing strictly to `target_inst_id` or `slot_to_inst.get(&0)`. *(Gap: soft-thru picks `.find(\|i\| i.online)` at `L267`.)* |
-| **Declarative Panel Schema & Validator** | [`schemas/synthmod.panel.v1.schema.json`](../schemas/synthmod.panel.v1.schema.json) · [`crates/synthmod-core/src/panel.rs`](../crates/synthmod-core/src/panel.rs) — `PanelSpec` (`L116`), `ControlSpec` (`L218`), `validate_panel` (`L410`), `to_canonical_yaml` (`L360`) | Validated closed contract with XSS/URL hygiene ready for pure scribble-strip companion panels. |
+| **MIDI Byte Framing & Live Port Discovery / Hot-Rebind** | [`crates/patchscreen-hub/src/midi_io.rs`](../crates/patchscreen-hub/src/midi_io.rs) — `MidiStreamParser` (`L23`), `list_hardware_ports` (`L149`), `rebind_hardware_ports` (`L420`), `process_din_in_for_mux` (`L491`), `parse_daw_in` (`L540`) | Reuses exact byte parser, OS hot-plug enumeration, and runtime port rebinding without restarting the Hub. |
+| **Priority MUX & Vintage SysEx Rate Limiting** | [`crates/patchscreen-engine/src/mux.rs`](../crates/patchscreen-engine/src/mux.rs) — `PriorityMux` (`L241`), `DEFAULT_PLAYING_BPS = 625` (`L29`), `DEFAULT_IDLE_BPS = 1_250` (`L30`), `Q1_IDLE_FOR_Q2_BOOST_MS = 100` (`L31`), `Q1_IDLE_FOR_K8_BATCH_MS = 150` (`L32`), `q2_budget_bps` (`L456`), `poll_tx` (`L473–588`), `RunningStatusEncoder` (`L69–115`) | Strict `Q0 > Q1 > Q2 > Q3`, DAW transport override > `0xFA`/`0xFB`/`0xFC` (ignoring `0xF8`/`0xFE`), dirty-map coalescing (`K=1` playing / `K=8` idle). *(Gap: `Q2` lacks `packet_delay_ms` — see §3.1.)* |
+| **Authoritative State & `0x03` Ghost Pickup** | [`crates/patchscreen-engine/src/shadow_state.rs`](../crates/patchscreen-engine/src/shadow_state.rs) — `ShadowState` (`L74`), `values` (`L75`), `hw_ghost_values` (`L77`), `gesture_locks` (`L86`), `echo_window` (`L87`, `200 ms`), `apply_hw_param` (`L280–323`), `to_state_snapshot` (`L459–522`) | Existing `0x03` ghost lane & 200 ms echo suppression provide the wire semantics. *(Gap: scalar `(part, param_index)` key + exact-equality check — see §3.2.)* |
+| **Atomic Context-Prefixed `Q2` Serializer** | [`crates/patchscreen-engine/src/q2_serializer.rs`](../crates/patchscreen-engine/src/q2_serializer.rs) — `Q2Serializer` (`L59`), `compute_pairs` (`L90–172`), `serialize_single` (`L176–221`), `serialize_batch` (`L225–335`) | Ready for `MidiCc` and `StatefulContextSelect` SysEx (`param_edit`). *(Gap: lacks `MidiNrpn` & `Hierarchical4ByteAddr` — see §3.1.)* |
+| **SQLite + FTS5 Persistence** | [`crates/patchscreen-engine/src/db.rs`](../crates/patchscreen-engine/src/db.rs) — **7 relational tables** (`presets` `L24`, `instrument_prefs` `L64`, `saved_configs` `L81`, `slot_leases` `L98`, `ui_views` `L116`, `hw_slots` `L125`, `hw_slot_backups` `L140`) + **1 FTS5 virtual table** (`presets_fts` `L41`) = **8 DDL tables** | Existing `instrument_prefs` and `ui_views` patterns make adding controller preferences/mappings trivial (zero breaking migration). |
+| **Profile Schema & Addressed SysEx Helper** | [`crates/patchscreen-core/src/profile.rs`](../crates/patchscreen-core/src/profile.rs) — `ProfileReadiness` (`L85–90`), `AddressingStrategy` (`L211–217`), `CodecKind` (`L238–242`), `readiness()` (`L820–835`), `encode_param_edit` (`L857–901`), `encode_addressed_sysex` (`L940–996`), `decode_sysex_frame` (`L1003–1070`) | `encode_addressed_sysex` (`$addr_4b`, `$data`, `$checksum`) **already exists** and only needs wiring into `Q2Serializer`. |
+| **Single-Owner DAW Virtual In Routing** | [`crates/patchscreen-hub/src/server.rs`](../crates/patchscreen-hub/src/server.rs) — `handle_daw_virtual_in` (`L466–468`), `handle_daw_virtual_in_for` (`L474–517`, fixed in `c923a00`), `handle_raw_din_in` (`L258–462`), `drain_mux_locked` (`L533–541`) | Eliminated N× note duplication by routing strictly to `target_inst_id` or `slot_to_inst.get(&0)`. *(Gap: soft-thru picks `.find(\|i\| i.online)` at `L267`.)* |
+| **Declarative Panel Schema & Validator** | [`schemas/patchscreen.panel.v1.schema.json`](../schemas/patchscreen.panel.v1.schema.json) · [`crates/patchscreen-core/src/panel.rs`](../crates/patchscreen-core/src/panel.rs) — `PanelSpec` (`L116`), `ControlSpec` (`L218`), `validate_panel` (`L410`), `to_canonical_yaml` (`L360`) | Validated closed contract with XSS/URL hygiene ready for pure scribble-strip companion panels. |
 | **Compact 12-Byte `0x53` Binary WS Protocol** | [`ui/shell/transport.js`](../ui/shell/transport.js) · [`docs/SPEC.md`](SPEC.md) §3.4 | Zero-GC binary frames drive Safari 12+ iPad scribble-strips at 60 fps alongside hardware feedback. |
 | **Uncapped Dynamic Parameter Store** | [`ui/shell/store.js`](../ui/shell/store.js) (`3,916` lines) — `uiSlotToWireIndex = new Array(count)` (`L137`), `paramKeyToSlot` (`L141–159`) | Already lifted past 16 slots — handles 81 (`ms2000`), 736 (`xl7`), or 3,000+ parameters cleanly. |
 | **Universal Renderer & Inline Visual Editor** | [`ui/stages/panel-renderer.js`](../ui/stages/panel-renderer.js) (`1,490` lines; `SM.Stages.register('panel_renderer', ...)` `L1489`) · [`ui/stages/panel-editor.js`](../ui/stages/panel-editor.js) (`1,699` lines; `serializePanelToYaml` `L317`, `SM.PanelEditor` `L1694`) | Renders `4×4`, `8×2`, `8×3 + faders` grids natively in Safari 12+ and supports copy-on-edit drag/nudge + deterministic YAML export. |
@@ -92,7 +92,7 @@ Each point below tries to **break** the Dedicated Controller Programmer concept 
 ### Trap 1 — `Q2Serializer` Codec Gap, Missing `Q2` `packet_delay_ms` & 31.25 kbps UART Budgets
 
 **How it breaks today (verified against `HEAD`):**
-Inspecting `crates/synthmod-engine/src/q2_serializer.rs` (`L90–221`) and all 5 reference `profiles/*.synth.yaml` files reveals **4 of 5 profiles cannot serialize all of their parameters today**:
+Inspecting `crates/patchscreen-engine/src/q2_serializer.rs` (`L90–221`) and all 5 reference `profiles/*.synth.yaml` files reveals **4 of 5 profiles cannot serialize all of their parameters today**:
 
 | Profile (`profiles/*.synth.yaml`) | Params | `readiness()` | `two_way` | Strategy / Codecs | `packet_delay_ms` (`min/max/def/safe/dump`) | What Actually Works on `HEAD` Today |
 | :--- | :---: | :---: | :---: | :--- | :---: | :--- |
@@ -181,13 +181,13 @@ A user turns Encoder 1 on a *Midi Fighter Twister* → Hub updates `ShadowState`
 
 **How it breaks:**
 Four writers can mutate `(part 1, filter.cutoff)` simultaneously: (1) desk USB knob box, (2) iPad touchscreen drag, (3) synth's own physical knob, and (4) Logic/Reason automation lane. Without clear identity and gesture leases, DAW automation snaps the knob mid-turn or two surfaces fight endlessly.
-- **Hidden dependency verified in `#118`:** `plugins/synthmod-bridge/src/ws_thread.rs:483–484` explicitly **drops** `WireMessage::GestureBegin` and `WireMessage::GestureEnd` (`=> {}`) and never pushes them to `WsToAudioEvent` (`rt_queue.rs:50–56`).
+- **Hidden dependency verified in `#118`:** `plugins/patchscreen-bridge/src/ws_thread.rs:483–484` explicitly **drops** `WireMessage::GestureBegin` and `WireMessage::GestureEnd` (`=> {}`) and never pushes them to `WsToAudioEvent` (`rt_queue.rs:50–56`).
 
 **Non-negotiable fix:**
 1. Every attached hardware controller registers a deterministic client identity `client_id = "ctrl:<controller_id>"` (distinct from `"screen:<n>"` and `"daw:<n>"`).
 2. Turning a physical knob acquires/refreshes a **rolling `250 ms` auto-renewing gesture lease** via `ShadowState::begin_gesture("ctrl:<id>", part, idx, now_ms)`. Every subsequent tick extends `expires_at_ms = now_ms + 250`; when idle for `250 ms`, the Hub automatically commits `end_gesture` so locks never hang (well under the `2,000 ms` screen TTL).
 3. Enforce strict precedence: **Active touch/knob gesture lock (1) > `daw_bridge` automation (2) > idle screen/CLI (3)**.
-4. **Gate `R2.2` prerequisite:** Wire `WsToAudioEvent::GestureBegin` / `GestureEnd` in `plugins/synthmod-bridge/src/ws_thread.rs` so DAW Touch/Latch automation recording responds cleanly to both touchscreen drags and desk controller turns.
+4. **Gate `R2.2` prerequisite:** Wire `WsToAudioEvent::GestureBegin` / `GestureEnd` in `plugins/patchscreen-bridge/src/ws_thread.rs` so DAW Touch/Latch automation recording responds cleanly to both touchscreen drags and desk controller turns.
 
 ---
 
@@ -227,21 +227,21 @@ Four writers can mutate `(part 1, filter.cutoff)` simultaneously: (1) desk USB k
 
 ---
 
-### Trap 7 — Clean-Room 3-File Schema Separation (Protecting `synthmod.panel/v1` & `AGENTS.md` Rule #1)
+### Trap 7 — Clean-Room 3-File Schema Separation (Protecting `patchscreen.panel/v1` & `AGENTS.md` Rule #1)
 
 **How it breaks:**
-Dumping MIDI CC numbers, relative encoder modes, or USB port names inside `panels/*.panel.yaml` would **break** the clean-room `synthmod.panel/v1` contract (zero MIDI bytes, zero JS/CSS in panels) and violate `AGENTS.md` Rule #1.
+Dumping MIDI CC numbers, relative encoder modes, or USB port names inside `panels/*.panel.yaml` would **break** the clean-room `patchscreen.panel/v1` contract (zero MIDI bytes, zero JS/CSS in panels) and violate `AGENTS.md` Rule #1.
 
 **Non-negotiable fix — Strict 3-file separation:**
-1. **`controllers/<model>.controller.yaml`** (`synthmod.controller/v1`) — Hardware truth of the knob/fader box (**zero synth params**): physical IDs, default CC/note, relative/absolute mode, LED-ring feedback rule, bank buttons.
-2. **`maps/<synth>_on_<controller>.map.yaml`** (`synthmod.controller_map/v1`) — Binding table (**zero layout pixels, zero SysEx bytes**): pages `A–D`, `part_target`, takeover mode, center-snap, hysteresis, mapped to canonical `profile` `param` IDs.
-3. **`panels/<synth>_on_<controller>.panel.yaml`** (`synthmod.panel/v1`) — Optional **pure** companion scribble-strip layout (`tab_group` pages `A–D` mirroring the map; **zero MIDI bytes**; validates unchanged under `synthmod panel test`).
+1. **`controllers/<model>.controller.yaml`** (`patchscreen.controller/v1`) — Hardware truth of the knob/fader box (**zero synth params**): physical IDs, default CC/note, relative/absolute mode, LED-ring feedback rule, bank buttons.
+2. **`maps/<synth>_on_<controller>.map.yaml`** (`patchscreen.controller_map/v1`) — Binding table (**zero layout pixels, zero SysEx bytes**): pages `A–D`, `part_target`, takeover mode, center-snap, hysteresis, mapped to canonical `profile` `param` IDs.
+3. **`panels/<synth>_on_<controller>.panel.yaml`** (`patchscreen.panel/v1`) — Optional **pure** companion scribble-strip layout (`tab_group` pages `A–D` mirroring the map; **zero MIDI bytes**; validates unchanged under `patchscreen panel test`).
 
 **Concrete draft snippet — `controllers/twister_4x4.controller.yaml`:**
 ```yaml
 # Clean-room hardware controller blueprint (MIT OR Apache-2.0)
 # Zero synth-specific parameters or copyrighted assets.
-schema: synthmod.controller/v1
+schema: patchscreen.controller/v1
 id: djtt.midi_fighter_twister.4x4
 name: "Midi Fighter Twister (4x4)"
 match:
@@ -270,7 +270,7 @@ controls:
 ```yaml
 # Clean-room controller <-> synth mapping (MIT OR Apache-2.0)
 # Zero USB port names, zero SysEx bytes, zero pixel layout coordinates.
-schema: synthmod.controller_map/v1
+schema: patchscreen.controller_map/v1
 id: official.xl7_on_twister
 controller_id: djtt.midi_fighter_twister.4x4
 profile_id: emu.xl7_command_station
@@ -328,12 +328,12 @@ PatchScreen explicitly targets repurposed 2011 iMacs, `$35` Raspberry Pi 3/4 box
 ### Trap 10 — Strict Non-Interference with v0.1 MVP Gates (`R1`/`R2`) & Real-Time Audio Thread
 
 **How it breaks:**
-- Pulling controller routing into `plugins/synthmod-bridge` risks adding heap allocations, locks, or threads near the DAW real-time audio callback.
+- Pulling controller routing into `plugins/patchscreen-bridge` risks adding heap allocations, locks, or threads near the DAW real-time audio callback.
 - Building controller features before Gate `R1` (physical XL-7 DIN MIDI) and Gate `R2` (Logic Pro / Reason Total Recall) delays shipping the core MVP and hides real hardware bugs.
 - Leaving `Profile::readiness()` (`profile.rs:820–835`) broken deceives musicians and controllers into thinking `korg_ms2000` (`44` broken NRPNs, `draft` storage) is `full`-ready!
 
 **Non-negotiable fix:**
-1. **Zero changes to `synthmod-bridge` audio path:** Controller routing lives 100% inside `synthmod-hub` + `synthmod-engine` + `synthmod-core`. The plugin only receives standard `0x53` deltas and (after `R2.2`) `GestureBegin`/`GestureEnd`.
+1. **Zero changes to `patchscreen-bridge` audio path:** Controller routing lives 100% inside `patchscreen-hub` + `patchscreen-engine` + `patchscreen-core`. The plugin only receives standard `0x53` deltas and (after `R2.2`) `GestureBegin`/`GestureEnd`.
 2. **Fix `Profile::readiness()` heuristic** (`profile.rs:820–835`): check actual Q2-serializable coverage (don't auto-promote to `Full` when any parameter lacks a working wire codec or `storage.verification == draft`).
 3. **Hard sequencing rule:** Zero `C1` code merges until `R1.1–R1.3` (physical E-MU XL-7 DIN verified) and `R2.1–R2.3` (Logic/Reason Total Recall + `GestureBegin`/`GestureEnd` in `ws_thread.rs`) are green.
 
@@ -343,9 +343,9 @@ PatchScreen explicitly targets repurposed 2011 iMacs, `$35` Raspberry Pi 3/4 box
 
 | Crate / Layer | New / Extended Modules | Exact Responsibilities |
 | :--- | :--- | :--- |
-| **`synthmod-core`** | `src/controller.rs` *(new)* · `schemas/synthmod.controller.v1.schema.json` · `schemas/synthmod.controller_map.v1.schema.json` · `src/wire.rs` · `src/profile.rs` | Load/validate `.controller.yaml` & `.map.yaml` (clean-room hygiene checks, param ID lookup against `Profile`), add `WireMessage::ControllerActivity`, fix `Profile::readiness()` heuristic, wire `encode_addressed_sysex` helper for `Q2Serializer`. |
-| **`synthmod-engine`** | `src/controller_router.rs` *(new)* · `src/q2_serializer.rs` · `src/mux.rs` · `src/shadow_state.rs` · `src/soft_thru.rs` · `src/db.rs` | Per-`(controller_id, control_id)` raw state, `pickup`/`scaled`/`jump`, crossed-interval pickup (`shadow_state.rs:297`), 3 relative decoders, accel curve, bipolar center-snap, enum hysteresis, `150 ms` feedback suppression + diff cache, `packet_delay_ms` on `Q2`, `CodecKind::MidiNrpn` + `Hierarchical4ByteAddr`, general non-E-MU SysEx strip filter, optional `controller_bindings` table in SQLite. |
-| **`synthmod-hub`** | `src/midi_io.rs` (`MidiPortPool`) · `src/server.rs` · `src/cli.rs` | Multi-port USB/DIN controller lifecycle, ALSA/WinMM matcher normalization, hot-plug degraded recovery, `client_id = "ctrl:<id>"` rolling `250 ms` gesture leases, `controller_activity` WS Learn event, REST CRUD (`/v1/controllers`, `/v1/controller-maps`), CLI validator **`synthmod controller test`**. |
+| **`patchscreen-core`** | `src/controller.rs` *(new)* · `schemas/patchscreen.controller.v1.schema.json` · `schemas/patchscreen.controller_map.v1.schema.json` · `src/wire.rs` · `src/profile.rs` | Load/validate `.controller.yaml` & `.map.yaml` (clean-room hygiene checks, param ID lookup against `Profile`), add `WireMessage::ControllerActivity`, fix `Profile::readiness()` heuristic, wire `encode_addressed_sysex` helper for `Q2Serializer`. |
+| **`patchscreen-engine`** | `src/controller_router.rs` *(new)* · `src/q2_serializer.rs` · `src/mux.rs` · `src/shadow_state.rs` · `src/soft_thru.rs` · `src/db.rs` | Per-`(controller_id, control_id)` raw state, `pickup`/`scaled`/`jump`, crossed-interval pickup (`shadow_state.rs:297`), 3 relative decoders, accel curve, bipolar center-snap, enum hysteresis, `150 ms` feedback suppression + diff cache, `packet_delay_ms` on `Q2`, `CodecKind::MidiNrpn` + `Hierarchical4ByteAddr`, general non-E-MU SysEx strip filter, optional `controller_bindings` table in SQLite. |
+| **`patchscreen-hub`** | `src/midi_io.rs` (`MidiPortPool`) · `src/server.rs` · `src/cli.rs` | Multi-port USB/DIN controller lifecycle, ALSA/WinMM matcher normalization, hot-plug degraded recovery, `client_id = "ctrl:<id>"` rolling `250 ms` gesture leases, `controller_activity` WS Learn event, REST CRUD (`/v1/controllers`, `/v1/controller-maps`), CLI validator **`patchscreen controller test`**. |
 | **`ui/`** *(ES2017 / Safari 12)* | `ui/stages/panel-renderer.js` · `ui/stages/panel-editor.js` · `ui/components/utility-tabs.js` | Scribble-strip high-legibility preset (`4×4`, `8×2`, `8×3 + faders`), active page mirror (`Page A–D`), pickup indicator arc driven by `0x03`, **1-Second Physical Learn** listener consuming `controller_activity`, visual binding export to `.map.yaml` & companion `.panel.yaml`. |
 
 ---
@@ -354,7 +354,7 @@ PatchScreen explicitly targets repurposed 2011 iMacs, `$35` Raspberry Pi 3/4 box
 
 ### Topology 1 — DAWless Portable Rack + Controller + Mini-Hub / Laptop
 ```text
-[ MIDI Knob Box ] --USB--> [ Laptop / Mini-PC / Pi (synthmod-hub) ] --5-Pin DIN--> [ Matrix-1000 / P2K / XL-7 ]
+[ MIDI Knob Box ] --USB--> [ Laptop / Mini-PC / Pi (patchscreen-hub) ] --5-Pin DIN--> [ Matrix-1000 / P2K / XL-7 ]
        ^                           |  (Q0-Q3 + packet_delay_ms + Pickup + SysEx)
        +--- LED Ring Feedback -----+
             (150ms turn-suppress + diff cache)
@@ -374,7 +374,7 @@ PatchScreen explicitly targets repurposed 2011 iMacs, `$35` Raspberry Pi 3/4 box
 
 ### Topology 3 — Full Hybrid DAW Studio Coexistence
 ```text
-[ Logic / Reason / Ableton ] <--Virtual Port / AUv2·VST3·CLAP--> [ synthmod-hub ] --5-Pin DIN--> [ Synth ]
+[ Logic / Reason / Ableton ] <--Virtual Port / AUv2·VST3·CLAP--> [ patchscreen-hub ] --5-Pin DIN--> [ Synth ]
                                                                        ^
                                    [ Physical Knob Box ] --USB---------+
                                      (ctrl:<id> · 250ms rolling lease · Shared ShadowState)
@@ -389,16 +389,16 @@ PatchScreen explicitly targets repurposed 2011 iMacs, `$35` Raspberry Pi 3/4 box
 
 | Phase | Status | Scope | Concrete Exit Criterion |
 | :---: | :---: | :--- | :--- |
-| **`C1`** | **SHIPPED** | `synthmod-core/src/controller.rs` schemas (`controller/v1`, `controller_map/v1`), `ControllerRouter` (7/14-bit CC, NRPN, 3 relative modes, crossed-interval `pickup`/`scaled`/`jump`, center-snap, hysteresis, `part_target`), rolling `250 ms` `ctrl:<id>` lease, `controller_activity` WS event, `synthmod controller test` CLI. | Physical *Twister* or *LCXL* sweeps Matrix-1000 (`50 ms` / `30 ms` `v1.20` paced), JV-1080 (`DT1`), MS2000 (CC/NRPN), and XL-7 (`u14_le`) live via Hub with **zero browser open** and **zero dropped UART frames**. |
+| **`C1`** | **SHIPPED** | `patchscreen-core/src/controller.rs` schemas (`controller/v1`, `controller_map/v1`), `ControllerRouter` (7/14-bit CC, NRPN, 3 relative modes, crossed-interval `pickup`/`scaled`/`jump`, center-snap, hysteresis, `part_target`), rolling `250 ms` `ctrl:<id>` lease, `controller_activity` WS event, `patchscreen controller test` CLI. | Physical *Twister* or *LCXL* sweeps Matrix-1000 (`50 ms` / `30 ms` `v1.20` paced), JV-1080 (`DT1`), MS2000 (CC/NRPN), and XL-7 (`u14_le`) live via Hub with **zero browser open** and **zero dropped UART frames**. |
 | **`C2`** | **SHIPPED** | Bidirectional feedback (`150 ms` turn-suppression + `last_sent_ring_val` diff cache, RGB role rings, motorized faders), physical bank paging (`Page A–D`), hot-plug degraded recovery, scribble-strip companion panel (`panels/emu_xl7_twister_companion.panel.yaml`) in `panel-renderer.js`. | Switching synth/patch updates controller LED rings + wireless Safari 12 iPad scribble-strip names/units/pickup arcs with zero feedback jitter; unplug/replug recovers cleanly. |
-| **`C3`** | **SHIPPED** | 1-Second Physical Learn UI + visual map binding in `midi-learn.js` & `panel-editor.js`, `.map.yaml` export, starter packs (*Twister*, *BeatStep*, *LCXL* in `controllers/`), `validate-synth-pr.yml` CI validation step. | Zero-code community PR adds a new controller × synth map passing `synthmod controller test --all` in CI. |
+| **`C3`** | **SHIPPED** | 1-Second Physical Learn UI + visual map binding in `midi-learn.js` & `panel-editor.js`, `.map.yaml` export, starter packs (*Twister*, *BeatStep*, *LCXL* in `controllers/`), `validate-synth-pr.yml` CI validation step. | Zero-code community PR adds a new controller × synth map passing `patchscreen controller test --all` in CI. |
 
-### `synthmod controller test` CLI Validator Contract
-- Validates `.controller.yaml` against `synthmod.controller.v1.schema.json` (no duplicate `(ch, cc)`, valid feedback rules, clean-room hygiene).
-- Validates `.map.yaml` against `synthmod.controller_map.v1.schema.json` + target `.controller.yaml` + target `.synth.yaml`:
+### `patchscreen controller test` CLI Validator Contract
+- Validates `.controller.yaml` against `patchscreen.controller.v1.schema.json` (no duplicate `(ch, cc)`, valid feedback rules, clean-room hygiene).
+- Validates `.map.yaml` against `patchscreen.controller_map.v1.schema.json` + target `.controller.yaml` + target `.synth.yaml`:
   - Every bound `control_id` exists in the controller blueprint.
   - Every bound `param` exists in the synth profile **and** has a Q2-serializable codec (flags `# UNVERIFIED` / unserializable NRPN or missing `fast_path_cc`).
-  - Optional `--panel` cross-checks that every companion scribble-strip cell mirrors the bound page IDs without violating `synthmod.panel/v1`.
+  - Optional `--panel` cross-checks that every companion scribble-strip cell mirrors the bound page IDs without violating `patchscreen.panel/v1`.
 
 ### Kickoff Checklist (Answer Before Starting `C1`)
 - [ ] **First reference controller(s):** Which physical box do we dogfood first — *Midi Fighter Twister* (`4×4` endless encoders + RGB rings), *Launch Control XL* (`8×3` pots + `8` faders), *Arturia BeatStep* (`8×2` relative encoders), or *BCR2000*?

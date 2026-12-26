@@ -1,6 +1,6 @@
-# Contributing Synth Profiles (`synthmod.profile/v0.1` & `v0.2`)
+# Contributing Synth Profiles (`patchscreen.profile/v0.1` & `v0.2`)
 
-Thank you for helping grow Synth Modernizer's open hardware catalog! Profiles are **pure declarative YAML** (plus optional CSV parameter tables and byte-exact golden tests) — no Java, Lua, C++, or UI code required.
+Thank you for helping grow PatchScreen's open hardware catalog! Profiles are **pure declarative YAML** (plus optional CSV parameter tables and byte-exact golden tests) — no Java, Lua, C++, or UI code required.
 
 > **Companion Docs:** [SPEC.md](SPEC.md) · [patch-storage-and-beta-roster.md](research/patch-storage-and-beta-roster.md) · Starter templates in [`profiles/templates/`](../profiles/templates/) · Expansion overlays in [`profiles/overlays/`](../profiles/overlays/)
 
@@ -10,7 +10,7 @@ Thank you for helping grow Synth Modernizer's open hardware catalog! Profiles ar
 
 You do **not** have to reverse-engineer an entire bulk-dump format to ship a useful profile. Build in two clean stages:
 
-### Level 1 — Live Editing (`synthmod.profile/v0.1`, Software Library Only)
+### Level 1 — Live Editing (`patchscreen.profile/v0.1`, Software Library Only)
 Start from [`profiles/templates/s0_cc_only.synth.yaml`](../profiles/templates/s0_cc_only.synth.yaml).
 1. Fill in `meta`, `capabilities`, `addressing`, `codecs`, `semantic_blocks`, and `parameters`.
 2. Add at least one `golden_tests[]` encode test per SysEx codec (and a decode test if `strategy: stateful_context_select`).
@@ -27,10 +27,10 @@ Copy the template closest to your synth's SysEx dump protocol:
 | Whole-bank dump only (e.g., Yamaha `VMEM`) | [`s2_bank_container.synth.yaml`](../profiles/templates/s2_bank_container.synth.yaml) |
 | Roland 4-byte `RQ1`/`DT1` + fast name scan | [`s3_roland_4byte_dt1.synth.yaml`](../profiles/templates/s3_roland_4byte_dt1.synth.yaml) |
 
-Always keep **`preserve_unknown_bytes: true`** (the default). When mutating parameters inside a pulled dump, Synth Modernizer copies the entire unpacked byte array and modifies **only** the offsets declared in `field_map[]` and `name_format`, leaving every unmapped byte untouched.
+Always keep **`preserve_unknown_bytes: true`** (the default). When mutating parameters inside a pulled dump, PatchScreen copies the entire unpacked byte array and modifies **only** the offsets declared in `field_map[]` and `name_format`, leaving every unmapped byte untouched.
 
-### Level 3 — Hardware Expansion ROMs, Plug-In Boards & Firmware Overlays (`synthmod.overlay/v1`)
-When a synth supports optional SIMM ROMs, wave/PCM expansion boards, synthesis plug-in cards, or third-party firmware upgrades, **do NOT fork the base `.synth.yaml`**. Author a declarative overlay in `profiles/overlays/<mfr>_<expansion>.overlay.yaml` (`schema: synthmod.overlay/v1`, normative spec in [SPEC.md §2.9](SPEC.md)):
+### Level 3 — Hardware Expansion ROMs, Plug-In Boards & Firmware Overlays (`patchscreen.overlay/v1`)
+When a synth supports optional SIMM ROMs, wave/PCM expansion boards, synthesis plug-in cards, or third-party firmware upgrades, **do NOT fork the base `.synth.yaml`**. Author a declarative overlay in `profiles/overlays/<mfr>_<expansion>.overlay.yaml` (`schema: patchscreen.overlay/v1`, normative spec in [SPEC.md §2.9](SPEC.md)):
 
 - **Reference overlays on disk:**
   - SIMM ROM banks (`kind: rom_expansion`): [`emu_rom_composer.overlay.yaml`](../profiles/overlays/emu_rom_composer.overlay.yaml)
@@ -74,17 +74,17 @@ Before opening a PR, run the profile validator and simulator locally:
 ```bash
 # Validate YAML schema, param_table_csv references, golden_tests[], storage_golden_tests[],
 # and all expansion overlays under profiles/overlays/*.overlay.yaml
-cargo run -p synthmod-hub -- profile test --all
+cargo run -p patchscreen-hub -- profile test --all
 
 # Run an offline simulated hardware session (scan, pull, dry-run, write, restore-backup)
-cargo run -p synthmod-hub -- profile sim profiles/<manufacturer>_<model>.synth.yaml
+cargo run -p patchscreen-hub -- profile sim profiles/<manufacturer>_<model>.synth.yaml
 
 # Validate declarative front-panel blueprints (panels/*.panel.yaml) & controller packs (controllers/*.yaml)
-cargo run -p synthmod-hub -- panel test --all
-cargo run -p synthmod-hub -- controller test --all
+cargo run -p patchscreen-hub -- panel test --all
+cargo run -p patchscreen-hub -- controller test --all
 ```
 
-> **Note:** Check exact installed CLI flags with `synthmod profile --help`. Zero physical hardware is required to pass CI — all golden tests and simulator checks are pure and deterministic.
+> **Note:** Check exact installed CLI flags with `patchscreen profile --help`. Zero physical hardware is required to pass CI — all golden tests and simulator checks are pure and deterministic.
 
 ---
 
@@ -95,7 +95,7 @@ Every profile declares `storage.verification` reflecting the highest level of ev
 | Badge | Meaning | Requirements |
 | :--- | :--- | :--- |
 | **`draft`** | Work in progress | Parses cleanly; may have partial `field_map[]` or unconfirmed quirks. |
-| **`community_beta`** | Community-contributed, CI-verified | Passes `synthmod profile test` & `synthmod profile sim` with clean-room `storage_golden_tests[]`; maintainer hasn't tested on physical hardware yet. |
+| **`community_beta`** | Community-contributed, CI-verified | Passes `patchscreen profile test` & `patchscreen profile sim` with clean-room `storage_golden_tests[]`; maintainer hasn't tested on physical hardware yet. |
 | **`official_beta`** | Core roster profile | Maintained in the Official Beta roster; passes full unit/golden/sim suites; flagged experimental until hardware sign-off completes. |
 | **`hardware_verified`** | Confirmed on physical unit | Verified round-trip pull → edit → Backup-Before-Write → power-cycle recall → restore-backup on actual hardware (model + firmware version logged in PR). |
 
@@ -103,15 +103,15 @@ Every profile declares `storage.verification` reflecting the highest level of ev
 
 ## 5. AI-Assisted PDF-to-YAML Authoring Prompt
 
-You can paste the prompt below alongside pages from a synth's public MIDI Implementation Chart into your favorite AI assistant, then validate the output with `synthmod profile test`:
+You can paste the prompt below alongside pages from a synth's public MIDI Implementation Chart into your favorite AI assistant, then validate the output with `patchscreen profile test`:
 
 ````text
-You are drafting a clean-room Synth Modernizer profile (`synthmod.profile/v0.1` + optional `storage:` extension) from the attached MIDI Implementation Chart.
+You are drafting a clean-room PatchScreen profile (`patchscreen.profile/v0.1` + optional `storage:` extension) from the attached MIDI Implementation Chart.
 
 Strict rules:
 1. Pure declarative YAML only. Do NOT include any Lua/JS/Rust code, UI coordinates, CSS, ROM data, or factory preset dumps.
 2. Output filename convention: `<manufacturer>_<model>.synth.yaml`.
-3. Include `schema: synthmod.profile/v0.1`, `meta`, `capabilities`, `addressing`, `codecs`, `semantic_blocks`, `parameters`, and `golden_tests[]` with hand-verified byte math.
+3. Include `schema: patchscreen.profile/v0.1`, `meta`, `capabilities`, `addressing`, `codecs`, `semantic_blocks`, `parameters`, and `golden_tests[]` with hand-verified byte math.
 4. For `storage:` (if patch dump/write exists in the spec):
    - Set `verification: draft` and `preserve_unknown_bytes: true`.
    - Use ONLY these enum values:

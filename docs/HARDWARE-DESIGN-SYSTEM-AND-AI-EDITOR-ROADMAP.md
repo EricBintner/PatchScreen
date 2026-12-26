@@ -10,12 +10,12 @@
 
 PatchScreen's next major product upgrade reframes the platform from *"a fixed set of synth editors we hand-build one by one"* into **"an open Hardware Control Design System built so an AI agent—or a human polishing its output—can accurately reconstruct any synthesizer's front panel and push it to GitHub."**
 
-This upgrade intentionally splits into **two tightly coupled parts** built on one shared declarative schema (`synthmod.panel/v1`):
+This upgrade intentionally splits into **two tightly coupled parts** built on one shared declarative schema (`patchscreen.panel/v1`):
 
 - **Part 1 — Essential Core & Flagship Marketing Wedge (Ship First, Advertise Immediately):**
   1. **Official Hardware Control Design System:** Safari-12-safe, zero-Node `ES2017` SVG/HTML replicas of real physical synth controls (`knob`, `fader`, `selector`, `toggle`, `button`, `display`, `wheel`, plus silkscreen framing primitives) across all 3 locked visual skins (`hardware`, `metal`, `vector`).
-  2. **Declarative Panel Blueprint Engine (`synthmod.panel/v1`):** One universal renderer (`ui/stages/panel-renderer.js`) that paints *any* synthesizer's physical layout from a clean YAML file (`panels/<mfr>_<model>.panel.yaml`) with zero custom JavaScript or CSS per synth.
-  3. **`AGENTS.md` AI-Authoring Pipeline & Automated Validators:** Step-by-step, agent-ready instructions, component cheat sheets, clean-room legal guardrails, CLI/browser validators (`synthmod panel test`), and GitHub PR automation—built for **both AI-noobs (zero terminal/Git) and tech-geeks (Claude Code, Cursor, Codex, Antigravity)**.
+  2. **Declarative Panel Blueprint Engine (`patchscreen.panel/v1`):** One universal renderer (`ui/stages/panel-renderer.js`) that paints *any* synthesizer's physical layout from a clean YAML file (`panels/<mfr>_<model>.panel.yaml`) with zero custom JavaScript or CSS per synth.
+  3. **`AGENTS.md` AI-Authoring Pipeline & Automated Validators:** Step-by-step, agent-ready instructions, component cheat sheets, clean-room legal guardrails, CLI/browser validators (`patchscreen panel test`), and GitHub PR automation—built for **both AI-noobs (zero terminal/Git) and tech-geeks (Claude Code, Cursor, Codex, Antigravity)**.
 - **Part 2 — Built-In Visual Hardware Panel Editor (`Edit` Mode, Roadmapped Major Upgrade):**
   - An unobtrusive **`Edit`** button directly inside the Hardware View that flips the live faceplate into a structured **rack-grid visual layout editor**. Humans tweak what the AI built (the **90/10 loop**), adjust ergonomics, optionally align against a local memory-only reference photo, and export deterministic `.panel.yaml` right back to GitHub.
 
@@ -40,9 +40,9 @@ Every generation of hardware synth editor/librarian has hit the same structural 
 
 For the first time, mainstream AI assistants (Claude, Claude Code, Codex, Cursor, ChatGPT, Gemini CLI) can reliably:
 1. Read a synth's public MIDI Implementation Chart or user manual control layout.
-2. Inspect structured documentation (`AGENTS.md`) and a closed JSON Schema (`schemas/synthmod.panel.v1.schema.json`).
+2. Inspect structured documentation (`AGENTS.md`) and a closed JSON Schema (`schemas/patchscreen.panel.v1.schema.json`).
 3. Map dozens or hundreds of parameters cleanly onto **exact pre-built hardware control components** without inventing broken CSS, brittle SVG math, or incompatible JavaScript.
-4. Run deterministic CLI validators (`synthmod profile test`, `synthmod panel test`), fix their own errors, and open a clean GitHub Pull Request.
+4. Run deterministic CLI validators (`patchscreen profile test`, `patchscreen panel test`), fix their own errors, and open a clean GitHub Pull Request.
 
 The catch—and the exact reason most "ask AI to build a UI" projects produce slop—is **unconstrained generation**. If you tell an AI *"build a Korg MS2000 UI in HTML/JS,"* it will generate inconsistent aesthetics, break Safari 12 compatibility, miss `44px` touch targets, invent fake MIDI bytes, or duplicate the app shell.
 
@@ -50,7 +50,7 @@ The catch—and the exact reason most "ask AI to build a UI" projects produce sl
 - **One official Design System** (hand-crafted, touch-tested, Safari-12-safe components in `ui/components/`),
 - **One closed YAML schema** (`panels/*.panel.yaml` for layout, `profiles/*.synth.yaml` for MIDI truth),
 - **One deterministic instruction file** (`AGENTS.md` at the repo root), and
-- **Hard automated gates** (`synthmod profile test`, `synthmod panel test`, `jsc ui/tests/smoke-jsc.js`).
+- **Hard automated gates** (`patchscreen profile test`, `patchscreen panel test`, `jsc ui/tests/smoke-jsc.js`).
 
 ### 1.3 Serving "AI-Noobs and Tech-Geeks Alike"
 
@@ -63,18 +63,18 @@ Instead of choosing between a developer-only CLI tool and a watered-down consume
 
 | Dimension | **Part 1 — Essential Core (Advertise Now)** | **Part 2 — Roadmapped Major Upgrade (`Edit` Mode)** |
 | :--- | :--- | :--- |
-| **Core Deliverables** | Official Hardware Control Design System + `synthmod.panel/v1` Universal Renderer + Upgraded `/showcase/` Workbench & Sandbox + `AGENTS.md` / `CLAUDE.md` + `synthmod panel test` + GitHub Actions PR CI | In-place `Edit` toggle inside Hardware View + Rack-Grid Inspector Drawer + Drag/Nudge reordering + Copy-on-Edit persistence (`ui_views`) + Clean `.panel.yaml` Export + Local Reference Photo Trace Overlay |
+| **Core Deliverables** | Official Hardware Control Design System + `patchscreen.panel/v1` Universal Renderer + Upgraded `/showcase/` Workbench & Sandbox + `AGENTS.md` / `CLAUDE.md` + `patchscreen panel test` + GitHub Actions PR CI | In-place `Edit` toggle inside Hardware View + Rack-Grid Inspector Drawer + Drag/Nudge reordering + Copy-on-Edit persistence (`ui_views`) + Clean `.panel.yaml` Export + Local Reference Photo Trace Overlay |
 | **Primary User** | **AI agents** (directed by AI-noobs or tech-geeks) | **Humans** polishing AI output or tailoring studio ergonomics |
 | **Role in the Workflow** | **The 90%:** Manual parsing, MIDI parameter mapping, full module scaffolding, initial faceplate layout, validation | **The 10%:** Micro-adjusting spatial grouping, changing knob styles/colors, hiding unused sections (e.g., Vocoder), exporting clean YAML back to git |
-| **Dependency** | Prerequisite: Gate `R0` (`smoke-jsc.js` + MIDI routing hygiene) | Depends **directly** on Part 1's `synthmod.panel/v1` schema and universal `panel-renderer.js` |
+| **Dependency** | Prerequisite: Gate `R0` (`smoke-jsc.js` + MIDI routing hygiene) | Depends **directly** on Part 1's `patchscreen.panel/v1` schema and universal `panel-renderer.js` |
 | **Marketing Status** | **Headline feature** across `README.md`, `SYNTHS.md`, and `patchscreen.com` | **Public roadmap item** ("Visual Panel Tweaking coming next") |
 | **Risk if Skipped** | PatchScreen stays bottlenecked on manual synth-by-synth authoring | AI-generated layouts feel slightly off and require hand-editing YAML coordinates to polish |
 
-**Why they are multiplicative, not redundant:** Both Part 1 and Part 2 read and write the **exact same `synthmod.panel/v1` schema**. Building Part 1 first gives immediate community velocity *and* guarantees that Part 2 never becomes a bespoke rewrite or a second incompatible file format.
+**Why they are multiplicative, not redundant:** Both Part 1 and Part 2 read and write the **exact same `patchscreen.panel/v1` schema**. Building Part 1 first gives immediate community velocity *and* guarantees that Part 2 never becomes a bespoke rewrite or a second incompatible file format.
 
 ---
 
-## §2. Architectural Decision Record (ADR) — Evolving `synthmod.view/v0.1` & Reconciling "Anti-Mini-Figma"
+## §2. Architectural Decision Record (ADR) — Evolving `patchscreen.view/v0.1` & Reconciling "Anti-Mini-Figma"
 
 Before adding new files or expanding UI primitives, this ADR explicitly reconciles this upgrade with PatchScreen's existing locked architecture invariants in [SPEC.md](SPEC.md), [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md), [feature-roadmap-and-ux-curation.md](feature-roadmap-and-ux-curation.md), and [TODO.md](../TODO.md).
 
@@ -84,7 +84,7 @@ Before adding new files or expanding UI primitives, this ADR explicitly reconcil
    - `profiles/<mfr>_<model>.synth.yaml` = MIDI CCs, NRPNs, SysEx codecs, checksums, parameter ranges, `enum_values`, and golden tests (**zero** layout/pixel/color fields).
    - `panels/<mfr>_<model>.panel.yaml` = Front-panel layout, control types, styles, section framing, and silkscreen labels referencing canonical `param` IDs only (**zero** MIDI bytes, **zero** SysEx, **zero** checksums).
 2. **Zero-Node `ES2017` / Safari-12-Safe Runtime (`ui/`):**
-   - Classic IIFEs attached to `window.SynthMod`. No bundler, no `npm` build step required to run the app, no ES module `import`/`export`, no optional chaining (`?.`), no nullish coalescing (`??`), no `#private` fields, no `ResizeObserver`, no `:where()`, no Flexbox `gap`.
+   - Classic IIFEs attached to `window.PatchScreen`. No bundler, no `npm` build step required to run the app, no ES module `import`/`export`, no optional chaining (`?.`), no nullish coalescing (`??`), no `#private` fields, no `ResizeObserver`, no `:where()`, no Flexbox `gap`.
    - *CSS Grid Note:* CSS Grid Level 1 (`display: grid`, `grid-template-columns`, `grid-column: span N`, and `grid-gap`) **is natively supported in Safari 10.1+ / Safari 12**—giving us clean structured rack-grid geometry with zero Flexbox-`gap` breakage.
 3. **Zero Custom JS/CSS in Synth Contributor PRs:**
    - Community and AI-generated synth PRs touch only `profiles/` and `panels/`. They **never** inject JavaScript, `<style>` blocks, raw HTML, or external image URLs. This eliminates XSS vectors, Safari-12 regressions, and ongoing maintainer JS debt.
@@ -97,7 +97,7 @@ Before adding new files or expanding UI primitives, this ADR explicitly reconcil
 
 | Previous Plan / Doc | Old Constraint | New Evolved Decision | Rationale |
 | :--- | :--- | :--- | :--- |
-| [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) §5.1 | `synthmod.view/v0.1` with 7 minimal wireframe primitives | **Promote to `synthmod.panel/v1`** — richer, still-closed **Hardware Control Design System** (knobs, faders, selectors, toggles, buttons, displays, wheels, silkscreen framing) | Real synths like the Korg MS2000, Juno-106, or Prophet Rev2 need authentic control silhouettes (bat switches, LED-cycle waveform selectors, mini knobs, 2-line LCDs, step keys), not just plain uniform knob grids. |
+| [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) §5.1 | `patchscreen.view/v0.1` with 7 minimal wireframe primitives | **Promote to `patchscreen.panel/v1`** — richer, still-closed **Hardware Control Design System** (knobs, faders, selectors, toggles, buttons, displays, wheels, silkscreen framing) | Real synths like the Korg MS2000, Juno-106, or Prophet Rev2 need authentic control silhouettes (bat switches, LED-cycle waveform selectors, mini knobs, 2-line LCDs, step keys), not just plain uniform knob grids. |
 | [ui/stages/xl7-hardware-map.js](../ui/stages/xl7-hardware-map.js) | One-off hand-coded JS stage per hardware synth | **Universal `ui/stages/panel-renderer.js`** rendering *any* `*.panel.yaml` (XL-7 becomes a flagship blueprint `panels/emu_xl7.panel.yaml`) | Hand-coding a JS file per synth doesn't scale; one universal renderer unlocks every AI-authored and community-authored faceplate automatically. |
 | [ui-architecture-and-concepts-plan.md](ui-architecture-and-concepts-plan.md) §5.2 | *"Anti-Mini-Figma Guardrail"* (no drag-and-drop canvas builder at all) | **Refined to "No Freeform Pixel Canvas — Structured Rack-Grid Visual Editing Only" (Part 2)** | Musicians *need* to nudge, re-group, and swap controls visually to polish AI output. Constraining Part 2 to **snapped rack-grid cells** (never arbitrary X/Y pixels) keeps the UX calm, responsive on iPads/Pis, and clean in git diffs while eliminating "mini-Figma" bloat. |
 | [ui/shell/store.js](../ui/shell/store.js) | Temporary 16-slot `new Array(16)` control ceiling | **Schema-driven unbounded binding** (matches Gate `R3` invariant in [TODO.md](../TODO.md)) | Full hardware panels like E-MU XL-7 (736 params) or Korg MS2000 (~100+ params) must bind directly to any parameter ID in `/v1/instruments/{id}/schema`. |
@@ -119,15 +119,15 @@ flowchart TD
     subgraph REPO["Declarative Repo Artifacts (Zero Custom JS/CSS)"]
         PROF["profiles/korg_ms2000.synth.yaml<br/>(MIDI/SysEx Truth + Golden Tests)"]
         PANEL["panels/korg_ms2000.panel.yaml<br/>(Layout Blueprint — param IDs only)"]
-        SCHEMA["schemas/synthmod.panel.v1.schema.json"]
+        SCHEMA["schemas/patchscreen.panel.v1.schema.json"]
         AGENT --> PROF
         AGENT --> PANEL
         SCHEMA --> AGENT
     end
 
     subgraph GATES["Automated Validation & CI"]
-        CLI1["synthmod profile test"]
-        CLI2["synthmod panel test<br/>(Schema + Param Ref + Grid + Hygiene)"]
+        CLI1["patchscreen profile test"]
+        CLI2["patchscreen panel test<br/>(Schema + Param Ref + Grid + Hygiene)"]
         JSC["jsc ui/tests/smoke-jsc.js<br/>(Safari-12 ES2017 Gate)"]
         PROF --> CLI1
         PANEL --> CLI2
@@ -138,7 +138,7 @@ flowchart TD
     end
 
     subgraph RUNTIME["PatchScreen Runtime (Zero-Node ES2017)"]
-        HUB["synthmod-hub (:48100)<br/>GET/PUT /v1/instruments/{id}/panels<br/>SQLite ui_views (User Forks)"]
+        HUB["patchscreen-hub (:48100)<br/>GET/PUT /v1/instruments/{id}/panels<br/>SQLite ui_views (User Forks)"]
         RENDER["ui/stages/panel-renderer.js<br/>(Universal Play Mode + Part 2 Edit Mode)"]
         DS["ui/components/*<br/>Official Hardware Control Design System<br/>(3 Skins: hardware | metal | vector)"]
         EXPORT["Export Deterministic .panel.yaml"]
@@ -169,7 +169,7 @@ PatchScreen already has a clean, Safari-12-safe foundation we will extend—**no
 | [ui/components/patch-bar.js](../ui/components/patch-bar.js), [broadcast-bar.js](../ui/components/broadcast-bar.js), [midi-learn.js](../ui/components/midi-learn.js), [dom.js](../ui/components/dom.js) | Patch safety bar, label-sync broadcast, MIDI-Learn, shared `escapeHtml` / `clamp` / `formatHz` | Reuse verbatim across `panel-renderer.js` with zero duplication. |
 | [ui/showcase/index.html](../ui/showcase/index.html) | Isolated component workbench across skins & 3 reference synths | Upgrade into the **Official Design System Catalog & Browser `.panel.yaml`/`.panel.json` Live Sandbox** (zero Rust install required for AI-noobs!). |
 
-### 3.2 Complete Hardware Control Primitive Taxonomy (`synthmod.panel/v1`)
+### 3.2 Complete Hardware Control Primitive Taxonomy (`patchscreen.panel/v1`)
 
 Every physical synthesizer front panel ever built decomposes into **7 interactive control families**, **5 structural/silkscreen framing primitives**, and **1 Phase 1.5 modular extension**. Keeping this vocabulary **closed and semantic** ensures AI agents always make crisp, accurate choices.
 
@@ -205,12 +205,12 @@ Every control primitive in `ui/components/` **MUST** enforce all 6 contracts:
 
 1. **Three-Skin Token Fidelity:** Every color, bevel, LCD fill, LED state, tick mark, and silkscreen ink reads strictly from CSS custom properties in [ui/shell/tokens.css](../ui/shell/tokens.css) (`hardware` = Classic Hardware amber/charcoal, `metal` = Brushed Metal vermilion/aluminum, `vector` = Retro Vector P31 phosphor green). Zero hardcoded neon halos or purple gradients.
 2. **Minimum `44px` Touch Hit Area:** Even if a `miniknob`, `toggle`, or `led_cycle` graphic renders visually at `28–36px` inside a dense synth panel, its interactive container enforces `>=44px` tap/drag hit padding for reliable iPad use.
-3. **Safari 12 / `ES2017` Compliance:** Classic IIFE on `window.SynthMod.Components`, `var`/`function` safe, zero `?.`/`??`/`#private`/Flexbox `gap`/`ResizeObserver`, verified by `jsc ui/tests/smoke-jsc.js`.
+3. **Safari 12 / `ES2017` Compliance:** Classic IIFE on `window.PatchScreen.Components`, `var`/`function` safe, zero `?.`/`??`/`#private`/Flexbox `gap`/`ResizeObserver`, verified by `jsc ui/tests/smoke-jsc.js`.
 4. **Full Dual-Input & Accessibility:** Mouse + Touch (`{ passive: false }` `touchmove` + mandatory `touchcancel` release) + Keyboard (`ArrowUp`/`Down`, `Shift+Arrow` fine, `Home`/`End`, `Space`/`Enter`) + proper ARIA roles (`slider`, `switch`, `radiogroup`, `button`).
 5. **XSS-Safe Rendering:** Every label, title, unit, option text, and user-renamed string passes through `SM.Dom.escapeHtml()`.
 6. **Uniform Module Contract:**
    ```js
-   // Every primitive registers under window.SynthMod.Components
+   // Every primitive registers under window.PatchScreen.Components
    // Rendering is pure string HTML (fast on Safari 12, easy to diff/test in jsc)
    renderControlHtml(controlSpec, liveState, themeId)   // -> escaped HTML string
    bindControls(containerEl, store, callbacks)          // -> teardown() function
@@ -226,7 +226,7 @@ Every control primitive in `ui/components/` **MUST** enforce all 6 contracts:
 
 ---
 
-## §4. Part 1 Deep Dive — Declarative Panel Blueprint (`synthmod.panel/v1`) & Structured Rack-Grid Geometry
+## §4. Part 1 Deep Dive — Declarative Panel Blueprint (`patchscreen.panel/v1`) & Structured Rack-Grid Geometry
 
 ### 4.1 Why Structured Rack-Grid Beats Pixel X/Y and Rigid 4×4 Grids
 
@@ -234,7 +234,7 @@ Every control primitive in `ui/components/` **MUST** enforce all 6 contracts:
 | :--- | :---: | :---: | :---: | :---: |
 | **Absolute Pixel X/Y** (`x: 342, y: 118`) | Poor (math errors, overlaps) | Broken (scrollbars or microscopic knobs) | Messy | Noisy |
 | **Rigid Fixed `4×4` Grid** | High | Good | Limited | Clean |
-| **Structured Rack-Grid (`synthmod.panel/v1`)** | **Excellent** (semantic modules + small ints) | **Native** (sections reflow cleanly while preserving internal clusters!) | **Clean** (snap-to-cell drag + nudge buttons) | **Minimal & readable** |
+| **Structured Rack-Grid (`patchscreen.panel/v1`)** | **Excellent** (semantic modules + small ints) | **Native** (sections reflow cleanly while preserving internal clusters!) | **Clean** (snap-to-cell drag + nudge buttons) | **Minimal & readable** |
 
 **How Rack-Grid Works:**
 - **Chassis level:** Declares `columns` (typically `12` or `16` logical rack columns) and ordered `sections[]` (each declaring `colSpan`, optional `rowSpan`, optional explicit `col`/`row`).
@@ -259,7 +259,7 @@ Below is a representative, verbose example of exactly what an AI agent (followin
 ```yaml
 # Clean-room declarative faceplate for Korg MS2000 / MS2000R.
 # Layout truth only — all MIDI/SysEx definitions live in profiles/korg_ms2000.synth.yaml.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.korg_ms2000.hardware
 profile_id: korg.ms2000
 name: "Korg MS2000 Hardware Map"
@@ -681,11 +681,11 @@ sections:
               - { type: button, style: step_key, ledColor: red, param: "modseq.step16.on", label: "16" }
 ```
 
-### 4.4 Automated Validation Suite (`synthmod panel test`)
+### 4.4 Automated Validation Suite (`patchscreen panel test`)
 
-Every `.panel.yaml` must pass **6 deterministic automated checks** before merge (implemented in Rust CLI `synthmod panel test <path>` and mirrored by a lightweight browser/JS validator inside `/showcase/`):
+Every `.panel.yaml` must pass **6 deterministic automated checks** before merge (implemented in Rust CLI `patchscreen panel test <path>` and mirrored by a lightweight browser/JS validator inside `/showcase/`):
 
-1. **JSON Schema Validity:** Strictly validates against `schemas/synthmod.panel.v1.schema.json` (rejects unknown keys, missing required fields, bad types).
+1. **JSON Schema Validity:** Strictly validates against `schemas/patchscreen.panel.v1.schema.json` (rejects unknown keys, missing required fields, bad types).
 2. **100% Referential Integrity:** Every `param` (and `display.params.*`) MUST exist in the referenced `profiles/*.synth.yaml` (or active overlay). Flags discrete mismatch if a `toggle`/`selector` specifies more options than the parameter's range or `enum_values`.
 3. **Design System Whitelist:** Rejects any `type`, `style`, `role`, `iconSet`, or `ledColor` outside the official Design System catalog—guaranteeing AI agents never hallucinate fake components.
 4. **Grid Bounds & Collision Detection:** Verifies `col + colSpan - 1 <= grid.cols` for every control, no overlapping `(col, row, colSpan, rowSpan)` rectangles inside any section, and no overlapping sections on the chassis grid.
@@ -706,10 +706,10 @@ Place a crisp, unambiguous **`AGENTS.md`** at the repository root—and a 5-line
    - For a synth contribution PR, **only** create/edit `profiles/<mfr>_<model>.synth.yaml` (+ optional CSV), `panels/<mfr>_<model>.panel.yaml`, and optionally update `SYNTHS.md`. **Never** edit `ui/`, `crates/`, `plugins/`, or `docs/SPEC.md`.
    - **Zero** copyrighted ROM data, factory presets, manual PDFs, or raster faceplate images in git.
    - **Zero** fabricated MIDI bytes: if a SysEx offset or CC isn't confirmed by the MIDI chart, mark it `# UNVERIFIED` and leave `verification.panel_fidelity: ai_draft` / `storage.verification: draft`.
-3. **Hardware Control Component Cheat Sheet:** Compact Markdown table of every allowed `type`, `style`, `mode`, `iconSet`, and exact prop names, referencing `schemas/synthmod.panel.v1.schema.json` and `ui/showcase/index.html`.
+3. **Hardware Control Component Cheat Sheet:** Compact Markdown table of every allowed `type`, `style`, `mode`, `iconSet`, and exact prop names, referencing `schemas/patchscreen.panel.v1.schema.json` and `ui/showcase/index.html`.
 4. **Canonical 5-Step Build Recipe (e.g., "Build the Korg MS2000"):**
    - **Step 1 — Gather Source Facts:** Read the user-supplied MIDI Implementation Chart, public parameter list, and/or front-panel block layout. Summarize the sections & control types before writing files.
-   - **Step 2 — Author Profile (`profiles/<mfr>_<model>.synth.yaml`):** Pick the matching template from `profiles/templates/` (`s0`–`s3`, `s2_bank`). Add `golden_tests[]` with hand-checked bytes. Run `cargo run -p synthmod-hub -- profile test profiles/<mfr>_<model>.synth.yaml`.
+   - **Step 2 — Author Profile (`profiles/<mfr>_<model>.synth.yaml`):** Pick the matching template from `profiles/templates/` (`s0`–`s3`, `s2_bank`). Add `golden_tests[]` with hand-checked bytes. Run `cargo run -p patchscreen-hub -- profile test profiles/<mfr>_<model>.synth.yaml`.
    - **Step 3 — Author Panel (`panels/<mfr>_<model>.panel.yaml`):** Map real physical modules left-to-right onto `chassis.columns: 12` using exact official Design System primitives. Copy patterns from `panels/emu_xl7.panel.yaml` (and `panels/korg_ms2000.panel.yaml` once shipped).
    - **Step 4 — Validate Everything:** Run `profile test`, `panel test`, and `jsc ui/tests/smoke-jsc.js`. Fix every error until all three exit `0`. Report any warnings (e.g., unmapped parameters) honestly.
    - **Step 5 — Branch, Commit, Push & Open PR:** Create branch `synth/<mfr>-<model>`, commit cleanly, push to fork/origin, and open a PR using the **mandatory Synth Contribution PR Checklist** (honest badge declarations, source citations, test output pasted).
@@ -736,8 +736,8 @@ Separating MIDI accuracy from visual panel accuracy prevents the #1 trust failur
 ### 5.4 GitHub Actions PR Automation (`.github/workflows/validate-synth-pr.yml`)
 
 Whenever a PR touches `profiles/**` or `panels/**`:
-1. Runs `cargo run -p synthmod-hub -- profile test` on every changed `.synth.yaml`.
-2. Runs `cargo run -p synthmod-hub -- panel test` on every changed `.panel.yaml`.
+1. Runs `cargo run -p patchscreen-hub -- profile test` on every changed `.synth.yaml`.
+2. Runs `cargo run -p patchscreen-hub -- panel test` on every changed `.panel.yaml`.
 3. Runs `jsc ui/tests/smoke-jsc.js` (or cross-platform JS syntax check on Linux runners).
 4. Runs a clean-room hygiene check rejecting committed binary blobs (`*.pdf`, `*.rom`, `*.bin`, `*.png`/`*.jpg` outside approved `site/` paths, `*.dli`).
 5. Posts a crisp **PR Summary Comment** showing exact verification status, mapped parameter coverage (`X / Y params`), and current Two-Axis badges. *(Phase P5 upgrade: automatically attach rendered headless screenshots across `hardware` / `metal` / `vector` skins and Desktop/iPad widths!)*
@@ -757,7 +757,7 @@ Lead with **concrete utility for musicians**, never vague AI buzzwords:
 
 ## §6. Part 2 Deep Dive (Roadmapped Major Upgrade) — Built-In Visual Hardware Panel Editor (`Edit` Mode)
 
-> **Status:** Roadmapped (`P4` + `P5`) — designed now so Part 1's `synthmod.panel/v1` schema supports it natively with **zero migration or rewrite**.
+> **Status:** Roadmapped (`P4` + `P5`) — designed now so Part 1's `patchscreen.panel/v1` schema supports it natively with **zero migration or rewrite**.
 
 ### 6.1 The 90/10 Loop: Why the Visual Editor Belongs *Inside* the Hardware View
 
@@ -839,9 +839,9 @@ By embedding **`Edit`** right inside the Hardware View (never a separate intimid
 | :--- | :--- | :---: | :--- | :--- |
 | **`P0`** | **Baseline Hygiene Prerequisite** | **Gate `R0`** *(1–2 days)* | Fix `smoke-jsc.js` 3-skin drift; fix `handle_daw_virtual_in` N× note-duplication bug; add explicit profile `readiness` badge. | `cargo test`, `cargo deny`, `cargo tree`, and `jsc ui/tests/smoke-jsc.js` all **100% green**. |
 | **`P1`** | **Part 1A — Official Hardware Control Design System & Workbench** | *Runs in parallel with `R1` / `R2`* | Extend `tokens.css` (switch/fader/LED/grid tokens); add `knob` variants (`pointer`, `miniknob`, `encoder`, `bipolar`, `stepped`); build `controls-basic.js` (`fader`, `selector` incl. `led_cycle`, `toggle`, `button` incl. `step_key`) & `controls-display.js` (`lcd_2line`, `seven_seg`, `fm_algo`, framing primitives); upgrade `/showcase/` into Control Catalog + Panel Sandbox. | Every v1 primitive renders cleanly across all 3 skins (`hardware`, `metal`, `vector`), `>=44px` touch targets, `jsc` passes 100%, interactive in `/showcase/`. |
-| **`P2`** | **Part 1B — `synthmod.panel/v1` Schema, Universal Renderer & Validator** | **Merges with Gate `R3`** *(16-slot unlock)* | Publish `schemas/synthmod.panel.v1.schema.json`; remove temporary 16-slot cap in `ui/shell/store.js`; build universal `ui/stages/panel-renderer.js`; add Hub `GET /v1/instruments/{id}/panels` + CLI `synthmod panel test`; ship `panels/emu_xl7.panel.yaml` proving full parity with [xl7-hardware-map.js](../ui/stages/xl7-hardware-map.js). | XL-7 renders identically from declarative YAML over the full 736-param schema; `synthmod panel test` catches schema, missing-param, whitelist, and collision errors. |
+| **`P2`** | **Part 1B — `patchscreen.panel/v1` Schema, Universal Renderer & Validator** | **Merges with Gate `R3`** *(16-slot unlock)* | Publish `schemas/patchscreen.panel.v1.schema.json`; remove temporary 16-slot cap in `ui/shell/store.js`; build universal `ui/stages/panel-renderer.js`; add Hub `GET /v1/instruments/{id}/panels` + CLI `patchscreen panel test`; ship `panels/emu_xl7.panel.yaml` proving full parity with [xl7-hardware-map.js](../ui/stages/xl7-hardware-map.js). | XL-7 renders identically from declarative YAML over the full 736-param schema; `patchscreen panel test` catches schema, missing-param, whitelist, and collision errors. |
 | **`P3`** | **Part 1C — `AGENTS.md`, Korg MS2000 Dogfood & Public Launch** | *Post-`P2` (Marketing Ready)* | Author root `AGENTS.md` + `CLAUDE.md` + Copy-Paste AI-Noob prompt; **dogfood end-to-end** by asking an AI agent to build `profiles/korg_ms2000.synth.yaml` + `panels/korg_ms2000.panel.yaml` strictly from `AGENTS.md`; fix every friction point found; add `.github/workflows/validate-synth-pr.yml`; update `README.md`, `SYNTHS.md`, and `site/` positioning copy. | A fresh AI agent builds a valid, passing Korg MS2000 profile + panel from `AGENTS.md` alone; Browser Sandbox renders it live; PR CI gates pass automatically. |
-| **`P4`** | **Part 2A — Inline Visual Panel Tweaker (`Edit` Mode)** | *Post-`P3` (Major Upgrade V1)* | Add quiet `Edit` button on Hardware View; copy-on-edit fork persisted via Hub `PUT /v1/instruments/{id}/panels/{id}` into SQLite `ui_views`; Control Inspector Drawer (full-schema param rebind, type/style/role/size/label/spans); drag + tactile iPad `←↑↓→` nudge moves; section manager; Undo/Redo; deterministic `Export .panel.yaml`. | User clicks `Edit` on an AI-drafted MS2000 panel, swaps knob styles/positions on desktop or iPad, clicks `Export .panel.yaml`, and exported YAML passes `synthmod panel test` with minimal diff. |
+| **`P4`** | **Part 2A — Inline Visual Panel Tweaker (`Edit` Mode)** | *Post-`P3` (Major Upgrade V1)* | Add quiet `Edit` button on Hardware View; copy-on-edit fork persisted via Hub `PUT /v1/instruments/{id}/panels/{id}` into SQLite `ui_views`; Control Inspector Drawer (full-schema param rebind, type/style/role/size/label/spans); drag + tactile iPad `←↑↓→` nudge moves; section manager; Undo/Redo; deterministic `Export .panel.yaml`. | User clicks `Edit` on an AI-drafted MS2000 panel, swaps knob styles/positions on desktop or iPad, clicks `Export .panel.yaml`, and exported YAML passes `patchscreen panel test` with minimal diff. |
 | **`P5`** | **Part 2B — Full Visual Faceplate Studio & Community PR Loop** | *Later (Major Upgrade V2)* | `+ New Blank Panel` / `Duplicate` / `Import`; palette drag-to-cell with collision ghost preview; multi-viewport (`1440`/`1024`/`768`) + 3-skin preview switcher; clean-room local Reference Photo Trace Overlay; v1.5 primitives (`wheel`, `xy_pad`, `patch_bay`); CI headless PR screenshot preview bot. | Community members can craft, trace, preview, validate, and submit a faithful new synth faceplate with zero hand-written YAML or JS. |
 
 ---
@@ -850,7 +850,7 @@ By embedding **`Edit`** right inside the Hardware View (never a separate intimid
 
 ### Immediate Prerequisites (`P0` / Gate `R0`)
 - [ ] Align `ui/tests/smoke-jsc.js` assertions to the 3 locked visual skins (`hardware`, `metal`, `vector`) so `jsc ui/tests/smoke-jsc.js` passes 100%.
-- [ ] Fix `HubState::handle_daw_virtual_in` N× MIDI note-duplication bug (`crates/synthmod-hub/src/server.rs`).
+- [ ] Fix `HubState::handle_daw_virtual_in` N× MIDI note-duplication bug (`crates/patchscreen-hub/src/server.rs`).
 - [ ] Add honest profile `readiness` badge (`full` | `storage_stub` | `draft`) in `/v1/instruments` and UI switcher.
 - [ ] Keep live hardware/DAW gates (`R1` live DIN E-MU XL-7 + `R2` Logic/Reason Total Recall) tracked on their parallel path in [TODO.md](../TODO.md).
 
@@ -864,12 +864,12 @@ By embedding **`Edit`** right inside the Hardware View (never a separate intimid
 - [ ] Expand `ui/tests/smoke-jsc.js` to render, bind, and syntax-check every new primitive and verify zero Safari-12 violations.
 
 ### Part 1B — Declarative Schema, Universal Renderer & Validator (`P2`)
-- [ ] Author `schemas/synthmod.panel.v1.schema.json` covering all v1 primitives, rack-grid layout rules, `verification.panel_fidelity` enum, and hygiene constraints.
+- [ ] Author `schemas/patchscreen.panel.v1.schema.json` covering all v1 primitives, rack-grid layout rules, `verification.panel_fidelity` enum, and hygiene constraints.
 - [ ] Remove the temporary 16-slot ceiling in `ui/shell/store.js` (dynamic dense slots driven by `/v1/instruments/{id}/schema` + active `HardwareOverlay` extensions — aligned with Gate `R3`).
-- [ ] Create `ui/stages/panel-renderer.js` consuming any compiled `synthmod.panel/v1` blueprint, hydrating parameters from schema, handling responsive Desktop/iPad/Compact reflow, updating displays at `60 fps` inside `onDragValue`, and keeping Play Mode 100% calm.
+- [ ] Create `ui/stages/panel-renderer.js` consuming any compiled `patchscreen.panel/v1` blueprint, hydrating parameters from schema, handling responsive Desktop/iPad/Compact reflow, updating displays at `60 fps` inside `onDragValue`, and keeping Play Mode 100% calm.
 - [ ] Update `ui/shell/index.html` load order and document the updated classic-script count invariant (`e2e_server.rs` + `docs/ui-component-plan.md`).
-- [ ] Add Rust Hub panel loader & endpoints (`crates/synthmod-core/src/panel.rs` + `GET /v1/instruments/{id}/panels` serving YAML compiled to JSON from `panels/` merged with SQLite `ui_views`).
-- [ ] Implement `synthmod panel test <path/to/panel.yaml>` CLI validator (schema check, 100% param referential integrity, Design System whitelist, grid bounds/collision check, security/clean-room hygiene check, mapped-param coverage report).
+- [ ] Add Rust Hub panel loader & endpoints (`crates/patchscreen-core/src/panel.rs` + `GET /v1/instruments/{id}/panels` serving YAML compiled to JSON from `panels/` merged with SQLite `ui_views`).
+- [ ] Implement `patchscreen panel test <path/to/panel.yaml>` CLI validator (schema check, 100% param referential integrity, Design System whitelist, grid bounds/collision check, security/clean-room hygiene check, mapped-param coverage report).
 - [ ] Author `panels/emu_xl7.panel.yaml` and verify full visual + functional parity with [ui/stages/xl7-hardware-map.js](../ui/stages/xl7-hardware-map.js) (keeping the legacy stage only until parity sign-off, then deprecating).
 
 ### Part 1C — `AGENTS.md`, Korg MS2000 Dogfood & AI-Noob Launch (`P3`)
@@ -888,7 +888,7 @@ By embedding **`Edit`** right inside the Hardware View (never a separate intimid
 - [ ] Build `Edit` Mode toolbar (`[+ Control]`, `[+ Section]`, `[Undo|Redo]`, `[Export YAML]`, `[Done]`) and slim **Inspector Drawer** (searchable param rebinder, `type`/`style`/`mode`/`size`/`label`/`role`/`colSpan`/`rowSpan`, Duplicate/Delete).
 - [ ] Implement pointer drag-to-cell snapping **plus** tactile **`← ↑ ↓ →`** directional nudge buttons (iPad Safari-12 safe) with real-time collision prevention.
 - [ ] Implement section editing (add/remove/rename, `colSpan`, internal `cols`, reorder, default visibility toggle).
-- [ ] Implement deterministic key-ordered `.panel.yaml` exporter (`Export File` + `Copy YAML`) producing minimal, git-diff-friendly YAML passing `synthmod panel test`.
+- [ ] Implement deterministic key-ordered `.panel.yaml` exporter (`Export File` + `Copy YAML`) producing minimal, git-diff-friendly YAML passing `patchscreen panel test`.
 
 ### Part 2B — Full Visual Faceplate Studio & Community PR Loop (`P5`, Roadmapped)
 - [ ] Add `+ New Blank Panel`, `Duplicate Official Panel`, and `Import .panel.yaml` inside `Edit` Mode / `Utility → Configs & Views`.
@@ -915,12 +915,12 @@ Please confirm these 4 choices before starting `P1` implementation:
 
 ## §11. Post-MVP Extension — Dedicated Controller Companion Panels (Clean-Room 3-File Boundary)
 
-The post-MVP **Dedicated Hardware MIDI Controller Programmer Mode** ([DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)) reuses `synthmod.panel/v1`, `panel-renderer.js`, and `panel-editor.js` directly **without weakening Rule #1 in `AGENTS.md`** by enforcing a clean-room **3-file boundary**:
+The post-MVP **Dedicated Hardware MIDI Controller Programmer Mode** ([DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)) reuses `patchscreen.panel/v1`, `panel-renderer.js`, and `panel-editor.js` directly **without weakening Rule #1 in `AGENTS.md`** by enforcing a clean-room **3-file boundary**:
 
 | File | Schema | Responsibility | Forbidden Contents |
 | :--- | :--- | :--- | :--- |
-| **`controllers/<box>.controller.yaml`** | `synthmod.controller/v1` | Physical controller hardware truth (CCs, LED-ring feedback rules, RGB colors, bank buttons) | Synth parameter names, pixel layouts |
-| **`maps/<synth>_on_<box>.map.yaml`** | `synthmod.controller_map/v1` | Assignments across pages `A–D` linking physical controls to canonical profile `param` IDs + `part_target` | Pixel layouts, custom JS/CSS |
-| **`panels/<box>_<synth>.panel.yaml`** | `synthmod.panel/v1` *(unchanged)* | Pure companion scribble-strip grid layout (`4×4`, `8×2`, `8×3 + 8 faders`, `tab_group` pages `A–D`, formatted units) | **Zero MIDI bytes, zero CCs, zero SysEx, zero JS/CSS** |
+| **`controllers/<box>.controller.yaml`** | `patchscreen.controller/v1` | Physical controller hardware truth (CCs, LED-ring feedback rules, RGB colors, bank buttons) | Synth parameter names, pixel layouts |
+| **`maps/<synth>_on_<box>.map.yaml`** | `patchscreen.controller_map/v1` | Assignments across pages `A–D` linking physical controls to canonical profile `param` IDs + `part_target` | Pixel layouts, custom JS/CSS |
+| **`panels/<box>_<synth>.panel.yaml`** | `patchscreen.panel/v1` *(unchanged)* | Pure companion scribble-strip grid layout (`4×4`, `8×2`, `8×3 + 8 faders`, `tab_group` pages `A–D`, formatted units) | **Zero MIDI bytes, zero CCs, zero SysEx, zero JS/CSS** |
 
-Because `.panel.yaml` stays 100% layout-only, both AI agents and `panel-editor.js` can generate and polish controller scribble-strip screens using the exact same validator (`synthmod panel test`) and PR CI pipeline already shipped on `HEAD`.
+Because `.panel.yaml` stays 100% layout-only, both AI agents and `panel-editor.js` can generate and polish controller scribble-strip screens using the exact same validator (`patchscreen panel test`) and PR CI pipeline already shipped on `HEAD`.

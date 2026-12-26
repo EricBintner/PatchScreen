@@ -1,7 +1,7 @@
 # Clean-room declarative faceplate for Waldorf Q / Q+ / Q Rack.
 # Dual-licensed MIT OR Apache-2.0.
 # Layout truth only — all MIDI CC and 10-byte SNDP definitions live in profiles/waldorf_q.synth.yaml.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.waldorf_q.hardware
 profile_id: waldorf.q
 name: "Waldorf Q Endless-Encoder Hardware Map"

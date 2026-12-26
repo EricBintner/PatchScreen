@@ -4,11 +4,11 @@ export const COPY = {
     eyebrow: '',
     title: <>A modern UI for<br />your classic synth.</>,
     body: 'Connect your synth to your computer with a MIDI cable and control the whole instrument on screen—no more paging through a tiny display.',
-    note: 'Free and open source on GitHub. Mac and Windows installers coming soon — $19, no subscription.',
+    note: 'Free and open source for Mac, Windows, and Linux. Optional $9.99 iPad and Android apps coming soon — no subscription.',
   },
   screen: {
     title: 'Run it on your desk—or right on the synth.',
-    body: 'Use PatchScreen on your studio computer or a spare laptop. Want a hands-on display sitting on the keyboard? Open the same screen wirelessly on an iPad.',
+    body: 'Use PatchScreen on your studio computer or a spare laptop. Want a hands-on display sitting on the keyboard? Open the same screen wirelessly on an iPad or tablet.',
   },
   edit: {
     title: 'See the whole sound at once.',
@@ -20,8 +20,8 @@ export const COPY = {
   },
   close: {
     eyebrow: '',
-    title: <>Free from source.<br />$19 installer soon.</>,
-    body: 'PatchScreen is open source and in early alpha on GitHub. Build it yourself anytime, or pick up the auto-updating Mac and Windows installer when it ships — $19, no subscription.',
+    title: <>Free on desktop.<br />Tablet apps coming soon.</>,
+    body: 'PatchScreen is free and open source on GitHub (early alpha). Free Mac, Windows, and Linux installers are on the way—plus optional $9.99 iPad and Android companion apps, with no subscription.',
     meta: 'New synth profiles are being added · Request yours on GitHub',
   },
 };

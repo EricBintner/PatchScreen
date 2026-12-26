@@ -19,7 +19,7 @@ Three independent, read-only critics audited the live `ui/` codebase with **zero
 **How this package complements existing docs:**
 - **[ADVERSARIAL-REVIEW.md](../ADVERSARIAL-REVIEW.md)** covers **backend, engine, MIDI wire, DAW bridge, and profile readiness** hardening gates (`R0 → R4`). This UX review adds the **musician-facing surface audit** on top of `ui/` without overriding those gates.
 - **[feature-roadmap-and-ux-curation.md](../feature-roadmap-and-ux-curation.md)** established **31.25 kbps DIN wire-math limits** and the **6 Anti-Clutter UX Laws**. Where our UX findings create tension with Laws 1, 2, or 4 (for example, Patch Browser promotion or `Multi / Mixer` access), those tensions are explicitly surfaced in **§4** for user sign-off.
-- **Brand naming note:** Public-facing docs in [README.md](../../README.md) use the working product name **PatchScreen**, while internal code, crates, and older planning docs still use `synthmod` / `"Synth Modernizer"`. This review **never proposes `"SYNTHMOD"`** as a user-facing UI brand name.
+- **Brand naming note:** The product name is **PatchScreen** everywhere across docs, crates, schemas, and UI.
 
 ---
 
@@ -79,7 +79,7 @@ Cross-doc remediation items mapped strictly against the backend/hardware hardeni
 
 - [x] **4. Broadcast Bar Relocation (`C-02` — LOCKED & IMPLEMENTED):** Removed permanent idle footer; replaced with a dismissible 1-line `Label Sync` confirmation strip on rename + full history in `Diagnostics` event log.
 
-- [x] **5. Naming, Single `Label Sync` Toggle & Brand (`S-07` — LOCKED & IMPLEMENTED):** **`PatchScreen`** user-facing brand (zero `"SYNTHMOD"` / `"SynthMod"`, incl. `index.html` header `aria-label="PatchScreen Navigation"`), calm single `Label Sync` toggle, and auto-hidden unavailable view tabs.
+- [x] **5. Naming, Single `Label Sync` Toggle & Brand (`S-07` — LOCKED & IMPLEMENTED):** **`PatchScreen`** brand throughout (incl. `index.html` header `aria-label="PatchScreen Navigation"`), calm single `Label Sync` toggle, and auto-hidden unavailable view tabs.
 
 - [ ] **6. Deferred Gate Items (`S-04`, `S-05`, `S-06`, `S-08`):** MIDI-only `Q1` Audition (`R3`), parameter remapping / `L1..L4` isolation (`R3`/post-MVP), Hub-side dedicated controller programmer mode ([DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](../DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md)), and `Focus`/writable `Mod Matrix` (post-`R3`/`R4`).
 

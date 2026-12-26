@@ -3,12 +3,12 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-10.15}"
-TARGET_DIR="${SYNTHMOD_BRIDGE_TARGET_DIR:-${REPO_ROOT}/target/bridge-build}"
-PROFILE="${SYNTHMOD_BRIDGE_PROFILE:-release}"
+TARGET_DIR="${PATCHSCREEN_BRIDGE_TARGET_DIR:-${REPO_ROOT}/target/bridge-build}"
+PROFILE="${PATCHSCREEN_BRIDGE_PROFILE:-release}"
 OUT_DIR="${REPO_ROOT}/target/bundled"
-PLIST_SRC="${REPO_ROOT}/plugins/synthmod-bridge/Info.auv2.plist"
-DYLIB="${TARGET_DIR}/${PROFILE}/libsynthmod_bridge.dylib"
-BUNDLE_VERSION="${SYNTHMOD_BRIDGE_VERSION:-$(awk -F'"' '/^version *= *"/ { print $2; exit }' "${REPO_ROOT}/Cargo.toml")}"
+PLIST_SRC="${REPO_ROOT}/plugins/patchscreen-bridge/Info.auv2.plist"
+DYLIB="${TARGET_DIR}/${PROFILE}/libpatchscreen_bridge.dylib"
+BUNDLE_VERSION="${PATCHSCREEN_BRIDGE_VERSION:-$(awk -F'"' '/^version *= *"/ { print $2; exit }' "${REPO_ROOT}/Cargo.toml")}"
 BUNDLE_VERSION="${BUNDLE_VERSION:-0.1.0}"
 
 if [[ ! -f "${PLIST_SRC}" ]]; then
@@ -21,13 +21,13 @@ if ! grep -q "<string>aumf</string>" "${PLIST_SRC}"; then
   exit 1
 fi
 
-echo "[bundle-bridge] Building synthmod-bridge (${PROFILE}, MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}) -> ${TARGET_DIR} ..."
+echo "[bundle-bridge] Building patchscreen-bridge (${PROFILE}, MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}) -> ${TARGET_DIR} ..."
 CARGO_BIN="${CARGO:-$(command -v cargo || echo "${HOME}/.cargo/bin/cargo")}"
 if [[ "${PROFILE}" == "debug" ]]; then
-  "${CARGO_BIN}" build -p synthmod-bridge --target-dir "${TARGET_DIR}"
-  DYLIB="${TARGET_DIR}/debug/libsynthmod_bridge.dylib"
+  "${CARGO_BIN}" build -p patchscreen-bridge --target-dir "${TARGET_DIR}"
+  DYLIB="${TARGET_DIR}/debug/libpatchscreen_bridge.dylib"
 else
-  "${CARGO_BIN}" build -p synthmod-bridge --"${PROFILE}" --target-dir "${TARGET_DIR}"
+  "${CARGO_BIN}" build -p patchscreen-bridge --"${PROFILE}" --target-dir "${TARGET_DIR}"
 fi
 
 if [[ ! -f "${DYLIB}" ]]; then
@@ -35,9 +35,9 @@ if [[ ! -f "${DYLIB}" ]]; then
   exit 1
 fi
 
-rm -rf "${OUT_DIR}/SynthModBridge.clap" \
-       "${OUT_DIR}/SynthModBridge.vst3" \
-       "${OUT_DIR}/SynthModBridge.component"
+rm -rf "${OUT_DIR}/PatchScreenBridge.clap" \
+       "${OUT_DIR}/PatchScreenBridge.vst3" \
+       "${OUT_DIR}/PatchScreenBridge.component"
 mkdir -p "${OUT_DIR}"
 
 write_plugin_plist() {
@@ -49,11 +49,11 @@ write_plugin_plist() {
 <plist version="1.0">
   <dict>
     <key>CFBundleExecutable</key>
-    <string>SynthModBridge</string>
+    <string>PatchScreenBridge</string>
     <key>CFBundleIdentifier</key>
     <string>${bundle_id}</string>
     <key>CFBundleName</key>
-    <string>SynthMod Bridge</string>
+    <string>PatchScreen Bridge</string>
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleShortVersionString</key>
@@ -74,27 +74,27 @@ PLIST
 # ---------------------------------------------------------------------------
 # 1. CLAP bundle
 # ---------------------------------------------------------------------------
-CLAP_DIR="${OUT_DIR}/SynthModBridge.clap"
+CLAP_DIR="${OUT_DIR}/PatchScreenBridge.clap"
 mkdir -p "${CLAP_DIR}/Contents/MacOS"
-cp "${DYLIB}" "${CLAP_DIR}/Contents/MacOS/SynthModBridge"
-write_plugin_plist "${CLAP_DIR}/Contents/Info.plist" "com.patchscreen.synthmod-bridge.clap"
+cp "${DYLIB}" "${CLAP_DIR}/Contents/MacOS/PatchScreenBridge"
+write_plugin_plist "${CLAP_DIR}/Contents/Info.plist" "com.patchscreen.bridge.clap"
 printf "BNDL????" > "${CLAP_DIR}/Contents/PkgInfo"
 
 # ---------------------------------------------------------------------------
 # 2. VST3 bundle (wrapped via clap-wrapper-rs 0.18.0)
 # ---------------------------------------------------------------------------
-VST3_DIR="${OUT_DIR}/SynthModBridge.vst3"
+VST3_DIR="${OUT_DIR}/PatchScreenBridge.vst3"
 mkdir -p "${VST3_DIR}/Contents/MacOS"
-cp "${DYLIB}" "${VST3_DIR}/Contents/MacOS/SynthModBridge"
-write_plugin_plist "${VST3_DIR}/Contents/Info.plist" "com.patchscreen.synthmod-bridge.vst3"
+cp "${DYLIB}" "${VST3_DIR}/Contents/MacOS/PatchScreenBridge"
+write_plugin_plist "${VST3_DIR}/Contents/Info.plist" "com.patchscreen.bridge.vst3"
 printf "BNDL????" > "${VST3_DIR}/Contents/PkgInfo"
 
 # ---------------------------------------------------------------------------
 # 3. AUv2 component bundle (explicit Info.auv2.plist with aumf & sandboxSafe=true)
 # ---------------------------------------------------------------------------
-AU_DIR="${OUT_DIR}/SynthModBridge.component"
+AU_DIR="${OUT_DIR}/PatchScreenBridge.component"
 mkdir -p "${AU_DIR}/Contents/MacOS"
-cp "${DYLIB}" "${AU_DIR}/Contents/MacOS/SynthModBridge"
+cp "${DYLIB}" "${AU_DIR}/Contents/MacOS/PatchScreenBridge"
 cp "${PLIST_SRC}" "${AU_DIR}/Contents/Info.plist"
 printf "BNDL????" > "${AU_DIR}/Contents/PkgInfo"
 

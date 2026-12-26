@@ -7,9 +7,9 @@
 
 ## 1. Executive Summary
 
-Synth Modernizer adopts a **software-first, hardware-optional** patch persistence model backed by a **community-templatized declarative `storage:` specification** (`synthmod.profile/v0.2` additive extension in [SPEC.md](../SPEC.md)).
+PatchScreen adopts a **software-first, hardware-optional** patch persistence model backed by a **community-templatized declarative `storage:` specification** (`patchscreen.profile/v0.2` additive extension in [SPEC.md](../SPEC.md)).
 
-1. **Software-First Default:** Every patch save, rename, tag, favorite, and synth setting persists immediately to the Hub's local **SQLite** database (`0` Flash wear, works identically for synths with no SysEx storage at all). Full library JSON export/import (`synthmod.backup/v1`) keeps user work portable and backed up.
+1. **Software-First Default:** Every patch save, rename, tag, favorite, and synth setting persists immediately to the Hub's local **SQLite** database (`0` Flash wear, works identically for synths with no SysEx storage at all). Full library JSON export/import (`patchscreen.backup/v1`) keeps user work portable and backed up.
 2. **Hardware Storage Is Opt-In & Experimental:** Writing back to physical synth memory (`RAM`, `Flash`, or `EEPROM`) requires explicit opt-in (`experimental_hw_write` + per-write confirmation), always runs **Backup-Before-Write** (capturing the target slot's raw `.syx` dump before overwriting), enforces **`preserve_unknown_bytes: true`** by default, and hard-blocks read-only `ROM` and reserved Tier 2B scratch slots.
 3. **One Declarative Template Engine, Not Per-Synth Drivers:** Across an empirical **78-synth audit of Edisyn**, vintage MIDI patch storage collapses into **5 storage tiers** (`S0`, `S1`, `S2`, `S3`, `S2-Bank`) expressed through **6 pure declarative primitives** — zero imperative Java/Lua/C++ driver code per synthesizer.
 

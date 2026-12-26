@@ -1,7 +1,7 @@
-# Clean-room Novation Launch Control XL (8x3 Pots + 8 Faders) controller blueprint (synthmod.controller/v1).
+# Clean-room Novation Launch Control XL (8x3 Pots + 8 Faders) controller blueprint (patchscreen.controller/v1).
 # Adapted from public Novation Launch Control XL Programmer's Reference Guide (Factory User Template 1, Ch 9).
 # Dual-licensed MIT OR Apache-2.0 — zero synth parameters or copyrighted assets.
-schema: synthmod.controller/v1
+schema: patchscreen.controller/v1
 id: novation.launch_control_xl
 name: "Novation Launch Control XL (8x3 + 8 Faders)"
 manufacturer: "Novation"

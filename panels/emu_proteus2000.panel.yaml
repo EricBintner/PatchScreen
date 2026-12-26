@@ -1,7 +1,7 @@
 # Clean-room declarative 1U rack faceplate for E-MU Proteus 2000.
 # Dual-licensed MIT OR Apache-2.0.
 # Layout truth only — all MIDI/SysEx definitions live in profiles/emu_proteus2000.synth.yaml.
-schema: synthmod.panel/v1
+schema: patchscreen.panel/v1
 id: official.emu_proteus2000.hardware
 profile_id: emu.proteus_2000
 name: "E-MU Proteus 2000 1U Rack Hardware Map"

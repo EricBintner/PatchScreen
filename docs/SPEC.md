@@ -1,28 +1,28 @@
-# Synth Modernizer Open Standard Specification — v0.1 & Additive v0.2 Extensions
+# PatchScreen Open Standard Specification — v0.1 & Additive v0.2 Extensions
 
-> **Status:** Draft v0.1 + Additive v0.2 (`storage:` & `synthmod.overlay/v1`) | **Date:** December 2026  
+> **Status:** Draft v0.1 + Additive v0.2 (`storage:` & `patchscreen.overlay/v1`) | **Date:** December 2026  
 > **Licenses:** Specification & schemas **`CC0-1.0`** (Public Domain Dedication) · Reference implementations & community profiles **`MIT OR Apache-2.0`**  
-> **Companion Docs:** [PLAN.md](PLAN.md) · [synth-modernizer-research-and-architecture.md](research/synth-modernizer-research-and-architecture.md) · [xl7-original-question-and-guide.md](research/xl7-original-question-and-guide.md)
+> **Companion Docs:** [PLAN.md](PLAN.md) · [patchscreen-research-and-architecture.md](research/patchscreen-research-and-architecture.md) · [xl7-original-question-and-guide.md](research/xl7-original-question-and-guide.md)
 
 ---
 
 ## 1. Purpose, Philosophy & Open Licensing
 
 ### 1.1 Mission
-**Synth Modernizer** defines a minimal, open standard for turning **vintage 5-pin DIN MIDI synthesizers** into modern, tactile studio instruments using **repurposed idle screens** (old Intel iMacs, laptops, 10-year-old iPads/tablets, Raspberry Pis) alongside modern DAWs—starting with the **E-MU XL-7 Command Station** as Reference Synth #1.
+**PatchScreen** defines a minimal, open standard for turning **vintage 5-pin DIN MIDI synthesizers** into modern, tactile studio instruments using **repurposed idle screens** (old Intel iMacs, laptops, 10-year-old iPads/tablets, Raspberry Pis) alongside modern DAWs—starting with the **E-MU XL-7 Command Station** as Reference Synth #1.
 
 ### 1.2 The Strict Decoupling Rule
 Legacy open-source editors (e.g., *Ctrlr*, *Edisyn*) coupled **raw SysEx byte logic** directly to **UI widget code**, forcing UI designers to learn manufacturer byte packing and checksums. This specification enforces a hard boundary between three independent contracts:
 
 | Standard Layer | Schema ID | Responsibility | Explicitly Forbidden |
 | :--- | :--- | :--- | :--- |
-| **1. Synth Profile** | `synthmod.profile/v0.1` | Hardware truth: MIDI/SysEx codecs, addressing, dump state machines, semantic parameter blocks, golden byte tests. | Pixel coordinates, CSS, fonts, visual skinning, ROM/firmware blobs. |
-| **2. Wire Protocol** | `synthmod.wire/v0.1` | Transport between a single-owner **Hub** and any **UI Screen**, **DAW Bridge**, or **CLI** over HTTP + WebSockets (+ compact 12-byte binary frames). | Exposing raw 5-pin DIN MIDI ports to UI clients or DAW plugins. |
-| **3. UI Package** | `synthmod.ui/v0.1` | Drop-in static web frontends (Default Auto-UI or bespoke community faceplates) plus portable single-instrument screen behavior. | Client-side WebMIDI/WebUSB, SysEx framing, bit-packing, checksum math. |
+| **1. Synth Profile** | `patchscreen.profile/v0.1` | Hardware truth: MIDI/SysEx codecs, addressing, dump state machines, semantic parameter blocks, golden byte tests. | Pixel coordinates, CSS, fonts, visual skinning, ROM/firmware blobs. |
+| **2. Wire Protocol** | `patchscreen.wire/v0.1` | Transport between a single-owner **Hub** and any **UI Screen**, **DAW Bridge**, or **CLI** over HTTP + WebSockets (+ compact 12-byte binary frames). | Exposing raw 5-pin DIN MIDI ports to UI clients or DAW plugins. |
+| **3. UI Package** | `patchscreen.ui/v0.1` | Drop-in static web frontends (Default Auto-UI or bespoke community faceplates) plus portable single-instrument screen behavior. | Client-side WebMIDI/WebUSB, SysEx framing, bit-packing, checksum math. |
 
 Because **all MIDI I/O terminates at the Hub**, anyone can build:
 - A **new synth profile** (YAML + golden byte tests) and immediately receive a working, touch-friendly screen.
-- A **new UI skin** (HTML/CSS/Canvas/SVG, Svelte/React, native SwiftUI, or TouchOSC adapter) against `synthmod.wire/v0.1` without touching MIDI or SysEx.
+- A **new UI skin** (HTML/CSS/Canvas/SVG, Svelte/React, native SwiftUI, or TouchOSC adapter) against `patchscreen.wire/v0.1` without touching MIDI or SysEx.
 
 ### 1.3 Licensing & Legal Hygiene
 - This specification (`SPEC.md`) and its future JSON Schema files are dedicated to the public domain under **`CC0-1.0`** so anyone may implement Hubs, Profiles, DAW Bridges, or UIs—open-source or commercial—without friction.
@@ -34,7 +34,7 @@ The keywords **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** car
 
 ---
 
-## 2. Part 1: Open Synth Profile Standard (`synthmod.profile/v0.1`)
+## 2. Part 1: Open Synth Profile Standard (`patchscreen.profile/v0.1`)
 
 ### 2.1 File Naming, CSV Parameter Tables & Validation
 - Profile files **MUST** use UTF-8 YAML with the filename convention `<manufacturer>_<model>.synth.yaml` (e.g., `emu_xl7.synth.yaml`, `roland_jv1080.synth.yaml`).
@@ -62,7 +62,7 @@ The keywords **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** car
 
 | Section | Required | Key Fields & Normative Semantics |
 | :--- | :---: | :--- |
-| **`schema`** | Yes | Literal string `"synthmod.profile/v0.1"`. |
+| **`schema`** | Yes | Literal string `"patchscreen.profile/v0.1"`. |
 | **`meta`** | Yes | `id` (unique reverse-dot / `vendor.model`), `manufacturer`, `model`, `family`, `profile_version` (SemVer), `license` (SPDX), `rom_disclaimer`. |
 | **`param_table_csv`** | No | Relative UTF-8 filename of the adjacent RFC 4180 CSV parameter table resolved by `param_id_ref` (see §2.1). |
 | **`capabilities`** | Yes | `two_way` (`bool`), `multitimbral_parts` (`1..32`), `midi_inputs` (`u8`, e.g., `1` on XL-7 vs `2` on P2K rack), `midi_outputs` (`u8`), `edit_buffer_mode` (`live_ram` \| `temp_memory_area` \| `patch_slot_overwrite`), **`edit_buffer_scope`** (`"single_shared"` \| `"per_part"` \| `"single_part"`), **`user_storage_type`** (`"ram"` \| `"flash"` \| `"eeprom"` \| `"none"`), **`scratch_user_slots`** (optional `{ enabled_by_default, bank_cc0?, bank_cc32?, slot_start, slot_end, global_index_start, global_index_end, requires_memory_protect_off }`), `sysex_device_id` (`{ min, max, default, broadcast?, allow_broadcast_writes: false, allow_broadcast_dump_requests: false, identity_inquiry_only: true }`), `batch_edit` (`{ enabled, max_pairs_playing, max_pairs_idle, spec_hard_max_pairs }`), `packet_delay_ms` (`{ min, max, default, safe_fallback, dump_upload_min_ms? }`), `max_sysex_bps_playing` (default `625` = 20% of `3,125 B/s`), `max_sysex_bps_idle` (default `1250` = 40%), `supports_running_status` (`bool`). |
@@ -129,7 +129,7 @@ A profile groups its parameters into semantic blocks so any universal UI knows h
 | Field | Type | Required | Description |
 | :--- | :--- | :---: | :--- |
 | `id` | `string` | Yes | Canonical dot-path identifier (e.g., `layer1.filter.cutoff`). Stable across patch versions. |
-| `index` | `u16` | Yes | Stable integer index (`0..65535`) scoped to this profile version for 12-byte binary wire frames (`synthmod.wire/v0.1`). |
+| `index` | `u16` | Yes | Stable integer index (`0..65535`) scoped to this profile version for 12-byte binary wire frames (`patchscreen.wire/v0.1`). |
 | `block` | `string` | Yes | `id` of a declared entry in `semantic_blocks[]`. |
 | `role` | `string` | No | Semantic role inside the block (e.g., `cutoff`, `resonance`, `attack`). |
 | `label` | `string` | Yes | Full human-readable name (e.g., `"Filter Freq"`). |
@@ -154,7 +154,7 @@ Based on the verified *E-MU Proteus 2000 Family MIDI SysEx Specification v2.2* a
 > **Hardware Physics Note:** Unlike the Proteus 2000 rack (dual `MIDI IN A/B`, 32 incoming channels), the **XL-7 Command Station has 1× physical `MIDI IN` (16 incoming channels)** and 2× `MIDI OUT A/B`. It exposes **one single shared Preset Edit Buffer** (not 16) and stores its 512 User presets (`User Bank 0..3`, `CC0=0, CC32=0..3`) in **non-volatile Flash** (~100K write cycles, triggers *"Compact Flash ROM"* pauses — **never** auto-write Flash during live tweaks or auditions).
 
 ```yaml
-schema: synthmod.profile/v0.1
+schema: patchscreen.profile/v0.1
 meta:
   id: emu.xl7_command_station
   manufacturer: E-MU Systems
@@ -525,9 +525,9 @@ golden_tests:
       - { param_id: arp.velocity,       part: 0, value: 100 }           # 0x64 = 100
 ```
 
-### 2.8 Additive Hardware Patch Storage Extension (`synthmod.profile/v0.2`)
+### 2.8 Additive Hardware Patch Storage Extension (`patchscreen.profile/v0.2`)
 
-To support **software-first persistence** alongside **community-templatized hardware patch storage** without breaking existing `synthmod.profile/v0.1` profiles, conformant Hubs **MUST** accept two optional top-level fields on `Profile`: **`storage`** and **`storage_golden_tests`**. Hubs **MUST** accept both `schema: "synthmod.profile/v0.1"` (with or without `storage:`) and `schema: "synthmod.profile/v0.2"`.
+To support **software-first persistence** alongside **community-templatized hardware patch storage** without breaking existing `patchscreen.profile/v0.1` profiles, conformant Hubs **MUST** accept two optional top-level fields on `Profile`: **`storage`** and **`storage_golden_tests`**. Hubs **MUST** accept both `schema: "patchscreen.profile/v0.1"` (with or without `storage:`) and `schema: "patchscreen.profile/v0.2"`.
 
 #### Additional Pure Hooks (`v0.2` Additive)
 | Hook Name | Category | Normative Encode & Decode Behavior |
@@ -592,15 +592,15 @@ To uphold the Strict Decoupling Rule (§1.2), `GET /v1/instruments/{inst_id}/sch
 }
 ```
 
-### 2.9 Additive Hardware Expansion & Firmware Overlay Standard (`synthmod.overlay/v1`, `v0.2`)
+### 2.9 Additive Hardware Expansion & Firmware Overlay Standard (`patchscreen.overlay/v1`, `v0.2`)
 
 Many hardware synthesizers in working studios have **installed SIMM ROMs, PCM/wave expansion boards, synthesis plug-in cards, or third-party/updated OS firmwares** (e.g., E-MU Proteus 2000 SIMM ROMs, Roland `SR-JV80` / `SRX` boards, Oberheim Matrix-1000 `v1.20` EPROM). Rather than forking or duplicating 95% of a base `.synth.yaml`, conformant `v0.2` Hubs support standalone declarative overlay files stored at `profiles/overlays/<name>.overlay.yaml`.
 
-#### Normative `synthmod.overlay/v1` Fields
+#### Normative `patchscreen.overlay/v1` Fields
 
 | Field | Type / Values | Required | Normative Semantics |
 | :--- | :--- | :---: | :--- |
-| `schema` | `"synthmod.overlay/v1"` | Yes | Exact literal schema identifier. |
+| `schema` | `"patchscreen.overlay/v1"` | Yes | Exact literal schema identifier. |
 | `id` | `string` matching `[a-z0-9._-]+` | Yes | Canonical overlay ID (e.g., `emu.rom.composer`, `roland.sr_jv80.vintage`, `oberheim.matrix1000.v120`). |
 | `name` | `string` (non-empty) | Yes | Human-readable expansion or firmware title shown in `Setup`. |
 | `kind` | `rom_expansion` \| `synth_board` \| `firmware_upgrade` | Yes | High-level classification of the hardware/firmware add-on. |
@@ -618,13 +618,13 @@ Many hardware synthesizers in working studios have **installed SIMM ROMs, PCM/wa
 | `packet_delay_ms` | `{ min?: u32, max?: u32, default?: u32, safe_fallback?: u32, dump_upload_min_ms?: u32 }` | No | Overrides `capabilities.packet_delay_ms` (`min <= max` enforced) — e.g., lowering Matrix-1000 `Q2` pacing from `50 ms` (`v1.11`) to `30 ms` (`v1.20`). |
 
 #### Atomic Application, Hygiene & Live Schema Rules
-1. **Strict String Hygiene:** Every string field in `synthmod.overlay/v1` **MUST** reject `<script`, `<svg`, `onerror=`, `javascript:`, `http://`, `https://`, and `data:image/` (case-insensitive).
+1. **Strict String Hygiene:** Every string field in `patchscreen.overlay/v1` **MUST** reject `<script`, `<svg`, `onerror=`, `javascript:`, `http://`, `https://`, and `data:image/` (case-insensitive).
 2. **Atomic Merge (`Profile::apply_overlay`):** Applying an overlay **MUST** operate atomically on a cloned `Profile` — merging `packet_delay_ms`, `semantic_blocks`, `codecs`, `banks`, `enum_extensions`, and `parameters`, re-running full profile invariant validation, and recomputing `schema_hash` before committing. If any step fails, the base profile remains unmodified.
 3. **Runtime Hub Sync:** Enabling or disabling overlays via `PUT /v1/instruments/{inst_id}/overlays` reloads the base profile, applies the ordered enabled overlays, updates `PriorityMux` `Q2` `packet_delay_ms` when overridden, and serves the updated `schema_hash`, `banks[]`, and `parameters[]` on `GET /v1/instruments/{inst_id}/schema`.
 
 ```yaml
 # Example: profiles/overlays/oberheim_matrix1000_v120.overlay.yaml
-schema: synthmod.overlay/v1
+schema: patchscreen.overlay/v1
 id: oberheim.matrix1000.v120
 name: "Oberheim Matrix-1000 Firmware v1.20"
 kind: firmware_upgrade
@@ -657,7 +657,7 @@ parameters:
 
 #### A. Roland JV-1080 (`hierarchical_4byte_addr` + mod-128 checksum)
 ```yaml
-schema: synthmod.profile/v0.1
+schema: patchscreen.profile/v0.1
 meta:
   id: roland.jv1080
   manufacturer: Roland
@@ -698,19 +698,19 @@ When `two_way: false`, the Hub marks parameters `confirmed: false` after power-o
 
 ---
 
-## 3. Part 2: Open Instrument State & UI Wire Protocol (`synthmod.wire/v0.1`)
+## 3. Part 2: Open Instrument State & UI Wire Protocol (`patchscreen.wire/v0.1`)
 
 ### 3.1 Transport, Discovery & Mandatory Localhost/LAN Security
-- **Base Transport:** HTTP/1.1 + WebSocket (RFC 6455) served by the Hub on default TCP port **`48100`** (`http://synthmod.local:48100`).
-- **Discovery:** Hub **SHOULD** advertise `_synthmod._tcp.local` via mDNS / Bonjour with TXT record `v=0.1`.
+- **Base Transport:** HTTP/1.1 + WebSocket (RFC 6455) served by the Hub on default TCP port **`48100`** (`http://patchscreen.local:48100`).
+- **Discovery:** Hub **SHOULD** advertise `_patchscreen._tcp.local` via mDNS / Bonjour with TXT record `v=0.1`.
 - **Threat Model (Why Unauthenticated Loopback Is Forbidden):**
   - **Cross-Site WebSocket Hijacking (CSWSH):** Because RFC 6455 WebSocket upgrades bypass Same-Origin Policy (SOP) and CORS preflight, any malicious browser tab open on the Workstation could open `ws://127.0.0.1:48100/v1/ws` and spam SysEx or overwrite synth memory if loopback connections are implicitly trusted.
   - **DNS Rebinding:** A malicious domain (`evil.example`) with TTL ≈ 0 rebinding to `127.0.0.1` tricks a browser into treating `http://evil.example:48100` / `ws://evil.example:48100` as same-origin, bypassing naive `Origin == Host` checks.
 - **Mandatory Security Controls (ALL Conformant Hubs MUST Enforce):**
-  1. **`Host` Header Allowlist (Anti-DNS-Rebinding):** Every HTTP request and WebSocket upgrade **MUST** validate the `Host` header against an exact allowlist: `127.0.0.1:48100`, `[::1]:48100`, `localhost:48100`, plus the Hub's configured LAN IP(s) and mDNS hostname (e.g., `synthmod.local:48100`; adjusted if user overrides port/hostname). Non-matching `Host` headers **MUST** be rejected with HTTP `403 Forbidden` or `421 Misdirected Request`.
+  1. **`Host` Header Allowlist (Anti-DNS-Rebinding):** Every HTTP request and WebSocket upgrade **MUST** validate the `Host` header against an exact allowlist: `127.0.0.1:48100`, `[::1]:48100`, `localhost:48100`, plus the Hub's configured LAN IP(s) and mDNS hostname (e.g., `patchscreen.local:48100`; adjusted if user overrides port/hostname). Non-matching `Host` headers **MUST** be rejected with HTTP `403 Forbidden` or `421 Misdirected Request`.
   2. **`Origin` Validation on WebSocket Upgrades (Anti-CSWSH):** When an `Origin` header is present on `/v1/ws` upgrade (always sent by browsers), it **MUST** exactly match an allowed Hub origin (`http://127.0.0.1:48100`, `http://[::1]:48100`, `http://localhost:48100`, or `http://<configured-host>:<port>`). Any other `Origin` — explicitly including `Origin: null` from sandboxed iframes/`data:` URLs — **MUST** be rejected with HTTP `403 Forbidden`. Non-browser clients (`daw_bridge`, CLI) omitting `Origin` still **MUST** pass token auth (step 3).
-  3. **Mandatory Local Secret Token File (`~/.synthmod/hub.token`, `0600`):** On first startup, the Hub **MUST** generate a CSPRNG secret (`≥256 bits` / 32 bytes base64url) and store it at `~/.synthmod/hub.token` with strict POSIX mode **`0600`** (owner read/write only; Hub warns/refuses insecure group/world-readable modes). Loopback `daw_bridge` plugins (AUv2/VST3/CLAP running inside the host process) and CLI tools read `~/.synthmod/hub.token` automatically and present it in `hello.token`. **Unauthenticated writes are strictly forbidden — including on loopback (`127.0.0.1` / `::1`).** *(Note: If a future sandboxed AUv3 extension ships, macOS App Sandbox blocks arbitrary `~/.synthmod/` reads, so it must obtain the token via an App Group container or user pairing flow.)*
-  4. **Browser/Kiosk Pairing via URL Fragment ONLY (`#token=`):** LAN and local browser/kiosk clients **MUST** pair using the **`#token=<secret>` URL fragment** (browsers never transmit `#...` in HTTP request lines), e.g., `http://synthmod.local:48100/screen/xl7-main#token=<secret>` (encoded in QR pairing stickers). Immediately on load, client JS **MUST** read the fragment, store it in `localStorage`/`sessionStorage` (wrapped in `try/catch` for iOS 12 Private Browsing fallback to memory), and strip the fragment using **`history.replaceState(null, "", location.pathname + location.search)`**. Passing tokens via **`?token=` query strings is strictly FORBIDDEN** (prevents leakage into HTTP logs, browser history, proxies, and `Referer` headers).
+  3. **Mandatory Local Secret Token File (`~/.patchscreen/hub.token`, `0600`):** On first startup, the Hub **MUST** generate a CSPRNG secret (`≥256 bits` / 32 bytes base64url) and store it at `~/.patchscreen/hub.token` with strict POSIX mode **`0600`** (owner read/write only; Hub warns/refuses insecure group/world-readable modes). Loopback `daw_bridge` plugins (AUv2/VST3/CLAP running inside the host process) and CLI tools read `~/.patchscreen/hub.token` automatically and present it in `hello.token`. **Unauthenticated writes are strictly forbidden — including on loopback (`127.0.0.1` / `::1`).** *(Note: If a future sandboxed AUv3 extension ships, macOS App Sandbox blocks arbitrary `~/.patchscreen/` reads, so it must obtain the token via an App Group container or user pairing flow.)*
+  4. **Browser/Kiosk Pairing via URL Fragment ONLY (`#token=`):** LAN and local browser/kiosk clients **MUST** pair using the **`#token=<secret>` URL fragment** (browsers never transmit `#...` in HTTP request lines), e.g., `http://patchscreen.local:48100/screen/xl7-main#token=<secret>` (encoded in QR pairing stickers). Immediately on load, client JS **MUST** read the fragment, store it in `localStorage`/`sessionStorage` (wrapped in `try/catch` for iOS 12 Private Browsing fallback to memory), and strip the fragment using **`history.replaceState(null, "", location.pathname + location.search)`**. Passing tokens via **`?token=` query strings is strictly FORBIDDEN** (prevents leakage into HTTP logs, browser history, proxies, and `Referer` headers).
   5. **HTTP & Auth Hardening:**
      - Compare all presented tokens using **constant-time equality**.
      - Unauthenticated HTTP access is limited to static UI assets (`/screen/*`, JS/CSS/SVG) and minimal liveness `GET /v1/hub`. All state-reading/mutating HTTP endpoints (`/v1/instruments*`, `/v1/uis`, future `PATCH`/`POST` routes) **MUST** require `Authorization: Bearer <token>` (never cookies, preventing CSRF).
@@ -741,8 +741,8 @@ All endpoints below **MUST** require `Authorization: Bearer <token>` and enforce
 | `/v1/instruments/{inst_id}/settings` | `GET` / `PUT` | Reads/persists per-instrument settings (`SettingsDto`: `inst_id`, `display_name`, `midi_in_port`, `midi_out_port`, `sysex_device_id`, `packet_delay_ms`, `soft_thru`, `tier2b_enabled`, `experimental_hw_write`, `default_view_id`, `theme_id`, `layout_id`, `complexity`, `midi_learn_bindings`, `custom_labels`, `checklist_ack`, `updated_at`). `PUT` returns `{ settings }`. |
 | `/v1/instruments/{inst_id}/configs` | `GET` / `POST` | Lists or saves named instrument rig/setup snapshots in SQLite. |
 | `/v1/instruments/{inst_id}/configs/{config_id}` | `DELETE` | Deletes a saved configuration snapshot. |
-| `/v1/export?inst_id=...` | `GET` | Exports portable JSON backup `{ schema: "synthmod.backup/v1", exported_at, patches, settings, configs, views }`. |
-| `/v1/import` | `POST` | Imports a `synthmod.backup/v1` JSON payload. Returns `{ imported_patches, imported_settings, imported_configs }`. |
+| `/v1/export?inst_id=...` | `GET` | Exports portable JSON backup `{ schema: "patchscreen.backup/v1", exported_at, patches, settings, configs, views }`. |
+| `/v1/import` | `POST` | Imports a `patchscreen.backup/v1` JSON payload. Returns `{ imported_patches, imported_settings, imported_configs }`. |
 | `/v1/instruments/{inst_id}/hw/slots?bank_id=` | `GET` | Lists bank topology and cached slot state: `{ storage_tier, verification, experimental_hw_write_enabled, requires_memory_protect_off, banks, slots }`. Returns `STORAGE_UNSUPPORTED` on `S0` profiles. |
 | `/v1/instruments/{inst_id}/hw/scan` | `POST` | Body `{ bank_id?, mode?: "names"\|"full" }`. Runs fast `name_query` scan (`S3`) or full dump scan (`S2`/`S2-Bank`). Returns `{ scanned, bank_id, elapsed_ms, slots }`. |
 | `/v1/instruments/{inst_id}/hw/pull` | `POST` | Body `{ bank_id, slot, save_to_library? }`. Pulls raw `.syx` dump from hardware, stores raw backup, decodes params, and optionally saves to Software Library. Returns `{ patch, backup_id, bytes_received }`. |
@@ -877,8 +877,8 @@ Aligned directly with the XL-7's single shared Edit Buffer and Flash wear-protec
 - **Tier Semantics:** `tier1_multi_macro` (default, 0 Flash writes, `<0.5 s` SLA; diff = `0 B`), `tier2a_edit_buffer` (single focused channel deep unsaved edit via `PRESET_SELECT = -1` + sparse `K=8`, 0 Flash writes), `tier2b_scratch_slots` (opt-in 2–16 ch deep edits using `scratch_user_slots` + SHA-256 slot lease cache; cold 16-ch dumps require `allow_flash_writes: true`, send 9 messages [`36 B` header + `7` data pkts + `12 B` ROM-ID-preserving `0A 01` unlock footer = `1,619–1,627 B`] + `8 × 150 ms` empirical upload pauses = **`~1.72 s/ch`, `~27.5 s` / 16 cold ch** @ `Pkt Delay = 0 ms`, and **MUST** emit cancelable `recall_progress` events — never claim `<0.5 s` for cold Tier 2B).
 
 #### Bidirectional Virtual Port Routing, SysEx Filtering & `soft_thru`
-With `Local Control = Off` on the hardware synth, the physical input path traverses: `XL-7 DIN Out -> Hub RX (SysexAssembler) -> [filter/router] -> Virtual MIDI Out ("SynthMod XL-7") -> DAW`.
-- **Mandatory SysEx Strip (DAW-Facing Virtual MIDI Out):** The Hub **MUST strip E-MU `F0 18 0F ... F7` SysEx** (parameter echoes, dump packets, ACK/NAK, and name responses) before forwarding to the DAW-facing `"SynthMod XL-7"` Virtual MIDI Out, preventing junk dumps or echoes from being recorded onto DAW tracks.
+With `Local Control = Off` on the hardware synth, the physical input path traverses: `XL-7 DIN Out -> Hub RX (SysexAssembler) -> [filter/router] -> Virtual MIDI Out ("PatchScreen XL-7") -> DAW`.
+- **Mandatory SysEx Strip (DAW-Facing Virtual MIDI Out):** The Hub **MUST strip E-MU `F0 18 0F ... F7` SysEx** (parameter echoes, dump packets, ACK/NAK, and name responses) before forwarding to the DAW-facing `"PatchScreen XL-7"` Virtual MIDI Out, preventing junk dumps or echoes from being recorded onto DAW tracks.
 - **Configurable `soft_thru` Policy (`"auto" | "on" | "off"`, default `"auto"`):**
   - `"auto"`: Echoes physical DIN In channel-voice messages (Notes, Pitch Bend, CC, Aftertouch — **never** SysEx) back into `Q1` **only** when no active `daw_bridge` / DAW MIDI monitoring or DAW playback activity is detected — preventing silent pads when Logic/Reason is closed or a track is disarmed, **and** preventing double-notes when DAW thru/monitoring is armed.
   - `"on"`: Always echoes physical DIN In channel-voice messages back into `Q1` (standalone hardware-jam mode).
@@ -951,14 +951,14 @@ Because 5-pin DIN SysEx writes are paced by the Hub's `Q2` queue (default `~19.2
 
 ---
 
-## 4. Part 3: Custom UI Package & Portable Screen Standard (`synthmod.ui/v0.1`)
+## 4. Part 3: Custom UI Package & Portable Screen Standard (`patchscreen.ui/v0.1`)
 
 ### 4.1 Drop-In UI Package Manifest (`ui.manifest.json`)
-Custom UIs live as plain static folders inside `~/.synthmod/uis/<ui_id>/` (or bundled defaults). The Hub discovers and serves them automatically—zero compilation required to install a community faceplate.
+Custom UIs live as plain static folders inside `~/.patchscreen/uis/<ui_id>/` (or bundled defaults). The Hub discovers and serves them automatically—zero compilation required to install a community faceplate.
 
 ```json
 {
-  "schema": "synthmod.ui/v0.1",
+  "schema": "patchscreen.ui/v0.1",
   "id": "community.emu_xl7_teal_faceplate",
   "name": "XL-7 Classic Teal Faceplate",
   "version": "0.1.0",
@@ -974,11 +974,11 @@ Custom UIs live as plain static folders inside `~/.synthmod/uis/<ui_id>/` (or bu
 - The Hub selects the most specific match unless overridden by `?ui=<ui_id>` in the URL.
 
 ### 4.2 Portable Single-Instrument Screen UX & Routing Standard
-A Synth Modernizer screen feels like **one dedicated hardware screen sitting in front of one instrument**, yet moves effortlessly across instruments on a laptop or tablet:
+A PatchScreen screen feels like **one dedicated hardware screen sitting in front of one instrument**, yet moves effortlessly across instruments on a laptop or tablet:
 
 - **Dedicated Pinned URL:** `/screen/<inst_id>` (optional `?ui=<ui_id>`)
   - Defaults to **`locked = true` (Pinned)**. Ideal for an old iMac permanently parked behind an XL-7.
-  - Pair optional printed **QR code stickers** on each physical synth pointing to `http://synthmod.local:48100/screen/<inst_id>#token=<secret>` (never `?token=`; see §3.1).
+  - Pair optional printed **QR code stickers** on each physical synth pointing to `http://patchscreen.local:48100/screen/<inst_id>#token=<secret>` (never `?token=`; see §3.1).
 - **Portable Follow URL:** `/screen/follow`
   - Defaults to **`locked = false` (`follow_hw_touch = true`)**. Ideal for carrying a laptop or tablet between synths.
 - **Normative Pin / Follow State Machine:**
@@ -1002,6 +1002,6 @@ Any Hub, Profile, or UI claiming `v0.1` conformance satisfies:
 
 | Layer | Mandatory Invariants |
 | :--- | :--- |
-| **Hub** | Single physical DIN port owner exposing a **bidirectional virtual MIDI port pair** (e.g., `"SynthMod XL-7"` via `midir::create_virtual()` on macOS CoreMIDI / Linux ALSA; Windows MIDI Services loopback / `loopMIDI` fallback) so **100% of `Q0+Q1+Q2+Q3`** traverse the MUX (raw physical port disabled in DAW MIDI prefs) · **Strips E-MU `F0 18 0F ... F7` SysEx** from DAW-facing Virtual MIDI Out · Configurable **`soft_thru: "auto" \| "on" \| "off"`** (default `"auto"`: echoes DIN In Notes/CCs to `Q1` only when no active DAW Bridge / DAW MIDI activity is present) · Strict **`Q0 > Q1 > Q2 > Q3`** Priority MUX · `Q0` Clock (`0.32 ms`) & `Q1` Notes (`0.64–0.96 ms`) drain before `Q2`/`Q3` · Transport priority: **`daw_bridge` `transport_state` > `0xFA/0xFB/0xFC`** (bare `0xF8`/`0xFE` never flip `playing=true` or reset idle) · `Q2` dirty-map coalesced, `≤625 B/s` (20% wire), **atomic context-prefixed `Q2` serializer** (`tx_context` prepends changed `01 01`/`01 07`/`02 07` inside the same `param_edit` packet: `K=1` `12 B = 3.84 ms` steady-state, `K=1..4` `12–24 B = 3.84–7.68 ms` max HOL on context switch; optional `K=8` `40 B`, `1.60 ms/param` stopped & idle `>150 ms`) · `Q3` bulk dumps paused during playback, cold upload honors `150 ms` empirical inter-packet pause + **ROM-ID-preserving `0A 01` unlock footer** using `$device_id` · Diff-on-recall emits `0 B` for unchanged parameters · Never auto-write User Flash during live tweaks/auditions · Unicast Device ID `0x00..0x7E` pinned (`0x7F` refused on writes/dumps; Identity Inquiry only) · Separate TX/RX stateful decode contexts (`null` fail-safe) · Strict **`Host` allowlist + `Origin` validation + mandatory `~/.synthmod/hub.token` (`0600`) on ALL writes (incl. loopback)** + **`#token=` fragment pairing only (no `?token=`)** · Binary frame signedness (`min < 0` → `i16_le`, `min >= 0` → `u16_le`, `str`/wide → JSON-only) · Contention precedence (`gesture_begin` drag lock w/ TTL > `daw_bridge` automation > `hw_knob` echo/ghost rules). |
-| **Profile** | Valid `synthmod.profile/v0.1` YAML + RFC 4180 `param_table_csv` (if `param_id_ref` used, no path traversal, mandatory `layer_context` `-1` or `0..3` expanding shared layer IDs into distinct `layer1.*`..`layer4.*` indices) · Stable `parameters[].index` values · Pure transform & checksum hooks only (`emu_ones_comp_7f_skip` = 1's complement of arithmetic sum, NOT XOR) · `100%` `golden_tests[]` pass (incl. `direction: decode` for stateful profiles) · Accurate hardware `edit_buffer_scope` & `user_storage_type` · **Zero** bundled ROMs, firmware binaries, or copyrighted factory SysEx banks. |
+| **Hub** | Single physical DIN port owner exposing a **bidirectional virtual MIDI port pair** (e.g., `"PatchScreen XL-7"` via `midir::create_virtual()` on macOS CoreMIDI / Linux ALSA; Windows MIDI Services loopback / `loopMIDI` fallback) so **100% of `Q0+Q1+Q2+Q3`** traverse the MUX (raw physical port disabled in DAW MIDI prefs) · **Strips E-MU `F0 18 0F ... F7` SysEx** from DAW-facing Virtual MIDI Out · Configurable **`soft_thru: "auto" \| "on" \| "off"`** (default `"auto"`: echoes DIN In Notes/CCs to `Q1` only when no active DAW Bridge / DAW MIDI activity is present) · Strict **`Q0 > Q1 > Q2 > Q3`** Priority MUX · `Q0` Clock (`0.32 ms`) & `Q1` Notes (`0.64–0.96 ms`) drain before `Q2`/`Q3` · Transport priority: **`daw_bridge` `transport_state` > `0xFA/0xFB/0xFC`** (bare `0xF8`/`0xFE` never flip `playing=true` or reset idle) · `Q2` dirty-map coalesced, `≤625 B/s` (20% wire), **atomic context-prefixed `Q2` serializer** (`tx_context` prepends changed `01 01`/`01 07`/`02 07` inside the same `param_edit` packet: `K=1` `12 B = 3.84 ms` steady-state, `K=1..4` `12–24 B = 3.84–7.68 ms` max HOL on context switch; optional `K=8` `40 B`, `1.60 ms/param` stopped & idle `>150 ms`) · `Q3` bulk dumps paused during playback, cold upload honors `150 ms` empirical inter-packet pause + **ROM-ID-preserving `0A 01` unlock footer** using `$device_id` · Diff-on-recall emits `0 B` for unchanged parameters · Never auto-write User Flash during live tweaks/auditions · Unicast Device ID `0x00..0x7E` pinned (`0x7F` refused on writes/dumps; Identity Inquiry only) · Separate TX/RX stateful decode contexts (`null` fail-safe) · Strict **`Host` allowlist + `Origin` validation + mandatory `~/.patchscreen/hub.token` (`0600`) on ALL writes (incl. loopback)** + **`#token=` fragment pairing only (no `?token=`)** · Binary frame signedness (`min < 0` → `i16_le`, `min >= 0` → `u16_le`, `str`/wide → JSON-only) · Contention precedence (`gesture_begin` drag lock w/ TTL > `daw_bridge` automation > `hw_knob` echo/ghost rules). |
+| **Profile** | Valid `patchscreen.profile/v0.1` YAML + RFC 4180 `param_table_csv` (if `param_id_ref` used, no path traversal, mandatory `layer_context` `-1` or `0..3` expanding shared layer IDs into distinct `layer1.*`..`layer4.*` indices) · Stable `parameters[].index` values · Pure transform & checksum hooks only (`emu_ones_comp_7f_skip` = 1's complement of arithmetic sum, NOT XOR) · `100%` `golden_tests[]` pass (incl. `direction: decode` for stateful profiles) · Accurate hardware `edit_buffer_scope` & `user_storage_type` · **Zero** bundled ROMs, firmware binaries, or copyrighted factory SysEx banks. |
 | **UI Client** | Zero raw MIDI/SysEx logic · Strips `#token=` via `history.replaceState` into `localStorage`/`sessionStorage` (never `?token=`) · Re-fetches `/schema` on `schema_hash` change · Optimistic local rendering + `150–250 ms` echo suppression · Respects `gesture_begin`/`gesture_end` contention & Pin/Follow state machine (never hijacked by DAW playback) · Graceful auto-reconnect on WebSocket drop · Renders non-motorized ghost/pickup indicator (`0x03` frames) when present. |
