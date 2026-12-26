@@ -1,11 +1,14 @@
 //! PatchScreen / SynthMod DAW Bridge plugin (CLAP -> AUv2 `aumf` + VST3).
 //!
 //! Architecture invariants:
-//! - Stereo (2-ch) 0-latency pass-through; NO `Vst3Plugin` impl (`nih_plug` `default-features = false`).
-//! - Zero heap allocations, zero mutex locks, zero syscalls in `process()`.
-//! - 128 static automation slots (32 canonical XL-7 macros + 96 `User Macro 1..96`).
-//! - Persistent `synthmod.chunk/v1` JSON state triggering CLAP `CLAP_PARAM_RESCAN_VALUES` on load
-//!   so Logic Pro's pre-init `RestoreState` refreshes the AU parameter cache.
+//! - Stereo (2-ch) 0-latency pass-through (`ProcessStatus::KeepAlive` so hosts never silence-sleep);
+//!   NO `Vst3Plugin` impl (`nih_plug` `default-features = false`).
+//! - Zero heap allocations, zero blocking mutex locks, zero syscalls in `process()`.
+//! - 128 static automation slots (32 canonical XL-7 macros + 96 `User Macro 1..96`) with dynamic
+//!   CLAP `clap_param_info.name` hydration (`CLAP_PARAM_RESCAN_INFO`) and real host automation
+//!   write-back (`FloatParam` sync + `CLAP_EVENT_PARAM_{GESTURE_BEGIN,VALUE,GESTURE_END}`).
+//! - Persistent `synthmod.chunk/v1` JSON state triggering `CLAP_PARAM_RESCAN_VALUES` +
+//!   `CLAP_PARAM_RESCAN_INFO` on load so Logic Pro's pre-init `RestoreState` refreshes AU caches.
 //! - Lock-free `rtrb v0.4` SPSC queues + 1 dedicated synchronous `tungstenite` `std::thread`
 //!   (NO `tokio` runtime inside Logic Pro `AUHostingService` or Reason).
 
@@ -14,8 +17,11 @@ pub mod rt_queue;
 pub mod state;
 pub mod ws_thread;
 
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::cmp;
 use std::ffi::{c_char, c_void, CStr};
+use std::mem;
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nih_plug::prelude::*;
@@ -24,10 +30,10 @@ use nih_plug::wrapper::clap::{
     PluginDescriptor, Wrapper, CLAP_PLUGIN_FACTORY_ID, CLAP_VERSION,
 };
 
-use crate::params::{SynthModParams, SLOT_COUNT};
+use crate::params::{slot_clap_id, SynthModParams, SLOT_COUNT};
 use crate::rt_queue::{
-    normalized_to_raw, AudioToWsEvent, RtQueuePair, SlotMappingTable, WsToAudioEvent,
-    RT_QUEUE_CAPACITY,
+    normalized_to_raw, AudioToWsEvent, HostOutParamEvent, RtQueuePair, SlotMappingTable,
+    WsToAudioEvent, RT_QUEUE_CAPACITY,
 };
 use crate::state::{new_default_chunk, BridgeChunkField, PluginChunkV1};
 use crate::ws_thread::{BridgeWsConfig, WsThreadHandle};
@@ -35,15 +41,29 @@ use crate::ws_thread::{BridgeWsConfig, WsThreadHandle};
 /// Number of unchanged audio blocks before an auto-started parameter gesture releases its Hub lease.
 pub const GESTURE_RELEASE_BLOCKS: u16 = 8;
 
+/// Shared lock-free/try-lock state bridging `SynthModBridge` to the outer CLAP ABI hooks.
+pub struct BridgeHostShared {
+    pub params: Arc<SynthModParams>,
+    host_out_rx: Mutex<rtrb::Consumer<HostOutParamEvent>>,
+}
+
+thread_local! {
+    static CAPTURING_CLAP_CREATE: Cell<bool> = const { Cell::new(false) };
+    static CAPTURED_HOST_SHARED: RefCell<Option<Arc<BridgeHostShared>>> = const { RefCell::new(None) };
+}
+
 pub struct SynthModBridge {
     params: Arc<SynthModParams>,
     mappings: Arc<SlotMappingTable>,
     audio_tx: rtrb::Producer<AudioToWsEvent>,
     ws_rx: rtrb::Consumer<WsToAudioEvent>,
+    host_out_tx: rtrb::Producer<HostOutParamEvent>,
+    _host_shared: Arc<BridgeHostShared>,
     _ws_thread: WsThreadHandle,
     last_host_norm: [f32; SLOT_COUNT],
     last_sent_norm: [f32; SLOT_COUNT],
     active_gestures: [bool; SLOT_COUNT],
+    remote_host_gesture_open: [bool; SLOT_COUNT],
     gesture_idle_blocks: [u16; SLOT_COUNT],
     inbound_events_processed: u64,
     last_transport_playing: bool,
@@ -65,6 +85,19 @@ impl SynthModBridge {
         let params = Arc::new(SynthModParams::new(Arc::clone(&chunk)));
         let mappings = Arc::new(SlotMappingTable::new());
         let queues = RtQueuePair::new(RT_QUEUE_CAPACITY);
+        let (host_out_tx, host_out_rx) = rtrb::RingBuffer::new(RT_QUEUE_CAPACITY);
+        let host_shared = Arc::new(BridgeHostShared {
+            params: Arc::clone(&params),
+            host_out_rx: Mutex::new(host_out_rx),
+        });
+        CAPTURING_CLAP_CREATE.with(|capturing| {
+            if capturing.get() {
+                CAPTURED_HOST_SHARED.with(|slot| {
+                    *slot.borrow_mut() = Some(Arc::clone(&host_shared));
+                });
+            }
+        });
+
         let ws_thread = WsThreadHandle::spawn(
             config,
             Arc::clone(&chunk),
@@ -81,10 +114,13 @@ impl SynthModBridge {
             mappings,
             audio_tx: queues.audio_tx,
             ws_rx: queues.ws_rx,
+            host_out_tx,
+            _host_shared: host_shared,
             _ws_thread: ws_thread,
             last_host_norm,
             last_sent_norm,
             active_gestures: [false; SLOT_COUNT],
+            remote_host_gesture_open: [false; SLOT_COUNT],
             gesture_idle_blocks: [0; SLOT_COUNT],
             inbound_events_processed: 0,
             last_transport_playing: false,
@@ -116,15 +152,20 @@ impl SynthModBridge {
             return;
         }
         if !self.active_gestures[slot] {
+            let target = self.mappings.get(slot);
+            if target.mapped
+                && self
+                    .audio_tx
+                    .push(AudioToWsEvent::GestureBegin {
+                        slot: slot as u16,
+                        part: target.part,
+                    })
+                    .is_err()
+            {
+                return;
+            }
             self.active_gestures[slot] = true;
             self.gesture_idle_blocks[slot] = 0;
-            let target = self.mappings.get(slot);
-            if target.mapped {
-                let _ = self.audio_tx.push(AudioToWsEvent::GestureBegin {
-                    slot: slot as u16,
-                    part: target.part,
-                });
-            }
         }
     }
 
@@ -135,19 +176,25 @@ impl SynthModBridge {
             return;
         }
         if self.active_gestures[slot] {
-            self.active_gestures[slot] = false;
-            self.gesture_idle_blocks[slot] = 0;
             let norm = self.params.slot_normalized(slot);
             let target = self.mappings.get(slot);
             if target.mapped {
                 let raw_value = normalized_to_raw(norm, target.min, target.max);
-                let _ = self.audio_tx.push(AudioToWsEvent::GestureEnd {
-                    slot: slot as u16,
-                    normalized: norm,
-                    part: target.part,
-                    raw_value,
-                });
+                if self
+                    .audio_tx
+                    .push(AudioToWsEvent::GestureEnd {
+                        slot: slot as u16,
+                        normalized: norm,
+                        part: target.part,
+                        raw_value,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
             }
+            self.active_gestures[slot] = false;
+            self.gesture_idle_blocks[slot] = 0;
         }
     }
 
@@ -160,8 +207,40 @@ impl SynthModBridge {
 
     #[inline]
     fn sync_rt_queues(&mut self, playing: bool, tempo: Option<f64>) {
-        // 1. Drain inbound WS events (wait-free, zero allocations, zero locks).
-        while let Ok(ev) = self.ws_rx.pop() {
+        // 0. If a host state load just synchronized `FloatParam`s + `live_norm`, adopt the restored
+        //    baselines so reload does not synthesize 128 false outbound `ParamChange` events.
+        if self.params.chunk.take_state_sync_needed() {
+            for slot in 0..SLOT_COUNT {
+                let _ = self.params.take_host_param_synced(slot);
+                let host_norm = self.params.host_slot_normalized(slot);
+                let live = self.params.slot_normalized(slot);
+                self.last_host_norm[slot] = host_norm;
+                self.last_sent_norm[slot] = live;
+                self.active_gestures[slot] = false;
+                self.gesture_idle_blocks[slot] = 0;
+            }
+        }
+
+        // 1. Poll host `FloatParam` automation changes BEFORE draining inbound `ws_rx` so genuine
+        //    DAW moves update `live_norm`, while our own flushed write-backs are absorbed cleanly.
+        for slot in 0..SLOT_COUNT {
+            if let Some(synced) = self.params.take_host_param_synced(slot) {
+                self.last_host_norm[slot] = synced;
+            }
+            let host_norm = self.params.host_slot_normalized(slot);
+            if (host_norm - self.last_host_norm[slot]).abs() > 1e-6 {
+                self.last_host_norm[slot] = host_norm;
+                if !self.params.is_remote_gesture_active(slot) {
+                    self.params.set_slot_normalized_atomic(slot, host_norm);
+                }
+            }
+        }
+
+        // 2. Drain inbound WS events (bounded per audio block, wait-free, zero allocations, zero locks).
+        for _ in 0..RT_QUEUE_CAPACITY {
+            let Ok(ev) = self.ws_rx.pop() else {
+                break;
+            };
             self.inbound_events_processed = self.inbound_events_processed.wrapping_add(1);
             match ev {
                 WsToAudioEvent::RemoteParamValue {
@@ -170,18 +249,45 @@ impl SynthModBridge {
                     let idx = slot as usize;
                     if idx < SLOT_COUNT {
                         let clamped = normalized.clamp(0.0, 1.0);
-                        self.params.set_slot_normalized_atomic(idx, clamped);
                         self.mappings.set_remote_norm(idx, clamped);
-                        if !self.active_gestures[idx] {
-                            self.last_sent_norm[idx] = clamped;
+                        // Prevent echo & DAW-lease clobbering during active DAW gesture / 8-block tail.
+                        if self.active_gestures[idx] && !self.params.is_remote_gesture_active(idx) {
+                            continue;
+                        }
+                        self.params.set_slot_normalized_atomic(idx, clamped);
+                        self.last_sent_norm[idx] = clamped;
+                        if self.remote_host_gesture_open[idx] {
+                            let _ = self.host_out_tx.push(HostOutParamEvent::SetValue {
+                                slot: idx as u16,
+                                normalized: clamped,
+                            });
+                        } else {
+                            let _ = self
+                                .host_out_tx
+                                .push(HostOutParamEvent::BeginGesture { slot: idx as u16 });
+                            let _ = self.host_out_tx.push(HostOutParamEvent::SetValue {
+                                slot: idx as u16,
+                                normalized: clamped,
+                            });
+                            let _ = self
+                                .host_out_tx
+                                .push(HostOutParamEvent::EndGesture { slot: idx as u16 });
                         }
                     }
                 }
                 WsToAudioEvent::GestureBegin { slot } => {
                     let idx = slot as usize;
                     if idx < SLOT_COUNT {
+                        self.active_gestures[idx] = false;
+                        self.gesture_idle_blocks[idx] = 0;
                         self.params.set_remote_gesture_atomic(idx, true);
                         self.mappings.set_remote_gesture(idx, true);
+                        if !self.remote_host_gesture_open[idx] {
+                            self.remote_host_gesture_open[idx] = true;
+                            let _ = self
+                                .host_out_tx
+                                .push(HostOutParamEvent::BeginGesture { slot: idx as u16 });
+                        }
                     }
                 }
                 WsToAudioEvent::GestureEnd { slot, normalized } => {
@@ -190,10 +296,33 @@ impl SynthModBridge {
                         let clamped = normalized.clamp(0.0, 1.0);
                         self.params.set_remote_gesture_atomic(idx, false);
                         self.mappings.set_remote_gesture(idx, false);
-                        self.params.set_slot_normalized_atomic(idx, clamped);
                         self.mappings.set_remote_norm(idx, clamped);
                         if !self.active_gestures[idx] {
+                            self.params.set_slot_normalized_atomic(idx, clamped);
                             self.last_sent_norm[idx] = clamped;
+                            if !self.remote_host_gesture_open[idx] {
+                                let _ = self
+                                    .host_out_tx
+                                    .push(HostOutParamEvent::BeginGesture { slot: idx as u16 });
+                                let _ = self.host_out_tx.push(HostOutParamEvent::SetValue {
+                                    slot: idx as u16,
+                                    normalized: clamped,
+                                });
+                                let _ = self
+                                    .host_out_tx
+                                    .push(HostOutParamEvent::EndGesture { slot: idx as u16 });
+                            } else {
+                                let _ = self.host_out_tx.push(HostOutParamEvent::SetValue {
+                                    slot: idx as u16,
+                                    normalized: clamped,
+                                });
+                            }
+                        }
+                        if self.remote_host_gesture_open[idx] {
+                            self.remote_host_gesture_open[idx] = false;
+                            let _ = self
+                                .host_out_tx
+                                .push(HostOutParamEvent::EndGesture { slot: idx as u16 });
                         }
                     }
                 }
@@ -203,80 +332,98 @@ impl SynthModBridge {
             }
         }
 
-        // 2. Detect chunk reloads (atomic Acquire load only, no mutex!).
+        // 3. Detect chunk reloads (atomic Acquire load only; advance cursor only if enqueue succeeds).
         let chunk_gen = self.params.chunk.generation();
-        if chunk_gen != self.last_chunk_generation {
-            self.last_chunk_generation = chunk_gen;
-            let _ = self
+        if chunk_gen != self.last_chunk_generation
+            && self
                 .audio_tx
-                .push(AudioToWsEvent::ChunkReloaded { generation: chunk_gen });
+                .push(AudioToWsEvent::ChunkReloaded {
+                    generation: chunk_gen,
+                })
+                .is_ok()
+        {
+            self.last_chunk_generation = chunk_gen;
         }
 
-        // 3. Forward transport state changes only.
+        // 4. Forward transport state changes (commit cursor only if enqueue succeeds).
         let has_bpm = tempo.is_some();
         let bpm_bits = tempo.unwrap_or(0.0).to_bits();
-        if playing != self.last_transport_playing
+        if (playing != self.last_transport_playing
             || has_bpm != self.last_transport_has_bpm
-            || bpm_bits != self.last_transport_bpm_bits
+            || bpm_bits != self.last_transport_bpm_bits)
+            && self
+                .audio_tx
+                .push(AudioToWsEvent::Transport {
+                    playing,
+                    bpm_bits,
+                    has_bpm,
+                })
+                .is_ok()
         {
             self.last_transport_playing = playing;
             self.last_transport_has_bpm = has_bpm;
             self.last_transport_bpm_bits = bpm_bits;
-            let _ = self.audio_tx.push(AudioToWsEvent::Transport {
-                playing,
-                bpm_bits,
-                has_bpm,
-            });
         }
 
-        // 4. Sync host FloatParam automation & forward changed slots with GestureBegin/GestureEnd leases.
+        // 5. Forward changed DAW automation slots with GestureBegin/GestureEnd leases.
         for slot in 0..SLOT_COUNT {
-            let host_norm = self.params.host_slot_normalized(slot);
-            if (host_norm - self.last_host_norm[slot]).abs() > 1e-6 {
-                self.last_host_norm[slot] = host_norm;
-                self.params.set_slot_normalized_atomic(slot, host_norm);
-            }
-
             let norm = self.params.slot_normalized(slot);
             if (norm - self.last_sent_norm[slot]).abs() > 1e-5 {
                 let target = self.mappings.get(slot);
                 if !self.active_gestures[slot] {
-                    self.active_gestures[slot] = true;
-                    if target.mapped {
-                        let _ = self.audio_tx.push(AudioToWsEvent::GestureBegin {
-                            slot: slot as u16,
-                            part: target.part,
-                        });
+                    if target.mapped
+                        && self
+                            .audio_tx
+                            .push(AudioToWsEvent::GestureBegin {
+                                slot: slot as u16,
+                                part: target.part,
+                            })
+                            .is_err()
+                    {
+                        continue;
                     }
+                    self.active_gestures[slot] = true;
                 }
-                self.gesture_idle_blocks[slot] = 0;
-                self.last_sent_norm[slot] = norm;
                 let raw_value = normalized_to_raw(norm, target.min, target.max);
-                let _ = self.audio_tx.push(AudioToWsEvent::ParamChange {
-                    slot: slot as u16,
-                    normalized: norm,
-                    inst_slot: target.inst_slot,
-                    part: target.part,
-                    param_index: target.param_index,
-                    raw_value,
-                    signed: target.signed,
-                    mapped: target.mapped,
-                });
+                if self
+                    .audio_tx
+                    .push(AudioToWsEvent::ParamChange {
+                        slot: slot as u16,
+                        normalized: norm,
+                        inst_slot: target.inst_slot,
+                        part: target.part,
+                        param_index: target.param_index,
+                        raw_value,
+                        signed: target.signed,
+                        mapped: target.mapped,
+                    })
+                    .is_ok()
+                {
+                    self.gesture_idle_blocks[slot] = 0;
+                    self.last_sent_norm[slot] = norm;
+                }
             } else if self.active_gestures[slot] {
                 self.gesture_idle_blocks[slot] = self.gesture_idle_blocks[slot].saturating_add(1);
                 if self.gesture_idle_blocks[slot] >= GESTURE_RELEASE_BLOCKS {
-                    self.active_gestures[slot] = false;
-                    self.gesture_idle_blocks[slot] = 0;
                     let target = self.mappings.get(slot);
                     if target.mapped {
                         let raw_value = normalized_to_raw(norm, target.min, target.max);
-                        let _ = self.audio_tx.push(AudioToWsEvent::GestureEnd {
-                            slot: slot as u16,
-                            normalized: norm,
-                            part: target.part,
-                            raw_value,
-                        });
+                        if self
+                            .audio_tx
+                            .push(AudioToWsEvent::GestureEnd {
+                                slot: slot as u16,
+                                normalized: norm,
+                                part: target.part,
+                                raw_value,
+                            })
+                            .is_err()
+                        {
+                            self.gesture_idle_blocks[slot] = GESTURE_RELEASE_BLOCKS;
+                            continue;
+                        }
                     }
+                    self.active_gestures[slot] = false;
+                    self.gesture_idle_blocks[slot] = 0;
                 }
             }
         }
@@ -326,8 +473,9 @@ impl Plugin for SynthModBridge {
     ) -> ProcessStatus {
         let transport = context.transport();
         self.sync_rt_queues(transport.playing, transport.tempo);
-        // Stereo 0-latency pass-through: leave audio samples untouched in place.
-        ProcessStatus::Normal
+        // Stereo 0-latency pass-through: keep processing (`CLAP_PROCESS_CONTINUE`) even on silent
+        // input buffers so hardware/Web parameter and recall sync never stalls while idle.
+        ProcessStatus::KeepAlive
     }
 }
 
@@ -345,21 +493,119 @@ impl ClapPlugin for SynthModBridge {
 }
 
 // ---------------------------------------------------------------------------
-// CLAP Entrypoint with `CLAP_PARAM_RESCAN_VALUES` Hook on State Load
+// Lock-Free CLAP Entrypoint with:
+//   1. RT-safe Host Automation Write-Back (`FloatParam` + `CLAP_EVENT_PARAM_*` `out_events`)
+//   2. Dynamic Profile-Driven Macro Labels (`clap.params.get_info` + `CLAP_PARAM_RESCAN_INFO`)
+//   3. Pre-Init & Post-Init `CLAP_PARAM_RESCAN_VALUES` + `slot_values` Sync on State Load
 // ---------------------------------------------------------------------------
-// `nih_plug`'s `ext_state_load` calls `set_state_inner()` which emits
-// `Task::ParameterValuesChanged` (editor-only) instead of `Task::RescanParamValues`
-// (`clap_host_params->rescan(CLAP_PARAM_RESCAN_VALUES)`). We preserve `inner_plugin.plugin_data`
-// verbatim (so EVERY CLAP extension — `params`, `audio-ports`, `latency`, `tail`, `render`,
-// etc. — keeps exact native ABI and zero `process()` overhead!) and track only main-thread
-// lifecycle hooks in `STATE_HOOKS` so every state load — including Logic Pro's pre-init
-// `RestoreState` — triggers `CLAP_PARAM_RESCAN_VALUES`.
 
 const CLAP_EXT_STATE_C: &CStr = c"clap.state";
 const CLAP_EXT_PARAMS_C: &CStr = c"clap.params";
+
+pub const CLAP_NAME_SIZE: usize = 256;
+pub const CLAP_PATH_SIZE: usize = 1024;
 pub const CLAP_PARAM_RESCAN_VALUES: u32 = 1 << 0;
+pub const CLAP_PARAM_RESCAN_INFO: u32 = 1 << 2;
+
+pub const CLAP_CORE_EVENT_SPACE_ID: u16 = 0;
+pub const CLAP_EVENT_IS_LIVE: u32 = 1 << 0;
+pub const CLAP_EVENT_PARAM_VALUE: u16 = 5;
+pub const CLAP_EVENT_PARAM_GESTURE_BEGIN: u16 = 7;
+pub const CLAP_EVENT_PARAM_GESTURE_END: u16 = 8;
+pub const CLAP_PROCESS_ERROR: i32 = 0;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawClapEventHeader {
+    pub size: u32,
+    pub time: u32,
+    pub space_id: u16,
+    pub type_: u16,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawClapEventParamValue {
+    pub header: RawClapEventHeader,
+    pub param_id: u32,
+    pub cookie: *mut c_void,
+    pub note_id: i32,
+    pub port_index: i16,
+    pub channel: i16,
+    pub key: i16,
+    pub value: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawClapEventParamGesture {
+    pub header: RawClapEventHeader,
+    pub param_id: u32,
+}
+
+#[repr(C)]
+pub struct RawClapInputEvents {
+    pub ctx: *mut c_void,
+    pub size: Option<unsafe extern "C" fn(*const RawClapInputEvents) -> u32>,
+    pub get:
+        Option<unsafe extern "C" fn(*const RawClapInputEvents, u32) -> *const RawClapEventHeader>,
+}
+
+#[repr(C)]
+pub struct RawClapOutputEvents {
+    pub ctx: *mut c_void,
+    pub try_push:
+        Option<unsafe extern "C" fn(*const RawClapOutputEvents, *const RawClapEventHeader) -> bool>,
+}
+
+#[repr(C)]
+pub struct RawClapProcess {
+    pub steady_time: i64,
+    pub frames_count: u32,
+    pub transport: *const c_void,
+    pub audio_inputs: *const c_void,
+    pub audio_outputs: *mut c_void,
+    pub audio_inputs_count: u32,
+    pub audio_outputs_count: u32,
+    pub in_events: *const RawClapInputEvents,
+    pub out_events: *const RawClapOutputEvents,
+}
+
+#[repr(C)]
+pub struct RawClapParamInfo {
+    pub id: u32,
+    pub flags: u32,
+    pub cookie: *mut c_void,
+    pub name: [c_char; CLAP_NAME_SIZE],
+    pub module: [c_char; CLAP_PATH_SIZE],
+    pub min_value: f64,
+    pub max_value: f64,
+    pub default_value: f64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct RawClapPluginParams {
+    pub count: Option<unsafe extern "C" fn(*const clap_plugin) -> u32>,
+    pub get_info:
+        Option<unsafe extern "C" fn(*const clap_plugin, u32, *mut RawClapParamInfo) -> bool>,
+    pub get_value: Option<unsafe extern "C" fn(*const clap_plugin, u32, *mut f64) -> bool>,
+    pub value_to_text:
+        Option<unsafe extern "C" fn(*const clap_plugin, u32, f64, *mut c_char, u32) -> bool>,
+    pub text_to_value:
+        Option<unsafe extern "C" fn(*const clap_plugin, u32, *const c_char, *mut f64) -> bool>,
+    pub flush: Option<
+        unsafe extern "C" fn(
+            *const clap_plugin,
+            *const RawClapInputEvents,
+            *const RawClapOutputEvents,
+        ),
+    >,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct RawClapPluginState {
     save: Option<unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool>,
     load: Option<unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool>,
@@ -372,31 +618,203 @@ struct RawClapHostParams {
     request_flush: Option<unsafe extern "C" fn(*const clap_host)>,
 }
 
-#[derive(Clone, Copy)]
-struct StateHookEntry {
+/// Outer CLAP instance struct with `clap_plugin` at offset 0 (`#[repr(C)]`) so every wrapped
+/// CLAP callback resolves its instance state in O(1) with ZERO mutexes and ZERO heap allocations.
+#[repr(C)]
+struct BridgeClapInstance {
+    plugin: clap_plugin,
     inner_plugin: *const clap_plugin,
     host: *const clap_host,
-    inner_state: *const RawClapPluginState,
-    initialized: bool,
-    rescan_pending: bool,
+    inner_state: AtomicPtr<RawClapPluginState>,
+    inner_params: AtomicPtr<RawClapPluginParams>,
+    state_vtable: RawClapPluginState,
+    params_vtable: RawClapPluginParams,
+    initialized: AtomicBool,
+    values_rescan_pending: AtomicBool,
+    shared: Option<Arc<BridgeHostShared>>,
 }
 
-// SAFETY: Accessed only on CLAP main thread under `Mutex`.
-unsafe impl Send for StateHookEntry {}
+#[derive(Clone, Copy)]
+struct SendClapHost(*const clap_host);
+// SAFETY: `clap_host.request_callback(host)` is guaranteed `[thread-safe]` by the CLAP C spec.
+unsafe impl Send for SendClapHost {}
+unsafe impl Sync for SendClapHost {}
 
-static STATE_HOOKS: OnceLock<Mutex<HashMap<usize, StateHookEntry>>> = OnceLock::new();
-
-fn state_hooks() -> &'static Mutex<HashMap<usize, StateHookEntry>> {
-    STATE_HOOKS.get_or_init(|| Mutex::new(HashMap::new()))
+impl SendClapHost {
+    unsafe fn request_callback(self) {
+        let h = self.0;
+        if !h.is_null()
+            && let Some(req_cb) = unsafe { (*h).request_callback }
+        {
+            unsafe { req_cb(h) };
+        }
+    }
 }
 
-static WRAPPED_STATE_VTABLE: RawClapPluginState = RawClapPluginState {
-    save: Some(wrapped_state_save),
-    load: Some(wrapped_state_load),
-};
+fn copy_str_to_clap_name(dest: &mut [c_char; CLAP_NAME_SIZE], src: &str) {
+    let bytes = src.as_bytes();
+    let n = cmp::min(dest.len() - 1, bytes.len());
+    for (i, &b) in bytes[..n].iter().enumerate() {
+        dest[i] = b as c_char;
+    }
+    dest[n] = 0;
+}
 
-unsafe fn trigger_host_param_rescan(host: *const clap_host) {
-    if host.is_null() {
+unsafe extern "C" fn single_event_size(_list: *const RawClapInputEvents) -> u32 {
+    1
+}
+
+unsafe extern "C" fn single_event_get(
+    list: *const RawClapInputEvents,
+    index: u32,
+) -> *const RawClapEventHeader {
+    if list.is_null() || index != 0 {
+        std::ptr::null()
+    } else {
+        unsafe { (*list).ctx as *const RawClapEventHeader }
+    }
+}
+
+/// Flushes a single normalized `[0.0, 1.0]` parameter value into `nih_plug`'s `FloatParam` via
+/// its native RT-safe `clap.params.flush` entrypoint (zero locks, zero allocations).
+unsafe fn sync_inner_float_param(inst: &BridgeClapInstance, slot: usize, normalized: f32) {
+    if slot >= SLOT_COUNT {
+        return;
+    }
+    let params_ptr = inst.inner_params.load(Ordering::Acquire);
+    if params_ptr.is_null() {
+        return;
+    }
+    let Some(flush_fn) = (unsafe { (*params_ptr).flush }) else {
+        return;
+    };
+    let clamped = normalized.clamp(0.0, 1.0);
+    let mut ev = RawClapEventParamValue {
+        header: RawClapEventHeader {
+            size: mem::size_of::<RawClapEventParamValue>() as u32,
+            time: 0,
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_: CLAP_EVENT_PARAM_VALUE,
+            flags: 0,
+        },
+        param_id: slot_clap_id(slot),
+        cookie: std::ptr::null_mut(),
+        note_id: -1,
+        port_index: -1,
+        channel: -1,
+        key: -1,
+        value: clamped as f64,
+    };
+    let in_list = RawClapInputEvents {
+        ctx: &mut ev as *mut RawClapEventParamValue as *mut c_void,
+        size: Some(single_event_size),
+        get: Some(single_event_get),
+    };
+    unsafe {
+        flush_fn(inst.inner_plugin, &in_list, std::ptr::null());
+    }
+    if let Some(shared) = &inst.shared {
+        let actual = shared.params.host_slot_normalized(slot);
+        shared.params.record_host_param_synced(slot, actual);
+    }
+}
+
+/// Drains queued `HostOutParamEvent`s, updating `nih_plug`'s `FloatParam` and pushing live
+/// gesture/value events onto the host's `clap_output_events` stream for DAW `Touch`/`Latch` recording.
+unsafe fn drain_host_out_events(inst: &BridgeClapInstance, out_events: *const RawClapOutputEvents) {
+    let Some(shared) = &inst.shared else {
+        return;
+    };
+    let Ok(mut rx) = shared.host_out_rx.try_lock() else {
+        return;
+    };
+    let try_push = if out_events.is_null() {
+        None
+    } else {
+        unsafe { (*out_events).try_push }
+    };
+
+    for _ in 0..RT_QUEUE_CAPACITY {
+        let Ok(ev) = rx.pop() else {
+            break;
+        };
+        match ev {
+            HostOutParamEvent::BeginGesture { slot } => {
+                let idx = slot as usize;
+                if idx < SLOT_COUNT
+                    && let Some(push) = try_push
+                {
+                    let raw = RawClapEventParamGesture {
+                        header: RawClapEventHeader {
+                            size: mem::size_of::<RawClapEventParamGesture>() as u32,
+                            time: 0,
+                            space_id: CLAP_CORE_EVENT_SPACE_ID,
+                            type_: CLAP_EVENT_PARAM_GESTURE_BEGIN,
+                            flags: CLAP_EVENT_IS_LIVE,
+                        },
+                        param_id: slot_clap_id(idx),
+                    };
+                    unsafe {
+                        let _ = push(out_events, &raw.header);
+                    }
+                }
+            }
+            HostOutParamEvent::SetValue { slot, normalized } => {
+                let idx = slot as usize;
+                if idx < SLOT_COUNT {
+                    let clamped = normalized.clamp(0.0, 1.0);
+                    unsafe {
+                        sync_inner_float_param(inst, idx, clamped);
+                    }
+                    if let Some(push) = try_push {
+                        let raw = RawClapEventParamValue {
+                            header: RawClapEventHeader {
+                                size: mem::size_of::<RawClapEventParamValue>() as u32,
+                                time: 0,
+                                space_id: CLAP_CORE_EVENT_SPACE_ID,
+                                type_: CLAP_EVENT_PARAM_VALUE,
+                                flags: CLAP_EVENT_IS_LIVE,
+                            },
+                            param_id: slot_clap_id(idx),
+                            cookie: std::ptr::null_mut(),
+                            note_id: -1,
+                            port_index: -1,
+                            channel: -1,
+                            key: -1,
+                            value: clamped as f64,
+                        };
+                        unsafe {
+                            let _ = push(out_events, &raw.header);
+                        }
+                    }
+                }
+            }
+            HostOutParamEvent::EndGesture { slot } => {
+                let idx = slot as usize;
+                if idx < SLOT_COUNT
+                    && let Some(push) = try_push
+                {
+                    let raw = RawClapEventParamGesture {
+                        header: RawClapEventHeader {
+                            size: mem::size_of::<RawClapEventParamGesture>() as u32,
+                            time: 0,
+                            space_id: CLAP_CORE_EVENT_SPACE_ID,
+                            type_: CLAP_EVENT_PARAM_GESTURE_END,
+                            flags: CLAP_EVENT_IS_LIVE,
+                        },
+                        param_id: slot_clap_id(idx),
+                    };
+                    unsafe {
+                        let _ = push(out_events, &raw.header);
+                    }
+                }
+            }
+        }
+    }
+}
+
+unsafe fn trigger_host_param_rescan(host: *const clap_host, flags: u32) {
+    if host.is_null() || flags == 0 {
         return;
     }
     unsafe {
@@ -406,67 +824,94 @@ unsafe fn trigger_host_param_rescan(host: *const clap_host) {
             if !params_ptr.is_null()
                 && let Some(rescan) = (*params_ptr).rescan
             {
-                rescan(host, CLAP_PARAM_RESCAN_VALUES);
+                rescan(host, flags);
             }
         }
     }
 }
 
-unsafe fn plugin_key(plugin: *const clap_plugin) -> usize {
-    unsafe { (*plugin).plugin_data as usize }
+#[inline]
+unsafe fn instance_ref<'a>(plugin: *const clap_plugin) -> Option<&'a BridgeClapInstance> {
+    if plugin.is_null() {
+        None
+    } else {
+        Some(unsafe { &*(plugin as *const BridgeClapInstance) })
+    }
 }
 
 unsafe extern "C" fn wrapped_state_save(plugin: *const clap_plugin, stream: *const c_void) -> bool {
-    if plugin.is_null() {
-        return false;
-    }
-    let key = unsafe { plugin_key(plugin) };
-    let entry = state_hooks().lock().unwrap().get(&key).copied();
-    let Some(entry) = entry else {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
         return false;
     };
-    if entry.inner_state.is_null() {
+    let state_ptr = inst.inner_state.load(Ordering::Acquire);
+    if state_ptr.is_null() {
         return false;
     }
     unsafe {
-        match (*entry.inner_state).save {
-            Some(save) => save(entry.inner_plugin, stream),
+        match (*state_ptr).save {
+            Some(save) => save(inst.inner_plugin, stream),
             None => false,
         }
     }
 }
 
 unsafe extern "C" fn wrapped_state_load(plugin: *const clap_plugin, stream: *const c_void) -> bool {
-    if plugin.is_null() {
-        return false;
-    }
-    let key = unsafe { plugin_key(plugin) };
-    let entry = state_hooks().lock().unwrap().get(&key).copied();
-    let Some(entry) = entry else {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
         return false;
     };
-    if entry.inner_state.is_null() {
+    let state_ptr = inst.inner_state.load(Ordering::Acquire);
+    if state_ptr.is_null() {
         return false;
     }
     let ok = unsafe {
-        match (*entry.inner_state).load {
-            Some(load) => load(entry.inner_plugin, stream),
+        match (*state_ptr).load {
+            Some(load) => load(inst.inner_plugin, stream),
             None => false,
         }
     };
     if ok {
-        if entry.initialized {
-            unsafe { trigger_host_param_rescan(entry.host) };
+        // Synchronize persisted `chunk.slot_values` <-> `FloatParam` + `live_norm` so project
+        // recall never diverges between DAW automation lanes and hardware snapshot state.
+        if let Some(shared) = &inst.shared {
+            let snap = shared.params.chunk.snapshot();
+            for slot in 0..SLOT_COUNT {
+                if let Some(&saved_norm) = snap.slot_values.get(&(slot as u16)) {
+                    let clamped = saved_norm.clamp(0.0, 1.0);
+                    unsafe {
+                        sync_inner_float_param(inst, slot, clamped);
+                    }
+                    shared.params.set_slot_normalized_atomic(slot, clamped);
+                } else {
+                    let host_norm = shared.params.host_slot_normalized(slot);
+                    shared.params.set_slot_normalized_atomic(slot, host_norm);
+                    shared.params.record_host_param_synced(slot, host_norm);
+                }
+            }
+            shared.params.chunk.mark_state_sync_needed();
+        }
+
+        let mut flags = CLAP_PARAM_RESCAN_VALUES;
+        if let Some(shared) = &inst.shared
+            && shared.params.chunk.take_info_rescan_needed()
+        {
+            flags |= CLAP_PARAM_RESCAN_INFO;
+        }
+
+        if inst.initialized.load(Ordering::Acquire) {
+            unsafe { trigger_host_param_rescan(inst.host, flags) };
         } else {
-            // Pre-init `RestoreState` (Logic Pro): defer rescan until `on_main_thread` after init.
-            if let Some(e) = state_hooks().lock().unwrap().get_mut(&key) {
-                e.rescan_pending = true;
+            inst.values_rescan_pending.store(true, Ordering::Release);
+            if let Some(shared) = &inst.shared
+                && (flags & CLAP_PARAM_RESCAN_INFO) != 0
+            {
+                // Keep info rescan pending until post-init `wrapped_on_main_thread`.
+                shared.params.chunk.refresh_slot_labels();
             }
             unsafe {
-                if !entry.host.is_null()
-                    && let Some(req_cb) = (*entry.host).request_callback
+                if !inst.host.is_null()
+                    && let Some(req_cb) = (*inst.host).request_callback
                 {
-                    req_cb(entry.host);
+                    req_cb(inst.host);
                 }
             }
         }
@@ -474,34 +919,189 @@ unsafe extern "C" fn wrapped_state_load(plugin: *const clap_plugin, stream: *con
     ok
 }
 
+unsafe extern "C" fn wrapped_params_count(plugin: *const clap_plugin) -> u32 {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+        return 0;
+    };
+    let params_ptr = inst.inner_params.load(Ordering::Acquire);
+    if params_ptr.is_null() {
+        return 0;
+    }
+    unsafe {
+        match (*params_ptr).count {
+            Some(f) => f(inst.inner_plugin),
+            None => 0,
+        }
+    }
+}
+
+unsafe extern "C" fn wrapped_params_get_info(
+    plugin: *const clap_plugin,
+    param_index: u32,
+    param_info: *mut RawClapParamInfo,
+) -> bool {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+        return false;
+    };
+    if param_info.is_null() {
+        return false;
+    }
+    let params_ptr = inst.inner_params.load(Ordering::Acquire);
+    if params_ptr.is_null() {
+        return false;
+    }
+    let ok = unsafe {
+        match (*params_ptr).get_info {
+            Some(f) => f(inst.inner_plugin, param_index, param_info),
+            None => false,
+        }
+    };
+    if ok
+        && let Some(shared) = &inst.shared
+        && let Some(label) = shared.params.chunk.slot_label(param_index as usize)
+        && !label.is_empty()
+    {
+        unsafe {
+            copy_str_to_clap_name(&mut (*param_info).name, &label);
+        }
+    }
+    ok
+}
+
+unsafe extern "C" fn wrapped_params_get_value(
+    plugin: *const clap_plugin,
+    param_id: u32,
+    out_value: *mut f64,
+) -> bool {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+        return false;
+    };
+    let params_ptr = inst.inner_params.load(Ordering::Acquire);
+    if params_ptr.is_null() {
+        return false;
+    }
+    unsafe {
+        match (*params_ptr).get_value {
+            Some(f) => f(inst.inner_plugin, param_id, out_value),
+            None => false,
+        }
+    }
+}
+
+unsafe extern "C" fn wrapped_params_value_to_text(
+    plugin: *const clap_plugin,
+    param_id: u32,
+    value: f64,
+    out_buf: *mut c_char,
+    out_cap: u32,
+) -> bool {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+        return false;
+    };
+    let params_ptr = inst.inner_params.load(Ordering::Acquire);
+    if params_ptr.is_null() {
+        return false;
+    }
+    unsafe {
+        match (*params_ptr).value_to_text {
+            Some(f) => f(inst.inner_plugin, param_id, value, out_buf, out_cap),
+            None => false,
+        }
+    }
+}
+
+unsafe extern "C" fn wrapped_params_text_to_value(
+    plugin: *const clap_plugin,
+    param_id: u32,
+    text: *const c_char,
+    out_value: *mut f64,
+) -> bool {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+        return false;
+    };
+    let params_ptr = inst.inner_params.load(Ordering::Acquire);
+    if params_ptr.is_null() {
+        return false;
+    }
+    unsafe {
+        match (*params_ptr).text_to_value {
+            Some(f) => f(inst.inner_plugin, param_id, text, out_value),
+            None => false,
+        }
+    }
+}
+
+unsafe extern "C" fn wrapped_params_flush(
+    plugin: *const clap_plugin,
+    in_events: *const RawClapInputEvents,
+    out_events: *const RawClapOutputEvents,
+) {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+        return;
+    };
+    let params_ptr = inst.inner_params.load(Ordering::Acquire);
+    if !params_ptr.is_null()
+        && let Some(flush) = unsafe { (*params_ptr).flush }
+    {
+        unsafe {
+            flush(inst.inner_plugin, in_events, out_events);
+        }
+    }
+    unsafe {
+        drain_host_out_events(inst, out_events);
+    }
+}
+
+unsafe extern "C" fn wrapped_process<Proc>(
+    plugin: *const clap_plugin,
+    process: *const Proc,
+) -> i32 {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+        return CLAP_PROCESS_ERROR;
+    };
+    if process.is_null() {
+        return CLAP_PROCESS_ERROR;
+    }
+    let status = match unsafe { (*inst.inner_plugin).process } {
+        Some(proc_fn) => unsafe { proc_fn(inst.inner_plugin, process as *const _) },
+        None => return CLAP_PROCESS_ERROR,
+    };
+    let raw_proc = process as *const RawClapProcess;
+    unsafe {
+        drain_host_out_events(inst, (*raw_proc).out_events);
+    }
+    status
+}
+
 unsafe extern "C" fn wrapped_init(plugin: *const clap_plugin) -> bool {
-    let key = unsafe { plugin_key(plugin) };
-    let entry = state_hooks().lock().unwrap().get(&key).copied();
-    let Some(entry) = entry else {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
         return false;
     };
     let ok = unsafe {
-        match (*entry.inner_plugin).init {
-            Some(f) => f(entry.inner_plugin),
+        match (*inst.inner_plugin).init {
+            Some(f) => f(inst.inner_plugin),
             None => false,
         }
     };
     if ok {
-        let should_request = {
-            let mut map = state_hooks().lock().unwrap();
-            if let Some(e) = map.get_mut(&key) {
-                e.initialized = true;
-                e.rescan_pending
-            } else {
-                false
+        inst.initialized.store(true, Ordering::Release);
+        let need_cb = inst.values_rescan_pending.load(Ordering::Acquire)
+            || inst
+                .shared
+                .as_ref()
+                .is_some_and(|s| s.params.chunk.take_info_rescan_needed());
+        if need_cb {
+            // Re-mark info rescan if we consumed it during the check above.
+            if let Some(shared) = &inst.shared
+                && !inst.values_rescan_pending.load(Ordering::Acquire)
+            {
+                shared.params.chunk.refresh_slot_labels();
             }
-        };
-        if should_request {
             unsafe {
-                if !entry.host.is_null()
-                    && let Some(req_cb) = (*entry.host).request_callback
+                if !inst.host.is_null()
+                    && let Some(req_cb) = (*inst.host).request_callback
                 {
-                    req_cb(entry.host);
+                    req_cb(inst.host);
                 }
             }
         }
@@ -513,17 +1113,17 @@ unsafe extern "C" fn wrapped_destroy(plugin: *const clap_plugin) {
     if plugin.is_null() {
         return;
     }
-    let key = unsafe { plugin_key(plugin) };
-    let entry = state_hooks().lock().unwrap().remove(&key);
     unsafe {
-        if let Some(entry) = entry
-            && !entry.inner_plugin.is_null()
-            && let Some(destroy) = (*entry.inner_plugin).destroy
+        let inst = Box::from_raw(plugin as *mut BridgeClapInstance);
+        if let Some(shared) = &inst.shared {
+            shared.params.chunk.set_host_waker(None);
+        }
+        if !inst.inner_plugin.is_null()
+            && let Some(destroy) = (*inst.inner_plugin).destroy
         {
             // `nih_plug`'s `Wrapper::destroy` reclaims the single `Arc` from `Arc::into_raw`.
-            destroy(entry.inner_plugin);
+            destroy(inst.inner_plugin);
         }
-        drop(Box::from_raw(plugin as *mut clap_plugin));
     }
 }
 
@@ -531,54 +1131,59 @@ unsafe extern "C" fn wrapped_get_extension(
     plugin: *const clap_plugin,
     id: *const c_char,
 ) -> *const c_void {
-    let key = unsafe { plugin_key(plugin) };
-    let inner_plugin = state_hooks()
-        .lock()
-        .unwrap()
-        .get(&key)
-        .map(|e| e.inner_plugin);
-    let Some(inner_plugin) = inner_plugin else {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
         return std::ptr::null();
     };
+    if id.is_null() {
+        return std::ptr::null();
+    }
     unsafe {
-        let inner_get = match (*inner_plugin).get_extension {
+        let inner_get = match (*inst.inner_plugin).get_extension {
             Some(f) => f,
             None => return std::ptr::null(),
         };
-        let ext = inner_get(inner_plugin, id);
-        if !ext.is_null() && !id.is_null() && CStr::from_ptr(id) == CLAP_EXT_STATE_C {
-            if let Some(e) = state_hooks().lock().unwrap().get_mut(&key) {
-                e.inner_state = ext as *const RawClapPluginState;
-            }
-            return &WRAPPED_STATE_VTABLE as *const RawClapPluginState as *const c_void;
+        let ext = inner_get(inst.inner_plugin, id);
+        if ext.is_null() {
+            return std::ptr::null();
+        }
+        let ext_id = CStr::from_ptr(id);
+        if ext_id == CLAP_EXT_STATE_C {
+            inst.inner_state
+                .store(ext as *mut RawClapPluginState, Ordering::Release);
+            return &inst.state_vtable as *const RawClapPluginState as *const c_void;
+        }
+        if ext_id == CLAP_EXT_PARAMS_C {
+            inst.inner_params
+                .store(ext as *mut RawClapPluginParams, Ordering::Release);
+            return &inst.params_vtable as *const RawClapPluginParams as *const c_void;
         }
         ext
     }
 }
 
 unsafe extern "C" fn wrapped_on_main_thread(plugin: *const clap_plugin) {
-    let key = unsafe { plugin_key(plugin) };
-    let entry = state_hooks().lock().unwrap().get(&key).copied();
-    let Some(entry) = entry else {
+    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
         return;
     };
     unsafe {
-        if let Some(f) = (*entry.inner_plugin).on_main_thread {
-            f(entry.inner_plugin);
+        if let Some(f) = (*inst.inner_plugin).on_main_thread {
+            f(inst.inner_plugin);
         }
     }
-    let do_rescan = {
-        let mut map = state_hooks().lock().unwrap();
-        if let Some(e) = map.get_mut(&key) {
-            let pending = e.rescan_pending;
-            e.rescan_pending = false;
-            pending
-        } else {
-            false
-        }
-    };
-    if do_rescan {
-        unsafe { trigger_host_param_rescan(entry.host) };
+    if !inst.initialized.load(Ordering::Acquire) {
+        return;
+    }
+    let mut flags = 0u32;
+    if inst.values_rescan_pending.swap(false, Ordering::AcqRel) {
+        flags |= CLAP_PARAM_RESCAN_VALUES;
+    }
+    if let Some(shared) = &inst.shared
+        && shared.params.chunk.take_info_rescan_needed()
+    {
+        flags |= CLAP_PARAM_RESCAN_INFO;
+    }
+    if flags != 0 {
+        unsafe { trigger_host_param_rescan(inst.host, flags) };
     }
 }
 
@@ -625,30 +1230,61 @@ mod clap_export {
                 return std::ptr::null();
             }
 
+            CAPTURING_CLAP_CREATE.with(|c| c.set(true));
             // SAFETY: Transfer the single `Arc` ownership to `inner_plugin.destroy()`.
             let inner_plugin = (*Arc::into_raw(Wrapper::<SynthModBridge>::new(host)))
                 .clap_plugin
                 .as_ptr() as *const clap_plugin;
+            CAPTURING_CLAP_CREATE.with(|c| c.set(false));
+            let shared = CAPTURED_HOST_SHARED.with(|slot| slot.borrow_mut().take());
+
+            let (pre_state, pre_params) = match (*inner_plugin).get_extension {
+                Some(get_ext) => (
+                    get_ext(inner_plugin, CLAP_EXT_STATE_C.as_ptr()) as *mut RawClapPluginState,
+                    get_ext(inner_plugin, CLAP_EXT_PARAMS_C.as_ptr()) as *mut RawClapPluginParams,
+                ),
+                None => (std::ptr::null_mut(), std::ptr::null_mut()),
+            };
+
+            if let Some(ref s) = shared {
+                let send_host = SendClapHost(host);
+                s.params.chunk.set_host_waker(Some(Arc::new(move || {
+                    send_host.request_callback();
+                })));
+            }
 
             let mut public = *inner_plugin;
             public.init = Some(wrapped_init);
             public.destroy = Some(wrapped_destroy);
+            public.process = Some(wrapped_process);
             public.get_extension = Some(wrapped_get_extension);
             public.on_main_thread = Some(wrapped_on_main_thread);
 
-            let key = public.plugin_data as usize;
-            state_hooks().lock().unwrap().insert(
-                key,
-                StateHookEntry {
-                    inner_plugin,
-                    host,
-                    inner_state: std::ptr::null(),
-                    initialized: false,
-                    rescan_pending: false,
+            let instance = Box::new(BridgeClapInstance {
+                plugin: public,
+                inner_plugin,
+                host,
+                inner_state: AtomicPtr::new(pre_state),
+                inner_params: AtomicPtr::new(pre_params),
+                state_vtable: RawClapPluginState {
+                    save: Some(wrapped_state_save),
+                    load: Some(wrapped_state_load),
                 },
-            );
+                params_vtable: RawClapPluginParams {
+                    count: Some(wrapped_params_count),
+                    get_info: Some(wrapped_params_get_info),
+                    get_value: Some(wrapped_params_get_value),
+                    value_to_text: Some(wrapped_params_value_to_text),
+                    text_to_value: Some(wrapped_params_text_to_value),
+                    flush: Some(wrapped_params_flush),
+                },
+                initialized: AtomicBool::new(false),
+                values_rescan_pending: AtomicBool::new(false),
+                shared,
+            });
 
-            Box::into_raw(Box::new(public))
+            // `plugin` is field 0 of `#[repr(C)] BridgeClapInstance`.
+            Box::into_raw(instance) as *const clap_plugin
         }
     }
 

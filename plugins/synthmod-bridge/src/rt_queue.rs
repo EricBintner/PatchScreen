@@ -46,6 +46,15 @@ pub enum AudioToWsEvent {
     },
 }
 
+/// Copy-only event pushed from `process()` to the CLAP/AUv2/VST3 host output event stream
+/// so inbound hardware/Web parameter edits update `FloatParam` and record DAW `Touch`/`Latch` automation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HostOutParamEvent {
+    BeginGesture { slot: u16 },
+    SetValue { slot: u16, normalized: f32 },
+    EndGesture { slot: u16 },
+}
+
 /// Copy-only event pushed from the WS background thread to `process()`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WsToAudioEvent {

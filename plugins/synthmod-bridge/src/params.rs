@@ -65,6 +65,25 @@ pub const FIXED_MACROS: [FixedMacroDef; FIXED_MACRO_COUNT] = [
 
 pub const PERSIST_CHUNK_KEY: &str = "synthmod-chunk";
 
+/// Computes `nih_plug`'s exact deterministic CLAP/VST3 `clap_id` Rabin fingerprint hash for
+/// stable parameter ID `"s000".."s127"` with zero heap allocations.
+#[inline]
+pub const fn slot_clap_id(slot: usize) -> u32 {
+    let bytes = [
+        b's',
+        b'0' + ((slot / 100) % 10) as u8,
+        b'0' + ((slot / 10) % 10) as u8,
+        b'0' + (slot % 10) as u8,
+    ];
+    let mut hash: u32 = 0;
+    let mut i = 0;
+    while i < 4 {
+        hash = hash.wrapping_mul(31).wrapping_add(bytes[i] as u32);
+        i += 1;
+    }
+    hash & !(1 << 31)
+}
+
 /// Plugin parameters: persistent `synthmod-chunk` plus 128 static heap-pinned `FloatParam` slots
 /// and wait-free atomic mirrors for RT-safe inbound `WsToAudioEvent` write-back.
 pub struct SynthModParams {
@@ -72,6 +91,8 @@ pub struct SynthModParams {
     pub slots: Box<[FloatParam; SLOT_COUNT]>,
     live_norm: Box<[AtomicF32; SLOT_COUNT]>,
     remote_gesture: Box<[AtomicBool; SLOT_COUNT]>,
+    host_synced_norm: Box<[AtomicF32; SLOT_COUNT]>,
+    host_synced_flag: Box<[AtomicBool; SLOT_COUNT]>,
 }
 
 impl Default for SynthModParams {
@@ -98,11 +119,17 @@ impl SynthModParams {
             AtomicF32::new(slots[i].unmodulated_normalized_value())
         }));
         let remote_gesture = Box::new(std::array::from_fn(|_| AtomicBool::new(false)));
+        let host_synced_norm = Box::new(std::array::from_fn(|i| {
+            AtomicF32::new(slots[i].unmodulated_normalized_value())
+        }));
+        let host_synced_flag = Box::new(std::array::from_fn(|_| AtomicBool::new(false)));
         Self {
             chunk,
             slots,
             live_norm,
             remote_gesture,
+            host_synced_norm,
+            host_synced_flag,
         }
     }
 
@@ -141,6 +168,27 @@ impl SynthModParams {
             self.remote_gesture[slot].load(Ordering::Acquire)
         } else {
             false
+        }
+    }
+
+    /// Records that the CLAP/AUv2/VST3 wrapper flushed `normalized` into `FloatParam[slot]` on
+    /// behalf of an inbound hardware/Web write-back or chunk load, preventing `sync_rt_queues()`
+    /// from mistaking that `FloatParam` change for a new DAW host automation edit.
+    #[inline]
+    pub fn record_host_param_synced(&self, slot: usize, normalized: f32) {
+        if slot < SLOT_COUNT {
+            self.host_synced_norm[slot].store(normalized.clamp(0.0, 1.0), Ordering::Release);
+            self.host_synced_flag[slot].store(true, Ordering::Release);
+        }
+    }
+
+    /// Takes a pending host-synced `FloatParam` baseline if one was flushed since the last cycle.
+    #[inline]
+    pub fn take_host_param_synced(&self, slot: usize) -> Option<f32> {
+        if slot < SLOT_COUNT && self.host_synced_flag[slot].swap(false, Ordering::AcqRel) {
+            Some(self.host_synced_norm[slot].load(Ordering::Acquire))
+        } else {
+            None
         }
     }
 }

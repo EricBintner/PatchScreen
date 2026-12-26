@@ -8,7 +8,13 @@ on:
       - "controllers/**"
       - "schemas/**"
       - "crates/**"
+      - "plugins/**"
+      - "scripts/**"
       - "ui/**"
+      - ".github/workflows/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
   push:
     branches:
       - main
@@ -18,7 +24,13 @@ on:
       - "controllers/**"
       - "schemas/**"
       - "crates/**"
+      - "plugins/**"
+      - "scripts/**"
       - "ui/**"
+      - ".github/workflows/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
 
 permissions:
   contents: read
@@ -67,6 +79,16 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install ALSA build dependencies (Linux midir/alsa-sys)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev
+
+      - name: Audit Cargo advisories, licenses, and banned crates (deny.toml)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: advisories licenses bans
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable

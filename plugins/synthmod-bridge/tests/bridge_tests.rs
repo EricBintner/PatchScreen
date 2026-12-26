@@ -1126,3 +1126,764 @@ fn welcome_hydrates_profile_driven_macros_for_non_xl7_synth() {
     assert_ne!(snap.automation_map[0].param_id, "layer1.filter.cutoff");
     assert!(mappings.get(0).mapped);
 }
+
+#[test]
+fn windows_token_path_fallback_wss_rejection_and_fast_shutdown() {
+    use std::ffi::OsString;
+    use std::io::ErrorKind;
+    use std::time::Instant;
+    use synthmod_bridge::ws_thread::{parse_ws_host_port, resolve_home_from_vars};
+
+    // 1. Windows USERPROFILE fallback when HOME is unset/empty (#43 P0-2).
+    let win_profile = resolve_home_from_vars(
+        None,
+        Some(OsString::from(r"C:\Users\StudioArtist")),
+        Some(OsString::from("C:")),
+        Some(OsString::from(r"\Users\Fallback")),
+    );
+    assert_eq!(
+        win_profile.as_deref().and_then(|p| p.to_str()),
+        Some(r"C:\Users\StudioArtist")
+    );
+
+    // 2. Windows HOMEDRIVE + HOMEPATH fallback when both HOME and USERPROFILE are empty.
+    let win_drive_path = resolve_home_from_vars(
+        Some(OsString::new()),
+        None,
+        Some(OsString::from("D:")),
+        Some(OsString::from(r"\StudioHome")),
+    );
+    assert_eq!(
+        win_drive_path.as_deref().and_then(|p| p.to_str()),
+        Some(r"D:\StudioHome")
+    );
+
+    // 3. wss:// is explicitly rejected instead of silently downgrading to plaintext TCP (#43 P2-4).
+    let wss_err = parse_ws_host_port("wss://192.168.1.50:48100/v1/ws")
+        .expect_err("wss:// must be rejected explicitly");
+    assert_eq!(wss_err.kind(), ErrorKind::Unsupported);
+    assert_eq!(
+        parse_ws_host_port("ws://[fd00::1]:48100/v1/ws").unwrap(),
+        ("fd00::1".to_string(), 48100)
+    );
+
+    // 4. Active connected WS thread shuts down in < 250 ms even when io_poll_timeout = 2 s (#43 P2-4).
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock hub");
+    let port = listener.local_addr().unwrap().port();
+    let ws_url = format!("ws://127.0.0.1:{port}/v1/ws");
+
+    let server_thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept bridge");
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut ws = tungstenite::accept(stream).expect("ws handshake");
+        let _ = ws.read().expect("read hello");
+        // Hold connection open idle while client blocks in ws.read() with 2s timeout.
+        let _ = ws.read();
+    });
+
+    let chunk_field = Arc::new(BridgeChunkField::default());
+    let mappings = Arc::new(SlotMappingTable::new());
+    let queues = RtQueuePair::new(RT_QUEUE_CAPACITY);
+    let mut handle = WsThreadHandle::spawn(
+        BridgeWsConfig {
+            ws_url,
+            token_path: None,
+            explicit_token: Some("fast-stop-token".to_string()),
+            io_poll_timeout: Duration::from_secs(2),
+            ..BridgeWsConfig::default()
+        },
+        chunk_field,
+        Arc::clone(&mappings),
+        queues.audio_rx,
+        queues.ws_tx,
+    );
+
+    for _ in 0..100 {
+        if mappings.is_connected() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(mappings.is_connected(), "bridge must be connected before stop()");
+
+    let t0 = Instant::now();
+    handle.stop();
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(300),
+        "WsThreadHandle::stop() stalled for {elapsed:?} (expected < 300ms via socket Shutdown::Both)"
+    );
+    let _ = server_thread.join();
+}
+
+#[test]
+fn no_false_echo_when_inbound_ws_arrives_during_8_block_gesture_release_window() {
+    let mut chunk = new_default_chunk();
+    // Offline config (no token) so we control `ws_tx` / `audio_rx` deterministically?
+    // Even simpler: use SynthModBridge with an ephemeral mock Hub!
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock hub");
+    let port = listener.local_addr().unwrap().port();
+    let ws_url = format!("ws://127.0.0.1:{port}/v1/ws");
+    chunk.hub_url = Some(ws_url.clone());
+
+    let server_thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept bridge");
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut ws = tungstenite::accept(stream).expect("ws handshake");
+        let _ = ws.read().expect("read hello");
+        let welcome = WireEnvelope::new(
+            None,
+            WireMessage::Welcome {
+                hub_id: "mock-hub".to_string(),
+                client_id: "c-tail-echo".to_string(),
+                ui_bundle_hash: "sha256:test".to_string(),
+                instruments: vec![InstrumentSummary {
+                    inst_id: "xl7".to_string(),
+                    inst_slot: 1,
+                    profile_id: "emu.xl7_command_station".to_string(),
+                    schema_hash: "sha256:schema".to_string(),
+                    display_name: "E-MU XL-7".to_string(),
+                    two_way: true,
+                    online: true,
+                    readiness: Default::default(),
+                    parameter_count: 736,
+                }],
+            },
+        );
+        ws.send(Message::Text(serde_json::to_string(&welcome).unwrap().into()))
+            .unwrap();
+        for _ in 0..5 {
+            let _ = ws.read().expect("read handshake");
+        }
+
+        // Wait for DAW GestureBegin + 0x53 ParamSet (200) on slot 0 (param_index 10).
+        let mut saw_daw_200 = false;
+        for _ in 0..6 {
+            if let Message::Binary(b) = ws.read().expect("read daw set") {
+                let frame = BinaryFrame::decode(&b, BinaryEncoding::U16Le).unwrap();
+                if frame.frame_type == BinaryFrameType::ParamSet
+                    && frame.param_index == 10
+                    && frame.raw_value == 200
+                {
+                    saw_daw_200 = true;
+                    break;
+                }
+            }
+        }
+        assert!(saw_daw_200, "expected initial DAW ParamSet=200");
+
+        // Immediately inject a stale inbound ParamDelta(param_index=10, raw_value=64) while DAW's
+        // 8-block GESTURE_RELEASE_BLOCKS lease is still active! Bridge must NOT echo 64 back!
+        let stale_delta = BinaryFrame {
+            frame_type: BinaryFrameType::ParamDelta,
+            inst_slot: 1,
+            part: 1,
+            param_index: 10,
+            raw_value: 64,
+            rev: 9,
+        };
+        ws.send(Message::Binary(
+            stale_delta.encode(BinaryEncoding::U16Le).unwrap().to_vec().into(),
+        ))
+        .unwrap();
+
+        // Read until GestureEnd: NO Binary ParamSet(64) may arrive!
+        let mut saw_gesture_end = false;
+        for _ in 0..8 {
+            match ws.read().expect("read until gesture end") {
+                Message::Binary(b) => {
+                    let frame = BinaryFrame::decode(&b, BinaryEncoding::U16Le).unwrap();
+                    panic!(
+                        "false feedback echo detected during 8-block release window: {frame:?}"
+                    );
+                }
+                Message::Text(t) => {
+                    let env: WireEnvelope = serde_json::from_str(&t).unwrap();
+                    if let WireMessage::GestureEnd { final_value, .. } = env.message {
+                        assert_eq!(final_value, serde_json::json!(200));
+                        saw_gesture_end = true;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_gesture_end, "expected clean GestureEnd(200) with zero echo");
+        let _ = ws.close(None);
+    });
+
+    let mut bridge = SynthModBridge::with_ws_config(
+        BridgeWsConfig {
+            ws_url,
+            token_path: None,
+            explicit_token: Some("tail-token".to_string()),
+            reconnect_initial: Duration::from_millis(30),
+            reconnect_max: Duration::from_millis(100),
+            io_poll_timeout: Duration::from_millis(10),
+            ..BridgeWsConfig::default()
+        },
+        chunk,
+    );
+    let mut l = [0.0f32; 16];
+    let mut r = [0.0f32; 16];
+    for _ in 0..100 {
+        bridge.process_stereo_passthrough_samples(&mut l, &mut r);
+        if bridge.slot_mappings().get(0).inst_slot == 1 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(bridge.slot_mappings().get(0).inst_slot, 1);
+
+    // Trigger DAW automation on slot 0 -> 200 (starts active_gestures[0] = true).
+    bridge
+        .synth_params()
+        .set_slot_normalized_atomic(0, raw_to_normalized(200, 0, 255));
+    bridge.process_stereo_passthrough_samples(&mut l, &mut r);
+
+    // Give mock Hub 40 ms to send back stale ParamDelta(64) right inside the 8-block release tail!
+    thread::sleep(Duration::from_millis(40));
+    for _ in 0..(GESTURE_RELEASE_BLOCKS + 3) {
+        bridge.process_stereo_passthrough_samples(&mut l, &mut r);
+    }
+
+    server_thread.join().expect("mock hub confirmed zero echo during 8-block release window");
+}
+
+#[test]
+fn clap_inbound_ws_writeback_updates_float_param_emits_live_events_and_hydrates_xl7_user_macros() {
+    use std::ffi::{c_char, c_void, CStr};
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Mutex;
+    use nih_plug::wrapper::clap::{
+        clap_host, clap_plugin, clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID, CLAP_VERSION,
+    };
+    use synthmod_bridge::params::slot_clap_id;
+    use synthmod_bridge::{
+        clap_entry, RawClapEventHeader, RawClapEventParamGesture, RawClapEventParamValue,
+        RawClapInputEvents, RawClapOutputEvents, RawClapParamInfo, RawClapPluginParams,
+        RawClapProcess, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_IS_LIVE,
+        CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END, CLAP_EVENT_PARAM_VALUE,
+        CLAP_PARAM_RESCAN_INFO,
+    };
+    use synthmod_core::wire::AutomationSlot;
+
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let xl7 = Profile::load_from_path(&repo_root.join("profiles/emu_xl7.synth.yaml"))
+        .expect("emu_xl7.synth.yaml must load");
+    let xl7_schema = xl7.to_compiled_schema();
+    let xl7_schema_json = serde_json::to_string(&xl7_schema).unwrap();
+
+    // Mock Hub serving BOTH HTTP `GET /v1/instruments/xl7/schema` AND WebSocket `/v1/ws`!
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock hub");
+    let port = listener.local_addr().unwrap().port();
+    let ws_url = format!("ws://127.0.0.1:{port}/v1/ws");
+
+    let server_thread = thread::spawn(move || {
+        // Connection 1: WebSocket handshake from bridge.
+        let (ws_stream, _) = listener.accept().expect("accept ws");
+        ws_stream.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+        let mut ws = tungstenite::accept(ws_stream).expect("ws handshake");
+        let _ = ws.read().expect("read hello");
+
+        let welcome = WireEnvelope::new(
+            None,
+            WireMessage::Welcome {
+                hub_id: "mock-hub-clap".to_string(),
+                client_id: "c-clap-e2e".to_string(),
+                ui_bundle_hash: "sha256:test".to_string(),
+                instruments: vec![InstrumentSummary {
+                    inst_id: "xl7".to_string(),
+                    inst_slot: 1,
+                    profile_id: "emu.xl7_command_station".to_string(),
+                    schema_hash: xl7_schema.schema_hash.clone(),
+                    display_name: "E-MU XL-7".to_string(),
+                    two_way: true,
+                    online: true,
+                    readiness: Default::default(),
+                    parameter_count: xl7_schema.parameters.len(),
+                }],
+            },
+        );
+        ws.send(Message::Text(serde_json::to_string(&welcome).unwrap().into()))
+            .unwrap();
+
+        // Connection 2: Synchronous HTTP GET /v1/instruments/xl7/schema from hydrate_macros_for_instrument!
+        let (mut http_stream, _) = listener.accept().expect("accept schema http GET");
+        http_stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut req_buf = [0u8; 1024];
+        let _ = http_stream.read(&mut req_buf).unwrap();
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            xl7_schema_json.len(),
+            xl7_schema_json
+        );
+        http_stream.write_all(resp.as_bytes()).unwrap();
+        drop(http_stream);
+
+        // Drain initial 5 handshake frames.
+        for _ in 0..5 {
+            let _ = ws.read().expect("read handshake");
+        }
+
+        // Send AutomationMapUpdate assigning User Macro 1 (`slot 32`) -> `layer1.lfo1.rate` (index 151)
+        // with custom label "XL7 User LFO1 Rate" (#43 P1-2 & P1-3).
+        let mut custom_slots = synthmod_bridge::state::default_automation_map();
+        custom_slots[32] = AutomationSlot {
+            slot: 32,
+            host_label: "XL7 User LFO1 Rate".to_string(),
+            target_part: 1,
+            param_id: "layer1.lfo1.rate".to_string(),
+            fixed: false,
+        };
+        let map_msg = WireEnvelope::new(
+            None,
+            WireMessage::AutomationMapUpdate {
+                inst_id: "xl7".to_string(),
+                project_key: "proj-clap-writeback".to_string(),
+                mode: ClaimMode::Multi,
+                part: None,
+                slots: custom_slots,
+            },
+        );
+        ws.send(Message::Text(serde_json::to_string(&map_msg).unwrap().into()))
+            .unwrap();
+
+        // Send inbound hardware GestureBegin + 0x53 ParamDelta(slot 1, index 11 = 96) + GestureEnd (#43 P0-1).
+        ws.send(
+            Message::Text(
+                serde_json::to_string(&WireEnvelope::new(
+                    None,
+                    WireMessage::GestureBegin {
+                        inst_id: "xl7".to_string(),
+                        part: 1,
+                        param_id: "layer1.filter.resonance".to_string(),
+                    },
+                ))
+                .unwrap()
+                .into(),
+            ),
+        )
+        .unwrap();
+        let delta = BinaryFrame {
+            frame_type: BinaryFrameType::ParamDelta,
+            inst_slot: 1,
+            part: 1,
+            param_index: 11,
+            raw_value: 96,
+            rev: 4,
+        };
+        ws.send(Message::Binary(
+            delta.encode(BinaryEncoding::U16Le).unwrap().to_vec().into(),
+        ))
+        .unwrap();
+        ws.send(
+            Message::Text(
+                serde_json::to_string(&WireEnvelope::new(
+                    None,
+                    WireMessage::GestureEnd {
+                        inst_id: "xl7".to_string(),
+                        part: 1,
+                        param_id: "layer1.filter.resonance".to_string(),
+                        final_value: serde_json::json!(96),
+                    },
+                ))
+                .unwrap()
+                .into(),
+            ),
+        )
+        .unwrap();
+
+        // Expect outbound 0x53 ParamSet ONLY for slot 32 (User Macro 1 -> param_index 151), NEVER an echo on index 11!
+        let mut saw_user_macro_set = false;
+        for _ in 0..8 {
+            match ws.read().expect("read user macro edit") {
+                Message::Binary(b) => {
+                    let frame = BinaryFrame::decode(&b, BinaryEncoding::I16Le).unwrap();
+                    assert_ne!(frame.param_index, 11, "host write-back on slot 1 must NEVER echo!");
+                    if frame.frame_type == BinaryFrameType::ParamSet && frame.param_index == 151 {
+                        assert_eq!(frame.raw_value, 101);
+                        saw_user_macro_set = true;
+                        break;
+                    }
+                }
+                Message::Text(_) => {}
+                _ => {}
+            }
+        }
+        assert!(saw_user_macro_set, "XL-7 User Macro 1 (slot 32) did not emit 0x53 ParamSet!");
+        let _ = ws.close(None);
+    });
+
+    #[repr(C)]
+    struct MockHostParams {
+        rescan: Option<unsafe extern "C" fn(*const clap_host, u32)>,
+        clear: Option<unsafe extern "C" fn(*const clap_host, u32, u32)>,
+        request_flush: Option<unsafe extern "C" fn(*const clap_host)>,
+    }
+    #[repr(C)]
+    struct MockPluginState {
+        save: Option<unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool>,
+        load: Option<unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool>,
+    }
+    #[repr(C)]
+    struct VecOStream {
+        ctx: *mut c_void,
+        write: Option<unsafe extern "C" fn(*const VecOStream, *const c_void, u64) -> i64>,
+    }
+    #[repr(C)]
+    struct SliceIStream {
+        ctx: *mut c_void,
+        read: Option<unsafe extern "C" fn(*const SliceIStream, *mut c_void, u64) -> i64>,
+    }
+    #[repr(C)]
+    struct RawClapAudioBuffer {
+        data32: *mut *mut f32,
+        data64: *mut *mut f64,
+        channel_count: u32,
+        latency: u32,
+        constant_mask: u64,
+    }
+
+    unsafe extern "C" fn vec_write(stream: *const VecOStream, buf: *const c_void, size: u64) -> i64 {
+        unsafe {
+            let v = &mut *((*stream).ctx as *mut Vec<u8>);
+            v.extend_from_slice(std::slice::from_raw_parts(buf as *const u8, size as usize));
+            size as i64
+        }
+    }
+    struct Cursor<'a> {
+        data: &'a [u8],
+        pos: usize,
+    }
+    unsafe extern "C" fn slice_read(stream: *const SliceIStream, buf: *mut c_void, size: u64) -> i64 {
+        unsafe {
+            let cur = &mut *((*stream).ctx as *mut Cursor<'_>);
+            let n = cur.data.len().saturating_sub(cur.pos).min(size as usize);
+            if n > 0 {
+                std::ptr::copy_nonoverlapping(cur.data.as_ptr().add(cur.pos), buf as *mut u8, n);
+                cur.pos += n;
+            }
+            n as i64
+        }
+    }
+
+    static RESCAN_MASK: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "C" fn mock_rescan(_host: *const clap_host, flags: u32) {
+        RESCAN_MASK.fetch_or(flags, Ordering::SeqCst);
+    }
+    unsafe extern "C" fn mock_get_ext(_host: *const clap_host, id: *const c_char) -> *const c_void {
+        static HP: MockHostParams = MockHostParams {
+            rescan: Some(mock_rescan),
+            clear: None,
+            request_flush: None,
+        };
+        if !id.is_null() && unsafe { CStr::from_ptr(id) } == c"clap.params" {
+            &HP as *const MockHostParams as *const c_void
+        } else {
+            std::ptr::null()
+        }
+    }
+    unsafe extern "C" fn mock_req_cb(_host: *const clap_host) {}
+
+    #[derive(Debug, Clone, Copy)]
+    enum RecordedEvent {
+        Begin(u32, u32),
+        Value(u32, f64, u32),
+        End(u32, u32),
+    }
+
+    unsafe extern "C" fn record_out_push(
+        list: *const RawClapOutputEvents,
+        hdr: *const RawClapEventHeader,
+    ) -> bool {
+        unsafe {
+            let vec = &*((*list).ctx as *const Mutex<Vec<RecordedEvent>>);
+            let h = *hdr;
+            let mut guard = vec.lock().unwrap();
+            match h.type_ {
+                CLAP_EVENT_PARAM_GESTURE_BEGIN => {
+                    let g = *(hdr as *const RawClapEventParamGesture);
+                    guard.push(RecordedEvent::Begin(g.param_id, h.flags));
+                }
+                CLAP_EVENT_PARAM_VALUE => {
+                    let v = *(hdr as *const RawClapEventParamValue);
+                    guard.push(RecordedEvent::Value(v.param_id, v.value, h.flags));
+                }
+                CLAP_EVENT_PARAM_GESTURE_END => {
+                    let g = *(hdr as *const RawClapEventParamGesture);
+                    guard.push(RecordedEvent::End(g.param_id, h.flags));
+                }
+                _ => {}
+            }
+            true
+        }
+    }
+
+    unsafe extern "C" fn empty_in_size(_list: *const RawClapInputEvents) -> u32 {
+        0
+    }
+    unsafe extern "C" fn empty_in_get(
+        _list: *const RawClapInputEvents,
+        _index: u32,
+    ) -> *const RawClapEventHeader {
+        std::ptr::null()
+    }
+    unsafe extern "C" fn one_in_size(_list: *const RawClapInputEvents) -> u32 {
+        1
+    }
+    unsafe extern "C" fn one_in_get(
+        list: *const RawClapInputEvents,
+        index: u32,
+    ) -> *const RawClapEventHeader {
+        if index == 0 {
+            unsafe { (*list).ctx as *const RawClapEventHeader }
+        } else {
+            std::ptr::null()
+        }
+    }
+
+    let host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: std::ptr::null_mut(),
+        name: c"Mock Logic Pro AUv2".as_ptr(),
+        vendor: c"Test".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"1.0".as_ptr(),
+        get_extension: Some(mock_get_ext),
+        request_restart: None,
+        request_process: None,
+        request_callback: Some(mock_req_cb),
+    };
+
+    RESCAN_MASK.store(0, Ordering::SeqCst);
+
+    unsafe {
+        assert!((clap_entry.init.unwrap())(std::ptr::null()));
+        let factory = (clap_entry.get_factory.unwrap())(CLAP_PLUGIN_FACTORY_ID.as_ptr())
+            as *const clap_plugin_factory;
+        let desc = ((*factory).get_plugin_descriptor.unwrap())(factory, 0);
+        let plugin = ((*factory).create_plugin.unwrap())(factory, &host, (*desc).id);
+        assert!(!plugin.is_null());
+        assert!(((*plugin).init.unwrap())(plugin));
+
+        let params_ext = ((*plugin).get_extension.unwrap())(plugin, c"clap.params".as_ptr())
+            as *const RawClapPluginParams;
+        let state_ext = ((*plugin).get_extension.unwrap())(plugin, c"clap.state".as_ptr())
+            as *const MockPluginState;
+        assert!(!params_ext.is_null() && !state_ext.is_null());
+
+        // Verify deterministic `slot_clap_id` matches `nih_plug`'s `clap_param_info.id` for all 128 slots.
+        for i in 0..SLOT_COUNT {
+            let mut info: RawClapParamInfo = std::mem::zeroed();
+            assert!(((*params_ext).get_info.unwrap())(plugin, i as u32, &mut info));
+            assert_eq!(info.id, slot_clap_id(i), "slot_clap_id mismatch at slot {i}");
+        }
+
+        // Save initial state, rewrite `hub_url` inside `synthmod-chunk` to point to our mock Hub, and load!
+        let mut blob: Vec<u8> = Vec::new();
+        let ostream = VecOStream {
+            ctx: &mut blob as *mut Vec<u8> as *mut c_void,
+            write: Some(vec_write),
+        };
+        assert!(((*state_ext).save.unwrap())(plugin, &ostream as *const _ as *const c_void));
+        let json_len = u64::from_le_bytes(blob[..8].try_into().unwrap()) as usize;
+        let mut state_val: serde_json::Value = serde_json::from_slice(&blob[8..8 + json_len]).unwrap();
+        let chunk_str = state_val["fields"][PERSIST_CHUNK_KEY].as_str().unwrap();
+        let mut chunk_obj: PluginChunkV1 = serde_json::from_str(chunk_str).unwrap();
+        chunk_obj.project_key = "proj-clap-writeback".to_string();
+        chunk_obj.hub_url = Some(ws_url.clone());
+        state_val["fields"][PERSIST_CHUNK_KEY] =
+            serde_json::Value::String(serde_json::to_string(&chunk_obj).unwrap());
+        let patched_json = serde_json::to_vec(&state_val).unwrap();
+        let mut patched_blob = (patched_json.len() as u64).to_le_bytes().to_vec();
+        patched_blob.extend_from_slice(&patched_json);
+
+        let mut cur = Cursor {
+            data: &patched_blob,
+            pos: 0,
+        };
+        let istream = SliceIStream {
+            ctx: &mut cur as *mut Cursor<'_> as *mut c_void,
+            read: Some(slice_read),
+        };
+        assert!(((*state_ext).load.unwrap())(plugin, &istream as *const _ as *const c_void));
+
+        assert!(((*plugin).activate.unwrap())(plugin, 48_000.0, 1, 64));
+        assert!(((*plugin).start_processing.unwrap())(plugin));
+
+        let mut in_l = [0.0f32; 16];
+        let mut in_r = [0.0f32; 16];
+        let mut out_l = [0.0f32; 16];
+        let mut out_r = [0.0f32; 16];
+        let mut in_ptrs = [in_l.as_mut_ptr(), in_r.as_mut_ptr()];
+        let mut out_ptrs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
+        let in_buf = RawClapAudioBuffer {
+            data32: in_ptrs.as_mut_ptr(),
+            data64: std::ptr::null_mut(),
+            channel_count: 2,
+            latency: 0,
+            constant_mask: 0,
+        };
+        let mut out_buf = RawClapAudioBuffer {
+            data32: out_ptrs.as_mut_ptr(),
+            data64: std::ptr::null_mut(),
+            channel_count: 2,
+            latency: 0,
+            constant_mask: 0,
+        };
+        let empty_in = RawClapInputEvents {
+            ctx: std::ptr::null_mut(),
+            size: Some(empty_in_size),
+            get: Some(empty_in_get),
+        };
+        let recorded = Mutex::new(Vec::<RecordedEvent>::new());
+        let out_events = RawClapOutputEvents {
+            ctx: &recorded as *const Mutex<Vec<RecordedEvent>> as *mut c_void,
+            try_push: Some(record_out_push),
+        };
+        let proc_data = RawClapProcess {
+            steady_time: 0,
+            frames_count: 16,
+            transport: std::ptr::null(),
+            audio_inputs: &in_buf as *const _ as *const c_void,
+            audio_outputs: &mut out_buf as *mut _ as *mut c_void,
+            audio_inputs_count: 1,
+            audio_outputs_count: 1,
+            in_events: &empty_in,
+            out_events: &out_events,
+        };
+
+        let expected_slot1 = raw_to_normalized(96, 0, 127) as f64;
+        let mut got_writeback = false;
+        let mut got_label_rescan = false;
+
+        for _ in 0..150 {
+            let status = ((*plugin).process.unwrap())(
+                plugin,
+                &proc_data as *const RawClapProcess as *const _,
+            );
+            // Must return CLAP_PROCESS_CONTINUE (1 == KeepAlive), NOT CONTINUE_IF_NOT_QUIET (2) (#43 P1-4)!
+            assert_eq!(status, 1, "process() must return CLAP_PROCESS_CONTINUE (KeepAlive)");
+
+            ((*plugin).on_main_thread.unwrap())(plugin);
+
+            let mut val: f64 = 0.0;
+            assert!(((*params_ext).get_value.unwrap())(plugin, slot_clap_id(1), &mut val));
+            if (val - expected_slot1).abs() < 1e-5 {
+                got_writeback = true;
+            }
+            if (RESCAN_MASK.load(Ordering::SeqCst) & CLAP_PARAM_RESCAN_INFO) != 0 {
+                let mut info32: RawClapParamInfo = std::mem::zeroed();
+                assert!(((*params_ext).get_info.unwrap())(plugin, 32, &mut info32));
+                let name32 = CStr::from_ptr(info32.name.as_ptr()).to_str().unwrap();
+                if name32 == "XL7 User LFO1 Rate" {
+                    got_label_rescan = true;
+                }
+            }
+            if got_writeback && got_label_rescan {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(got_writeback, "FloatParam[1] did not update from inbound WsToAudioEvent!");
+        assert!(got_label_rescan, "CLAP_PARAM_RESCAN_INFO + dynamic get_info label did not update!");
+
+        let evs = recorded.lock().unwrap().clone();
+        let slot1_id = slot_clap_id(1);
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, RecordedEvent::Begin(id, f) if *id == slot1_id && (*f & CLAP_EVENT_IS_LIVE) != 0)),
+            "missing live CLAP_EVENT_PARAM_GESTURE_BEGIN in out_events: {evs:?}"
+        );
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, RecordedEvent::Value(id, v, f) if *id == slot1_id && (*v - expected_slot1).abs() < 1e-5 && (*f & CLAP_EVENT_IS_LIVE) != 0)),
+            "missing live CLAP_EVENT_PARAM_VALUE in out_events: {evs:?}"
+        );
+        assert!(
+            evs.iter()
+                .any(|e| matches!(e, RecordedEvent::End(id, f) if *id == slot1_id && (*f & CLAP_EVENT_IS_LIVE) != 0)),
+            "missing live CLAP_EVENT_PARAM_GESTURE_END in out_events: {evs:?}"
+        );
+
+        // Simulate host echoing slot 1's value back via `in_events`, AND automate User Macro 1 (slot 32)
+        // to raw 101 on `layer1.lfo1.rate` (-25..127)!
+        let mut echo_ev = RawClapEventParamValue {
+            header: RawClapEventHeader {
+                size: std::mem::size_of::<RawClapEventParamValue>() as u32,
+                time: 0,
+                space_id: CLAP_CORE_EVENT_SPACE_ID,
+                type_: CLAP_EVENT_PARAM_VALUE,
+                flags: 0,
+            },
+            param_id: slot1_id,
+            cookie: std::ptr::null_mut(),
+            note_id: -1,
+            port_index: -1,
+            channel: -1,
+            key: -1,
+            value: expected_slot1,
+        };
+        let echo_in = RawClapInputEvents {
+            ctx: &mut echo_ev as *mut RawClapEventParamValue as *mut c_void,
+            size: Some(one_in_size),
+            get: Some(one_in_get),
+        };
+        let proc_echo = RawClapProcess {
+            in_events: &echo_in,
+            ..proc_data
+        };
+        let _ = ((*plugin).process.unwrap())(
+            plugin,
+            &proc_echo as *const RawClapProcess as *const _,
+        );
+
+        // Now drive User Macro 1 (slot 32, -25..127 -> raw 101) from host automation!
+        let mut user_macro_ev = RawClapEventParamValue {
+            header: RawClapEventHeader {
+                size: std::mem::size_of::<RawClapEventParamValue>() as u32,
+                time: 0,
+                space_id: CLAP_CORE_EVENT_SPACE_ID,
+                type_: CLAP_EVENT_PARAM_VALUE,
+                flags: 0,
+            },
+            param_id: slot_clap_id(32),
+            cookie: std::ptr::null_mut(),
+            note_id: -1,
+            port_index: -1,
+            channel: -1,
+            key: -1,
+            value: raw_to_normalized(101, -25, 127) as f64,
+        };
+        let user_in = RawClapInputEvents {
+            ctx: &mut user_macro_ev as *mut RawClapEventParamValue as *mut c_void,
+            size: Some(one_in_size),
+            get: Some(one_in_get),
+        };
+        let proc_user = RawClapProcess {
+            in_events: &user_in,
+            ..proc_data
+        };
+        let _ = ((*plugin).process.unwrap())(
+            plugin,
+            &proc_user as *const RawClapProcess as *const _,
+        );
+
+        server_thread
+            .join()
+            .expect("mock hub verified XL-7 User Macro 1 ParamSet and zero slot 1 echo");
+
+        ((*plugin).stop_processing.unwrap())(plugin);
+        ((*plugin).deactivate.unwrap())(plugin);
+        ((*plugin).destroy.unwrap())(plugin);
+    }
+}

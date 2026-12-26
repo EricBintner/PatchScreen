@@ -137,21 +137,32 @@ mkdir -p "${APP_DIR}/Contents/MacOS" \
          "${APP_DIR}/Contents/Resources/panels" \
          "${APP_DIR}/Contents/Resources/controllers"
 
-LAUNCHER_SRC="${TARGET_DIR}/patchscreen_launcher.c"
-cat > "${LAUNCHER_SRC}" <<'LAUNCHER_C'
+LAUNCHER_SRC="${TARGET_DIR}/patchscreen_launcher.m"
+cat > "${LAUNCHER_SRC}" <<'LAUNCHER_M'
+#import <Cocoa/Cocoa.h>
 #include <arpa/inet.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
 #include <netinet/in.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+extern char **environ;
+
+static volatile sig_atomic_t g_child_pid = 0;
+static volatile sig_atomic_t g_stop_requested = 0;
+static char g_synthmod_bin[PATH_MAX];
 
 static int hub_port_is_listening(unsigned short port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -191,6 +202,167 @@ static void redirect_logs_if_gui_launch(void) {
     }
 }
 
+/* Spawns `synthmod token --url --port 48100` directly via posix_spawn (ZERO /bin/sh). */
+static int capture_pairing_url(const char *synthmod_bin, char *out_url, size_t out_cap) {
+    if (!out_url || out_cap == 0) {
+        return 0;
+    }
+    out_url[0] = '\0';
+
+    int pipefd[2];
+    if (pipe(pipefd) != 0) {
+        return 0;
+    }
+
+    posix_spawn_file_actions_t actions;
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        close(pipefd[0]);
+        close(pipefd[1]);
+        return 0;
+    }
+    posix_spawn_file_actions_addclose(&actions, pipefd[0]);
+    posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+    posix_spawn_file_actions_addclose(&actions, pipefd[1]);
+
+    char *tok_argv[] = {
+        (char *)synthmod_bin,
+        "token",
+        "--url",
+        "--port",
+        "48100",
+        NULL
+    };
+
+    pid_t pid = 0;
+    int rc = posix_spawn(&pid, synthmod_bin, &actions, NULL, tok_argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(pipefd[1]);
+
+    if (rc != 0) {
+        close(pipefd[0]);
+        return 0;
+    }
+
+    size_t total = 0;
+    while (total + 1 < out_cap) {
+        ssize_t n = read(pipefd[0], out_url + total, out_cap - 1 - total);
+        if (n > 0) {
+            total += (size_t)n;
+        } else if (n == 0) {
+            break;
+        } else if (errno != EINTR) {
+            break;
+        }
+    }
+    out_url[total] = '\0';
+    close(pipefd[0]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+
+    while (total > 0 && (out_url[total - 1] == '\n' || out_url[total - 1] == '\r')) {
+        out_url[--total] = '\0';
+    }
+    return (total > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+/* Spawns `/usr/bin/open <url>` directly via posix_spawn (ZERO /bin/sh). */
+static void open_browser_url(const char *url) {
+    if (!url || !url[0]) {
+        return;
+    }
+    char *open_argv[] = {
+        "/usr/bin/open",
+        (char *)url,
+        NULL
+    };
+    pid_t pid = 0;
+    if (posix_spawn(&pid, "/usr/bin/open", NULL, NULL, open_argv, environ) == 0) {
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    }
+}
+
+static void open_authenticated_hub_in_browser(const char *synthmod_bin) {
+    char url[1024];
+    if (capture_pairing_url(synthmod_bin, url, sizeof(url))) {
+        open_browser_url(url);
+    } else {
+        open_browser_url("http://127.0.0.1:48100/shell/");
+    }
+}
+
+/* Gracefully stops the supervised `synthmod hub` child via SIGINT -> SIGTERM -> SIGKILL. */
+static void terminate_hub_child(void) {
+    pid_t pid = (pid_t)g_child_pid;
+    if (pid <= 0) {
+        return;
+    }
+    g_child_pid = 0;
+
+    int status = 0;
+    pid_t r = waitpid(pid, &status, WNOHANG);
+    if (r == pid || (r < 0 && errno == ECHILD)) {
+        return;
+    }
+
+    /* Send SIGINT first so tokio::signal::ctrl_c() performs graceful Axum/mDNS/SQLite shutdown. */
+    kill(pid, SIGINT);
+    for (int i = 0; i < 60; ++i) {
+        usleep(25000);
+        r = waitpid(pid, &status, WNOHANG);
+        if (r == pid || (r < 0 && errno == ECHILD)) {
+            return;
+        }
+    }
+
+    kill(pid, SIGTERM);
+    for (int i = 0; i < 20; ++i) {
+        usleep(25000);
+        r = waitpid(pid, &status, WNOHANG);
+        if (r == pid || (r < 0 && errno == ECHILD)) {
+            return;
+        }
+    }
+
+    kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+}
+
+static void tty_signal_handler(int sig) {
+    (void)sig;
+    g_stop_requested = 1;
+    pid_t pid = (pid_t)g_child_pid;
+    if (pid > 0) {
+        kill(pid, SIGINT);
+    }
+}
+
+@interface PatchScreenAppDelegate : NSObject <NSApplicationDelegate>
+@end
+
+@implementation PatchScreenAppDelegate
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
+    (void)sender;
+    (void)flag;
+    open_authenticated_hub_in_browser(g_synthmod_bin);
+    return NO;
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
+    (void)sender;
+    terminate_hub_child();
+    return NSTerminateNow;
+}
+
+- (void)applicationWillTerminate:(NSNotification *)notification {
+    (void)notification;
+    terminate_hub_child();
+}
+
+@end
+
 int main(int argc, char **argv) {
     char exe_buf[PATH_MAX];
     uint32_t exe_size = (uint32_t)sizeof(exe_buf);
@@ -210,48 +382,38 @@ int main(int argc, char **argv) {
     dir_copy[sizeof(dir_copy) - 1] = '\0';
     char *macos_dir = dirname(dir_copy);
 
-    char synthmod_bin[PATH_MAX];
+    char resources_dir[PATH_MAX];
     char ui_dir[PATH_MAX];
     char profiles_dir[PATH_MAX];
-    snprintf(synthmod_bin, sizeof(synthmod_bin), "%s/synthmod", macos_dir);
-    snprintf(ui_dir, sizeof(ui_dir), "%s/../Resources/ui", macos_dir);
-    snprintf(profiles_dir, sizeof(profiles_dir), "%s/../Resources/profiles", macos_dir);
+    snprintf(g_synthmod_bin, sizeof(g_synthmod_bin), "%s/synthmod", macos_dir);
+    snprintf(resources_dir, sizeof(resources_dir), "%s/../Resources", macos_dir);
+    snprintf(ui_dir, sizeof(ui_dir), "%s/ui", resources_dir);
+    snprintf(profiles_dir, sizeof(profiles_dir), "%s/profiles", resources_dir);
 
-    redirect_logs_if_gui_launch();
-
-    /* If CLI subcommands were explicitly passed, forward directly to bundled synthmod. */
-    if (argc > 1) {
-        argv[0] = synthmod_bin;
-        execv(synthmod_bin, argv);
+    /* Ignore macOS LaunchServices legacy `-psn_*` argument; forward genuine CLI subcommands. */
+    int has_cli_args = (argc > 1 && !(argc == 2 && strncmp(argv[1], "-psn_", 5) == 0));
+    if (has_cli_args) {
+        char cwd_buf[PATH_MAX];
+        if (getcwd(cwd_buf, sizeof(cwd_buf)) && strcmp(cwd_buf, "/") == 0) {
+            (void)chdir(resources_dir);
+        }
+        argv[0] = g_synthmod_bin;
+        execv(g_synthmod_bin, argv);
         perror("[PatchScreen] execv synthmod failed");
         return 1;
     }
 
-    /* If Hub is already listening on 127.0.0.1:48100, open the authenticated pairing URL. */
+    redirect_logs_if_gui_launch();
+    (void)chdir(resources_dir);
+
+    /* If Hub is already listening on 127.0.0.1:48100, open the authenticated pairing URL and exit. */
     if (hub_port_is_listening(48100)) {
-        FILE *fp = NULL;
-        char cmd[PATH_MAX + 64];
-        snprintf(cmd, sizeof(cmd), "\"%s\" token --url --port 48100", synthmod_bin);
-        fp = popen(cmd, "r");
-        if (fp) {
-            char url[1024];
-            if (fgets(url, sizeof(url), fp)) {
-                size_t len = strlen(url);
-                while (len > 0 && (url[len - 1] == '\n' || url[len - 1] == '\r')) {
-                    url[--len] = '\0';
-                }
-                if (len > 0) {
-                    execl("/usr/bin/open", "open", url, (char *)NULL);
-                }
-            }
-            pclose(fp);
-        }
-        execl("/usr/bin/open", "open", "http://127.0.0.1:48100/shell/", (char *)NULL);
+        open_authenticated_hub_in_browser(g_synthmod_bin);
         return 0;
     }
 
     char *hub_argv[] = {
-        synthmod_bin,
+        g_synthmod_bin,
         "hub",
         "--port",
         "48100",
@@ -262,11 +424,83 @@ int main(int argc, char **argv) {
         "--open",
         NULL
     };
-    execv(synthmod_bin, hub_argv);
-    perror("[PatchScreen] failed to launch synthmod hub");
-    return 1;
+
+    pid_t child = 0;
+    int spawn_rc = posix_spawn(&child, g_synthmod_bin, NULL, NULL, hub_argv, environ);
+    if (spawn_rc != 0) {
+        fprintf(stderr, "[PatchScreen] posix_spawn synthmod hub failed: %s\n", strerror(spawn_rc));
+        return 1;
+    }
+    g_child_pid = child;
+
+    const char *no_gui = getenv("SYNTHMOD_LAUNCHER_NO_GUI");
+    if (isatty(STDERR_FILENO) || (no_gui && no_gui[0] == '1')) {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = tty_signal_handler;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGTERM, &sa, NULL);
+
+        int status = 0;
+        while (waitpid(child, &status, 0) < 0) {
+            if (errno == EINTR) {
+                if (g_stop_requested) {
+                    terminate_hub_child();
+                    return 0;
+                }
+                continue;
+            }
+            break;
+        }
+        g_child_pid = 0;
+        return WIFEXITED(status) ? WEXITSTATUS(status) : 0;
+    }
+
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        PatchScreenAppDelegate *delegate = [[PatchScreenAppDelegate alloc] init];
+        [app setDelegate:delegate];
+
+        signal(SIGINT, SIG_IGN);
+        signal(SIGTERM, SIG_IGN);
+        dispatch_queue_t main_q = dispatch_get_main_queue();
+
+        dispatch_source_t sigint_src =
+            dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGINT, 0, main_q);
+        dispatch_source_set_event_handler(sigint_src, ^{
+            terminate_hub_child();
+            [app terminate:nil];
+        });
+        dispatch_resume(sigint_src);
+
+        dispatch_source_t sigterm_src =
+            dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, main_q);
+        dispatch_source_set_event_handler(sigterm_src, ^{
+            terminate_hub_child();
+            [app terminate:nil];
+        });
+        dispatch_resume(sigterm_src);
+
+        dispatch_source_t proc_src = dispatch_source_create(
+            DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)child, DISPATCH_PROC_EXIT, main_q);
+        if (proc_src) {
+            dispatch_source_set_event_handler(proc_src, ^{
+                int st = 0;
+                (void)waitpid(child, &st, WNOHANG);
+                g_child_pid = 0;
+                [app terminate:nil];
+            });
+            dispatch_resume(proc_src);
+        }
+
+        [app run];
+    }
+    terminate_hub_child();
+    return 0;
 }
-LAUNCHER_C
+LAUNCHER_M
 
 BUNDLED_HUB="${APP_DIR}/Contents/MacOS/synthmod"
 BUNDLED_LAUNCHER="${APP_DIR}/Contents/MacOS/PatchScreen"
@@ -274,8 +508,9 @@ BUNDLED_LAUNCHER="${APP_DIR}/Contents/MacOS/PatchScreen"
 if [[ "${MODE}" == "native" ]]; then
   build_hub_slice "${HOST_TRIPLE}"
   cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/synthmod" "${BUNDLED_HUB}"
-  "${CLANG_BIN}" -O2 -Wall -Wextra \
+  "${CLANG_BIN}" -O2 -Wall -Wextra -fobjc-arc \
     "-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}" \
+    -framework Cocoa \
     "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
 else
   if command -v rustup >/dev/null 2>&1; then
@@ -297,9 +532,10 @@ else
     "${TARGET_DIR}/x86_64-apple-darwin/${PROFILE_DIR}/synthmod" \
     -output "${BUNDLED_HUB}"
 
-  "${CLANG_BIN}" -O2 -Wall -Wextra \
+  "${CLANG_BIN}" -O2 -Wall -Wextra -fobjc-arc \
     -arch arm64 -arch x86_64 \
     "-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}" \
+    -framework Cocoa \
     "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
 fi
 

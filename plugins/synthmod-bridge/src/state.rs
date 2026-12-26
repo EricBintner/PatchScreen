@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nih_plug::params::persist::PersistentField;
@@ -312,14 +312,37 @@ pub fn automation_map_from_schema(
     (slots, targets)
 }
 
+fn build_slot_labels(slots: &[AutomationSlot]) -> Box<[String; SLOT_COUNT]> {
+    let mut labels: Box<[String; SLOT_COUNT]> = Box::new(std::array::from_fn(|i| {
+        if let Some(m) = FIXED_MACROS.get(i) {
+            m.label.to_string()
+        } else {
+            format!("User Macro {}", i - FIXED_MACRO_COUNT + 1)
+        }
+    }));
+    for s in slots {
+        let idx = s.slot as usize;
+        if idx < SLOT_COUNT && !s.host_label.trim().is_empty() {
+            labels[idx] = s.host_label.trim().to_string();
+        }
+    }
+    labels
+}
+
+type HostWaker = Arc<dyn Fn() + Send + Sync>;
+
 /// Thread-safe persistent chunk holder shared between `nih_plug` state callbacks and the WS thread.
 ///
-/// The audio thread (`process()`) NEVER locks the inner `Mutex`; it only reads the lock-free
-/// `chunk_generation: AtomicU64` to detect when the host restored a chunk.
+/// The audio thread (`process()`) NEVER locks the inner `Mutex`; it only reads lock-free atomics
+/// (`chunk_generation`, `state_sync_needed`) to detect when the host restored a chunk.
 pub struct BridgeChunkField {
     inner: Mutex<PluginChunkV1>,
+    slot_labels: Mutex<Box<[String; SLOT_COUNT]>>,
+    host_waker: Mutex<Option<HostWaker>>,
     generation: AtomicU64,
     rescan_needed: AtomicBool,
+    info_rescan_needed: AtomicBool,
+    state_sync_needed: AtomicBool,
 }
 
 impl Default for BridgeChunkField {
@@ -330,10 +353,34 @@ impl Default for BridgeChunkField {
 
 impl BridgeChunkField {
     pub fn new(chunk: PluginChunkV1) -> Self {
+        let labels = build_slot_labels(&chunk.automation_map);
         Self {
             inner: Mutex::new(chunk),
+            slot_labels: Mutex::new(labels),
+            host_waker: Mutex::new(None),
             generation: AtomicU64::new(0),
             rescan_needed: AtomicBool::new(false),
+            info_rescan_needed: AtomicBool::new(false),
+            state_sync_needed: AtomicBool::new(false),
+        }
+    }
+
+    /// Registers a thread-safe callback (`clap_host.request_callback`) invoked when background
+    /// macro hydration updates parameter metadata requiring `CLAP_PARAM_RESCAN_INFO`.
+    pub fn set_host_waker(&self, waker: Option<HostWaker>) {
+        let mut guard = self.host_waker.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = waker;
+    }
+
+    /// Requests a main-thread callback on the CLAP host if registered.
+    pub fn wake_host_main_thread(&self) {
+        let waker = self
+            .host_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(w) = waker {
+            w();
         }
     }
 
@@ -349,6 +396,60 @@ impl BridgeChunkField {
     pub fn update<F: FnOnce(&mut PluginChunkV1)>(&self, f: F) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut guard);
+    }
+
+    /// Replaces `automation_map`, refreshes dynamic host parameter labels, marks
+    /// `CLAP_PARAM_RESCAN_INFO` pending, and wakes the DAW main thread.
+    pub fn set_automation_map(&self, slots: Vec<AutomationSlot>) {
+        let new_labels = build_slot_labels(&slots);
+        {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.automation_map = slots;
+        }
+        let changed = {
+            let mut labels_guard = self.slot_labels.lock().unwrap_or_else(|e| e.into_inner());
+            if **labels_guard != *new_labels {
+                *labels_guard = new_labels;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.info_rescan_needed.store(true, Ordering::Release);
+            self.wake_host_main_thread();
+        }
+    }
+
+    /// Refreshes cached host parameter labels from the current `automation_map` and requests
+    /// `CLAP_PARAM_RESCAN_INFO` if any label changed.
+    pub fn refresh_slot_labels(&self) {
+        let new_labels = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            build_slot_labels(&guard.automation_map)
+        };
+        let changed = {
+            let mut labels_guard = self.slot_labels.lock().unwrap_or_else(|e| e.into_inner());
+            if **labels_guard != *new_labels {
+                *labels_guard = new_labels;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.info_rescan_needed.store(true, Ordering::Release);
+            self.wake_host_main_thread();
+        }
+    }
+
+    /// Returns the current host display label for `slot` (`[main-thread]` safe).
+    pub fn slot_label(&self, slot: usize) -> Option<String> {
+        if slot >= SLOT_COUNT {
+            return None;
+        }
+        let guard = self.slot_labels.lock().unwrap_or_else(|e| e.into_inner());
+        Some(guard[slot].clone())
     }
 
     /// Upserts a live parameter edit into `chunk.parts` (and optionally `chunk.slot_values`)
@@ -392,6 +493,24 @@ impl BridgeChunkField {
     pub fn take_rescan_needed(&self) -> bool {
         self.rescan_needed.swap(false, Ordering::AcqRel)
     }
+
+    /// Returns `true` if parameter info (macro labels) changed since the last `take_info_rescan_needed()`.
+    #[inline]
+    pub fn take_info_rescan_needed(&self) -> bool {
+        self.info_rescan_needed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Marks that `wrapped_state_load` synchronized host `FloatParam`s from a loaded chunk so the
+    /// next RT `process()` cycle updates its baseline without emitting spurious outbound edits.
+    #[inline]
+    pub fn mark_state_sync_needed(&self) {
+        self.state_sync_needed.store(true, Ordering::Release);
+    }
+
+    #[inline]
+    pub fn take_state_sync_needed(&self) -> bool {
+        self.state_sync_needed.swap(false, Ordering::AcqRel)
+    }
 }
 
 impl<'a> PersistentField<'a, PluginChunkV1> for BridgeChunkField {
@@ -415,11 +534,17 @@ impl<'a> PersistentField<'a, PluginChunkV1> for BridgeChunkField {
         {
             new_value.hub_url = Some(DEFAULT_WS_URL.to_string());
         }
+        let new_labels = build_slot_labels(&new_value.automation_map);
         {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             *guard = new_value;
         }
+        {
+            let mut labels_guard = self.slot_labels.lock().unwrap_or_else(|e| e.into_inner());
+            *labels_guard = new_labels;
+        }
         self.rescan_needed.store(true, Ordering::Release);
+        self.info_rescan_needed.store(true, Ordering::Release);
         self.generation.fetch_add(1, Ordering::Release);
     }
 
