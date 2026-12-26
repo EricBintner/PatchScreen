@@ -1,0 +1,296 @@
+# Clean-room Yamaha DX7 / TX7 / TX802 6-Op FM profile (synthmod.profile/v0.2)
+# Adapted from eclab/edisyn YamahaDX7 (d17e899, Apache-2.0, Copyright 2017 Sean Luke)
+# and the public Yamaha DX7 MIDI Data Format Specification (VCED Group 0/1 live SysEx & 4,104-byte 32-voice VMEM).
+# Modified by Synth Modernizer — see THIRD_PARTY_NOTICES.md.
+# Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+# Note: Yamaha VMEM & VCED store operators in reverse order OP6 (op=0) down to OP1 (op=5), 17 packed bytes each.
+schema: synthmod.profile/v0.2
+meta:
+  id: yamaha.dx7
+  manufacturer: Yamaha
+  model: DX7
+  family: yamaha_6op_fm
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 1
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: temp_memory_area
+  edit_buffer_scope: single_part
+  user_storage_type: ram
+  sysex_device_id:
+    min: 0x00
+    max: 0x0F
+    default: 0x00
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 25, safe_fallback: 60 }
+  supports_running_status: true
+
+setup_checklist:
+  - { id: sys_info,    label: "Function -> SYS INFO AVAIL", required: "SYS INFO AVAIL", why: "Required so the DX7 accepts incoming VCED real-time parameter changes and VMEM dumps." }
+  - { id: mem_protect, label: "Memory Protect (Internal)", required: "OFF (for VMEM bank writes)", why: "Required before writing spliced 32-voice VMEM banks back to internal RAM." }
+  - { id: midi_ch,     label: "MIDI Receive Channel", required: "1 (Device 0x00)", why: "Matches the Yamaha SysEx sub-status channel nibble." }
+
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+
+codecs:
+  # VCED Parameter Change Group 0 (HH = 0x00, parameter numbers 0..127): F0 43 1n 00 <pp> <vv> F7
+  vced_grp0:
+    kind: sysex
+    frame: [0xF0, 0x43, "$yamaha_dev", 0x00, "$param_num", "$val_7bit", 0xF7]
+    id_encoding: u7
+    val_encoding: u7
+  # VCED Parameter Change Group 1 (HH = 0x01, parameter numbers 128..144 -> pp = idx - 128): F0 43 1n 01 <pp> <vv> F7
+  vced_grp1:
+    kind: sysex
+    frame: [0xF0, 0x43, "$yamaha_dev", 0x01, "$param_num", "$val_7bit", 0xF7]
+    id_encoding: u7
+    val_encoding: u7
+
+semantic_blocks:
+  - { id: common,   type: global,        label: "Algorithm, Feedback & Transpose" }
+  - { id: lfo,      type: lfo,           label: "Global LFO & Mod Sensitivity", count: 1 }
+  - { id: pitch_eg, type: envelope_adsr, label: "4-Stage Pitch EG", count: 1 }
+  - { id: op1,      type: operator_6op,  label: "Operator 1" }
+  - { id: op2,      type: operator_6op,  label: "Operator 2" }
+  - { id: op3,      type: operator_6op,  label: "Operator 3" }
+  - { id: op4,      type: operator_6op,  label: "Operator 4" }
+  - { id: op5,      type: operator_6op,  label: "Operator 5" }
+  - { id: op6,      type: operator_6op,  label: "Operator 6" }
+  - { id: lib,      type: patch_browser, label: "Internal 32-Voice VMEM Bank" }
+
+parameters:
+  # ── Common FM Architecture & LFO (VCED Group 1: idx 134..144 -> wire 0x06..0x10) ──
+  - { id: common.algorithm,    index: 0,  block: common,   role: algorithm, label: "FM Algorithm (1-32)", short_label: "Algo",   value_type: int,  range: [0, 31], default: 4,  codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x06], automatable_priority: 1 }
+  - { id: common.feedback,     index: 1,  block: common,   role: feedback,  label: "Feedback Level",      short_label: "Feedbk", value_type: int,  range: [0, 7],  default: 5,  codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x07], automatable_priority: 1 }
+  - { id: common.osc_key_sync, index: 2,  block: common,   role: sync,      label: "Oscillator Key Sync", short_label: "OscSyn", value_type: bool, range: [0, 1],  default: 1,  codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x08], automatable_priority: 2 }
+  - { id: common.transpose,    index: 3,  block: common,   role: pitch,     label: "Key Transpose",       short_label: "Transp", value_type: int,  range: [0, 48], default: 24, codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x10], automatable_priority: 2 }
+
+  - { id: lfo.speed,           index: 4,  block: lfo,      role: rate,      label: "LFO Speed",           short_label: "Speed",  value_type: int,  range: [0, 99], default: 35, codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x09], automatable_priority: 1 }
+  - { id: lfo.delay,           index: 5,  block: lfo,      role: delay,     label: "LFO Delay",           short_label: "Delay",  value_type: int,  range: [0, 99], default: 0,  codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x0A], automatable_priority: 2 }
+  - { id: lfo.pmd,             index: 6,  block: lfo,      role: pitch_mod, label: "LFO Pitch Mod Depth", short_label: "PMD",    value_type: int,  range: [0, 99], default: 0,  codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x0B], automatable_priority: 1 }
+  - { id: lfo.amd,             index: 7,  block: lfo,      role: depth,     label: "LFO Amp Mod Depth",   short_label: "AMD",    value_type: int,  range: [0, 99], default: 0,  codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x0C], automatable_priority: 1 }
+  - { id: lfo.key_sync,        index: 8,  block: lfo,      role: sync,      label: "LFO Key Sync",        short_label: "LFOSyn", value_type: bool, range: [0, 1],  default: 1,  codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x0D], automatable_priority: 2 }
+  - { id: lfo.wave,            index: 9,  block: lfo,      role: wave,      label: "LFO Waveform",        short_label: "LFOWav", value_type: enum, range: [0, 5],  default: 0,  enum_values: ["Triangle", "Saw Down", "Saw Up", "Square", "Sine", "S&H"], codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x0E], automatable_priority: 2 }
+  - { id: lfo.pms,             index: 10, block: lfo,      role: mod_amt,   label: "Pitch Mod Sens",      short_label: "PMS",    value_type: int,  range: [0, 7],  default: 3,  codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x0F], automatable_priority: 2 }
+
+  # ── Operator 1 (Carrier Anchor — VCED base 105 = 0x69, VMEM base 85) ───────
+  - { id: op1.output_level,    index: 11, block: op1,      role: level,     label: "OP1 Output Level",    short_label: "OP1Lvl", value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x79], automatable_priority: 1 }
+  - { id: op1.osc_mode,        index: 12, block: op1,      role: mode,      label: "OP1 Freq Mode",       short_label: "OP1Mod", value_type: enum, range: [0, 1],  default: 0,  enum_values: ["Ratio", "Fixed"], codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x7A], automatable_priority: 2 }
+  - { id: op1.freq_coarse,     index: 13, block: op1,      role: pitch,     label: "OP1 Coarse Freq",     short_label: "OP1Crs", value_type: int,  range: [0, 31], default: 1,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x7B], automatable_priority: 1 }
+  - { id: op1.freq_fine,       index: 14, block: op1,      role: detune,    label: "OP1 Fine Freq",       short_label: "OP1Fin", value_type: int,  range: [0, 99], default: 0,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x7C], automatable_priority: 2 }
+  - { id: op1.detune,          index: 15, block: op1,      role: detune,    label: "OP1 Detune",          short_label: "OP1Det", value_type: int,  range: [0, 14], default: 7,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x7D], automatable_priority: 2 }
+  - { id: op1.vel_sens,        index: 16, block: op1,      role: velocity,  label: "OP1 Key Velocity",    short_label: "OP1Vel", value_type: int,  range: [0, 7],  default: 2,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x78], automatable_priority: 2 }
+  - { id: op1.rate1,           index: 17, block: op1,      role: attack,    label: "OP1 EG Rate 1",       short_label: "OP1 R1", value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x69], automatable_priority: 1 }
+  - { id: op1.rate2,           index: 18, block: op1,      role: decay,     label: "OP1 EG Rate 2",       short_label: "OP1 R2", value_type: int,  range: [0, 99], default: 75, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x6A], automatable_priority: 1 }
+  - { id: op1.rate3,           index: 19, block: op1,      role: sustain,   label: "OP1 EG Rate 3",       short_label: "OP1 R3", value_type: int,  range: [0, 99], default: 50, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x6B], automatable_priority: 2 }
+  - { id: op1.rate4,           index: 20, block: op1,      role: release,   label: "OP1 EG Rate 4",       short_label: "OP1 R4", value_type: int,  range: [0, 99], default: 60, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x6C], automatable_priority: 1 }
+  - { id: op1.level1,          index: 21, block: op1,      role: level,     label: "OP1 EG Level 1",      short_label: "OP1 L1", value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x6D], automatable_priority: 2 }
+  - { id: op1.level2,          index: 22, block: op1,      role: level,     label: "OP1 EG Level 2",      short_label: "OP1 L2", value_type: int,  range: [0, 99], default: 85, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x6E], automatable_priority: 2 }
+  - { id: op1.level3,          index: 23, block: op1,      role: sustain,   label: "OP1 EG Level 3",      short_label: "OP1 L3", value_type: int,  range: [0, 99], default: 70, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x6F], automatable_priority: 1 }
+  - { id: op1.level4,          index: 24, block: op1,      role: release,   label: "OP1 EG Level 4",      short_label: "OP1 L4", value_type: int,  range: [0, 99], default: 0,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x70], automatable_priority: 2 }
+
+  # ── Operator 2 (VCED base 84 = 0x54, VMEM base 68) ─────────────────────────
+  - { id: op2.output_level,    index: 25, block: op2,      role: level,     label: "OP2 Output Level",    short_label: "OP2Lvl", value_type: int,  range: [0, 99], default: 82, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x64], automatable_priority: 1 }
+  - { id: op2.freq_coarse,     index: 26, block: op2,      role: pitch,     label: "OP2 Coarse Freq",     short_label: "OP2Crs", value_type: int,  range: [0, 31], default: 5,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x66], automatable_priority: 1 }
+  - { id: op2.freq_fine,       index: 27, block: op2,      role: detune,    label: "OP2 Fine Freq",       short_label: "OP2Fin", value_type: int,  range: [0, 99], default: 0,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x67], automatable_priority: 2 }
+  - { id: op2.detune,          index: 28, block: op2,      role: detune,    label: "OP2 Detune",          short_label: "OP2Det", value_type: int,  range: [0, 14], default: 7,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x68], automatable_priority: 2 }
+  - { id: op2.rate1,           index: 29, block: op2,      role: attack,    label: "OP2 EG Rate 1",       short_label: "OP2 R1", value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x54], automatable_priority: 2 }
+  - { id: op2.rate2,           index: 30, block: op2,      role: decay,     label: "OP2 EG Rate 2",       short_label: "OP2 R2", value_type: int,  range: [0, 99], default: 75, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x55], automatable_priority: 2 }
+  - { id: op2.level3,          index: 31, block: op2,      role: sustain,   label: "OP2 EG Level 3",      short_label: "OP2 L3", value_type: int,  range: [0, 99], default: 70, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x5A], automatable_priority: 2 }
+  - { id: op2.rate4,           index: 32, block: op2,      role: release,   label: "OP2 EG Rate 4",       short_label: "OP2 R4", value_type: int,  range: [0, 99], default: 60, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x57], automatable_priority: 2 }
+
+  # ── Operator 3 (VCED base 63 = 0x3F, VMEM base 51) ─────────────────────────
+  - { id: op3.output_level,    index: 33, block: op3,      role: level,     label: "OP3 Output Level",    short_label: "OP3Lvl", value_type: int,  range: [0, 99], default: 70, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x4F], automatable_priority: 1 }
+  - { id: op3.freq_coarse,     index: 34, block: op3,      role: pitch,     label: "OP3 Coarse Freq",     short_label: "OP3Crs", value_type: int,  range: [0, 31], default: 4,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x51], automatable_priority: 2 }
+  - { id: op3.detune,          index: 35, block: op3,      role: detune,    label: "OP3 Detune",          short_label: "OP3Det", value_type: int,  range: [0, 14], default: 7,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x53], automatable_priority: 2 }
+  - { id: op3.rate1,           index: 36, block: op3,      role: attack,    label: "OP3 EG Rate 1",       short_label: "OP3 R1", value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x3F], automatable_priority: 2 }
+  - { id: op3.rate4,           index: 37, block: op3,      role: release,   label: "OP3 EG Rate 4",       short_label: "OP3 R4", value_type: int,  range: [0, 99], default: 60, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x42], automatable_priority: 2 }
+
+  # ── Operator 4 (VCED base 42 = 0x2A, VMEM base 34) ─────────────────────────
+  - { id: op4.output_level,    index: 38, block: op4,      role: level,     label: "OP4 Output Level",    short_label: "OP4Lvl", value_type: int,  range: [0, 99], default: 70, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x3A], automatable_priority: 1 }
+  - { id: op4.freq_coarse,     index: 39, block: op4,      role: pitch,     label: "OP4 Coarse Freq",     short_label: "OP4Crs", value_type: int,  range: [0, 31], default: 3,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x3C], automatable_priority: 2 }
+  - { id: op4.detune,          index: 40, block: op4,      role: detune,    label: "OP4 Detune",          short_label: "OP4Det", value_type: int,  range: [0, 14], default: 7,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x3E], automatable_priority: 2 }
+  - { id: op4.rate1,           index: 41, block: op4,      role: attack,    label: "OP4 EG Rate 1",       short_label: "OP4 R1", value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x2A], automatable_priority: 2 }
+  - { id: op4.rate4,           index: 42, block: op4,      role: release,   label: "OP4 EG Rate 4",       short_label: "OP4 R4", value_type: int,  range: [0, 99], default: 60, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x2D], automatable_priority: 2 }
+
+  # ── Operator 5 (VCED base 21 = 0x15, VMEM base 17) ─────────────────────────
+  - { id: op5.output_level,    index: 43, block: op5,      role: level,     label: "OP5 Output Level",    short_label: "OP5Lvl", value_type: int,  range: [0, 99], default: 70, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x25], automatable_priority: 1 }
+  - { id: op5.freq_coarse,     index: 44, block: op5,      role: pitch,     label: "OP5 Coarse Freq",     short_label: "OP5Crs", value_type: int,  range: [0, 31], default: 2,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x27], automatable_priority: 2 }
+  - { id: op5.detune,          index: 45, block: op5,      role: detune,    label: "OP5 Detune",          short_label: "OP5Det", value_type: int,  range: [0, 14], default: 7,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x29], automatable_priority: 2 }
+  - { id: op5.rate1,           index: 46, block: op5,      role: attack,    label: "OP5 EG Rate 1",       short_label: "OP5 R1", value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x15], automatable_priority: 2 }
+  - { id: op5.rate4,           index: 47, block: op5,      role: release,   label: "OP5 EG Rate 4",       short_label: "OP5 R4", value_type: int,  range: [0, 99], default: 60, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x18], automatable_priority: 2 }
+
+  # ── Operator 6 (VCED base 0 = 0x00, VMEM base 0) ───────────────────────────
+  - { id: op6.output_level,    index: 48, block: op6,      role: level,     label: "OP6 Output Level",    short_label: "OP6Lvl", value_type: int,  range: [0, 99], default: 70, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x10], automatable_priority: 1 }
+  - { id: op6.freq_coarse,     index: 49, block: op6,      role: pitch,     label: "OP6 Coarse Freq",     short_label: "OP6Crs", value_type: int,  range: [0, 31], default: 1,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x12], automatable_priority: 2 }
+  - { id: op6.detune,          index: 50, block: op6,      role: detune,    label: "OP6 Detune",          short_label: "OP6Det", value_type: int,  range: [0, 14], default: 7,  codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x14], automatable_priority: 2 }
+  - { id: op6.rate1,           index: 51, block: op6,      role: attack,    label: "OP6 EG Rate 1",       short_label: "OP6 R1", value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x00], automatable_priority: 2 }
+  - { id: op6.rate4,           index: 52, block: op6,      role: release,   label: "OP6 EG Rate 4",       short_label: "OP6 R4", value_type: int,  range: [0, 99], default: 60, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x03], automatable_priority: 2 }
+
+  # ── Pitch EG (VCED 126..133, VMEM 102..109) ────────────────────────────────
+  - { id: pitch_eg.rate1,      index: 53, block: pitch_eg, role: attack,    label: "Pitch EG Rate 1",     short_label: "P R1",   value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp0, layer_context: -1, param_id_wire: [0x7E], automatable_priority: 2 }
+  - { id: pitch_eg.rate4,      index: 54, block: pitch_eg, role: release,   label: "Pitch EG Rate 4",     short_label: "P R4",   value_type: int,  range: [0, 99], default: 99, codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x01], automatable_priority: 2 }
+  - { id: pitch_eg.level1,     index: 55, block: pitch_eg, role: level,     label: "Pitch EG Level 1",    short_label: "P L1",   value_type: int,  range: [0, 99], default: 50, codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x02], automatable_priority: 2 }
+  - { id: pitch_eg.level4,     index: 56, block: pitch_eg, role: release,   label: "Pitch EG Level 4",    short_label: "P L4",   value_type: int,  range: [0, 99], default: 50, codec_ref: vced_grp1, layer_context: -1, param_id_wire: [0x05], automatable_priority: 2 }
+
+storage:
+  tier: bank_container
+  verification: community_beta
+  preserve_unknown_bytes: true
+  banks:
+    - id: internal_ram
+      label: "Internal 32-Voice RAM (VMEM)"
+      wire_id: 0x00
+      slot_start: 0
+      slot_end: 31
+      writable: true
+      medium: ram
+      reserved_slots: []
+  transfer:
+    kind: bank_container
+    request_frame: [0xF0, 0x43, 0x20, 0x09, 0xF7]
+    write_frame: [0xF0, 0x43, "$device_id", 0x09, 0x20, 0x00, "$data", "$checksum", 0xF7]
+    expected_bytes: 4104
+    bank_container:
+      slots_per_bank: 32
+      slot_stride_bytes: 128
+      header_bytes: 6
+      footer_bytes: 2
+  packing:
+    codec: raw_7bit
+    payload_offset: 6
+    unpacked_len: 4096
+  checksum:
+    hook: yamaha_twos_comp_7bit
+    over: wire
+    start_offset: 6
+    end_offset_from_end: 2
+  name_format:
+    offset: 118
+    length: 10
+    encoding: ascii_fixed
+  field_map:
+    # OP6 (op=0, VMEM base 0)
+    - { param_id: op6.rate1,        offset: 0,   encoding: u7 }
+    - { param_id: op6.rate4,        offset: 3,   encoding: u7 }
+    - { param_id: op6.detune,       offset: 12,  encoding: bitfield, bit_offset: 3, bit_width: 4 }
+    - { param_id: op6.output_level, offset: 14,  encoding: u7 }
+    - { param_id: op6.freq_coarse,  offset: 15,  encoding: bitfield, bit_offset: 1, bit_width: 5 }
+    # OP5 (op=1, VMEM base 17)
+    - { param_id: op5.rate1,        offset: 17,  encoding: u7 }
+    - { param_id: op5.rate4,        offset: 20,  encoding: u7 }
+    - { param_id: op5.detune,       offset: 29,  encoding: bitfield, bit_offset: 3, bit_width: 4 }
+    - { param_id: op5.output_level, offset: 31,  encoding: u7 }
+    - { param_id: op5.freq_coarse,  offset: 32,  encoding: bitfield, bit_offset: 1, bit_width: 5 }
+    # OP4 (op=2, VMEM base 34)
+    - { param_id: op4.rate1,        offset: 34,  encoding: u7 }
+    - { param_id: op4.rate4,        offset: 37,  encoding: u7 }
+    - { param_id: op4.detune,       offset: 46,  encoding: bitfield, bit_offset: 3, bit_width: 4 }
+    - { param_id: op4.output_level, offset: 48,  encoding: u7 }
+    - { param_id: op4.freq_coarse,  offset: 49,  encoding: bitfield, bit_offset: 1, bit_width: 5 }
+    # OP3 (op=3, VMEM base 51)
+    - { param_id: op3.rate1,        offset: 51,  encoding: u7 }
+    - { param_id: op3.rate4,        offset: 54,  encoding: u7 }
+    - { param_id: op3.detune,       offset: 63,  encoding: bitfield, bit_offset: 3, bit_width: 4 }
+    - { param_id: op3.output_level, offset: 65,  encoding: u7 }
+    - { param_id: op3.freq_coarse,  offset: 66,  encoding: bitfield, bit_offset: 1, bit_width: 5 }
+    # OP2 (op=4, VMEM base 68)
+    - { param_id: op2.rate1,        offset: 68,  encoding: u7 }
+    - { param_id: op2.rate2,        offset: 69,  encoding: u7 }
+    - { param_id: op2.rate4,        offset: 71,  encoding: u7 }
+    - { param_id: op2.level3,       offset: 74,  encoding: u7 }
+    - { param_id: op2.detune,       offset: 80,  encoding: bitfield, bit_offset: 3, bit_width: 4 }
+    - { param_id: op2.output_level, offset: 82,  encoding: u7 }
+    - { param_id: op2.freq_coarse,  offset: 83,  encoding: bitfield, bit_offset: 1, bit_width: 5 }
+    - { param_id: op2.freq_fine,    offset: 84,  encoding: u7 }
+    # OP1 (op=5, VMEM base 85)
+    - { param_id: op1.rate1,        offset: 85,  encoding: u7 }
+    - { param_id: op1.rate2,        offset: 86,  encoding: u7 }
+    - { param_id: op1.rate3,        offset: 87,  encoding: u7 }
+    - { param_id: op1.rate4,        offset: 88,  encoding: u7 }
+    - { param_id: op1.level1,       offset: 89,  encoding: u7 }
+    - { param_id: op1.level2,       offset: 90,  encoding: u7 }
+    - { param_id: op1.level3,       offset: 91,  encoding: u7 }
+    - { param_id: op1.level4,       offset: 92,  encoding: u7 }
+    - { param_id: op1.detune,       offset: 97,  encoding: bitfield, bit_offset: 3, bit_width: 4 }
+    - { param_id: op1.vel_sens,     offset: 98,  encoding: bitfield, bit_offset: 2, bit_width: 3 }
+    - { param_id: op1.output_level, offset: 99,  encoding: u7 }
+    - { param_id: op1.osc_mode,     offset: 100, encoding: bitfield, bit_offset: 0, bit_width: 1 }
+    - { param_id: op1.freq_coarse,  offset: 100, encoding: bitfield, bit_offset: 1, bit_width: 5 }
+    - { param_id: op1.freq_fine,    offset: 101, encoding: u7 }
+    # Pitch EG & Common (102..117)
+    - { param_id: pitch_eg.rate1,   offset: 102, encoding: u7 }
+    - { param_id: pitch_eg.rate4,   offset: 105, encoding: u7 }
+    - { param_id: pitch_eg.level1,  offset: 106, encoding: u7 }
+    - { param_id: pitch_eg.level4,  offset: 109, encoding: u7 }
+    - { param_id: common.algorithm, offset: 110, encoding: bitfield, bit_offset: 0, bit_width: 5 }
+    - { param_id: common.feedback,  offset: 111, encoding: bitfield, bit_offset: 0, bit_width: 3 }
+    - { param_id: common.osc_key_sync, offset: 111, encoding: bitfield, bit_offset: 3, bit_width: 1 }
+    - { param_id: lfo.speed,        offset: 112, encoding: u7 }
+    - { param_id: lfo.delay,        offset: 113, encoding: u7 }
+    - { param_id: lfo.pmd,          offset: 114, encoding: u7 }
+    - { param_id: lfo.amd,          offset: 115, encoding: u7 }
+    - { param_id: lfo.key_sync,     offset: 116, encoding: bitfield, bit_offset: 0, bit_width: 1 }
+    - { param_id: lfo.wave,         offset: 116, encoding: bitfield, bit_offset: 1, bit_width: 3 }
+    - { param_id: lfo.pms,          offset: 116, encoding: bitfield, bit_offset: 4, bit_width: 3 }
+    - { param_id: common.transpose, offset: 117, encoding: u7 }
+  quirks:
+    pause_after_write_ms: 100
+    inter_packet_pause_ms: 0
+    post_write_action: none
+    requires_memory_protect_off: true
+
+golden_tests:
+  - name: "DX7 VCED Group 0 (0x00): OP1 Output Level (0x79) = 99 (0x63)"
+    direction: encode
+    inputs:
+      codec: vced_grp0
+      device_id: 0x00
+      pairs:
+        - { param_id_wire: [0x79], value: 99 }
+    expected_hex: "F0 43 10 00 79 63 F7"
+  - name: "DX7 VCED Group 1 (0x01): Algorithm (0x06) = 4 (Alg 5)"
+    direction: encode
+    inputs:
+      codec: vced_grp1
+      device_id: 0x00
+      pairs:
+        - { param_id_wire: [0x06], value: 4 }
+    expected_hex: "F0 43 10 01 06 04 F7"
+
+storage_golden_tests:
+  - name: "DX7 4104B 32-voice VMEM bank_container splice-write (bitfields + siblings preserved)"
+    bank_id: internal_ram
+    slot: 0
+    # Clean-room synthetic 32-voice VMEM bank ("DX INIT 01".."DX INIT 32").
+    # Mutating op1.output_level 99->90 (-9) and common.algorithm 4->15 (+11) adds +2 to sum -> checksum 0x1B -> 0x19.
+    dump_hex: "F0 43 00 09 20 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 04 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 31 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 01 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 32 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 02 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 33 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 03 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 34 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 04 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 35 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 05 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 36 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 06 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 37 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 07 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 38 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 08 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 39 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 09 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 30 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0A 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 31 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0B 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 32 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0C 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 33 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0D 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 34 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0E 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 35 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0F 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 36 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 10 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 37 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 11 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 38 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 12 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 39 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 13 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 30 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 14 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 31 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 15 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 32 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 16 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 33 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 17 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 34 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 18 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 35 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 19 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 36 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1A 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 37 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1B 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 38 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1C 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 39 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1D 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 33 30 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1E 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 33 31 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1F 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 33 32 1B F7"
+    expected_name: "DX INIT 01"
+    expected_params:
+      common.algorithm: 4
+      common.feedback: 5
+      common.osc_key_sync: 1
+      common.transpose: 24
+      lfo.speed: 35
+      op1.output_level: 99
+      op1.freq_coarse: 6
+      op2.output_level: 82
+      op6.output_level: 70
+    mutate_params:
+      op1.output_level: 90
+      common.algorithm: 15
+    expected_mutated_hex: "F0 43 00 09 20 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 5A 0C 00 63 63 63 63 32 32 32 32 0F 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 31 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 01 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 32 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 02 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 33 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 03 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 34 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 04 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 35 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 05 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 36 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 06 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 37 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 07 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 38 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 08 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 30 39 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 09 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 30 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0A 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 31 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0B 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 32 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0C 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 33 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0D 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 34 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0E 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 35 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 0F 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 36 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 10 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 37 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 11 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 38 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 12 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 31 39 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 13 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 30 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 14 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 31 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 15 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 32 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 16 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 33 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 17 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 34 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 18 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 35 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 19 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 36 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1A 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 37 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1B 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 38 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1C 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 32 39 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1D 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 33 30 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1E 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 33 31 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 02 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 04 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 06 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 46 08 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 52 0A 00 63 4B 32 3C 63 55 46 00 27 00 00 00 38 08 63 0C 00 63 63 63 63 32 32 32 32 1F 0D 23 00 00 00 31 18 44 58 20 49 4E 49 54 20 33 32 19 F7"

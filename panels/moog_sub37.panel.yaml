@@ -1,0 +1,196 @@
+# Clean-room declarative faceplate for Moog Subsequent 37 / Sub 37.
+# Dual-licensed MIT OR Apache-2.0.
+# Layout truth only — all 52 MIDI CC definitions live in profiles/moog_sub37.synth.yaml.
+schema: synthmod.panel/v1
+id: official.moog_sub37.hardware
+profile_id: moog.sub37
+name: "Moog Subsequent 37 Hardware Map"
+description: "Zero-tab knob-per-function paraphonic analog faceplate featuring Mod Wheel, Glide & Arp, Dual Mod Busses, Duo Oscillators 1 & 2 with Hard Sync, 5-Input Feedback Mixer, 4-Pole Ladder Filter with Multidrive, and 6-Stage DAHDSR Envelopes."
+author: "Community (AI-Drafted via AGENTS.md)"
+verification:
+  panel_fidelity: ai_draft
+  notes: "Maps all 52 verified Moog Subsequent 37 MIDI CC controls with quartile rotary_detent Octave/Slope selectors, bipolar center-detent knobs, Duo/Sync/Reset/Multi-Trig switches, and full 6-stage DAHDSR curve_env bindings."
+
+chassis:
+  columns: 12
+  default_skin: hardware
+  show_part_strip: false
+
+sections:
+  # ── Row 1: Left-Hand Performance + Mod Bus 1 & 2 + Oscillators 1 & 2 ────────
+  - id: perf_master
+    title: "MASTER / GLIDE / ARP"
+    type: section
+    col: 1
+    row: 1
+    colSpan: 3
+    accent: neutral
+    grid: { cols: 3, rows: 3 }
+    controls:
+      - type: wheel
+        style: mod_wheel
+        col: 1
+        row: 1
+        rowSpan: 2
+        param: "global.mod_wheel"
+        label: "MOD WHL"
+        role: mod
+      - type: display
+        style: lcd_2line
+        col: 2
+        row: 1
+        colSpan: 2
+        title: "SUBSEQUENT 37"
+        lines: 2
+        params:
+          line1: "meta.patch_name"
+          line2: "meta.active_param_readout"
+      - { type: toggle, style: rocker, positions: 2, col: 2, row: 2, param: "global.glide_on", label: "GLIDE", positionLabels: ["OFF", "ON"] }
+      - { type: knob, style: skirted, size: md, col: 3, row: 2, param: "global.glide_time", label: "GLD TIME", role: tone }
+      - { type: button, style: latching, ledColor: amber, col: 1, row: 3, param: "arp.on", label: "ARP ON", activeValue: 1, inactiveValue: 0 }
+      - { type: knob, style: miniknob, size: sm, col: 2, row: 3, param: "global.bend_up", label: "BEND UP", unit: "st", role: neutral }
+      - { type: knob, style: miniknob, size: sm, col: 3, row: 3, param: "global.bend_down", label: "BEND DN", unit: "st", role: neutral }
+
+  - id: mod_busses
+    title: "MOD BUS 1 & MOD BUS 2"
+    type: section
+    col: 4
+    row: 1
+    colSpan: 4
+    accent: mod
+    grid: { cols: 4, rows: 2 }
+    controls:
+      - { type: knob, style: pointer, size: md, col: 1, row: 1, param: "mod1.lfo_rate",   label: "LFO1 RT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 2, row: 1, param: "mod1.pitch_amt", label: "M1 PITCH", role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 3, row: 1, param: "mod1.filter_amt",label: "M1 FILT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 4, row: 1, param: "mod1.dest_amt",  label: "M1 DEST",  role: mod }
+      - { type: knob, style: pointer, size: md, col: 1, row: 2, param: "mod2.lfo_rate",   label: "LFO2 RT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 2, row: 2, param: "mod2.pitch_amt", label: "M2 PITCH", role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 3, row: 2, param: "mod2.filter_amt",label: "M2 FILT",  role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 4, row: 2, param: "mod2.dest_amt",  label: "M2 DEST",  role: mod }
+
+  - id: oscillators
+    title: "OSCILLATORS 1 & 2 (DUO / SYNC)"
+    type: section
+    col: 8
+    row: 1
+    colSpan: 5
+    accent: tone
+    grid: { cols: 5, rows: 2 }
+    controls:
+      - { type: selector, style: rotary_detent, col: 1, row: 1, param: "osc1.octave", label: "OSC1 OCT", role: tone }
+      - { type: knob, style: skirted, size: md, col: 2, row: 1, param: "osc1.wave", label: "OSC1 WAVE", role: tone }
+      - { type: button, style: latching, ledColor: amber, col: 3, row: 1, param: "global.duo_mode", label: "DUO MODE", activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: red,   col: 4, row: 1, param: "osc2.hard_sync", label: "HARD SYNC", activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: amber, col: 5, row: 1, param: "osc1.kb_reset", label: "KB RESET", activeValue: 1, inactiveValue: 0 }
+      - { type: selector, style: rotary_detent, col: 1, row: 2, param: "osc2.octave", label: "OSC2 OCT", role: tone }
+      - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "osc2.wave", label: "OSC2 WAVE", role: tone }
+      - { type: knob, style: pointer, size: md, mode: bipolar, col: 3, row: 2, param: "osc2.freq", label: "OSC2 FRQ", role: tone }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 4, row: 2, param: "osc2.beat_freq", label: "BEAT FRQ", role: tone }
+      - { type: knob, style: skirted, size: md, col: 5, row: 2, param: "global.volume", label: "OUTPUT", role: neutral }
+
+  # ── Row 2: 5-Channel Mixer + Classic Moog Ladder Filter & Multidrive ────────
+  - id: mixer_sec
+    title: "MIXER & FEEDBACK / EXT"
+    type: section
+    col: 1
+    row: 2
+    colSpan: 5
+    accent: tone
+    grid: { cols: 3, rows: 2 }
+    controls:
+      - { type: knob, style: skirted, size: md, col: 1, row: 1, param: "mixer.osc1_level",     label: "OSC 1",    role: tone }
+      - { type: knob, style: skirted, size: md, col: 2, row: 1, param: "mixer.sub_level",      label: "SUB OSC",  role: tone }
+      - { type: knob, style: skirted, size: md, col: 3, row: 1, param: "mixer.osc2_level",     label: "OSC 2",    role: tone }
+      - { type: knob, style: skirted, size: md, col: 1, row: 2, param: "mixer.noise_level",    label: "NOISE",    role: neutral }
+      - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "mixer.feedback_level", label: "FDBK/EXT", role: space }
+      - { type: signal_arrow, style: inline, direction: right, col: 3, row: 2, text: "TO LADDER" }
+
+  - id: ladder_filter
+    title: "MOOG LADDER FILTER (6-24dB) & MULTIDRIVE"
+    type: section
+    col: 6
+    row: 2
+    colSpan: 7
+    accent: tone
+    grid: { cols: 5, rows: 2 }
+    controls:
+      - type: display
+        style: curve_filter
+        col: 1
+        row: 1
+        colSpan: 3
+        title: "LADDER FILTER"
+        params:
+          cutoff: "filter.cutoff"
+          resonance: "filter.resonance"
+      - { type: selector, style: rotary_detent, col: 4, row: 1, param: "filter.slope",      label: "SLOPE",      role: tone }
+      - { type: knob, style: skirted, size: md, col: 5, row: 1, param: "filter.multidrive", label: "MULTIDRIVE", role: space }
+      - { type: knob, style: skirted, size: lg, col: 1, row: 2, param: "filter.cutoff",     label: "CUTOFF",     role: tone }
+      - { type: knob, style: skirted, size: md, col: 2, row: 2, param: "filter.resonance",  label: "RESONANCE",  role: tone }
+      - { type: knob, style: pointer, size: md, mode: bipolar, col: 3, row: 2, param: "filter.eg_amount", label: "EG AMT", role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 4, row: 2, param: "filter.kb_amount", label: "KB TRACK",   role: mod }
+      - { type: knob, style: miniknob, size: sm, col: 5, row: 2, param: "filter.vel_amount",label: "VEL AMT",    role: mod }
+
+  # ── Row 3: 6-Stage Filter DAHDSR + 6-Stage Amplitude DAHDSR ─────────────────
+  - id: filter_dahdsr
+    title: "FILTER ENVELOPE (6-STAGE DAHDSR)"
+    type: section
+    col: 1
+    row: 3
+    colSpan: 6
+    accent: mod
+    grid: { cols: 6, rows: 2 }
+    controls:
+      - type: display
+        style: curve_env
+        col: 1
+        row: 1
+        colSpan: 4
+        title: "FILTER DAHDSR"
+        params:
+          delay: "fenv.delay"
+          attack: "fenv.attack"
+          hold: "fenv.hold"
+          decay: "fenv.decay"
+          sustain: "fenv.sustain"
+          release: "fenv.release"
+      - { type: button, style: latching, ledColor: amber, col: 5, row: 1, param: "fenv.reset",      label: "RESET",  activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: amber, col: 6, row: 1, param: "fenv.multi_trig", label: "M-TRIG", activeValue: 1, inactiveValue: 0 }
+      - { type: fader, style: vertical, col: 1, row: 2, param: "fenv.delay",   label: "DLY", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "fenv.attack",  label: "ATK", role: mod }
+      - { type: fader, style: vertical, col: 3, row: 2, param: "fenv.hold",    label: "HLD", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 4, row: 2, param: "fenv.decay",   label: "DEC", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 5, row: 2, param: "fenv.sustain", label: "SUS", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 6, row: 2, param: "fenv.release", label: "REL", role: mod }
+
+  - id: amp_dahdsr
+    title: "AMPLIFIER ENVELOPE (6-STAGE DAHDSR)"
+    type: section
+    col: 7
+    row: 3
+    colSpan: 6
+    accent: mod
+    grid: { cols: 6, rows: 2 }
+    controls:
+      - type: display
+        style: curve_env
+        col: 1
+        row: 1
+        colSpan: 4
+        title: "AMPLIFIER DAHDSR"
+        params:
+          delay: "aenv.delay"
+          attack: "aenv.attack"
+          hold: "aenv.hold"
+          decay: "aenv.decay"
+          sustain: "aenv.sustain"
+          release: "aenv.release"
+      - { type: button, style: latching, ledColor: amber, col: 5, row: 1, param: "aenv.reset",      label: "RESET",  activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: amber, col: 6, row: 1, param: "aenv.multi_trig", label: "M-TRIG", activeValue: 1, inactiveValue: 0 }
+      - { type: fader, style: vertical, col: 1, row: 2, param: "aenv.delay",   label: "DLY", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "aenv.attack",  label: "ATK", role: mod }
+      - { type: fader, style: vertical, col: 3, row: 2, param: "aenv.hold",    label: "HLD", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 4, row: 2, param: "aenv.decay",   label: "DEC", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 5, row: 2, param: "aenv.sustain", label: "SUS", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 6, row: 2, param: "aenv.release", label: "REL", role: mod }

@@ -1,0 +1,371 @@
+# Clean-room declarative faceplate for Access Virus C (B / C / TI desktop flagship layout).
+# Dual-licensed MIT OR Apache-2.0.
+# Layout truth only — all Page A CC and Page A/B/Dump SysEx definitions live in profiles/access_virus.synth.yaml.
+schema: synthmod.panel/v1
+id: official.access_virus.hardware
+profile_id: access.virus
+name: "Access Virus C Desktop Flagship Map"
+description: "16-part multitimbral Virtual Analog desktop layout with 100% parameter & S2 dump coverage (116/116): Oscillators 1-3 & Sub, 6-control Mixer, Dual Multimode Filters with 14-Curve Saturation & Split/Serial Routing, 5-Stage ADSTR Envelopes, 16-Voice Unison, LFOs 1-3 with Clocks, Live Mod Matrix, 32-Pattern Arp, 3-Band EQ + Analog Boost, Distortion, 6-Stage Phaser, Chorus, Delay & Reverb."
+author: "Community (AI-Drafted via AGENTS.md)"
+verification:
+  panel_fidelity: ai_draft
+  notes: "Follows the physical Access Virus C desktop module flow (Master/Key Mode, Osc 1-3, Mixer, Dual Filter + Saturation, 5-Stage ADSTR Envelopes, Unison, LFOs 1-3, Mod Matrix, Arp/EQ, and Multi-FX); awaiting physical Virus C visual sign-off."
+
+chassis:
+  columns: 12
+  default_skin: metal
+  show_part_strip: true
+  part_strip_mode: compact
+
+sections:
+  # ── Row 1: Master / Key Mode + Osc 1 & Sub + Osc 2 (FM / Sync) ──────────────
+  - id: virus_master
+    title: "VIRUS MASTER / KEY MODE"
+    type: section
+    col: 1
+    row: 1
+    colSpan: 3
+    accent: neutral
+    grid: { cols: 3, rows: 3 }
+    controls:
+      - type: display
+        style: lcd_2line
+        col: 1
+        row: 1
+        colSpan: 3
+        title: "ACCESS VIRUS C"
+        lines: 2
+        params:
+          line1: "meta.patch_name"
+          line2: "meta.active_param_readout"
+      - { type: knob, style: pointer,  size: md,                col: 1, row: 2, param: "global.patch_volume", label: "VOLUME", role: neutral }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 2, row: 2, param: "global.pan",          label: "PAN",    role: space }
+      - { type: knob, style: miniknob, size: sm,                col: 3, row: 2, param: "global.glide_time",   label: "PORTA",  role: tone }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 1, row: 3, param: "global.transpose",    label: "TRANSP", role: neutral }
+      - { type: selector, style: rotary_detent, col: 2, row: 3, colSpan: 2, param: "global.key_mode", label: "KEY MODE" }
+
+  - id: virus_osc1
+    title: "OSCILLATOR 1 & SUB"
+    type: section
+    col: 4
+    row: 1
+    colSpan: 4
+    accent: tone
+    grid: { cols: 3, rows: 2 }
+    controls:
+      - { type: knob, style: skirted,  size: md,                col: 1, row: 1, param: "osc1.shape",       label: "SHAPE",      role: tone }
+      - { type: knob, style: pointer,  size: md,                col: 2, row: 1, param: "osc1.pw",          label: "PULSEWIDTH", role: tone }
+      - { type: knob, style: encoder,  size: sm,                col: 3, row: 1, param: "osc1.wave_select", label: "WAVE SEL",   role: tone }
+      - { type: knob, style: pointer,  size: sm, mode: bipolar, col: 1, row: 2, param: "osc1.semitone",    label: "SEMITONE",   unit: "st", role: tone }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 2, row: 2, param: "osc1.keyfollow",   label: "KEYFLW",     role: mod }
+      - { type: toggle, style: slide_switch, positions: 2, col: 3, row: 2, param: "osc1.sub_shape", label: "SUB SHP", positionLabels: ["SQR", "TRI"] }
+
+  - id: virus_osc2
+    title: "OSCILLATOR 2 (FM & SYNC)"
+    type: section
+    col: 8
+    row: 1
+    colSpan: 5
+    accent: tone
+    grid: { cols: 4, rows: 2 }
+    controls:
+      - { type: knob,   style: skirted,  size: md,                col: 1, row: 1, param: "osc2.shape",        label: "SHAPE",    role: tone }
+      - { type: knob,   style: pointer,  size: md,                col: 2, row: 1, param: "osc2.pw",           label: "PW",       role: tone }
+      - { type: knob,   style: encoder,  size: sm,                col: 3, row: 1, param: "osc2.wave_select",  label: "WAVE SEL", role: tone }
+      - { type: button, style: latching, ledColor: red,           col: 4, row: 1, param: "osc2.sync",         label: "SYNC", activeValue: 1, inactiveValue: 0 }
+      - { type: knob,   style: pointer,  size: sm, mode: bipolar, col: 1, row: 2, param: "osc2.semitone",     label: "SEMITONE", unit: "st", role: tone }
+      - { type: knob,   style: pointer,  size: md,                col: 2, row: 2, param: "osc2.detune",       label: "DETUNE",   role: tone }
+      - { type: knob,   style: pointer,  size: md,                col: 3, row: 2, param: "osc2.fm_amount",    label: "FM AMT",   role: mod }
+      - { type: knob,   style: miniknob, size: sm, mode: bipolar, col: 4, row: 2, param: "osc2.filt_env_amt", label: "FLT ENV",  role: mod }
+
+  # ── Row 2: Osc 3 & Mixer + Filter 1 & Saturation + Filter 2 & Routing ───────
+  - id: virus_osc3_mixer
+    title: "OSC 3 & MIXER"
+    type: section
+    col: 1
+    row: 2
+    colSpan: 4
+    accent: tone
+    grid: { cols: 5, rows: 2 }
+    controls:
+      - { type: knob, style: encoder,  size: sm,                col: 1, row: 1, param: "osc3.mode",            label: "O3 MODE", role: tone }
+      - { type: knob, style: pointer,  size: sm,                col: 2, row: 1, param: "osc3.volume",          label: "O3 VOL",  role: tone }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 3, row: 1, param: "osc3.semitone",        label: "O3 SEMI", unit: "st", role: tone }
+      - { type: knob, style: miniknob, size: sm,                col: 4, row: 1, param: "osc3.detune",          label: "O3 DET",  role: tone }
+      - { type: knob, style: pointer,  size: sm,                col: 5, row: 1, param: "mixer.osc_volume",     label: "OSC VOL", role: neutral }
+      - { type: knob, style: pointer,  size: sm, mode: bipolar, col: 1, row: 2, param: "mixer.osc_balance",    label: "OSC BAL", role: tone }
+      - { type: knob, style: pointer,  size: sm,                col: 2, row: 2, param: "mixer.sub_volume",     label: "SUB OSC", role: tone }
+      - { type: knob, style: miniknob, size: sm,                col: 3, row: 2, param: "mixer.ringmod_volume", label: "RINGMOD", role: mod }
+      - { type: knob, style: miniknob, size: sm,                col: 4, row: 2, param: "mixer.noise_volume",   label: "NOISE",   role: neutral }
+      - { type: knob, style: miniknob, size: sm, mode: bipolar, col: 5, row: 2, param: "mixer.noise_color",    label: "N COLOR", role: space }
+
+  - id: virus_filter1
+    title: "FILTER 1 & SATURATION"
+    type: section
+    col: 5
+    row: 2
+    colSpan: 4
+    accent: tone
+    grid: { cols: 4, rows: 2 }
+    controls:
+      - type: display
+        style: curve_filter
+        col: 1
+        row: 1
+        colSpan: 2
+        title: "FILTER 1"
+        params:
+          cutoff: "filter1.cutoff"
+          resonance: "filter1.resonance"
+      - { type: selector, style: segmented,                         col: 3, row: 1, param: "filter1.mode",       label: "MODE 1" }
+      - { type: knob,     style: miniknob, size: sm, mode: bipolar, col: 4, row: 1, param: "filter1.keyfollow",  label: "F1 KBD",   role: mod }
+      - { type: knob,     style: skirted,  size: lg,                col: 1, row: 2, param: "filter1.cutoff",     label: "CUTOFF 1", role: tone }
+      - { type: knob,     style: pointer,  size: md,                col: 2, row: 2, param: "filter1.resonance",  label: "RESO 1",   role: tone }
+      - { type: knob,     style: pointer,  size: sm,                col: 3, row: 2, param: "filter1.env_amt",    label: "ENV AMT",  role: mod }
+      - { type: selector, style: rotary_detent,                     col: 4, row: 2, param: "filter1.saturation", label: "SATURATE" }
+
+  - id: virus_filter2
+    title: "FILTER 2 & DUAL ROUTING"
+    type: section
+    col: 9
+    row: 2
+    colSpan: 4
+    accent: tone
+    grid: { cols: 4, rows: 2 }
+    controls:
+      - type: display
+        style: curve_filter
+        col: 1
+        row: 1
+        title: "FLT 2"
+        params:
+          cutoff: "filter2.cutoff"
+          resonance: "filter2.resonance"
+      - { type: selector, style: segmented,                         col: 2, row: 1, param: "filter2.mode",      label: "MODE 2" }
+      - { type: selector, style: rotary_detent,                     col: 3, row: 1, param: "filter2.routing",   label: "ROUTING" }
+      - { type: knob,     style: miniknob, size: sm, mode: bipolar, col: 4, row: 1, param: "filter2.keyfollow", label: "F2 KBD",   role: mod }
+      - { type: knob,     style: skirted,  size: lg,                col: 1, row: 2, param: "filter2.cutoff",    label: "CUTOFF 2", role: tone }
+      - { type: knob,     style: pointer,  size: md,                col: 2, row: 2, param: "filter2.resonance", label: "RESO 2",   role: tone }
+      - { type: knob,     style: pointer,  size: sm, mode: bipolar, col: 3, row: 2, param: "filter2.balance",   label: "FLT BAL",  role: space }
+      - { type: knob,     style: miniknob, size: sm,                col: 4, row: 2, param: "filter2.env_amt",   label: "F2 ENV",   role: mod }
+
+  # ── Row 3: Deep Synthesis Tabs (ADSTR Envs/Unison, LFOs 1-3, Mod Matrix, Arp/EQ, FX) ──
+  - id: virus_tabs
+    title: "ADSTR ENVELOPES / LFOS 1-3 / MOD MATRIX / ARP & EQ / MULTI-FX"
+    type: tab_group
+    col: 1
+    row: 3
+    colSpan: 12
+    accent: mod
+    tabs:
+      - id: adstr_envs
+        label: "ADSTR Envs & Unison"
+        sections:
+          - id: virus_fenv
+            title: "FILTER ENVELOPE (5-STAGE ADSTR)"
+            col: 1
+            row: 1
+            colSpan: 4
+            grid: { cols: 5, rows: 2 }
+            controls:
+              - type: display
+                style: curve_env
+                col: 1
+                row: 1
+                colSpan: 5
+                title: "FILTER ENVELOPE"
+                params:
+                  attack: "fenv.attack"
+                  decay: "fenv.decay"
+                  sustain: "fenv.sustain"
+                  sustain_time: "fenv.sustain_time"
+                  release: "fenv.release"
+              - { type: fader, style: vertical, capStyle: led_slit, col: 1, row: 2, param: "fenv.attack",       label: "ATK",  role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "fenv.decay",        label: "DEC",  role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 3, row: 2, param: "fenv.sustain",      label: "SUS",  role: mod }
+              - { type: fader, style: vertical, mode: bipolar,      col: 4, row: 2, param: "fenv.sustain_time", label: "TIME", role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 5, row: 2, param: "fenv.release",      label: "REL",  role: mod }
+
+          - id: virus_aenv
+            title: "AMP ENVELOPE (5-STAGE ADSTR)"
+            col: 5
+            row: 1
+            colSpan: 4
+            grid: { cols: 5, rows: 2 }
+            controls:
+              - type: display
+                style: curve_env
+                col: 1
+                row: 1
+                colSpan: 5
+                title: "AMP ENVELOPE"
+                params:
+                  attack: "aenv.attack"
+                  decay: "aenv.decay"
+                  sustain: "aenv.sustain"
+                  sustain_time: "aenv.sustain_time"
+                  release: "aenv.release"
+              - { type: fader, style: vertical, capStyle: led_slit, col: 1, row: 2, param: "aenv.attack",       label: "ATK",  role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "aenv.decay",        label: "DEC",  role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 3, row: 2, param: "aenv.sustain",      label: "SUS",  role: mod }
+              - { type: fader, style: vertical, mode: bipolar,      col: 4, row: 2, param: "aenv.sustain_time", label: "TIME", role: mod }
+              - { type: fader, style: vertical, capStyle: led_slit, col: 5, row: 2, param: "aenv.release",      label: "REL",  role: mod }
+
+          - id: virus_unison
+            title: "16-VOICE UNISON"
+            col: 9
+            row: 1
+            colSpan: 4
+            grid: { cols: 2, rows: 2 }
+            controls:
+              - { type: selector, style: rotary_detent,                     col: 1, row: 1, param: "unison.mode",       label: "UNISON" }
+              - { type: knob,     style: pointer,  size: md,                col: 2, row: 1, param: "unison.detune",     label: "UNI DET",  role: tone }
+              - { type: knob,     style: pointer,  size: sm,                col: 1, row: 2, param: "unison.pan_spread", label: "PAN SPRD", role: space }
+              - { type: knob,     style: miniknob, size: sm, mode: bipolar, col: 2, row: 2, param: "unison.lfo_phase",  label: "LFO PHS",  role: mod }
+
+      - id: lfos_tab
+        label: "LFOs 1-3 & Clocks"
+        sections:
+          - id: virus_lfo1_2
+            title: "LFO 1 & LFO 2 (HARDWIRED + CLOCK)"
+            col: 1
+            row: 1
+            colSpan: 8
+            grid: { cols: 5, rows: 2 }
+            controls:
+              - { type: selector, style: rotary_detent,            col: 1, row: 1, param: "lfo1.shape",       label: "L1 SHP" }
+              - { type: knob,     style: pointer,                  col: 2, row: 1, param: "lfo1.rate",        label: "L1 RATE", role: mod }
+              - { type: selector, style: rotary_detent,            col: 3, row: 1, param: "lfo1.clock",       label: "L1 CLK" }
+              - { type: knob,     style: miniknob, mode: bipolar,  col: 4, row: 1, param: "lfo1.osc1_amt",    label: "L1->O1",  role: mod }
+              - { type: knob,     style: miniknob, mode: bipolar,  col: 5, row: 1, param: "lfo1.pw_amt",      label: "L1->PW",  role: mod }
+              - { type: selector, style: rotary_detent,            col: 1, row: 2, param: "lfo2.shape",       label: "L2 SHP" }
+              - { type: knob,     style: pointer,                  col: 2, row: 2, param: "lfo2.rate",        label: "L2 RATE", role: mod }
+              - { type: selector, style: rotary_detent,            col: 3, row: 2, param: "lfo2.clock",       label: "L2 CLK" }
+              - { type: knob,     style: pointer,  mode: bipolar,  col: 4, row: 2, param: "lfo2.filter1_amt", label: "L2->F1",  role: mod }
+              - { type: knob,     style: miniknob, mode: bipolar,  col: 5, row: 2, param: "lfo2.filter2_amt", label: "L2->F2",  role: mod }
+
+          - id: virus_lfo3
+            title: "LFO 3 (POLY / MONO)"
+            col: 9
+            row: 1
+            colSpan: 4
+            grid: { cols: 2, rows: 2 }
+            controls:
+              - { type: selector, style: rotary_detent, col: 1, row: 1, param: "lfo3.shape", label: "L3 SHP" }
+              - { type: knob,     style: pointer,       col: 2, row: 1, param: "lfo3.rate",  label: "L3 RATE", role: mod }
+              - { type: selector, style: rotary_detent, col: 1, row: 2, param: "lfo3.clock", label: "L3 CLK" }
+              - { type: toggle,   style: slide_switch, positions: 2, col: 2, row: 2, param: "lfo3.mode", label: "L3 MODE", positionLabels: ["POLY", "MONO"] }
+
+      - id: mod_matrix_tab
+        label: "MOD MATRIX"
+        sections:
+          - id: virus_mod_matrix
+            title: "ASSIGNABLE MODULATION MATRIX (PAGE B)"
+            col: 1
+            row: 1
+            colSpan: 12
+            grid: { cols: 9, rows: 2 }
+            controls:
+              - type: display
+                style: mod_matrix
+                col: 1
+                row: 1
+                colSpan: 9
+                title: "ACTIVE MODULATION ROUTES"
+                params:
+                  routes: "meta.mod_routes"
+              - { type: selector, style: rotary_detent,           col: 1, row: 2, param: "mod1.source", label: "M1 SRC" }
+              - { type: knob,     style: encoder, mode: stepped,  col: 2, row: 2, param: "mod1.dest",   label: "M1 DST", role: mod }
+              - { type: knob,     style: encoder, mode: bipolar,  col: 3, row: 2, param: "mod1.amount", label: "M1 AMT", role: mod }
+              - { type: selector, style: rotary_detent,           col: 4, row: 2, param: "mod2.source", label: "M2 SRC" }
+              - { type: knob,     style: encoder, mode: stepped,  col: 5, row: 2, param: "mod2.dest",   label: "M2 DST", role: mod }
+              - { type: knob,     style: encoder, mode: bipolar,  col: 6, row: 2, param: "mod2.amount", label: "M2 AMT", role: mod }
+              - { type: selector, style: rotary_detent,           col: 7, row: 2, param: "mod3.source", label: "M3 SRC" }
+              - { type: knob,     style: encoder, mode: stepped,  col: 8, row: 2, param: "mod3.dest",   label: "M3 DST", role: mod }
+              - { type: knob,     style: encoder, mode: bipolar,  col: 9, row: 2, param: "mod3.amount", label: "M3 AMT", role: mod }
+
+      - id: arp_eq_tab
+        label: "ARP & EQ"
+        sections:
+          - id: virus_arp
+            title: "32-PATTERN ARPEGGIATOR"
+            col: 1
+            row: 1
+            colSpan: 5
+            grid: { cols: 3, rows: 2 }
+            controls:
+              - { type: selector, style: rotary_detent,            col: 1, row: 1, param: "arp.mode",        label: "ARP MODE" }
+              - { type: knob,     style: encoder, mode: stepped,   col: 2, row: 1, param: "arp.pattern",     label: "PATTERN",  role: mod }
+              - { type: selector, style: segmented,                col: 3, row: 1, param: "arp.octaves",     label: "OCTAVES" }
+              - { type: button,   style: latching, ledColor: amber,col: 1, row: 2, param: "arp.hold",        label: "HOLD", activeValue: 1, inactiveValue: 0 }
+              - { type: knob,     style: pointer, mode: bipolar,   col: 2, row: 2, param: "arp.note_length", label: "NOTE LEN", role: mod }
+              - { type: knob,     style: pointer,                  col: 3, row: 2, param: "arp.swing",       label: "SWING",    role: mod }
+
+          - id: virus_eq
+            title: "3-BAND PARAMETRIC EQ & ANALOG BOOST"
+            col: 6
+            row: 1
+            colSpan: 7
+            grid: { cols: 5, rows: 2 }
+            controls:
+              - { type: knob,   style: pointer,  mode: bipolar,  col: 1, row: 1, param: "eq.low_gain",     label: "LOW GAIN", role: tone }
+              - { type: knob,   style: pointer,  mode: bipolar,  col: 2, row: 1, param: "eq.mid_gain",     label: "MID GAIN", role: tone }
+              - { type: knob,   style: pointer,  mode: bipolar,  col: 3, row: 1, param: "eq.high_gain",    label: "HI GAIN",  role: tone }
+              - { type: knob,   style: skirted,  size: md,       col: 4, row: 1, param: "eq.analog_boost", label: "A BOOST",  role: tone }
+              - { type: knob,   style: miniknob, size: sm,       col: 5, row: 1, param: "eq.boost_tune",   label: "BST TUNE", role: tone }
+              - { type: knob,   style: miniknob, size: sm,       col: 1, row: 2, param: "eq.low_freq",     label: "LOW FRQ",  role: tone }
+              - { type: knob,   style: miniknob, size: sm,       col: 2, row: 2, param: "eq.mid_freq",     label: "MID FRQ",  role: tone }
+              - { type: knob,   style: miniknob, size: sm,       col: 3, row: 2, param: "eq.mid_q",        label: "MID Q",    role: tone }
+              - { type: knob,   style: miniknob, size: sm,       col: 4, row: 2, param: "eq.high_freq",    label: "HI FRQ",   role: tone }
+              - { type: spacer, style: empty,                    col: 5, row: 2 }
+
+      - id: fx_tab
+        label: "FX / PHASER / REVERB"
+        sections:
+          - id: virus_dist_chorus
+            title: "DISTORTION & CHORUS"
+            col: 1
+            row: 1
+            colSpan: 4
+            grid: { cols: 4, rows: 2 }
+            controls:
+              - { type: selector, style: rotary_detent,           col: 1, row: 1, param: "fx.dist_curve",      label: "DIST CRV" }
+              - { type: knob,     style: pointer,                 col: 2, row: 1, param: "fx.dist_intensity",  label: "DIST INT", role: tone }
+              - { type: knob,     style: pointer,                 col: 3, row: 1, param: "fx.chorus_mix",      label: "CHO MIX",  role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 4, row: 1, param: "fx.chorus_rate",     label: "CHO RATE", role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 1, row: 2, param: "fx.chorus_depth",    label: "CHO DPTH", role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 2, row: 2, param: "fx.chorus_delay",    label: "CHO DLY",  role: space }
+              - { type: knob,     style: miniknob, size: sm, mode: bipolar, col: 3, row: 2, param: "fx.chorus_feedback", label: "CHO FDBK", role: space }
+              - { type: spacer,   style: empty,                   col: 4, row: 2 }
+
+          - id: virus_phaser
+            title: "6-STAGE PHASER"
+            col: 5
+            row: 1
+            colSpan: 4
+            grid: { cols: 4, rows: 2 }
+            controls:
+              - { type: selector, style: rotary_detent,           col: 1, row: 1, param: "fx.phaser_mode",     label: "PHS MODE" }
+              - { type: knob,     style: pointer,                 col: 2, row: 1, param: "fx.phaser_mix",      label: "PHS MIX",  role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 3, row: 1, param: "fx.phaser_rate",     label: "PHS RATE", role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 4, row: 1, param: "fx.phaser_depth",    label: "PHS DPTH", role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 1, row: 2, param: "fx.phaser_freq",     label: "PHS FREQ", role: space }
+              - { type: knob,     style: miniknob, size: sm, mode: bipolar, col: 2, row: 2, param: "fx.phaser_feedback", label: "PHS FDBK", role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 3, row: 2, param: "fx.phaser_spread",   label: "SPREAD",   role: space }
+              - { type: spacer,   style: empty,                   col: 4, row: 2 }
+
+          - id: virus_delay_reverb
+            title: "DELAY & REVERB"
+            col: 9
+            row: 1
+            colSpan: 4
+            grid: { cols: 4, rows: 2 }
+            controls:
+              - { type: selector, style: rotary_detent,           col: 1, row: 1, param: "fx.delay_reverb_mode", label: "DLY/REV" }
+              - { type: knob,     style: pointer,                 col: 2, row: 1, param: "fx.delay_send",        label: "SEND",     role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 3, row: 1, param: "fx.delay_time",        label: "DLY TIM",  role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 4, row: 1, param: "fx.delay_feedback",    label: "DLY FDBK", role: space }
+              - { type: knob,     style: miniknob, size: sm, mode: bipolar, col: 1, row: 2, param: "fx.delay_color", label: "COLOR", role: space }
+              - { type: knob,     style: pointer,                 col: 2, row: 2, param: "fx.reverb_decay",      label: "REV DEC",  role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 3, row: 2, param: "fx.reverb_room",       label: "ROOM",     role: space }
+              - { type: knob,     style: miniknob, size: sm,      col: 4, row: 2, param: "fx.reverb_damping",    label: "DAMP",     role: space }

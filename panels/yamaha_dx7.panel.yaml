@@ -1,0 +1,209 @@
+# Clean-room declarative faceplate for Yamaha DX7 / TX7 / TX802.
+# Dual-licensed MIT OR Apache-2.0.
+# Layout truth only — all VCED Group 0/1 and 32-voice VMEM definitions live in profiles/yamaha_dx7.synth.yaml.
+schema: synthmod.panel/v1
+id: official.yamaha_dx7.hardware
+profile_id: yamaha.dx7
+name: "Yamaha DX7 6-Operator FM Console"
+description: "Replaces the DX7 single-slider membrane workflow with a live 32-Algorithm FM routing display, 2-digit LED readout, 6-Operator Output & Ratio quick-mixer, Global LFO, and dedicated Operator 1-6 & Pitch EG tabs."
+author: "Community (AI-Drafted via AGENTS.md)"
+verification:
+  panel_fidelity: ai_draft
+  notes: "Ergonomic 6-operator FM programmer layout exercising display:fm_algo, display:seven_seg, display:lcd_2line, and 6-operator level/ratio banks."
+
+chassis:
+  columns: 12
+  default_skin: hardware
+  show_part_strip: false
+
+sections:
+  # ── Row 1: LCD + 7-Seg + FM Algorithm Graph + Global LFO ────────────────────
+  - id: fm_master
+    title: "DX7 VOICE / ALGORITHM (1-32)"
+    type: section
+    col: 1
+    row: 1
+    colSpan: 7
+    accent: tone
+    grid: { cols: 6, rows: 2 }
+    controls:
+      - type: display
+        style: lcd_2line
+        col: 1
+        row: 1
+        colSpan: 3
+        title: "DX7 FM VOICE"
+        lines: 2
+        params:
+          line1: "meta.patch_name"
+          line2: "meta.active_param_readout"
+      - type: display
+        style: seven_seg
+        col: 4
+        row: 1
+        digits: 2
+        title: "ALG"
+        params:
+          value: "common.algorithm"
+      - type: display
+        style: fm_algo
+        col: 5
+        row: 1
+        colSpan: 2
+        rowSpan: 2
+        title: "FM ROUTING"
+        params:
+          algo: "common.algorithm"
+      - { type: knob, style: encoder, mode: stepped, col: 1, row: 2, param: "common.algorithm", label: "ALGORITHM", role: tone }
+      - { type: knob, style: pointer, mode: stepped, col: 2, row: 2, param: "common.feedback",  label: "FEEDBACK",  role: tone }
+      - { type: toggle, style: slide_switch, positions: 2, col: 3, row: 2, param: "common.osc_key_sync", label: "OSC SYNC", positionLabels: ["OFF", "ON"] }
+      - { type: knob, style: miniknob, size: sm, col: 4, row: 2, param: "common.transpose", label: "TRANSP", role: neutral }
+
+  - id: dx7_lfo
+    title: "GLOBAL LFO & MOD SENSITIVITY"
+    type: section
+    col: 8
+    row: 1
+    colSpan: 5
+    accent: mod
+    grid: { cols: 4, rows: 2 }
+    controls:
+      - { type: selector, style: rotary_detent, col: 1, row: 1, param: "lfo.wave",  label: "WAVE" }
+      - { type: knob, style: pointer, col: 2, row: 1, param: "lfo.speed", label: "SPEED", role: mod }
+      - { type: knob, style: pointer, col: 3, row: 1, param: "lfo.delay", label: "DELAY", role: mod }
+      - { type: toggle, style: bat_vertical, positions: 2, col: 4, row: 1, param: "lfo.key_sync", label: "KEY SYNC", positionLabels: ["OFF", "ON"] }
+      - { type: knob, style: pointer, col: 1, row: 2, param: "lfo.pmd",   label: "PMD",   role: mod }
+      - { type: knob, style: pointer, col: 2, row: 2, param: "lfo.amd",   label: "AMD",   role: mod }
+      - { type: knob, style: miniknob, mode: stepped, col: 3, row: 2, param: "lfo.pms", label: "P SENS", role: mod }
+      - { type: led_indicator, style: jewel, ledColor: green, bindStatus: midi_activity, col: 4, row: 2, label: "VCED TX" }
+
+  # ── Row 2: 6-Operator Output Level Faders & Coarse Frequency Ratios ─────────
+  - id: op_mixer_ratios
+    title: "6-OPERATOR OUTPUT LEVELS & COARSE RATIOS (OP 1-6)"
+    type: section
+    col: 1
+    row: 2
+    colSpan: 12
+    accent: tone
+    grid: { cols: 12, rows: 1 }
+    controls:
+      - { type: fader, style: vertical, capStyle: led_slit, col: 1,  row: 1, param: "op1.output_level", label: "OP1 LVL", role: tone }
+      - { type: knob,  style: encoder,  size: sm,           col: 2,  row: 1, param: "op1.freq_coarse",  label: "OP1 CRS", role: tone }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 3,  row: 1, param: "op2.output_level", label: "OP2 LVL", role: tone }
+      - { type: knob,  style: encoder,  size: sm,           col: 4,  row: 1, param: "op2.freq_coarse",  label: "OP2 CRS", role: tone }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 5,  row: 1, param: "op3.output_level", label: "OP3 LVL", role: tone }
+      - { type: knob,  style: encoder,  size: sm,           col: 6,  row: 1, param: "op3.freq_coarse",  label: "OP3 CRS", role: tone }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 7,  row: 1, param: "op4.output_level", label: "OP4 LVL", role: tone }
+      - { type: knob,  style: encoder,  size: sm,           col: 8,  row: 1, param: "op4.freq_coarse",  label: "OP4 CRS", role: tone }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 9,  row: 1, param: "op5.output_level", label: "OP5 LVL", role: tone }
+      - { type: knob,  style: encoder,  size: sm,           col: 10, row: 1, param: "op5.freq_coarse",  label: "OP5 CRS", role: tone }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 11, row: 1, param: "op6.output_level", label: "OP6 LVL", role: tone }
+      - { type: knob,  style: encoder,  size: sm,           col: 12, row: 1, param: "op6.freq_coarse",  label: "OP6 CRS", role: tone }
+
+  # ── Row 3: Deep Operator Envelopes, Fine/Detune & Pitch EG ──────────────────
+  - id: op_tabs
+    title: "OPERATOR ENVELOPES & PITCH EG"
+    type: tab_group
+    col: 1
+    row: 3
+    colSpan: 12
+    accent: mod
+    tabs:
+      - id: op1_detail
+        label: "OP 1 (4-Stage EG)"
+        sections:
+          - id: op1_tuning
+            title: "OP 1 TUNING & VELOCITY"
+            col: 1
+            row: 1
+            colSpan: 4
+            grid: { cols: 2, rows: 2 }
+            controls:
+              - { type: toggle, style: slide_switch, positions: 2, col: 1, row: 1, param: "op1.osc_mode",  label: "MODE", positionLabels: ["RATIO", "FIXED"] }
+              - { type: knob,   style: encoder,                    col: 2, row: 1, param: "op1.freq_fine", label: "FINE",   role: tone }
+              - { type: knob,   style: miniknob,                   col: 1, row: 2, param: "op1.detune",    label: "DETUNE", role: tone }
+              - { type: knob,   style: miniknob, mode: stepped,    col: 2, row: 2, param: "op1.vel_sens",  label: "VEL",    role: mod }
+          - id: op1_eg
+            title: "OP 1 RATES (R1-R4) & LEVELS (L1-L4)"
+            col: 5
+            row: 1
+            colSpan: 8
+            grid: { cols: 8, rows: 2 }
+            controls:
+              - type: display
+                style: curve_env
+                col: 1
+                row: 1
+                colSpan: 8
+                title: "OP 1 ENVELOPE"
+                params:
+                  attack: "op1.rate1"
+                  decay: "op1.rate2"
+                  sustain: "op1.level3"
+                  release: "op1.rate4"
+              - { type: fader, style: compact_bank, col: 1, row: 2, param: "op1.rate1",  label: "R1", role: mod }
+              - { type: fader, style: compact_bank, col: 2, row: 2, param: "op1.rate2",  label: "R2", role: mod }
+              - { type: fader, style: compact_bank, col: 3, row: 2, param: "op1.rate3",  label: "R3", role: mod }
+              - { type: fader, style: compact_bank, col: 4, row: 2, param: "op1.rate4",  label: "R4", role: mod }
+              - { type: fader, style: compact_bank, col: 5, row: 2, param: "op1.level1", label: "L1", role: tone }
+              - { type: fader, style: compact_bank, col: 6, row: 2, param: "op1.level2", label: "L2", role: tone }
+              - { type: fader, style: compact_bank, col: 7, row: 2, param: "op1.level3", label: "L3", role: tone }
+              - { type: fader, style: compact_bank, col: 8, row: 2, param: "op1.level4", label: "L4", role: tone }
+
+      - id: op2_3_detail
+        label: "OP 2 & OP 3"
+        sections:
+          - id: op2_sec
+            title: "OPERATOR 2"
+            col: 1
+            row: 1
+            colSpan: 6
+            grid: { cols: 6, rows: 1 }
+            controls:
+              - { type: knob,  style: encoder,      col: 1, row: 1, param: "op2.freq_fine", label: "FINE",   role: tone }
+              - { type: knob,  style: miniknob,     col: 2, row: 1, param: "op2.detune",    label: "DETUNE", role: tone }
+              - { type: fader, style: compact_bank, col: 3, row: 1, param: "op2.rate1",     label: "R1",     role: mod }
+              - { type: fader, style: compact_bank, col: 4, row: 1, param: "op2.rate2",     label: "R2",     role: mod }
+              - { type: fader, style: compact_bank, col: 5, row: 1, param: "op2.level3",    label: "L3",     role: tone }
+              - { type: fader, style: compact_bank, col: 6, row: 1, param: "op2.rate4",     label: "R4",     role: mod }
+          - id: op3_sec
+            title: "OPERATOR 3"
+            col: 7
+            row: 1
+            colSpan: 6
+            grid: { cols: 3, rows: 1 }
+            controls:
+              - { type: knob,  style: miniknob,     col: 1, row: 1, param: "op3.detune", label: "DETUNE", role: tone }
+              - { type: fader, style: compact_bank, col: 2, row: 1, param: "op3.rate1",  label: "R1",     role: mod }
+              - { type: fader, style: compact_bank, col: 3, row: 1, param: "op3.rate4",  label: "R4",     role: mod }
+
+      - id: op4_6_pitch_detail
+        label: "OP 4-6 & Pitch EG"
+        sections:
+          - id: op4_6_sec
+            title: "OPERATORS 4, 5 & 6"
+            col: 1
+            row: 1
+            colSpan: 8
+            grid: { cols: 9, rows: 1 }
+            controls:
+              - { type: knob,  style: miniknob,     col: 1, row: 1, param: "op4.detune", label: "O4 DET", role: tone }
+              - { type: fader, style: compact_bank, col: 2, row: 1, param: "op4.rate1",  label: "O4 R1",  role: mod }
+              - { type: fader, style: compact_bank, col: 3, row: 1, param: "op4.rate4",  label: "O4 R4",  role: mod }
+              - { type: knob,  style: miniknob,     col: 4, row: 1, param: "op5.detune", label: "O5 DET", role: tone }
+              - { type: fader, style: compact_bank, col: 5, row: 1, param: "op5.rate1",  label: "O5 R1",  role: mod }
+              - { type: fader, style: compact_bank, col: 6, row: 1, param: "op5.rate4",  label: "O5 R4",  role: mod }
+              - { type: knob,  style: miniknob,     col: 7, row: 1, param: "op6.detune", label: "O6 DET", role: tone }
+              - { type: fader, style: compact_bank, col: 8, row: 1, param: "op6.rate1",  label: "O6 R1",  role: mod }
+              - { type: fader, style: compact_bank, col: 9, row: 1, param: "op6.rate4",  label: "O6 R4",  role: mod }
+          - id: pitch_eg_sec
+            title: "PITCH EG"
+            col: 9
+            row: 1
+            colSpan: 4
+            grid: { cols: 4, rows: 1 }
+            controls:
+              - { type: fader, style: compact_bank, col: 1, row: 1, param: "pitch_eg.rate1",  label: "P R1", role: mod }
+              - { type: fader, style: compact_bank, col: 2, row: 1, param: "pitch_eg.level1", label: "P L1", role: tone }
+              - { type: fader, style: compact_bank, col: 3, row: 1, param: "pitch_eg.rate4",  label: "P R4", role: mod }
+              - { type: fader, style: compact_bank, col: 4, row: 1, param: "pitch_eg.level4", label: "P L4", role: tone }

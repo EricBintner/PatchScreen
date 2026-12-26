@@ -1,0 +1,255 @@
+# Clean-room Clavia Nord Lead 2 / Nord Lead 2X / Nord Rack 2X profile (synthmod.profile/v0.2)
+# Bootstrapped from CC0-1.0 endlesscoil/hapax-instruments clavia/nord_lead_2x.txt (fd4d9df),
+# CC0-1.0 pencilresearch/midi (midi.guide Nord Lead/Rack 2X CC map), and the official Clavia
+# Nord Lead 2X User Manual MIDI Controller List & 139-byte Patch Dump Format specification.
+# Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.profile/v0.2
+meta:
+  id: clavia.nord_lead_2x
+  manufacturer: Clavia
+  model: Nord Lead 2X
+  family: clavia_nord_lead
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+  rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+capabilities:
+  two_way: true
+  multitimbral_parts: 4
+  midi_inputs: 1
+  midi_outputs: 1
+  edit_buffer_mode: live_ram
+  edit_buffer_scope: per_part
+  user_storage_type: ram
+  sysex_device_id:
+    min: 0x00
+    max: 0x0F
+    default: 0x00
+    broadcast: 0x7F
+    allow_broadcast_writes: false
+    allow_broadcast_dump_requests: false
+    identity_inquiry_only: true
+  batch_edit:
+    enabled: false
+    max_pairs_playing: 1
+    max_pairs_idle: 1
+    spec_hard_max_pairs: 1
+  packet_delay_ms: { min: 0, max: 500, default: 10, safe_fallback: 30 }
+  supports_running_status: true
+
+setup_checklist:
+  - { id: slot_ch,   label: "Slot A-D MIDI Channels", required: "Ch 1-4", why: "Maps Slots A, B, C, and D to multitimbral parts 1-4 in PatchScreen." }
+  - { id: global_ch, label: "Global MIDI Channel (SysEx Device ID)", required: "1 (0x00)", why: "Matches Hub SysEx Device ID for 139-byte Slot A-D and Bank 0-9 patch transfers." }
+  - { id: ctrl_send, label: "Shift + Special -> Controller Send/Recv", required: "On", why: "Required so front-panel knobs and buttons transmit and respond to MIDI CCs." }
+  - { id: local_off, label: "Local Control", required: "Off (in DAW loop)", why: "Prevents doubled voices when MIDI is echoed back from a DAW." }
+
+addressing:
+  strategy: channel_indexed
+  part_base_offset: 1
+
+codecs:
+  cc_fast:
+    kind: midi_cc
+
+semantic_blocks:
+  - { id: global,  type: global,        label: "Voice Mode, Portamento & Morph" }
+  - { id: lfo1,    type: lfo,           label: "LFO 1", count: 1 }
+  - { id: lfo2,    type: arpeggiator,   label: "LFO 2 / Arpeggiator", count: 1 }
+  - { id: mod_env, type: envelope_adsr, label: "Modulation Envelope (AD)", count: 1 }
+  - { id: osc1,    type: oscillator,    label: "Oscillator 1" }
+  - { id: osc2,    type: oscillator,    label: "Oscillator 2 (FM / Sync)" }
+  - { id: filter,  type: filter,        label: "Multi-Mode Filter & Distortion" }
+  - { id: fenv,    type: envelope_adsr, label: "Filter ADSR Envelope", count: 1 }
+  - { id: aenv,    type: envelope_adsr, label: "Amplifier ADSR & Gain", count: 1 }
+
+parameters:
+  # ── Voice Mode, Portamento & Wheel Destination (Clavia MIDI Controller List) ─
+  - { id: global.gain,        index: 0,  block: global,  role: volume,        label: "Program Gain",         short_label: "Gain",   value_type: int,  range: [0, 127],   default: 108, codec_ref: cc_fast, layer_context: -1, fast_path_cc: 7,  cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: global.porta_time,  index: 1,  block: global,  role: portamento,    label: "Portamento Time",      short_label: "Porta",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 5,  cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: global.porta_auto,  index: 2,  block: global,  role: portamento_on, label: "Portamento Auto",      short_label: "Auto",   value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 65, cc_wire_mode: bool_threshold64, automatable_priority: 2 }
+  - { id: global.polymode,    index: 3,  block: global,  role: voice_mode,    label: "Voice Mode",           short_label: "Mode",   value_type: enum, range: [0, 2],     default: 0,   enum_values: ["Poly", "Legato", "Mono"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 15, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: global.unison,      index: 4,  block: global,  role: unison,        label: "Unison",               short_label: "Unison", value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 16, cc_wire_mode: bool_threshold64, automatable_priority: 2 }
+  - { id: global.oct_shift,   index: 5,  block: global,  role: octave,        label: "Octave Shift",         short_label: "OctShf", value_type: enum, range: [0, 4],     default: 2,   enum_values: ["-2 Oct", "-1 Oct", "0 Oct", "+1 Oct", "+2 Oct"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 17, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: global.mw_dest,     index: 6,  block: global,  role: mod_dst,       label: "Wheel / Morph Dest",   short_label: "MWDst",  value_type: enum, range: [0, 4],     default: 4,   enum_values: ["Filter", "FM Amt", "Osc 2", "LFO 1", "Morph"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 18, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: global.mod_wheel,   index: 7,  block: global,  role: mod_wheel,     label: "Mod Wheel / Morph",    short_label: "Morph",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 1,  cc_wire_mode: direct,           automatable_priority: 1 }
+
+  # ── LFO 1 & LFO 2 / Arpeggiator ────────────────────────────────────────────
+  - { id: lfo1.rate,          index: 8,  block: lfo1,    role: rate,          label: "LFO 1 Rate",           short_label: "L1 Rt",  value_type: int,  range: [0, 127],   default: 44,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 19, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: lfo1.wave,          index: 9,  block: lfo1,    role: wave,          label: "LFO 1 Waveform",       short_label: "L1 Wav", value_type: enum, range: [0, 4],     default: 0,   enum_values: ["Tri", "Saw", "Pulse", "LF Noise", "Soft Rnd"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 20, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: lfo1.dest,          index: 10, block: lfo1,    role: mod_dst,       label: "LFO 1 Destination",    short_label: "L1 Dst", value_type: enum, range: [0, 4],     default: 2,   enum_values: ["O1+2", "Osc 2", "Filter", "PW", "FM"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 21, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: lfo1.amount,        index: 11, block: lfo1,    role: mod_amt,       label: "LFO 1 Amount",         short_label: "L1 Amt", value_type: int,  range: [0, 127],   default: 18,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 22, cc_wire_mode: direct,           automatable_priority: 1 }
+
+  - { id: lfo2.rate,          index: 12, block: lfo2,    role: rate,          label: "LFO 2 / Arp Rate",     short_label: "L2 Rt",  value_type: int,  range: [0, 127],   default: 60,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 23, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: lfo2.mode,          index: 13, block: lfo2,    role: mode,          label: "LFO 2 / Arp Mode",     short_label: "L2 Mod", value_type: enum, range: [0, 7],     default: 0,   enum_values: ["Osc1+2", "Filter", "Amp", "Arp Up", "Arp Dn", "Arp U/D", "Rnd Arp", "Echo"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 24, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: lfo2.amount,        index: 14, block: lfo2,    role: mod_amt,       label: "LFO 2 Amount / Range", short_label: "L2 Amt", value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 25, cc_wire_mode: direct,           automatable_priority: 1 }
+
+  # ── Modulation Envelope (Attack / Decay / Bipolar Amount) ──────────────────
+  - { id: mod_env.attack,     index: 15, block: mod_env, role: attack,        label: "Mod Env Attack",       short_label: "M Atk",  value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 26, cc_wire_mode: direct,           automatable_priority: 2 }
+  - { id: mod_env.decay,      index: 16, block: mod_env, role: decay,         label: "Mod Env Decay",        short_label: "M Dec",  value_type: int,  range: [0, 127],   default: 40,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 27, cc_wire_mode: direct,           automatable_priority: 2 }
+  - { id: mod_env.dest,       index: 17, block: mod_env, role: mod_dst,       label: "Mod Env Destination",  short_label: "M Dst",  value_type: enum, range: [0, 2],     default: 0,   enum_values: ["Osc 2", "FM", "PW"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 28, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: mod_env.amount,     index: 18, block: mod_env, role: mod_amt,       label: "Mod Env Amount",       short_label: "M Amt",  value_type: int,  range: [-64, 63],  default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 29, cc_wire_mode: offset_64,        automatable_priority: 1 }
+
+  # ── Oscillators 1 & 2 ──────────────────────────────────────────────────────
+  - { id: osc1.wave,          index: 19, block: osc1,    role: wave,          label: "Osc 1 Waveform",       short_label: "O1 Wav", value_type: enum, range: [0, 3],     default: 1,   enum_values: ["Triangle", "Saw", "Pulse", "Sine"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 30, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: osc1.pw,            index: 20, block: osc1,    role: pw,            label: "Osc Pulsewidth",       short_label: "PW",     value_type: int,  range: [0, 127],   default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 79, cc_wire_mode: direct,           automatable_priority: 1 }
+
+  - { id: osc2.wave,          index: 21, block: osc2,    role: wave,          label: "Osc 2 Waveform",       short_label: "O2 Wav", value_type: enum, range: [0, 3],     default: 1,   enum_values: ["Triangle", "Saw", "Pulse", "Noise"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 31, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: osc2.semitone,      index: 22, block: osc2,    role: pitch,         label: "Osc 2 Semitones",      short_label: "Semi",   value_type: int,  range: [-64, 63],  default: 0,   unit: "st", codec_ref: cc_fast, layer_context: -1, fast_path_cc: 78, cc_wire_mode: offset_64, automatable_priority: 1 }
+  - { id: osc2.fine,          index: 23, block: osc2,    role: detune,        label: "Osc 2 Fine Tune",      short_label: "Fine",   value_type: int,  range: [-64, 63],  default: 4,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 33, cc_wire_mode: offset_64,        automatable_priority: 1 }
+  - { id: osc2.kbd_track,     index: 24, block: osc2,    role: keytrack,      label: "Osc 2 Kbd Track",      short_label: "O2 Kbd", value_type: bool, range: [0, 1],     default: 1,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 34, cc_wire_mode: bool_threshold64, automatable_priority: 2 }
+  - { id: osc2.sync,          index: 25, block: osc2,    role: sync,          label: "Osc Hard Sync",        short_label: "Sync",   value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 35, cc_wire_mode: bool_threshold64, automatable_priority: 2 }
+  - { id: osc2.fm_amount,     index: 26, block: osc2,    role: fm_amt,        label: "FM Amount",            short_label: "FM Amt", value_type: int,  range: [0, 127],   default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 70, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: osc2.mix,           index: 27, block: osc2,    role: mix,           label: "Osc 1/2 Balance",      short_label: "Mix",    value_type: int,  range: [-64, 63],  default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 8,  cc_wire_mode: offset_64,        automatable_priority: 1 }
+
+  # ── Multi-Mode Filter & Filter ADSR ────────────────────────────────────────
+  - { id: filter.mode,        index: 28, block: filter,  role: filter_type,   label: "Filter Mode",          short_label: "FltMod", value_type: enum, range: [0, 4],     default: 1,   enum_values: ["LP 12dB", "LP 24dB", "BandPass", "HighPass", "LP+Notch"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 44, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: filter.cutoff,      index: 29, block: filter,  role: cutoff,        label: "Filter Frequency",     short_label: "Freq",   value_type: int,  range: [0, 127],   default: 82,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 74, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: filter.resonance,   index: 30, block: filter,  role: resonance,     label: "Filter Resonance",     short_label: "Reso",   value_type: int,  range: [0, 127],   default: 34,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 42, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: filter.env_amt,     index: 31, block: filter,  role: env_amt,       label: "Filter Env Amount",    short_label: "EnvAmt", value_type: int,  range: [0, 127],   default: 76,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 43, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: filter.velocity,    index: 32, block: filter,  role: velocity,      label: "Filter Env Velocity",  short_label: "Vel",    value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 45, cc_wire_mode: bool_threshold64, automatable_priority: 2 }
+  - { id: filter.kbd_track,   index: 33, block: filter,  role: keytrack,      label: "Filter Kbd Track",     short_label: "KbdTrk", value_type: enum, range: [0, 3],     default: 2,   enum_values: ["Off", "1/3", "2/3", "Full"], codec_ref: cc_fast, layer_context: -1, fast_path_cc: 46, cc_wire_mode: direct, automatable_priority: 2 }
+  - { id: filter.distortion,  index: 34, block: filter,  role: drive,         label: "Filter Distortion",    short_label: "Dist",   value_type: bool, range: [0, 1],     default: 0,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 80, cc_wire_mode: bool_threshold64, automatable_priority: 2 }
+
+  - { id: fenv.attack,        index: 35, block: fenv,    role: attack,        label: "Filter Attack",        short_label: "F Atk",  value_type: int,  range: [0, 127],   default: 6,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 38, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: fenv.decay,         index: 36, block: fenv,    role: decay,         label: "Filter Decay",         short_label: "F Dec",  value_type: int,  range: [0, 127],   default: 52,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 39, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: fenv.sustain,       index: 37, block: fenv,    role: sustain,       label: "Filter Sustain",       short_label: "F Sus",  value_type: int,  range: [0, 127],   default: 64,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 40, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: fenv.release,       index: 38, block: fenv,    role: release,       label: "Filter Release",       short_label: "F Rel",  value_type: int,  range: [0, 127],   default: 38,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 41, cc_wire_mode: direct,           automatable_priority: 1 }
+
+  # ── Amplifier ADSR ─────────────────────────────────────────────────────────
+  - { id: aenv.attack,        index: 39, block: aenv,    role: attack,        label: "Amp Attack",           short_label: "A Atk",  value_type: int,  range: [0, 127],   default: 2,   codec_ref: cc_fast, layer_context: -1, fast_path_cc: 73, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: aenv.decay,         index: 40, block: aenv,    role: decay,         label: "Amp Decay",            short_label: "A Dec",  value_type: int,  range: [0, 127],   default: 58,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 36, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: aenv.sustain,       index: 41, block: aenv,    role: sustain,       label: "Amp Sustain",          short_label: "A Sus",  value_type: int,  range: [0, 127],   default: 108, codec_ref: cc_fast, layer_context: -1, fast_path_cc: 37, cc_wire_mode: direct,           automatable_priority: 1 }
+  - { id: aenv.release,       index: 42, block: aenv,    role: release,       label: "Amp Release",          short_label: "A Rel",  value_type: int,  range: [0, 127],   default: 42,  codec_ref: cc_fast, layer_context: -1, fast_path_cc: 72, cc_wire_mode: direct,           automatable_priority: 1 }
+
+storage:
+  # Clavia Nord Lead 2 / 2X Single Patch Dump (139 wire bytes, no checksum):
+  #   Request: F0 33 <dev> 04 <10 + bank> <slot> F7 (7 bytes; 0x0A = Edit Slots A-D, 0x0B..0x14 = Banks 0..9)
+  #   Dump:    F0 33 <dev> 04 <bank> <slot> <132 nibblized bytes = 66 unpacked bytes> F7
+  #   Unpacked 0..24:  25 continuous knobs
+  #   Unpacked 25..49: 25 signed 2's-complement Wheel/Velocity Morph deltas (preserved bit-for-bit!)
+  #   Unpacked 50..65: 16 discrete / bitpacked engine flags
+  tier: slot_read_write
+  verification: community_beta
+  preserve_unknown_bytes: true
+  edit_buffer:
+    bank_wire_id: 0x00
+    slot_wire_id: 0x00
+    rom_id: 0x0A
+    request: [0xF0, 0x33, "$device_id", 0x04, 0x0A, 0x00, 0xF7]
+    write:   [0xF0, 0x33, "$device_id", 0x04, 0x00, 0x00, "$data", 0xF7]
+  banks:
+    - { id: ram_0,      label: "RAM Bank 0 (01-99)",       wire_id: 1,  rom_id: 11, slot_start: 0, slot_end: 98, writable: true,  medium: ram, select_cc32: 0 }
+    - { id: ram_1,      label: "RAM Bank 1 (1.01-1.99)",   wire_id: 2,  rom_id: 12, slot_start: 0, slot_end: 98, writable: true,  medium: ram, select_cc32: 1 }
+    - { id: ram_2,      label: "RAM Bank 2 (2.01-2.99)",   wire_id: 3,  rom_id: 13, slot_start: 0, slot_end: 98, writable: true,  medium: ram, select_cc32: 2 }
+    - { id: ram_3,      label: "RAM Bank 3 (3.01-3.99)",   wire_id: 4,  rom_id: 14, slot_start: 0, slot_end: 98, writable: true,  medium: ram, select_cc32: 3 }
+    - { id: edit_slots, label: "Slots A-D Edit Buffers",   wire_id: 0,  rom_id: 10, slot_start: 0, slot_end: 3,  writable: true,  medium: ram }
+    - { id: rom_4,      label: "ROM Bank 4 (4.01-4.99)",   wire_id: 5,  rom_id: 15, slot_start: 0, slot_end: 98, writable: false, medium: rom, select_cc32: 4 }
+    - { id: rom_5,      label: "ROM Bank 5 (5.01-5.99)",   wire_id: 6,  rom_id: 16, slot_start: 0, slot_end: 98, writable: false, medium: rom, select_cc32: 5 }
+    - { id: rom_6,      label: "ROM Bank 6 (6.01-6.99)",   wire_id: 7,  rom_id: 17, slot_start: 0, slot_end: 98, writable: false, medium: rom, select_cc32: 6 }
+    - { id: rom_7,      label: "ROM Bank 7 (7.01-7.99)",   wire_id: 8,  rom_id: 18, slot_start: 0, slot_end: 98, writable: false, medium: rom, select_cc32: 7 }
+    - { id: rom_8,      label: "ROM Bank 8 (8.01-8.99)",   wire_id: 9,  rom_id: 19, slot_start: 0, slot_end: 98, writable: false, medium: rom, select_cc32: 8 }
+    - { id: rom_9,      label: "ROM Bank 9 (9.01-9.99)",   wire_id: 10, rom_id: 20, slot_start: 0, slot_end: 98, writable: false, medium: rom, select_cc32: 9 }
+  transfer:
+    kind: single_packet
+    request_frame: [0xF0, 0x33, "$device_id", 0x04, "$rom_id", "$slot", 0xF7]
+    write_frame:   [0xF0, 0x33, "$device_id", 0x04, "$bank", "$slot", "$data", 0xF7]
+    expected_bytes: 139
+  packing:
+    codec: nibblize_le
+    payload_offset: 6
+    unpacked_len: 66
+  checksum:
+    hook: none
+    over: wire
+  name_format:
+    offset: 0
+    length: 0
+    encoding: ascii_fixed
+  field_map:
+    # Offsets 0..24: Continuous patch parameters (Nord Lead 2X Patch Dump Format)
+    - { param_id: osc2.semitone,     offset: 0,  encoding: i7_offset64 }
+    - { param_id: osc2.fine,         offset: 1,  encoding: i7_offset64 }
+    - { param_id: osc2.mix,          offset: 2,  encoding: i7_offset64 }
+    - { param_id: filter.cutoff,     offset: 3,  encoding: u7 }
+    - { param_id: filter.resonance,  offset: 4,  encoding: u7 }
+    - { param_id: filter.env_amt,    offset: 5,  encoding: u7 }
+    - { param_id: osc1.pw,           offset: 6,  encoding: u7 }
+    - { param_id: osc2.fm_amount,    offset: 7,  encoding: u7 }
+    - { param_id: fenv.attack,       offset: 8,  encoding: u7 }
+    - { param_id: fenv.decay,        offset: 9,  encoding: u7 }
+    - { param_id: fenv.sustain,      offset: 10, encoding: u7 }
+    - { param_id: fenv.release,      offset: 11, encoding: u7 }
+    - { param_id: aenv.attack,       offset: 12, encoding: u7 }
+    - { param_id: aenv.decay,        offset: 13, encoding: u7 }
+    - { param_id: aenv.sustain,      offset: 14, encoding: u7 }
+    - { param_id: aenv.release,      offset: 15, encoding: u7 }
+    - { param_id: global.porta_time, offset: 16, encoding: u7 }
+    - { param_id: global.gain,       offset: 17, encoding: u7 }
+    - { param_id: mod_env.attack,    offset: 18, encoding: u7 }
+    - { param_id: mod_env.decay,     offset: 19, encoding: u7 }
+    - { param_id: mod_env.amount,    offset: 20, encoding: i7_offset64 }
+    - { param_id: lfo1.rate,         offset: 21, encoding: u7 }
+    - { param_id: lfo1.amount,       offset: 22, encoding: u7 }
+    - { param_id: lfo2.rate,         offset: 23, encoding: u7 }
+    - { param_id: lfo2.amount,       offset: 24, encoding: u7 }
+    # Offsets 25..49: 25 signed Wheel/Velocity Morph delta bytes preserved untouched via preserve_unknown_bytes
+    # Offsets 50..65: Discrete & bitpacked synthesis parameters
+    - { param_id: osc1.wave,         offset: 50, encoding: u7 }
+    - { param_id: osc2.wave,         offset: 51, encoding: u7 }
+    - { param_id: osc2.sync,         offset: 52, encoding: bitfield, bit_offset: 0, bit_width: 1 }
+    - { param_id: filter.distortion, offset: 52, encoding: bitfield, bit_offset: 4, bit_width: 1 }
+    - { param_id: filter.mode,       offset: 53, encoding: u7 }
+    - { param_id: osc2.kbd_track,    offset: 54, encoding: u7 }
+    - { param_id: filter.kbd_track,  offset: 55, encoding: u7 }
+    - { param_id: lfo1.wave,         offset: 56, encoding: u7 }
+    - { param_id: lfo1.dest,         offset: 57, encoding: u7 }
+    - { param_id: global.polymode,   offset: 58, encoding: u7 }
+    - { param_id: global.mw_dest,    offset: 59, encoding: u7 }
+    - { param_id: global.unison,     offset: 60, encoding: u7 }
+    - { param_id: mod_env.dest,      offset: 61, encoding: u7 }
+    - { param_id: global.porta_auto, offset: 62, encoding: u7 }
+    - { param_id: filter.velocity,   offset: 63, encoding: u7 }
+    - { param_id: global.oct_shift,  offset: 64, encoding: u7 }
+    - { param_id: lfo2.mode,         offset: 65, encoding: u7 }
+  quirks:
+    pause_after_write_ms: 40
+    inter_packet_pause_ms: 0
+    post_write_action: none
+    requires_memory_protect_off: true
+
+golden_tests:
+  - name: "Nord Lead 2X S2 checksum hook=none verification"
+    direction: encode
+    inputs:
+      checksum: none
+      payload_hex: "33 00 04 01 00"
+    expected_hex: "00"
+
+storage_golden_tests:
+  - name: "Nord Lead 2X 139B NibblizeLe single-patch round-trip preserving signed Morph deltas (25..49) & RingMod bit"
+    bank_id: ram_0
+    slot: 0
+    # 6B header (F0 33 00 04 01 00) + 132B low-then-high nibbles (66 unpacked bytes) + F7 = 139B.
+    # Unpacked Morph deltas: [25]=0xF4 (-12), [28]=0x30 (+48), [29]=0xE8 (-24), [37]=0x20 (+32); [52]=0x02 (RingMod bit 1).
+    dump_hex: "F0 33 00 04 01 00 00 04 04 04 00 04 02 05 02 02 0C 04 00 04 00 00 06 00 04 03 00 04 06 02 02 00 0A 03 0C 06 0A 02 00 00 0C 06 00 00 08 02 00 04 0C 02 02 01 0C 03 00 00 04 0F 00 00 00 00 00 03 08 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 01 00 02 00 01 00 01 00 02 00 00 00 02 00 00 00 04 00 00 00 00 00 00 00 00 00 02 00 00 00 F7"
+    expected_name: ""
+    expected_params:
+      osc2.semitone: 0
+      osc2.fine: 4
+      osc2.mix: 0
+      filter.cutoff: 82
+      filter.resonance: 34
+      filter.env_amt: 76
+      global.gain: 108
+      osc1.wave: 1
+      osc2.sync: 0
+      filter.distortion: 0
+      global.polymode: 0
+      global.oct_shift: 2
+    mutate_params:
+      osc2.semitone: 7
+      filter.cutoff: 114
+      filter.resonance: 76
+      filter.distortion: 1
+      global.polymode: 1
+    expected_mutated_hex: "F0 33 00 04 01 00 07 04 04 04 00 04 02 07 0C 04 0C 04 00 04 00 00 06 00 04 03 00 04 06 02 02 00 0A 03 0C 06 0A 02 00 00 0C 06 00 00 08 02 00 04 0C 02 02 01 0C 03 00 00 04 0F 00 00 00 00 00 03 08 0E 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 01 00 02 01 01 00 01 00 02 00 00 00 02 00 01 00 04 00 00 00 00 00 00 00 00 00 02 00 00 00 F7"

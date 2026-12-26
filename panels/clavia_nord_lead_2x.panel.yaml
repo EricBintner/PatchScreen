@@ -1,0 +1,188 @@
+# Clean-room declarative faceplate for Clavia Nord Lead 2 / 2X / Rack 2X.
+# Dual-licensed MIT OR Apache-2.0.
+# Layout truth only — all 43 MIDI CC & S2 SysEx definitions live in profiles/clavia_nord_lead_2x.synth.yaml.
+schema: synthmod.panel/v1
+id: official.clavia_nord_lead_2x.hardware
+profile_id: clavia.nord_lead_2x
+name: "Clavia Nord Lead 2X Hardware Map"
+description: "4-Slot knob-per-function Swedish Virtual Analog faceplate mapping Morph Wheel, Voice/Portamento, LFO 1, LFO 2/Arp, AD Mod Env, Osc 1 & 2 (FM/Sync), Multimode Filter with Distortion, and Filter/Amp ADSRs."
+author: "Community (AI-Drafted via AGENTS.md)"
+verification:
+  panel_fidelity: ai_draft
+  notes: "100% 1:1 zero-tab front-panel mapping of all 43 Nord Lead 2X controls with 4-slot part strip enabled for Slots A-D, bipolar center-detent knobs, and stepped Octave Shift & LFO2/Arp selectors."
+
+chassis:
+  columns: 12
+  default_skin: hardware
+  show_part_strip: true
+  part_strip_mode: compact
+
+sections:
+  # ── Row 1: Morph / Master + LFO 1 / LFO 2 / Mod Env + Osc 1 & Osc 2 ─────────
+  - id: nord_master
+    title: "SLOT / MORPH / VOICE"
+    type: section
+    col: 1
+    row: 1
+    colSpan: 3
+    accent: neutral
+    grid: { cols: 3, rows: 3 }
+    controls:
+      - type: wheel
+        style: mod_wheel
+        col: 1
+        row: 1
+        rowSpan: 2
+        param: "global.mod_wheel"
+        label: "MORPH"
+        role: mod
+      - type: display
+        style: lcd_2line
+        col: 2
+        row: 1
+        colSpan: 2
+        title: "NORD LEAD 2X"
+        lines: 2
+        params:
+          line1: "meta.patch_name"
+          line2: "meta.active_param_readout"
+      - { type: selector, style: segmented, col: 2, row: 2, param: "global.polymode", label: "MODE" }
+      - { type: button, style: latching, ledColor: red, col: 3, row: 2, param: "global.unison", label: "UNISON", activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: amber, col: 1, row: 3, param: "global.porta_auto", label: "AUTO", activeValue: 1, inactiveValue: 0 }
+      - { type: knob, style: pointer, size: sm, col: 2, row: 3, param: "global.porta_time", label: "PORTA", role: tone }
+      - { type: selector, style: rotary_detent, col: 3, row: 3, param: "global.mw_dest", label: "WHL DST" }
+
+  - id: nord_mod
+    title: "LFO 1 / LFO 2-ARP / MOD ENV"
+    type: section
+    col: 4
+    row: 1
+    colSpan: 5
+    accent: mod
+    grid: { cols: 4, rows: 3 }
+    controls:
+      - { type: knob, style: pointer, size: sm, col: 1, row: 1, param: "lfo1.rate",   label: "LFO1 RT",  role: mod }
+      - { type: selector, style: rotary_detent, col: 2, row: 1, param: "lfo1.wave",   label: "L1 WAVE" }
+      - { type: selector, style: segmented,     col: 3, row: 1, param: "lfo1.dest",   label: "L1 DEST" }
+      - { type: knob, style: pointer, size: sm, col: 4, row: 1, param: "lfo1.amount", label: "L1 AMT",   role: mod }
+
+      - { type: knob, style: pointer, size: sm, col: 1, row: 2, param: "lfo2.rate",   label: "L2/ARP RT",role: mod }
+      - { type: selector, style: rotary_detent, col: 2, row: 2, param: "lfo2.mode",   label: "L2 MODE" }
+      - { type: knob, style: pointer, size: sm, col: 3, row: 2, param: "lfo2.amount", label: "L2 AMT",   role: mod }
+      - { type: selector, style: rotary_detent, col: 4, row: 2, param: "global.oct_shift", label: "OCT SHF", role: neutral }
+
+      - { type: knob, style: miniknob,size: sm, col: 1, row: 3, param: "mod_env.attack", label: "MOD ATK", role: mod }
+      - { type: knob, style: miniknob,size: sm, col: 2, row: 3, param: "mod_env.decay",  label: "MOD DEC", role: mod }
+      - { type: selector, style: segmented,     col: 3, row: 3, param: "mod_env.dest",   label: "MOD DST" }
+      - { type: knob, style: pointer, size: sm, mode: bipolar, col: 4, row: 3, param: "mod_env.amount", label: "MOD AMT", role: mod }
+
+  - id: nord_oscs
+    title: "OSC 1 & OSC 2 (SYNC / FM)"
+    type: section
+    col: 9
+    row: 1
+    colSpan: 4
+    accent: tone
+    grid: { cols: 3, rows: 3 }
+    controls:
+      - type: selector
+        style: led_cycle
+        col: 1
+        row: 1
+        param: "osc1.wave"
+        label: "OSC 1"
+        iconSet: ["wave_tri", "wave_saw", "wave_sqr", "wave_sin"]
+      - { type: knob, style: pointer, size: md, col: 2, row: 1, param: "osc1.pw",        label: "PW",      role: tone }
+      - { type: knob, style: pointer, size: md, mode: bipolar, col: 3, row: 1, param: "osc2.mix",       label: "OSC MIX", role: tone }
+
+      - type: selector
+        style: led_cycle
+        col: 1
+        row: 2
+        param: "osc2.wave"
+        label: "OSC 2"
+        iconSet: ["wave_tri", "wave_saw", "wave_sqr", "wave_noise"]
+      - { type: knob, style: pointer, size: md, mode: bipolar, col: 2, row: 2, param: "osc2.semitone",  label: "SEMITONES", unit: "st", role: tone }
+      - { type: knob, style: miniknob,size: sm, mode: bipolar, col: 3, row: 2, param: "osc2.fine",      label: "FINE",      role: tone }
+
+      - { type: knob, style: pointer, size: sm, col: 1, row: 3, param: "osc2.fm_amount", label: "FM AMT",  role: mod }
+      - { type: button, style: latching, ledColor: red,   col: 2, row: 3, param: "osc2.sync",      label: "SYNC",    activeValue: 1, inactiveValue: 0 }
+      - { type: button, style: latching, ledColor: amber, col: 3, row: 3, param: "osc2.kbd_track", label: "KBD TRK", activeValue: 1, inactiveValue: 0 }
+
+  # ── Row 2: Multimode Filter + Filter ADSR + Amplifier ADSR & Gain ───────────
+  - id: nord_filter
+    title: "MULTI-MODE FILTER"
+    type: section
+    col: 1
+    row: 2
+    colSpan: 5
+    accent: tone
+    grid: { cols: 5, rows: 2 }
+    controls:
+      - type: display
+        style: curve_filter
+        col: 1
+        row: 1
+        colSpan: 3
+        title: "FILTER"
+        params:
+          cutoff: "filter.cutoff"
+          resonance: "filter.resonance"
+      - { type: selector, style: rotary_detent, col: 4, row: 1, param: "filter.mode",       label: "MODE" }
+      - { type: button, style: latching, ledColor: red, col: 5, row: 1, param: "filter.distortion", label: "DIST", activeValue: 1, inactiveValue: 0 }
+      - { type: knob, style: skirted, size: lg, col: 1, row: 2, param: "filter.cutoff",     label: "FREQ",    role: tone }
+      - { type: knob, style: pointer, size: md, col: 2, row: 2, param: "filter.resonance",  label: "RESO",    role: tone }
+      - { type: knob, style: pointer, size: sm, col: 3, row: 2, param: "filter.env_amt",    label: "ENV AMT", role: mod }
+      - { type: selector, style: segmented,     col: 4, row: 2, param: "filter.kbd_track",  label: "KBD TRK" }
+      - { type: button, style: latching, ledColor: amber, col: 5, row: 2, param: "filter.velocity", label: "VEL", activeValue: 1, inactiveValue: 0 }
+
+  - id: nord_fenv
+    title: "FILTER ENVELOPE"
+    type: section
+    col: 6
+    row: 2
+    colSpan: 3
+    accent: mod
+    grid: { cols: 4, rows: 2 }
+    controls:
+      - type: display
+        style: curve_env
+        col: 1
+        row: 1
+        colSpan: 4
+        title: "FILTER ADSR"
+        params:
+          attack: "fenv.attack"
+          decay: "fenv.decay"
+          sustain: "fenv.sustain"
+          release: "fenv.release"
+      - { type: fader, style: vertical, capStyle: led_slit, col: 1, row: 2, param: "fenv.attack",  label: "ATK", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "fenv.decay",   label: "DEC", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 3, row: 2, param: "fenv.sustain", label: "SUS", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 4, row: 2, param: "fenv.release", label: "REL", role: mod }
+
+  - id: nord_aenv
+    title: "AMPLIFIER & GAIN"
+    type: section
+    col: 9
+    row: 2
+    colSpan: 4
+    accent: neutral
+    grid: { cols: 5, rows: 2 }
+    controls:
+      - type: display
+        style: curve_env
+        col: 1
+        row: 1
+        colSpan: 4
+        title: "AMP ADSR"
+        params:
+          attack: "aenv.attack"
+          decay: "aenv.decay"
+          sustain: "aenv.sustain"
+          release: "aenv.release"
+      - { type: knob, style: skirted, size: md, col: 5, row: 1, rowSpan: 2, param: "global.gain", label: "GAIN", role: neutral }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 1, row: 2, param: "aenv.attack",  label: "ATK", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 2, row: 2, param: "aenv.decay",   label: "DEC", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 3, row: 2, param: "aenv.sustain", label: "SUS", role: mod }
+      - { type: fader, style: vertical, capStyle: led_slit, col: 4, row: 2, param: "aenv.release", label: "REL", role: mod }

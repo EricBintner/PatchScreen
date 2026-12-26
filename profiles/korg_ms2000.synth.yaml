@@ -1,9 +1,11 @@
-# Clean-room Korg MS2000 / MS2000R profile (synthmod.profile/v0.1)
-# Adapted strictly from the public Korg MS2000 MIDI Implementation Chart (factory-default CCs).
+# Clean-room Korg MS2000 / MS2000R profile (synthmod.profile/v0.2)
+# Adapted strictly from the public Korg MS2000 MIDI Implementation Chart (factory-default CCs)
+# and shared Korg 0x58 254-byte unpacked / 291-byte 7-to-8 LSB packed program layout verified in
+# eclab/edisyn KorgMicroKorg (d17e899, Apache-2.0, Copyright 2017-2020 Sean Luke).
 # Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
 # Note: Parameters marked "# UNVERIFIED" use NRPN/edit-buffer addresses not hardcoded as factory-default CCs;
-#       do not fabricate unverified SysEx offsets. Verify on physical MS2000 hardware before promoting beyond draft.
-schema: synthmod.profile/v0.1
+#       do not fabricate unverified NRPN IDs. Verify on physical MS2000 hardware before promoting beyond draft.
+schema: synthmod.profile/v0.2
 meta:
   id: korg.ms2000
   manufacturer: Korg
@@ -196,36 +198,110 @@ parameters:
   - { id: modseq.step16.on,         index: 96, block: modseq, role: step_on,       label: "Mod Seq Step 16",    short_label: "S16",    value_type: bool, range: [0, 1],    default: 0,  codec_ref: nrpn_fast, layer_context: -1, automatable_priority: 2 }
 
 storage:
-  tier: none
+  tier: edit_buffer_only
   verification: draft
   preserve_unknown_bytes: true
-  banks: []
+  edit_buffer:
+    request: [0xF0, 0x42, 0x30, 0x58, 0x10, 0xF7]
+  banks:
+    # Virtual 1-slot live edit buffer representing Korg 0x58 Current Program Data Dump (0x10 req / 0x40 dump).
+    - id: edit_buf
+      label: "Current Program Edit Buffer (0x40)"
+      wire_id: 0x00
+      slot_start: 0
+      slot_end: 0
+      writable: true
+      medium: ram
+      reserved_slots: []
   transfer:
     kind: single_packet
-    request_frame: []
-    write_frame: []
+    request_frame: [0xF0, 0x42, 0x30, 0x58, 0x10, 0xF7]
+    write_frame: [0xF0, 0x42, 0x30, 0x58, 0x40, "$data", 0xF7]
+    expected_bytes: 297
   packing:
-    codec: raw_7bit
-    payload_offset: 0
-    unpacked_len: 0
+    codec: packed_7to8_lsb
+    payload_offset: 5
+    unpacked_len: 254
   checksum:
     hook: none
     over: wire
   name_format:
     offset: 0
-    length: 0
+    length: 12
     encoding: ascii_fixed
-  field_map: []
+  field_map:
+    # Global FX & EQ offsets (bytes 20..29) and Timbre 1 offsets (base 38 + 0..51) verified from Korg 0x58 layout:
+    - { param_id: fx.delay.time,            offset: 20, encoding: u7 }
+    - { param_id: fx.delay.depth,           offset: 21, encoding: u7 }
+    - { param_id: fx.delay.type,            offset: 22, encoding: u7 }
+    - { param_id: fx.mod.speed,             offset: 23, encoding: u7 }
+    - { param_id: fx.mod.depth,             offset: 24, encoding: u7 }
+    - { param_id: fx.mod.type,              offset: 25, encoding: u7 }
+    - { param_id: timbre1.osc1.wave,        offset: 45, encoding: u7 }
+    - { param_id: timbre1.osc1.control1,    offset: 46, encoding: u7 }
+    - { param_id: timbre1.osc1.control2,    offset: 47, encoding: u7 }
+    - { param_id: timbre1.osc2.wave,        offset: 50, encoding: bitfield, bit_offset: 0, bit_width: 2 }
+    - { param_id: timbre1.osc1.mod_type,    offset: 50, encoding: bitfield, bit_offset: 4, bit_width: 2 }
+    - { param_id: timbre1.osc2.semitone,    offset: 51, encoding: u7, value_offset: -64 }
+    - { param_id: timbre1.osc2.tune,        offset: 52, encoding: u7, value_offset: -64 }
+    - { param_id: timbre1.mixer.osc1_level, offset: 54, encoding: u7 }
+    - { param_id: timbre1.mixer.osc2_level, offset: 55, encoding: u7 }
+    - { param_id: timbre1.mixer.noise_level,offset: 56, encoding: u7 }
+    - { param_id: timbre1.filter.type,      offset: 57, encoding: u7 }
+    - { param_id: timbre1.filter.cutoff,    offset: 58, encoding: u7 }
+    - { param_id: timbre1.filter.resonance, offset: 59, encoding: u7 }
+    - { param_id: timbre1.filter.eg1_int,   offset: 60, encoding: u7, value_offset: -64 }
+    - { param_id: timbre1.filter.kbd_track, offset: 62, encoding: u7, value_offset: -64 }
+    - { param_id: timbre1.amp.level,        offset: 63, encoding: u7 }
+    - { param_id: timbre1.amp.distortion,   offset: 65, encoding: bitfield, bit_offset: 0, bit_width: 1 }
+    - { param_id: timbre1.eg1.attack,       offset: 68, encoding: u7 }
+    - { param_id: timbre1.eg1.decay,        offset: 69, encoding: u7 }
+    - { param_id: timbre1.eg1.sustain,      offset: 70, encoding: u7 }
+    - { param_id: timbre1.eg1.release,      offset: 71, encoding: u7 }
+    - { param_id: timbre1.eg2.attack,       offset: 72, encoding: u7 }
+    - { param_id: timbre1.eg2.decay,        offset: 73, encoding: u7 }
+    - { param_id: timbre1.eg2.sustain,      offset: 74, encoding: u7 }
+    - { param_id: timbre1.eg2.release,      offset: 75, encoding: u7 }
+    - { param_id: timbre1.lfo1.wave,        offset: 76, encoding: bitfield, bit_offset: 0, bit_width: 2 }
+    - { param_id: timbre1.lfo1.freq,        offset: 77, encoding: u7 }
+    - { param_id: timbre1.lfo1.tempo_sync,  offset: 78, encoding: bitfield, bit_offset: 7, bit_width: 1 }
+    - { param_id: timbre1.lfo2.wave,        offset: 79, encoding: bitfield, bit_offset: 0, bit_width: 2 }
+    - { param_id: timbre1.lfo2.freq,        offset: 80, encoding: u7 }
+    - { param_id: timbre1.lfo2.tempo_sync,  offset: 81, encoding: bitfield, bit_offset: 7, bit_width: 1 }
+    # Bytes 90..145 (Timbre 1 Mod Sequencer 56B) and 146..253 (Timbre 2 108B) preserved untouched via preserve_unknown_bytes.
   quirks:
+    pause_after_write_ms: 80
+    inter_packet_pause_ms: 0
     post_write_action: none
+    requires_memory_protect_off: false
 
 golden_tests:
-  # Checksum codec vector proving profile runner executes cleanly (storage dump packing is draft/none).
-  - name: "MS2000 draft checksum hook=none returns 0x00"
+  - name: "MS2000 checksum hook=none returns 0x00"
     direction: encode
     inputs:
       checksum: none
       payload_hex: "42 30 58"
     expected_hex: "00"
 
-storage_golden_tests: []
+storage_golden_tests:
+  - name: "MS2000 297B Current Program Data Dump (0x40, packed_7to8_lsb -> 254B unpacked) round-trip"
+    bank_id: edit_buf
+    slot: 0
+    dump_hex: "F0 42 30 58 40 00 49 4E 49 54 20 4D 53 00 32 30 30 30 20 00 00 00 00 00 00 00 00 00 28 00 20 00 30 24 00 00 40 00 00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 40 40 00 7F 60 00 00 00 58 1C 60 00 40 00 6E 00 00 00 00 08 30 00 40 24 04 34 64 2A 02 00 28 00 02 38 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7"
+    expected_name: "INIT MS2000"
+    expected_params:
+      timbre1.osc1.wave: 0
+      timbre1.osc1.control1: 64
+      timbre1.mixer.osc1_level: 127
+      timbre1.filter.cutoff: 88
+      timbre1.filter.resonance: 28
+      timbre1.filter.eg1_int: 32
+      timbre1.amp.level: 110
+      timbre1.eg1.attack: 8
+      timbre1.eg2.sustain: 100
+      timbre1.lfo1.wave: 2
+      timbre1.lfo1.freq: 40
+    mutate_params:
+      timbre1.filter.cutoff: 112
+      timbre1.filter.resonance: 64
+    expected_mutated_hex: "F0 42 30 58 40 00 49 4E 49 54 20 4D 53 00 32 30 30 30 20 00 00 00 00 00 00 00 00 00 28 00 20 00 30 24 00 00 40 00 00 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 40 00 00 00 00 00 40 40 00 7F 60 00 00 00 70 40 60 00 40 00 6E 00 00 00 00 08 30 00 40 24 04 34 64 2A 02 00 28 00 02 38 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 F7"

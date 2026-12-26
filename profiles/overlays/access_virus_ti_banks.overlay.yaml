@@ -1,0 +1,49 @@
+# Clean-room Access Virus TI / TI2 Extended Bank & Saturation Overlay (synthmod.overlay/v1).
+# Adapted from CC0-1.0 endlesscoil/hapax-instruments access/virus_TI.txt (fd4d9df: CC0=0, CC32=0..3 RAM-A..D,
+# CC32=4..29 ROM-A..Z) and public Access Virus TI MIDI & SysEx Implementation.
+# Dual-licensed MIT OR Apache-2.0 — no factory ROM waveforms, firmware, or copyrighted patch banks bundled.
+schema: synthmod.overlay/v1
+id: access.virus.ti_banks
+name: "Access Virus TI / TI2 Extended RAM C-D & ROM A-Z Bank Map"
+kind: firmware_upgrade
+target_profiles:
+  - access.virus
+target_families:
+  - access_virus
+description: "Upgrades Banks C and D from read-only Virus C ROM to writable Virus TI RAM Banks C-D (CC0=0, CC32=2..3), relabels Banks E-H as TI ROM Banks A-D (CC32=4..7), adds TI ROM Banks E-Z (CC32=8..29), and unlocks the High+Flw saturation curve."
+license: MIT OR Apache-2.0
+rom_disclaimer: "No factory ROM waveforms, firmware, or copyrighted banks bundled."
+
+banks:
+  - { id: rom_c,    label: "TI RAM Bank C", wire_id: 0x03, slot_start: 0, slot_end: 127, writable: true,  medium: ram, select_cc0: 0, select_cc32: 2 }
+  - { id: rom_d,    label: "TI RAM Bank D", wire_id: 0x04, slot_start: 0, slot_end: 127, writable: true,  medium: ram, select_cc0: 0, select_cc32: 3 }
+  - { id: rom_e,    label: "TI ROM Bank A", wire_id: 0x05, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 4 }
+  - { id: rom_f,    label: "TI ROM Bank B", wire_id: 0x06, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 5 }
+  - { id: rom_g,    label: "TI ROM Bank C", wire_id: 0x07, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 6 }
+  - { id: rom_h,    label: "TI ROM Bank D", wire_id: 0x08, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 7 }
+  - { id: ti_rom_e, label: "TI ROM Bank E", wire_id: 0x09, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 8 }
+  - { id: ti_rom_f, label: "TI ROM Bank F", wire_id: 0x0A, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 9 }
+  - { id: ti_rom_g, label: "TI ROM Bank G", wire_id: 0x0B, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 10 }
+  - { id: ti_rom_h, label: "TI ROM Bank H", wire_id: 0x0C, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 11 }
+  - { id: ti_rom_i, label: "TI ROM Bank I", wire_id: 0x0D, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 12 }
+  - { id: ti_rom_j, label: "TI ROM Bank J", wire_id: 0x0E, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 13 }
+  - { id: ti_rom_k, label: "TI ROM Bank K", wire_id: 0x0F, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 14 }
+  - { id: ti_rom_l, label: "TI ROM Bank L", wire_id: 0x10, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 15 }
+  - { id: ti_rom_m, label: "TI ROM Bank M", wire_id: 0x11, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 16 }
+  - { id: ti_rom_n, label: "TI ROM Bank N", wire_id: 0x12, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 17 }
+  - { id: ti_rom_o, label: "TI ROM Bank O", wire_id: 0x13, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 18 }
+  - { id: ti_rom_p, label: "TI ROM Bank P", wire_id: 0x14, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 19 }
+  - { id: ti_rom_q, label: "TI ROM Bank Q", wire_id: 0x15, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 20 }
+  - { id: ti_rom_r, label: "TI ROM Bank R", wire_id: 0x16, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 21 }
+  - { id: ti_rom_s, label: "TI ROM Bank S", wire_id: 0x17, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 22 }
+  - { id: ti_rom_t, label: "TI ROM Bank T", wire_id: 0x18, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 23 }
+  - { id: ti_rom_u, label: "TI ROM Bank U", wire_id: 0x19, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 24 }
+  - { id: ti_rom_v, label: "TI ROM Bank V", wire_id: 0x1A, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 25 }
+  - { id: ti_rom_w, label: "TI ROM Bank W", wire_id: 0x1B, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 26 }
+  - { id: ti_rom_x, label: "TI ROM Bank X", wire_id: 0x1C, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 27 }
+  - { id: ti_rom_y, label: "TI ROM Bank Y", wire_id: 0x1D, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 28 }
+  - { id: ti_rom_z, label: "TI ROM Bank Z", wire_id: 0x1E, slot_start: 0, slot_end: 127, writable: false, medium: rom, select_cc0: 0, select_cc32: 29 }
+
+enum_extensions:
+  filter1.saturation:
+    - "High+Flw"
