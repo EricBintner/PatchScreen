@@ -225,7 +225,7 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
   const pts = [];
 
   if (kind === 'dinOuter') {
-    const backZ = Math.min(pA.z, pB.z) - 0.7;
+    const backZ = Math.min(pA.z, pB.z) - 0.54;
     const midX = (pA.x + pB.x) * 0.5;
     const sgn = pB.x < pA.x ? -1 : 1;
     pts.push(
@@ -238,7 +238,7 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
       pB.clone()
     );
   } else if (kind === 'dinInner') {
-    const backZ = Math.min(pA.z, pB.z) - 0.44;
+    const backZ = Math.min(pA.z, pB.z) - 0.34;
     const midX = (pA.x + pB.x) * 0.5;
     const sgn = pB.x > pA.x ? 1 : -1;
     pts.push(
@@ -251,7 +251,7 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
       pB.clone()
     );
   } else if (kind === 'din2Inner') {
-    const backZ = Math.min(pA.z, pB.z) - 0.44;
+    const backZ = Math.min(pA.z, pB.z) - 0.34;
     const midX = (pA.x + pB.x) * 0.5;
     const sgn = pB.x > pA.x ? 1 : -1;
     pts.push(
@@ -264,7 +264,7 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
       pB.clone()
     );
   } else if (kind === 'din2Outer') {
-    const backZ = Math.min(pA.z, pB.z) - 0.7;
+    const backZ = Math.min(pA.z, pB.z) - 0.54;
     const midX = (pA.x + pB.x) * 0.5;
     const sgn = pB.x < pA.x ? -1 : 1;
     pts.push(

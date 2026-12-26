@@ -31,24 +31,24 @@ Every visual and UX decision on `/setup/` traces back to six deliberate rules:
 - Earlier iterations behaved like a numbered assembly wizard (`01` → `04`, `← Prev` / `Next →`, keyboard arrow stepping). That format works brilliantly for hands-on tutorials, so we **preserved it at git commit `1df01b5`** as the starting template for a future **`/how-to/`** section.
 - `/setup/` deliberately removes step numbers, wizard arrows, and linear progression. Visitors jump directly into **finished, live studio scenarios** with working screens and active signal paths on frame one.
 
-### Rule 3 — Unmistakable 1:1 Screen-to-Synth Pairing & Central Hub Storytelling
-- Visual color cues pair each synth directly with its dedicated screen without needing paragraphs of explanation:
-  - **Synth 1 ↔ Laptop Screen:** Live resonant filter curve view.
-  - **Synth 2 ↔ Wireless iPad Screen:** Live 4-stage ADSR envelope view over local Wi-Fi—with **zero cables, ports, or dongles touching the iPad**.
+### Rule 3 — Clear Studio Roles (`Main Synth · MIDI Hub` vs. `Aux Synth · Wireless`)
+- Callouts use **studio roles instead of random synthesis parameters or `"Synth 1"` / `"Synth 2"` numbers** so the architecture is unmistakable on sight:
+  - **`Main Synth · MIDI Hub` (Laptop Screen):** Shows the computer physically wired to the MIDI hub box (`usb` + rear DIN) and running the main synth's 1:1 editor.
+  - **`Aux Synth · Wireless` (Wireless iPad Screen):** Shows that the auxiliary 19" rack synth plugs into the **same computer MIDI hub—never into the tablet**. Its 1:1 screen opens over local Wi-Fi with a wide open-air gap behind the synth's rear MIDI cables and **zero cables, ports, or dongles touching the iPad**.
 - One computer acts as the **MIDI Hub**, owning the physical MIDI ports once so extra synths, wireless screens, controllers, and your DAW share the rig cleanly without port fights.
 
-### Rule 4 — Musically Complete Rigs (The Rack Synth Completeness Rule)
-- A 19" rack synth has no built-in keyboard or pads. Showing a rack module sitting alone makes the studio feel unplayable and confuses musicians.
-- Whenever a **`Rack`** synth appears in *any* scenario (as Synth 1 or Synth 2), a playable controller—**MIDI Keyboard (`MIDI Keys`) by default, or an optional 4×4 MIDI Drum Pad (`Drum Pad`)**—automatically connects in front of it. On `Classic Synth`, picking `Rack` automatically hides the bare `Direct` option so the rig always makes musical sense.
+### Rule 4 — Musically Complete Rigs (Fixed Progressive Cast & Rack Completeness)
+- Rather than overwhelming visitors with form-factor pickers, `/setup/` follows **one curated progressive hardware cast** across the three scenarios: a classic **Keyboard synth** in Scenario 1 → adds a **19" Rack synth + wireless iPad** in Scenario 2 → adds a **DAW** in Scenario 3.
+- Because a 19" rack synth has no built-in keys or pads, showing one alone reads as unplayable. In Scenarios 2 and 3, the rack synth is **always fronted by a playable 50%-opacity controller**—**`MIDI Keys` by default, or an optional 4×4 `Drum Pad`**. Whatever controller you pick in Scenario 2 automatically carries over into Scenario 3.
 
 ### Rule 5 — 50% Contextual Opacity & Strategic Signal Color
 - Showing a complete studio creates a subtle design risk: extra gear can steal focus from PatchScreen itself. Our solution is strict visual hierarchy:
   - **100% Opacity (Hero Focus):** Classic synths and their 1:1 modern screens (plus the central `2-PORT MIDI` hub at `92%–100%`).
   - **50% Opacity (Supporting Context):** Out-of-scope studio essentials—**`MIDI Keys` / `Drum Pad` controllers, `Direct Audio`, and the `DAW`**—render softly at half opacity with matching muted callout chips (`58%`). You immediately understand how the whole studio works without the supporting gear competing for attention.
-- **Restrained Signal Color:** Settled physical cables stay calm graphite (`#1E2228`). Vermilion (`#D94E28`) is reserved for primary hardware MIDI sync and Synth 1's filter readout; cyan (`#1496B8` / `#29B6D8`) is reserved for wireless UI waves, hub-routed controllers, the virtual DAW link, and Synth 2's envelope readout.
+- **Restrained Signal Color:** Settled physical cables stay calm graphite (`#1E2228`). Vermilion (`#D94E28`) is reserved for primary hardware MIDI sync and the main synth's readout; cyan (`#1496B8` / `#29B6D8`) is reserved for wireless UI waves, hub-routed controllers, the virtual DAW link, and the aux synth's wireless readout.
 
 ### Rule 6 — Radical Anti-Redundancy & Large-Screen Breathing Room
-- **Say Less:** The signal legend uses **dots + plain roles only** (`MIDI` · `Wireless UI & Controllers`)—UI copy never spells out color names like `"vermilion"` or `"cyan"`, or camera jargon like `"ortho"`, `"detail"`, or `"overhead"`. Hardware decks are intentionally wordless, callouts stay single-line, and duplicate button rows were cut entirely.
+- **Say Less:** The signal legend uses **dots + plain roles only** (`MIDI` · `Wireless UI & Controllers`)—UI copy never spells out color names like `"vermilion"` or `"cyan"`, camera jargon like `"ortho"`, `"detail"`, or `"overhead"`, or generic labels like `"Synth 1"` / `"Synth 2"`. Hardware decks are intentionally wordless, callouts stay single-line and high-signal (self-obvious `MIDI Keys` / `Drum Pad` labels are omitted so keys and pads stay completely uncovered), and redundant chrome—the `Groovebox | Rack | Keys` switcher, duplicate header scenario buttons, and bottom-left title repeat—was removed.
 - **Scale Space, Not Chunkiness:** On phones (`390px`), framing stays tight and legible with zero horizontal overflow. On laptops and large/ultrawide desktops (`1280px → 2560px+`), the canvas fills the available width and devices naturally spread farther apart on the drafting desk—giving breathing room without stretching or distorting hardware proportions.
 
 ---
@@ -59,14 +59,13 @@ All three scenarios live inside one shared interactive scene ([`site/src/setup/s
 
 | Scenario | Live Headline | Variation Pills | What It Demonstrates |
 | :--- | :--- | :--- | :--- |
-| **`Classic Synth`** | *"A complete UI for your classic synth."* | `Direct` *(hidden on Rack)* · `MIDI Keys` · `Drum Pad` | One synth paired 1:1 with a modern filter screen right behind it. `Direct Audio` sits at `50%` opacity going straight to speakers; adding a controller (or switching to `Rack`) brings in a `50%` MIDI keyboard or 4×4 drum pad out front. |
-| **`Local Devices`** | *"Add linked MIDI instruments on other local devices."* | `MIDI Keys` · `Drum Pad` | Two synths sharing one central `2-PORT MIDI` hub. Synth 1 pairs with the laptop screen; Synth 2 pairs with a **100% cable-free wireless iPad** over local Wi-Fi. Any `Rack` synth automatically gets a `50%` front controller routed cleanly through the open center aisle (never near the iPad). |
-| **`DAW & Studio`** | *"Connect to your DAW just like always—with modern synth UIs at your fingertips."* | `Studio` · `Rear Ports` | Shows how PatchScreen drops into a full DAW rig. The `DAW` and front controller sit at `50%` opacity while both synths and their 1:1 screens remain crisp at `100%`. **`Rear Ports`** swings around behind the hardware and fades front occluders so all four symmetric rear MIDI loops are unmistakably clear. |
+| **`Classic Synth`** | *"A complete UI for your classic synth."* | *(none)* | One classic **Keyboard synth** connected once to the computer's MIDI hub (`Main Synth · MIDI Hub`) through a single `MIDI I/F`. `Direct Audio` sits at `50%` opacity going straight to speakers. Zero sub-buttons—just the core idea. |
+| **`Local Devices`** | *"Add linked MIDI instruments on other local devices."* | `MIDI Keys` · `Drum Pad` | Keeps the keyboard synth and laptop (`Main Synth · MIDI Hub`), upgrades to `2-PORT MIDI`, and adds a **19" Rack aux synth** plugged into the same hub—never into the tablet. **`Aux Synth · Wireless`** floats over local Wi-Fi behind a wide open-air gap clear of the rear MIDI cables. A `50%` front controller (`MIDI Keys` or `4×4` `Drum Pad`, no covering chip) routes cleanly through the open center aisle. |
+| **`DAW & Studio`** | *"Connect to your DAW just like always—with modern synth UIs at your fingertips."* | `Studio` · `Rear Ports` | Carries over the controller chosen in Scenario 2 and adds the **`DAW`** at `50%` opacity while `Main Synth · MIDI Hub` and `Aux Synth · Wireless` stay crisp at `100%`. **`Rear Ports`** swings around behind the hardware and fades front occluders so **`Main Synth`** and **`Aux Synth`** rear MIDI loops are unmistakably clear. |
 
 ### Interactive Controls Around the Stage
 - **Top-Left (`2D | 3D`):** Always-direct toggle flipping between flat graphic projection and interactive drag-to-orbit 3D.
-- **Top-Right (`Groovebox | Rack | Keys`):** Swaps Synth 1's physical form factor live (Synth 2 automatically pairs to a complementary shape so dual rigs stay visually diverse).
-- **Bottom Bar & Right Rail:** Named scenario tabs (`Classic Synth`, `Local Devices`, `DAW & Studio`) jump instantaneously in any order—no forced sequence.
+- **Bottom-Center Scenario Switcher (`Classic Synth | Local Devices | DAW & Studio`):** One compact pill bar jumping directly between complete setups in any order—no top-right form-factor switcher, no duplicate header scenario buttons, and no repeated bottom-left scenario title.
 
 ---
 
@@ -78,7 +77,7 @@ How `/setup/` moved from an initial proof of concept to the current showcase:
 - **`1df01b5` — Dual-Synth + iPad Wiring Manual *(Parked for `/how-to/`)*:** Added the second synth, `2-PORT MIDI`, cable-free wireless iPad, and step-by-step wiring walkthrough (`$5` dongle warning, rear `OUT → IN` crossover). Preserved untouched in git history as our blueprint for future `/how-to/` guides.
 - **`d2d47af` — Initial Plan & Architecture Doc:** Documented the WebGL visual grammar, camera blend math, and prioritized `/how-to/` animated recipe backlog in [SETUP-AND-HOWTO-WEBGL-PLAN.md](SETUP-AND-HOWTO-WEBGL-PLAN.md).
 - **`84c3af6` — Storytelling Pivot, Declutter & Large-Screen Scaling:** Replaced wiring chores with 1:1 screen pairing, removed redundant copy/stickers/color words, added the `2D | 3D` toggle, and introduced responsive desk spacing for large desktop and ultrawide monitors.
-- **Current Working Tree (Phase 7) — 3-Scenario Showcase:** Removed linear `← Prev` / `Next →` wizard chrome, introduced the non-linear 3-scenario layout, added the 4×4 `Drum Pad` controller and **Rack Completeness Rule**, established **50% contextual opacity** for supporting gear, routed the right controller cleanly in front of `2-PORT MIDI`, tightened Wi-Fi arc clearance, and removed `"Overhead"` variation pills (pills represent hardware/rig choices or port inspection only, keeping `2D | 3D` always consistent).
+- **Phase 7 (Live on `/setup/`) — Focused Progressive 3-Scenario Showcase:** Removed linear `← Prev` / `Next →` wizard chrome, `"Overhead"` camera-mode pills, the `Groovebox | Rack | Keys` switcher, duplicate header scenario buttons, bottom-left title repeats, and self-obvious controller callout chips. Established a single centered Scenario Switcher bar, one curated progressive hardware cast (`Keyboard` → `+19" Rack, 50% controller & wireless iPad` → `+50% DAW`) with `controllerVariant` carry-over and **50% contextual opacity**, role-based labels (**`Main Synth · MIDI Hub`** / **`Aux Synth · Wireless`** replacing parameter/number labels), crisp `usb` hub links (`0.95`), and tightened rear DIN loops widening the open-air gap before the wireless iPad.
 
 ---
 
@@ -104,4 +103,4 @@ Every future `/setup/` or `/how-to/` update must preserve these realities:
 1. **First-5-Second Clarity:** Do the three headlines immediately explain *what PatchScreen does* without needing technical MIDI background?
 2. **50% Opacity Hierarchy:** Does dimming `MIDI Keys` / `Drum Pad`, `Direct Audio`, and `DAW` make the hero **Synth + 1:1 Screen** pop naturally—or does any muted device feel too faint/too loud?
 3. **Framing Across Devices:** Does desk spacing feel balanced on phone (`390×844`), laptop (`1440×900`), and large desktop (`2200×1240+`)?
-4. **Minor Label Polish:** On 3/4 `Classic Synth` `Rack` views, the muted `MIDI Keys` / `Drum Pad` callout sits slightly over the upper edge of the faded keys/pads. Let us know if nudging it forward below the controller edge reads cleaner.
+4. **Fixed Progressive Cast vs. Pickers:** Does walking `Keyboard synth` → `+19" Rack, controller & wireless iPad` → `+DAW` tell the full story immediately without missing the removed `Groovebox | Rack | Keys` switcher?

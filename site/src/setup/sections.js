@@ -23,50 +23,28 @@ export const CABLE_IDS = [
   'dawVirtual',
 ];
 
-export const SYNTH_FORM_FACTORS = [
-  { id: 'groovebox', label: 'Groovebox', shortLabel: 'Groovebox' },
-  { id: 'rack', label: 'Rack', shortLabel: 'Rack' },
-  { id: 'keyboard', label: 'Keys', shortLabel: 'Keys' },
-];
-
-export function normalizeSynthFormFactor(id) {
-  const match = SYNTH_FORM_FACTORS.find((item) => item.id === id);
-  return match ? match.id : 'groovebox';
-}
-
-export function getComplementarySynthFormFactor(primaryId) {
-  const normalized = normalizeSynthFormFactor(primaryId);
-  if (normalized === 'groovebox') return 'rack';
-  if (normalized === 'rack') return 'keyboard';
-  return 'groovebox';
-}
-
 export const SECTIONS = [
   {
     id: 'classic-synth',
     shortLabel: 'Classic Synth',
-    eyebrow: 'Scenario · Single Synth',
+    eyebrow: 'Scenario · Main Synth',
     title: 'A complete UI for your classic synth.',
     description:
-      'Give any hardware synth a dedicated 1:1 screen right behind it. Every hidden filter, envelope, and patch opens up clearly—while analog audio goes straight to your speakers.',
+      'Connect your main synth to your computer’s MIDI hub once. A dedicated 1:1 editor opens right behind the hardware—while analog audio goes straight to your speakers.',
     detailView: {
       id: 'classic-3d',
       label: '3D',
       trigger: 'clickable',
     },
-    subsections: [
-      { id: 'controller-auto', label: 'Direct', hideWhenRack: true },
-      { id: 'controller-keys', label: 'MIDI Keys' },
-      { id: 'controller-pad', label: 'Drum Pad' },
-    ],
+    subsections: [],
   },
   {
     id: 'local-devices',
     shortLabel: 'Local Devices',
-    eyebrow: 'Scenario · Multi-Device',
+    eyebrow: 'Scenario · Aux & Wireless',
     title: 'Add linked MIDI instruments on other local devices.',
     description:
-      'Connect additional synths through one computer and open dedicated 1:1 screens on a local iPad or second display over Wi-Fi—each instrument keeps its own hands-on view.',
+      'Your aux synth plugs into the same computer MIDI hub—never into the tablet. Open its dedicated 1:1 UI on a wireless iPad or any local screen over Wi-Fi with zero cables attached.',
     detailView: {
       id: 'local-3d',
       label: '3D',
@@ -83,7 +61,7 @@ export const SECTIONS = [
     eyebrow: 'Scenario · DAW Workflow',
     title: 'Connect to your DAW just like always—with modern synth UIs at your fingertips.',
     description:
-      'Keep your DAW and MIDI controllers wired the way you work today. Your DAW sequences tracks without port conflicts while every synth keeps a live 1:1 interface beside you.',
+      'Your computer stays the central MIDI hub for your DAW, controllers, and synths—sequencing tracks without port conflicts while main and wireless aux UIs stay live beside you.',
     detailView: {
       id: 'daw-3d',
       label: '3D',

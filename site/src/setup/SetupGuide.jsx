@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  SECTIONS,
-  SYNTH_FORM_FACTORS,
-  getComplementarySynthFormFactor,
-} from './sections';
+import { SECTIONS } from './sections';
 import { computeStageSpread, resolveScenePose } from './sceneState';
 import { SetupCanvas } from './SetupCanvas';
 import { SetupStaticFallback } from './SetupStaticFallback';
@@ -20,36 +16,15 @@ function getInitialSubsectionMap() {
   return map;
 }
 
-function getEffectiveSubsectionId(section, rawSubId, synthFormFactor) {
-  if (
-    section?.id === 'classic-synth' &&
-    synthFormFactor === 'rack' &&
-    rawSubId === 'controller-auto'
-  ) {
-    return 'controller-keys';
-  }
-  return rawSubId;
-}
-
-function getVisibleSubsections(section, synthFormFactor) {
-  if (!Array.isArray(section?.subsections)) return [];
-  return section.subsections.filter(
-    (sub) => !(sub.hideWhenRack && synthFormFactor === 'rack'),
-  );
-}
-
 /**
- * Non-linear 3-Scenario World B Studio Showcase (/setup/).
- * Rack Completeness + 50% contextual opacity hierarchy + responsive large-screen spread.
+ * Focused progressive 3-Scenario World B Studio Showcase (/setup/).
+ * Fixed cast: Classic Keyboard -> +19" Rack & Wireless iPad -> +50% DAW.
  */
 export function SetupGuide() {
   const [activeSectionId, setActiveSectionId] = useState(SECTIONS[0].id);
   const [subsectionBySection, setSubsectionBySection] = useState(getInitialSubsectionMap);
   const [detailActive, setDetailActive] = useState(false);
-  const [synthFormFactor, setSynthFormFactor] = useState('groovebox');
   const [stageSpread, setStageSpread] = useState(0);
-
-  const synth2FormFactor = getComplementarySynthFormFactor(synthFormFactor);
 
   // SSR-safe: false in Node so prerendered HTML emits SetupStaticFallback cleanly.
   const [motionOk, setMotionOk] = useState(
@@ -113,12 +88,10 @@ export function SetupGuide() {
     () => SECTIONS.find((s) => s.id === activeSectionId) || SECTIONS[0],
     [activeSectionId],
   );
-  const activeSubsectionId = getEffectiveSubsectionId(
-    activeSection,
-    subsectionBySection[activeSectionId],
-    synthFormFactor,
-  );
+  const activeSubsectionId = subsectionBySection[activeSectionId] || null;
   const activeSubObj = activeSection.subsections?.find((s) => s.id === activeSubsectionId);
+  const controllerVariant =
+    subsectionBySection['local-devices'] === 'rack-pad' ? 'drumpad' : 'keyboard';
 
   const pose = useMemo(
     () =>
@@ -126,8 +99,7 @@ export function SetupGuide() {
         sectionId: activeSectionId,
         subsectionId: activeSubsectionId,
         detailActive: Boolean(activeSection.detailView) && detailActive,
-        synthFormFactor,
-        synth2FormFactor,
+        controllerVariant,
         spread: stageSpread,
       }),
     [
@@ -135,8 +107,7 @@ export function SetupGuide() {
       activeSubsectionId,
       activeSection.detailView,
       detailActive,
-      synthFormFactor,
-      synth2FormFactor,
+      controllerVariant,
       stageSpread,
     ],
   );
@@ -260,56 +231,12 @@ export function SetupGuide() {
               sectionId={activeSectionId}
               subsectionId={activeSubsectionId}
               detailActive={Boolean(pose.detailActive)}
-              synthFormFactor={synthFormFactor}
-              synth2FormFactor={synth2FormFactor}
+              controllerVariant={controllerVariant}
             />
           )}
 
-          {/* Top-right compact Synth Form-Factor Switcher (clear of top-left 2D | 3D toggle on 390px) */}
-          <div
-            role="group"
-            aria-label="Synth form factor"
-            className="absolute top-4 right-4 lg:top-5 lg:right-5 z-30 inline-flex items-center rounded-[4px] border border-hairline-strong/80 bg-canvas/92 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)]"
-          >
-            {SYNTH_FORM_FACTORS.map((ff) => {
-              const isFfActive = synthFormFactor === ff.id;
-              return (
-                <button
-                  key={ff.id}
-                  type="button"
-                  onClick={() => setSynthFormFactor(ff.id)}
-                  aria-pressed={isFfActive}
-                  className={`px-1.5 py-0.5 sm:px-2 sm:py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.04em] uppercase transition-colors ${
-                    isFfActive
-                      ? 'bg-ink text-canvas font-semibold'
-                      : 'text-ink-secondary hover:text-ink'
-                  }`}
-                >
-                  <span className="sm:hidden">{ff.shortLabel}</span>
-                  <span className="hidden sm:inline">{ff.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Bottom Scenario Switcher Bar */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-center justify-center sm:justify-between gap-3 px-3 py-3 lg:px-6 lg:py-4 bg-gradient-to-t from-canvas via-canvas/90 to-transparent">
-            <div className="hidden sm:flex items-center gap-2 min-w-0">
-              <span className="font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-ink truncate">
-                {activeSection.shortLabel}
-              </span>
-              {activeSubObj && (
-                <>
-                  <span className="text-hairline-strong font-mono text-[11px]" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="font-mono text-[11px] uppercase tracking-[0.05em] text-ink-secondary truncate">
-                    {activeSubObj.label}
-                  </span>
-                </>
-              )}
-            </div>
-
+          {/* Single Centered Scenario Switcher Pill Bar */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex items-center justify-center px-3 py-3 lg:px-6 lg:py-4 bg-gradient-to-t from-canvas via-canvas/90 to-transparent">
             <div
               role="group"
               aria-label="Studio scenarios"
@@ -323,7 +250,7 @@ export function SetupGuide() {
                     type="button"
                     onClick={() => selectSection(sec.id, { scroll: true })}
                     aria-pressed={isActive}
-                    className={`px-2 sm:px-2.5 py-1 rounded-[3px] font-mono text-[10px] sm:text-[10.5px] tracking-[0.03em] whitespace-nowrap transition-colors ${
+                    className={`px-2.5 sm:px-3 py-1 rounded-[3px] font-mono text-[10px] sm:text-[10.5px] tracking-[0.03em] whitespace-nowrap transition-colors ${
                       isActive
                         ? 'bg-ink text-canvas font-semibold'
                         : 'text-ink-secondary hover:text-ink'
@@ -339,7 +266,7 @@ export function SetupGuide() {
 
         {/* 3-Scenario Story Column */}
         <div className="relative z-10 px-5 sm:px-8 lg:px-8 xl:px-10 2xl:px-12 pb-20">
-          {/* Editorial Header + Named Scenario Switcher + Dot-Only Signal Legend */}
+          {/* Minimal Editorial Header + Dot-Only Signal Legend */}
           <div className="pt-8 pb-6 lg:pt-10 border-b border-hairline">
             <p className="eyebrow">Studio Scenarios</p>
             <h1 className="mt-2 text-3xl sm:text-4xl font-bold tracking-[var(--tracking-display)] leading-[1.06] text-ink">
@@ -348,33 +275,11 @@ export function SetupGuide() {
               for classic synths.
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-ink-secondary max-w-[30rem]">
-              Explore complete studio setups—from a single synth or rack module to wireless local screens and full DAW integration.
+              Explore complete studio setups—from a single synth to wireless local screens and full DAW integration.
             </p>
 
-            {/* Named Scenario Rail */}
-            <nav aria-label="Studio scenarios" className="mt-6 flex items-center gap-1.5 flex-wrap">
-              {SECTIONS.map((sec) => {
-                const isActive = sec.id === activeSectionId;
-                return (
-                  <button
-                    key={sec.id}
-                    type="button"
-                    onClick={() => selectSection(sec.id, { scroll: true })}
-                    aria-pressed={isActive}
-                    className={`h-8 px-3 rounded-[4px] border font-mono text-xs transition-colors ${
-                      isActive
-                        ? 'bg-ink text-canvas border-ink font-semibold'
-                        : 'bg-canvas text-ink-secondary border-hairline-strong/80 hover:border-ink hover:text-ink'
-                    }`}
-                  >
-                    {sec.shortLabel}
-                  </button>
-                );
-              })}
-            </nav>
-
             {/* Dot-only Signal Legend (no color names) */}
-            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono text-ink-secondary">
+            <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-mono text-ink-secondary">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#D94E28] shrink-0" aria-hidden="true" />
                 <span>MIDI</span>
@@ -390,12 +295,8 @@ export function SetupGuide() {
           <ul ref={listRef} className="divide-y divide-hairline">
             {SECTIONS.map((section) => {
               const isActive = section.id === activeSectionId;
-              const selectedSub = getEffectiveSubsectionId(
-                section,
-                subsectionBySection[section.id],
-                synthFormFactor,
-              );
-              const visibleSubs = getVisibleSubsections(section, synthFormFactor);
+              const selectedSub = subsectionBySection[section.id];
+              const hasSubs = Array.isArray(section.subsections) && section.subsections.length > 0;
 
               return (
                 <li
@@ -427,14 +328,14 @@ export function SetupGuide() {
                     {section.description}
                   </p>
 
-                  {/* Scenario Variation Pills */}
-                  {visibleSubs.length > 0 && (
+                  {/* Minimal Scenario Pills (omitted when empty, e.g., Classic Synth) */}
+                  {hasSubs && (
                     <div
                       className="mt-5 flex flex-wrap gap-2"
                       role="group"
                       aria-label={`${section.shortLabel} views`}
                     >
-                      {visibleSubs.map((sub) => {
+                      {section.subsections.map((sub) => {
                         const isSubActive = selectedSub === sub.id;
                         return (
                           <button

@@ -7,11 +7,11 @@ All copy and links match the actual `v0.1 Alpha` repo state ([`../docs/CUSTOMER-
 ## Routes (Vite MPA)
 
 - **`/` (`index.html`)** — 5-stop pinned scroll story (`hero`, `screen`, `edit`, `recall`, `close`) linking directly to `/setup/`, GitHub (`EricBintner/PatchScreen`), `SYNTHS.md`, Synth Requests, and `SPEC.md`. Loads **0 KB** of WebGL.
-- **`/setup/` (`setup/index.html`)** — Non-linear **3-Scenario World B WebGL showcase** (`three@0.188.0`, dynamically imported only on `/setup/`) with responsive large-screen spatial scaling:
-  - **`Classic Synth`** — One synth paired 1:1 with a live Filter Curve screen; `Direct Audio` sits at **50% opacity**. Switching to `Rack` automatically adds a **50% opacity** `MIDI Keys` or `4×4` `Drum Pad` controller out front (**Rack Completeness Rule**).
-  - **`Local Devices`** — Two synths sharing one central `2-PORT MIDI` hub with a **100% cable-free wireless iPad** (Filter Curve vs. 4-stage ADSR Envelope) and automatic front controller on any `Rack` synth.
-  - **`DAW & Studio`** — Full studio rig showing a **50% opacity** `DAW` and front controller alongside **100% opacity** hero synths and 1:1 screens, plus the 3D `Rear Ports` view exposing all four symmetric DIN loops.
-  - Features an always-direct **`2D | 3D`** toggle (bounded drag-to-orbit in 3D), live **`Groovebox | Rack | Keys`** switcher, bottom **Scenario Switcher bar**, variation pills restricted to hardware/rig choices (`Direct`, `MIDI Keys`, `Drum Pad`) or port inspection (`Rear Ports` — no `"Overhead"` camera-mode pills), dot-only signal legend, single-line chips (muted at `0.58` opacity on `50%` supporting gear), and inline SVG fallbacks for SSR prerendering, `prefers-reduced-motion`, and no-WebGL environments.
+- **`/setup/` (`setup/index.html`)** — Focused progressive **3-Scenario World B WebGL showcase** (`three@0.188.0`, dynamically imported only on `/setup/`) with responsive large-screen spatial scaling:
+  - **`Classic Synth`** — Classic **Keyboard synth** connected once to the computer's MIDI hub (`Main Synth · MIDI Hub`) through a single `MIDI I/F`, plus **50% opacity** `Direct Audio` (zero sub-buttons).
+  - **`Local Devices`** — Keeps the main keyboard rig, upgrades to `2-PORT MIDI`, and adds a **19" Rack aux synth** with a **100% cable-free wireless iPad** (`Aux Synth · Wireless`, wide open-air gap clear of rear DIN cables) and **50% opacity** front controller (`MIDI Keys` · `Drum Pad`).
+  - **`DAW & Studio`** — Carries over the chosen controller from Scenario 2 and adds a **50% opacity** `DAW` alongside `Main Synth · MIDI Hub` and `Aux Synth · Wireless` (`Studio` · 3D `Rear Ports`: `Main Synth` / `Aux Synth`).
+  - Features an always-direct top-left **`2D | 3D`** toggle (bounded drag-to-orbit in 3D), one centered bottom **Scenario Switcher bar**, dot-only signal legend, high-signal single-line chips (no controller chips covering keys/pads; muted at `0.58` opacity on `50%` supporting gear), and inline SVG fallbacks for SSR prerendering, `prefers-reduced-motion`, and no-WebGL environments.
 
 > **Earlier Wiring Manual Template:** Git commit `1df01b5` preserves the earlier 2-guide step-by-step wiring manual (`Single Synth` + `Two Synths + iPad`, `$5` cable check, rear `OUT → IN` crossover plumbing, `← Prev` / `Next →` navigation) as a parked starting point for the future **`/how-to/`** section.
 
@@ -21,18 +21,18 @@ For **external reviewer context** (founder intentions, creative rules, and revie
 
 ```text
 src/setup/
-├── sections.js                # 9 ACTOR_IDS, 10 CABLE_IDS, SYNTH_FORM_FACTORS, 3 non-linear SECTIONS
-├── sceneState.js              # Pure resolveScenePose(), computeStageSpread(), computeBlendedProjectionMatrix()
-├── SetupGuide.jsx             # Split stage, named scenario rail + bottom switcher, dot-only legend, CTA
-├── SetupCanvas.jsx            # Lazy Three.js wrapper, 2D | 3D toggle, drag-orbit, muted DOM chip pool
-├── SetupStaticFallback.jsx    # 3-scenario World B SVG fallback (0.5 opacity gear, SSR/reduced motion)
+├── sections.js                # 9 ACTOR_IDS, 10 CABLE_IDS, 3 fixed-cast SECTIONS (no SYNTH_FORM_FACTORS)
+├── sceneState.js              # Pure resolveScenePose(controllerVariant, spread), computeBlendedProjectionMatrix()
+├── SetupGuide.jsx             # Split stage, single centered bottom Scenario Switcher, dot-only legend, CTA
+├── SetupCanvas.jsx            # Lazy Three.js wrapper, direct 2D | 3D toggle, drag-orbit, muted DOM chip pool
+├── SetupStaticFallback.jsx    # Fixed-cast 3-scenario World B SVG fallback (0.5 opacity gear, no ctrl chips)
 ├── webgl/
 │   ├── materials.js           # World B + cyan PALETTE, HLR fills, thick edges & hull/cable shaders
 │   ├── actors.js              # 9 procedural actors (+ 4×4 drumpad variant), dual OLED readouts & rear math
 │   ├── cables.js              # 10 CatmullRom routes, front-aisle keysRight, narrowed Wi-Fi arcs, 36×36 grid
 │   └── createSetupEngine.js   # GSAP tweens, variant forwarding, muted anchor sig, aspect auto-fit & dispose()
 └── __tests__/
-    └── sections.test.js       # 3-scenario, Rack Completeness, 50% opacity, spread, matrix, tablet & jargon/'overhead' lint
+    └── sections.test.js       # Fixed cast, role callouts, Rack Completeness, carry-over, 50% opacity, spread, NDC & lint
 ```
 
 ## Commands

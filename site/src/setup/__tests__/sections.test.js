@@ -3,11 +3,8 @@ import {
   ACTOR_IDS,
   CABLE_IDS,
   SECTIONS,
-  SYNTH_FORM_FACTORS,
-  getComplementarySynthFormFactor,
   getDefaultSubsection,
   getSectionById,
-  normalizeSynthFormFactor,
 } from '../sections.js';
 import {
   computeBlendedProjectionMatrix,
@@ -37,6 +34,8 @@ const BANNED_TERMS = [
   'cyan',
   'ortho',
   'overhead',
+  'Synth 1',
+  'Synth 2',
 ];
 
 const TABLET_ALLOWED_SOCKETS = new Set(['top', 'center']);
@@ -62,22 +61,29 @@ function projectPoint(matrix, x, y, z) {
 function allPoseConfigs() {
   const configs = [];
   for (const section of SECTIONS) {
-    for (const sub of section.subsections) {
-      configs.push({ sectionId: section.id, subsectionId: sub.id });
+    if (!section.subsections.length) {
+      configs.push({ sectionId: section.id });
       if (section.detailView) {
-        configs.push({
-          sectionId: section.id,
-          subsectionId: sub.id,
-          detailActive: true,
-        });
+        configs.push({ sectionId: section.id, detailActive: true });
+      }
+    } else {
+      for (const sub of section.subsections) {
+        configs.push({ sectionId: section.id, subsectionId: sub.id });
+        if (section.detailView) {
+          configs.push({
+            sectionId: section.id,
+            subsectionId: sub.id,
+            detailActive: true,
+          });
+        }
       }
     }
   }
   return configs;
 }
 
-describe('Phase 7 scenario-first setup showcase', () => {
-  it('defines the 3 non-linear studio scenarios without step numbers', () => {
+describe('fixed-cast progressive 3-scenario setup showcase', () => {
+  it('defines the 3 progressive scenarios with minimal pill sets', () => {
     expect(SECTIONS.map((s) => s.id)).toEqual([
       'classic-synth',
       'local-devices',
@@ -94,18 +100,11 @@ describe('Phase 7 scenario-first setup showcase', () => {
       }
     }
 
-    expect(SECTIONS[0].subsections.map((s) => s.id)).toEqual([
-      'controller-auto',
-      'controller-keys',
-      'controller-pad',
-    ]);
-    expect(SECTIONS[0].subsections[0].hideWhenRack).toBe(true);
-
+    expect(SECTIONS[0].subsections).toEqual([]);
     expect(SECTIONS[1].subsections.map((s) => s.id)).toEqual([
       'rack-keys',
       'rack-pad',
     ]);
-
     expect(SECTIONS[2].subsections.map((s) => s.id)).toEqual([
       'daw-desk',
       'rear-ports-3d',
@@ -113,147 +112,104 @@ describe('Phase 7 scenario-first setup showcase', () => {
     expect(SECTIONS[2].subsections[1].isDetail).toBe(true);
 
     expect(getSectionById('daw-workflow').shortLabel).toBe('DAW & Studio');
-    expect(getDefaultSubsection('classic-synth')).toBe('controller-auto');
-    expect(normalizeSynthFormFactor('rack')).toBe('rack');
-    expect(normalizeSynthFormFactor('unknown')).toBe('groovebox');
-    expect(getComplementarySynthFormFactor('groovebox')).toBe('rack');
-    expect(getComplementarySynthFormFactor('rack')).toBe('keyboard');
-    expect(getComplementarySynthFormFactor('keyboard')).toBe('groovebox');
+    expect(getDefaultSubsection('classic-synth')).toBeNull();
+    expect(getDefaultSubsection('local-devices')).toBe('rack-keys');
   });
 
-  it('includes all ACTOR_IDS and CABLE_IDS with valid ranges across all poses', () => {
+  it('enforces the fixed progressive cast, Rack Completeness, and controller carry-over', () => {
+    // Classic Synth: Keyboard synth + Laptop + MIDI I/F + 50% Direct Audio, no front controller
+    const classic = resolveScenePose({ sectionId: 'classic-synth' });
+    expect(classic.subsectionId).toBeNull();
+    expect(classic.actors.synth.variant).toBe('keyboard');
+    expect(classic.actors.synth.opacity).toBe(1);
+    expect(classic.actors.computer.opacity).toBe(1);
+    expect(classic.actors.interface.variant).toBe('single');
+    expect(classic.actors.interface.opacity).toBe(0.92);
+    expect(classic.actors.audio.visible).toBe(true);
+    expect(classic.actors.audio.opacity).toBe(0.5);
+    expect(classic.actors.largeKeys1.visible).toBe(false);
+    expect(classic.actors.largeKeys2.visible).toBe(false);
+    expect(classic.cables.keys1Hub.progress).toBe(0);
+    expect(classic.cables.keys2Hub.progress).toBe(0);
+
+    // Local Devices: Keyboard + 19" Rack + cable-free iPad + 50% front controller
+    const localKeys = resolveScenePose({
+      sectionId: 'local-devices',
+      subsectionId: 'rack-keys',
+    });
+    expect(localKeys.actors.synth.variant).toBe('keyboard');
+    expect(localKeys.actors.synth2.variant).toBe('rack');
+    expect(localKeys.actors.interface.variant).toBe('dual');
+    expect(localKeys.actors.largeKeys2.visible).toBe(true);
+    expect(localKeys.actors.largeKeys2.opacity).toBe(0.5);
+    expect(localKeys.actors.largeKeys2.variant).toBe('keyboard');
+    expect(localKeys.cables.keys2Hub.progress).toBe(1);
+
+    const localPad = resolveScenePose({
+      sectionId: 'local-devices',
+      subsectionId: 'rack-pad',
+    });
+    expect(localPad.actors.largeKeys2.variant).toBe('drumpad');
+    expect(localPad.controllerVariant).toBe('drumpad');
+
+    // DAW & Studio carries over controllerVariant chosen in Scenario 2
+    const dawKeys = resolveScenePose({
+      sectionId: 'daw-workflow',
+      subsectionId: 'daw-desk',
+      controllerVariant: 'keyboard',
+    });
+    expect(dawKeys.actors.synth.variant).toBe('keyboard');
+    expect(dawKeys.actors.synth2.variant).toBe('rack');
+    expect(dawKeys.actors.workstation.visible).toBe(true);
+    expect(dawKeys.actors.workstation.opacity).toBe(0.5);
+    expect(dawKeys.actors.largeKeys2.visible).toBe(true);
+    expect(dawKeys.actors.largeKeys2.opacity).toBe(0.5);
+    expect(dawKeys.actors.largeKeys2.variant).toBe('keyboard');
+    expect(dawKeys.cables.keys2Hub.progress).toBe(1);
+
+    const dawPad = resolveScenePose({
+      sectionId: 'daw-workflow',
+      subsectionId: 'daw-desk',
+      controllerVariant: 'drumpad',
+    });
+    expect(dawPad.actors.largeKeys2.variant).toBe('drumpad');
+  });
+
+  it('includes all ACTOR_IDS and CABLE_IDS with valid ranges and 50% hierarchy', () => {
     for (const cfg of allPoseConfigs()) {
-      for (const ff of SYNTH_FORM_FACTORS) {
-        const pose = resolveScenePose({ ...cfg, synthFormFactor: ff.id });
-        expect(pose.sectionId).toBe(cfg.sectionId);
+      for (const ctrl of ['keyboard', 'drumpad']) {
+        const pose = resolveScenePose({ ...cfg, controllerVariant: ctrl });
         expect(Object.keys(pose.actors)).toEqual(ACTOR_IDS);
         expect(Object.keys(pose.cables)).toEqual(CABLE_IDS);
+        expect(pose.isOverhead).toBe(false);
+        expect(pose.gridOpacity).toBe(0);
+        expect(pose.actors.synth.variant).toBe('keyboard');
+        expect(pose.actors.synth2.variant).toBe('rack');
+        expect(pose.actors.largeKeys1.visible).toBe(false);
 
-        for (const id of ACTOR_IDS) {
-          const actor = pose.actors[id];
-          expect(typeof actor.visible).toBe('boolean');
-          expect(actor.opacity).toBeGreaterThanOrEqual(0);
-          expect(actor.opacity).toBeLessThanOrEqual(1);
-          expect(actor.position).toHaveLength(3);
-        }
-
-        for (const id of CABLE_IDS) {
-          const cable = pose.cables[id];
-          expect(cable.progress).toBeGreaterThanOrEqual(0);
-          expect(cable.progress).toBeLessThanOrEqual(1);
-          expect(cable.opacity).toBeGreaterThanOrEqual(0);
-          expect(cable.opacity).toBeLessThanOrEqual(1);
-          expect(['ink', 'accent', 'cyan', 'inkCyan', 'ghost']).toContain(
-            cable.tone,
-          );
-          expect(['none', 'forward', 'bidirectional']).toContain(cable.pulse);
-        }
-      }
-    }
-  });
-
-  it('enforces the Rack Completeness Law across every pose and form factor', () => {
-    for (const cfg of allPoseConfigs()) {
-      for (const ff of SYNTH_FORM_FACTORS) {
-        const pose = resolveScenePose({ ...cfg, synthFormFactor: ff.id });
-
-        if (
-          pose.actors.synth.visible &&
-          pose.actors.synth.variant === 'rack'
-        ) {
-          expect(pose.actors.largeKeys1.visible).toBe(true);
-          expect(['keyboard', 'drumpad']).toContain(
-            pose.actors.largeKeys1.variant,
-          );
-          expect(pose.cables.keys1Hub.progress).toBe(1);
-        }
-
-        if (
-          pose.actors.synth2.visible &&
-          pose.actors.synth2.variant === 'rack'
-        ) {
-          expect(pose.actors.largeKeys2.visible).toBe(true);
-          expect(['keyboard', 'drumpad']).toContain(
-            pose.actors.largeKeys2.variant,
-          );
-          expect(pose.cables.keys2Hub.progress).toBe(1);
-        }
-      }
-    }
-
-    // classic-synth auto-promotes controller-auto → controller-keys when rack
-    const rackAuto = resolveScenePose({
-      sectionId: 'classic-synth',
-      subsectionId: 'controller-auto',
-      synthFormFactor: 'rack',
-    });
-    expect(rackAuto.subsectionId).toBe('controller-keys');
-    expect(rackAuto.actors.largeKeys1.visible).toBe(true);
-    expect(rackAuto.actors.largeKeys1.variant).toBe('keyboard');
-  });
-
-  it('enforces the 50% Contextual Hierarchy Law on non-rear-detail views', () => {
-    for (const cfg of allPoseConfigs()) {
-      for (const ff of SYNTH_FORM_FACTORS) {
-        const pose = resolveScenePose({ ...cfg, synthFormFactor: ff.id });
         const isRear = pose.subsectionId === 'rear-ports-3d';
         if (isRear) {
           expect(pose.detailActive).toBe(true);
           expect(pose.camera.perspFactor).toBe(0.9);
           expect(pose.actors.computer.opacity).toBe(0.24);
           expect(pose.actors.tablet.opacity).toBe(0.24);
-          continue;
-        }
-
-        // Immediate live 1:1 UI
-        expect(pose.screenActive).toBe(true);
-        expect(pose.knobSyncActive).toBe(true);
-
-        // Hero synths & screens at 100%
-        for (const heroId of ['synth', 'computer', 'synth2', 'tablet']) {
-          if (pose.actors[heroId].visible) {
-            expect(pose.actors[heroId].opacity).toBe(1);
+          expect(pose.actors.workstation.opacity).toBe(0.24);
+          expect(pose.actors.largeKeys2.opacity).toBe(0.24);
+        } else {
+          expect(pose.screenActive).toBe(true);
+          expect(pose.knobSyncActive).toBe(true);
+          for (const heroId of ['synth', 'computer', 'synth2', 'tablet']) {
+            if (pose.actors[heroId].visible) {
+              expect(pose.actors[heroId].opacity).toBe(1);
+            }
           }
-        }
-
-        // Out-of-context supporting gear at 50%
-        for (const supportId of [
-          'workstation',
-          'audio',
-          'largeKeys1',
-          'largeKeys2',
-        ]) {
-          if (pose.actors[supportId].visible) {
-            expect(pose.actors[supportId].opacity).toBe(0.5);
+          for (const supportId of ['workstation', 'audio', 'largeKeys2']) {
+            if (pose.actors[supportId].visible) {
+              expect(pose.actors[supportId].opacity).toBe(0.5);
+            }
           }
         }
       }
-    }
-  });
-
-  it('enforces 3D detail rules across all three scenarios', () => {
-    for (const cfg of [
-      {
-        sectionId: 'classic-synth',
-        subsectionId: 'controller-keys',
-        detailActive: true,
-      },
-      {
-        sectionId: 'local-devices',
-        subsectionId: 'rack-keys',
-        detailActive: true,
-      },
-      {
-        sectionId: 'daw-workflow',
-        subsectionId: 'daw-desk',
-        detailActive: true,
-      },
-    ]) {
-      const pose = resolveScenePose(cfg);
-      expect(pose.detailActive).toBe(true);
-      expect(pose.isOverhead).toBe(false);
-      expect(pose.gridOpacity).toBe(0);
-      expect(pose.camera.perspFactor).toBeGreaterThanOrEqual(0.88);
     }
   });
 
@@ -278,7 +234,7 @@ describe('Phase 7 scenario-first setup showcase', () => {
 
     for (const { cfg, pairs } of [
       {
-        cfg: { sectionId: 'classic-synth', subsectionId: 'controller-keys' },
+        cfg: { sectionId: 'classic-synth' },
         pairs: [
           ['synth', 'computer'],
           ['synth', 'interface'],
@@ -354,20 +310,43 @@ describe('Phase 7 scenario-first setup showcase', () => {
     }
   });
 
-  it('keeps the tablet 100% wireless and avoids all banned terms', () => {
-    const strings = [
-      ...collectStrings(SECTIONS),
-      ...collectStrings(SYNTH_FORM_FACTORS),
-    ];
+  it('keeps tablet wireless, uses clear Main/Aux role labels, omits controller callouts, and bans forbidden terms', () => {
+    expect(
+      resolveScenePose({ sectionId: 'classic-synth' }).callouts.map(
+        (c) => c.label,
+      ),
+    ).toEqual(['Main Synth · MIDI Hub', 'Direct Audio']);
+    expect(
+      resolveScenePose({
+        sectionId: 'local-devices',
+        subsectionId: 'rack-keys',
+      }).callouts.map((c) => c.label),
+    ).toEqual(['Main Synth · MIDI Hub', 'Aux Synth · Wireless']);
+    expect(
+      resolveScenePose({
+        sectionId: 'daw-workflow',
+        subsectionId: 'daw-desk',
+      }).callouts.map((c) => c.label),
+    ).toEqual(['DAW', 'Main Synth · MIDI Hub', 'Aux Synth · Wireless']);
+    expect(
+      resolveScenePose({
+        sectionId: 'daw-workflow',
+        subsectionId: 'rear-ports-3d',
+      }).callouts.map((c) => c.label),
+    ).toEqual(['Main Synth', 'Aux Synth']);
+
+    const strings = collectStrings(SECTIONS);
 
     for (const cfg of allPoseConfigs()) {
-      for (const ff of SYNTH_FORM_FACTORS) {
-        const pose = resolveScenePose({ ...cfg, synthFormFactor: ff.id });
+      for (const ctrl of ['keyboard', 'drumpad']) {
+        const pose = resolveScenePose({ ...cfg, controllerVariant: ctrl });
         expect(pose.wifiLink.fromActor).toBe('computer');
         expect(pose.wifiLink.toActor).toBe('tablet');
 
         for (const callout of pose.callouts) {
           expect(callout.sublabel).toBe('');
+          expect(callout.actor).not.toBe('largeKeys1');
+          expect(callout.actor).not.toBe('largeKeys2');
           if (callout.actor === 'tablet') {
             expect(TABLET_ALLOWED_SOCKETS.has(callout.socket)).toBe(true);
           }

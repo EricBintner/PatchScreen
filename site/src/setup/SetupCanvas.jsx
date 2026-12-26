@@ -47,7 +47,7 @@ function chipToneClasses(tone) {
 
 function getPoseKey(pose) {
   return pose
-    ? `${pose.sectionId}|${pose.subsectionId}|${Boolean(pose.detailActive)}|${pose.synthFormFactor}|${pose.synth2FormFactor}|${pose.actors?.largeKeys1?.variant || ''}|${pose.actors?.largeKeys2?.variant || ''}`
+    ? `${pose.sectionId}|${pose.subsectionId || ''}|${Boolean(pose.detailActive)}|${pose.actors?.largeKeys2?.variant || ''}`
     : '';
 }
 
