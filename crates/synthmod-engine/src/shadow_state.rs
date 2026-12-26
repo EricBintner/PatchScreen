@@ -21,6 +21,9 @@ use crate::sysex_asm::validate_sysex_device_id;
 
 pub const DEFAULT_HW_ECHO_WINDOW_MS: u64 = 200;
 pub const DEFAULT_GESTURE_TTL_MS: u64 = 2_000;
+/// Active `DawBridge` automation lane window (`SPEC.md` §3.5 Priority 2): unlocked discrete
+/// `Screen`/`Cli` writes on a DAW-owned part are suppressed while automation is actively streaming.
+pub const DEFAULT_DAW_AUTO_ACTIVE_MS: u64 = 250;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GestureLock {
@@ -90,9 +93,12 @@ pub struct ShadowState {
     /// Separate per-`device_id` RX contexts (initialized to `null` fail-safe on boot/reconnect).
     rx_contexts: BTreeMap<u8, RxContext>,
     gesture_locks: BTreeMap<(u8, u16), GestureLock>,
+    /// Last timestamp (`now_ms`) at which `DawBridge` wrote to `(part, param_index)`.
+    last_daw_auto_ts: BTreeMap<(u8, u16), u64>,
     echo_window: Vec<EchoEntry>,
     pub hw_echo_window_ms: u64,
     pub gesture_ttl_ms: u64,
+    pub daw_auto_active_window_ms: u64,
     /// Optional bank/program state tracked per part for diff-on-recall.
     pub part_bank_program: BTreeMap<u8, PartBankProgram>,
     /// Custom user labels broadcast via `control_rename`.
@@ -118,9 +124,11 @@ impl ShadowState {
             multi_owner: None,
             rx_contexts: BTreeMap::new(),
             gesture_locks: BTreeMap::new(),
+            last_daw_auto_ts: BTreeMap::new(),
             echo_window: Vec::new(),
             hw_echo_window_ms: DEFAULT_HW_ECHO_WINDOW_MS,
             gesture_ttl_ms: DEFAULT_GESTURE_TTL_MS,
+            daw_auto_active_window_ms: DEFAULT_DAW_AUTO_ACTIVE_MS,
             part_bank_program: BTreeMap::new(),
             custom_labels: BTreeMap::new(),
         }
@@ -143,9 +151,38 @@ impl ShadowState {
         self.echo_window.clear();
         self.hw_last_ghost_phys.clear();
         self.hw_picked_up_at.clear();
+        self.last_daw_auto_ts.clear();
         if !two_way {
             self.confirmed = false;
         }
+    }
+
+    /// Seeds default parameter values for any `(part, param.index)` missing from `self.values`
+    /// (e.g. when newly enabled hardware expansion overlays introduce additive parameters, `#45 P1-14`).
+    pub fn seed_missing_defaults(&mut self, profile: &Profile, part: u8) -> usize {
+        let mut seeded = 0usize;
+        for p in &profile.parameters {
+            let key = (part, p.index);
+            if let std::collections::btree_map::Entry::Vacant(e) = self.values.entry(key)
+                && let Some(def_i32) = p.default.as_i32()
+            {
+                e.insert(def_i32);
+                seeded += 1;
+            }
+        }
+        if seeded > 0 {
+            self.rev = self.rev.wrapping_add(1);
+        }
+        seeded
+    }
+
+    /// Returns the `client_id` currently holding an unexpired `gesture_begin` lock on
+    /// `(part, param_index)`, if any.
+    pub fn gesture_owner(&self, part: u8, param_index: u16, now_ms: u64) -> Option<&str> {
+        self.gesture_locks
+            .get(&(part, param_index))
+            .filter(|l| l.expires_at_ms > now_ms)
+            .map(|l| l.client_id.as_str())
     }
 
     /// Expires stale `gesture_begin` drag locks past `gesture_ttl_ms`.
@@ -307,6 +344,26 @@ impl ShadowState {
             } else {
                 return Err(ErrorCode::GestureLocked);
             }
+        } else if client_kind != ClientKind::DawBridge
+            && self.is_part_daw_owned(part)
+            && self
+                .last_daw_auto_ts
+                .get(&key)
+                .is_some_and(|&ts| now_ms.saturating_sub(ts) <= self.daw_auto_active_window_ms)
+        {
+            // SPEC.md §3.5 Priority 2: unlocked discrete Screen/Cli writes yield to an actively
+            // streaming DAW automation lane on DAW-owned parts (gesture_begin locks supersede!).
+            let cur = self.values.get(&key).copied().unwrap_or(value);
+            return Ok(WriteOutcome {
+                changed: false,
+                value: cur,
+                rev: self.rev,
+                suppressed_by_lock: true,
+            });
+        }
+
+        if client_kind == ClientKind::DawBridge {
+            self.last_daw_auto_ts.insert(key, now_ms);
         }
 
         self.hw_picked_up_at.remove(&key);
@@ -530,6 +587,16 @@ impl ShadowState {
             .is_some_and(|m| m.client_id == client_id)
         {
             self.multi_owner = None;
+        }
+        if self.daw_ownership.is_empty() && self.multi_owner.is_none() {
+            self.last_daw_auto_ts.clear();
+        } else {
+            let multi_active = self.multi_owner.is_some();
+            let owned_parts: Vec<u8> = self.daw_ownership.keys().copied().collect();
+            if !multi_active {
+                self.last_daw_auto_ts
+                    .retain(|(part, _), _| owned_parts.contains(part));
+            }
         }
     }
 

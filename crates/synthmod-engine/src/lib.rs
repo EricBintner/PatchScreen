@@ -53,18 +53,20 @@ pub use mux::{
     BulkDumpJob, DEFAULT_DUMP_UPLOAD_MIN_MS, DEFAULT_IDLE_BPS, DEFAULT_PLAYING_BPS,
     MIDI_ACTIVE_SENSING, MIDI_CLOCK, MIDI_CONTINUE, MIDI_START, MIDI_STOP, MuxOutput, MuxStats,
     PriorityMux, Q1_IDLE_FOR_K8_BATCH_MS, Q1_IDLE_FOR_Q2_BOOST_MS, RunningStatusEncoder,
-    TxPriority, build_unlock_footer, chunk_sysex_for_usb_midi, round_usb_midi_chunk,
+    TxPriority, build_channel_unlock_footer, build_unlock_footer, chunk_sysex_for_usb_midi,
+    round_usb_midi_chunk, split_sysex_frames,
 };
 pub use q2_serializer::{
     Q2EditItem, Q2Serializer, SerializedFrame, TxContext, decode_live_edit_sysex,
+    encode_cc_wire_value,
 };
 pub use recall::{RecallEngine, RecallPlan, RecallRequest};
 pub use shadow_state::{
-    CurrentSetupDump, DEFAULT_GESTURE_TTL_MS, DEFAULT_HW_ECHO_WINDOW_MS, HwUpdateOutcome,
-    SetupChannelParams, ShadowState, WriteOutcome,
+    CurrentSetupDump, DEFAULT_DAW_AUTO_ACTIVE_MS, DEFAULT_GESTURE_TTL_MS,
+    DEFAULT_HW_ECHO_WINDOW_MS, HwUpdateOutcome, SetupChannelParams, ShadowState, WriteOutcome,
 };
 pub use soft_thru::{DinRouteResult, SoftThruMode, SoftThruRouter};
-pub use storage_sim::{HwTransport, VirtualSynthSim};
+pub use storage_sim::{HwTransport, VirtualSynthSim, render_all_request_frames};
 pub use sysex_asm::{
     AssembledEvent, SYSEX_END, SYSEX_START, SysexAssembler, is_emu_sysex, is_sysex_frame,
     is_universal_identity_inquiry, validate_sysex_device_id, validate_unicast_device_id,

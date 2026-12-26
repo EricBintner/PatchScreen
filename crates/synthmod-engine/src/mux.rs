@@ -82,6 +82,10 @@ impl RunningStatusEncoder {
 
     /// Encodes `msg` using Running Status when possible. Realtime bytes (`0xF8..=0xFF`)
     /// do not alter Running Status; SysEx / System Common (`0xF0..=0xF7`) clear it.
+    ///
+    /// Multi-message buffers (`msg.len() > 3`, `msg.len() != expected_len`, or containing any
+    /// inner status byte `>= 0x80`) are never stripped and reset `last_status` so subsequent
+    /// `Q1` frames carry an explicit status byte.
     pub fn encode(&mut self, msg: &[u8]) -> Vec<u8> {
         if msg.is_empty() {
             return Vec::new();
@@ -95,7 +99,15 @@ impl RunningStatusEncoder {
             return msg.to_vec();
         }
         if (0x80..=0xEF).contains(&status) {
-            if self.last_status == Some(status) && msg.len() >= 2 {
+            let expected_len = match status & 0xF0 {
+                0xC0 | 0xD0 => 2usize,
+                _ => 3usize,
+            };
+            if msg.len() != expected_len || msg[1..].iter().any(|&b| b >= 0x80) {
+                self.last_status = None;
+                return msg.to_vec();
+            }
+            if self.last_status == Some(status) {
                 self.bytes_saved += 1;
                 return msg[1..].to_vec();
             }
@@ -106,9 +118,7 @@ impl RunningStatusEncoder {
 
     /// Clears running status after sending a non-Q1 frame (SysEx, system common, or channel voice).
     pub fn notify_non_q1_frame(&mut self, bytes: &[u8]) {
-        if let Some(&first) = bytes.first()
-            && (0x80..=0xF7).contains(&first)
-        {
+        if bytes.iter().any(|&b| (0x80..=0xF7).contains(&b)) {
             self.last_status = None;
         }
     }
@@ -124,11 +134,51 @@ pub fn round_usb_midi_chunk(size: usize) -> usize {
     }
 }
 
-/// Splits a SysEx transfer into USB-MIDI-safe chunks where every non-final chunk has a
-/// length divisible by 3 bytes.
+/// Splits a raw MIDI/SysEx byte stream strictly on complete `0xF0..=0xF7` SysEx frame boundaries
+/// (preserving any non-SysEx trailing/interleaved messages intact) so multi-frame dumps are NEVER
+/// sliced mid-`0xF0..0xF7`.
+pub fn split_sysex_frames(bytes: &[u8]) -> Vec<Vec<u8>> {
+    if bytes.is_empty() {
+        return Vec::new();
+    }
+    let mut frames = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0xF0 {
+            if let Some(rel_end) = bytes[i..].iter().position(|&b| b == 0xF7) {
+                let end = i + rel_end + 1;
+                frames.push(bytes[i..end].to_vec());
+                i = end;
+            } else {
+                // Unterminated 0xF0 tail: keep intact as one slice rather than chopping further.
+                frames.push(bytes[i..].to_vec());
+                break;
+            }
+        } else {
+            let next_f0 = bytes[i..]
+                .iter()
+                .position(|&b| b == 0xF0)
+                .map(|rel| i + rel)
+                .unwrap_or(bytes.len());
+            frames.push(bytes[i..next_f0].to_vec());
+            i = next_f0;
+        }
+    }
+    frames
+}
+
+/// Splits a SysEx transfer for `Q3` transmission:
+/// - When `bytes` contains `0xF0` SysEx frame(s), splits strictly on complete `0xF0..=0xF7`
+///   SysEx frame boundaries (`#42 P0-2`, `#45 P1-7`) so `Q3` never pauses `150 ms` or allows
+///   `Q1`/`Q2` channel-voice preemption inside an open `0xF0..0xF7` frame.
+/// - For headless raw data buffers without `0xF0`, rounds non-final chunks down to a multiple
+///   of 3 bytes (`round_usb_midi_chunk`).
 pub fn chunk_sysex_for_usb_midi(bytes: &[u8], requested_chunk_size: usize) -> Vec<Vec<u8>> {
     if bytes.is_empty() {
         return Vec::new();
+    }
+    if bytes.contains(&0xF0) {
+        return split_sysex_frames(bytes);
     }
     let chunk = round_usb_midi_chunk(requested_chunk_size);
     if chunk == 0 || bytes.len() <= chunk {
@@ -160,6 +210,44 @@ pub fn build_unlock_footer(device_id: u8, rom_id: u16) -> Result<Vec<u8>, Engine
         rom_bytes[1],
         0xF7,
     ])
+}
+
+/// Builds a channel-targeted ROM-ID-preserving E-MU unlock footer (`#45 P1-8`).
+///
+/// When `part` is `Some(1..=32)`, emits an atomic `K=2` (`16 B`) `param_edit` packet selecting
+/// `MULTIMODE_CHANNEL_SELECT` (`01 01 <wire_ch> 00`) together with `MULTIMODE_PRESET_ROM_ID`
+/// (`0A 01 <rom_lo> <rom_hi>`) so the unlock never mutates a wrong channel's `PRESET_ROM_ID`.
+/// When `part` is `None` (or outside `1..=32`), falls back to [`build_unlock_footer`].
+pub fn build_channel_unlock_footer(
+    device_id: u8,
+    part: Option<u8>,
+    rom_id: u16,
+) -> Result<Vec<u8>, EngineError> {
+    validate_unicast_device_id(device_id)?;
+    let rom_bytes = encode_u14_le(rom_id as i32)
+        .map_err(|e| EngineError::InvalidMessage(format!("invalid rom_id {rom_id}: {e}")))?;
+    if let Some(p) = part.filter(|&p| (1..=32).contains(&p)) {
+        let wire_ch = (p - 1) & 0x7F;
+        return Ok(vec![
+            0xF0,
+            0x18,
+            0x0F,
+            device_id & 0x7F,
+            0x55,
+            0x01,
+            0x04,
+            0x01,
+            0x01,
+            wire_ch,
+            0x00,
+            0x0A,
+            0x01,
+            rom_bytes[0],
+            rom_bytes[1],
+            0xF7,
+        ]);
+    }
+    build_unlock_footer(device_id, rom_id)
 }
 
 /// A cancelable `Q3` bulk-dump upload job.
@@ -261,6 +349,10 @@ pub struct PriorityMux {
     last_q1_ts_ms: Option<u64>,
     next_q2_allowed_ms: f64,
     q2_packet_delay_ms: u32,
+    /// `true` if a caller-supplied partial `Q3` `0xF0` SysEx chunk is currently open on the wire
+    /// without a closing `0xF7` byte yet (`Q1`/`Q2` preemption and `150 ms` pause are suppressed
+    /// until `0xF7` closes the SysEx frame).
+    q3_sysex_open: bool,
 
     // Counters
     pub q0_sent: u64,
@@ -295,6 +387,7 @@ impl PriorityMux {
             last_q1_ts_ms: None,
             next_q2_allowed_ms: 0.0,
             q2_packet_delay_ms: 0,
+            q3_sysex_open: false,
             q0_sent: 0,
             q1_sent: 0,
             q2_sent: 0,
@@ -307,6 +400,11 @@ impl PriorityMux {
     /// Resets `Q2` `tx_context` (on boot, reconnect, or device reset).
     pub fn reset_tx_context(&mut self, device_id: Option<u8>) {
         self.q2_serializer.reset_context(device_id);
+        self.running_status.reset();
+    }
+
+    /// Resets the `Q1` Running Status encoder (e.g. after out-of-band SysEx is sent on DIN Out).
+    pub fn reset_running_status(&mut self) {
         self.running_status.reset();
     }
 
@@ -430,6 +528,18 @@ impl PriorityMux {
         job.next_packet_idx = 0;
         job.canceled = false;
 
+        // Normalize any concatenated multi-frame SysEx blobs inside `job.packets` so each discrete
+        // `0xF0..0xF7` frame is an atomic `Q3` packet boundary.
+        let mut normalized_packets = Vec::with_capacity(job.packets.len());
+        for pkt in job.packets {
+            if pkt.contains(&0xF0) && pkt.iter().filter(|&&b| b == 0xF0).count() > 1 {
+                normalized_packets.extend(split_sysex_frames(&pkt));
+            } else {
+                normalized_packets.push(pkt);
+            }
+        }
+        job.packets = normalized_packets;
+
         if job.append_unlock_footer {
             let footer = build_unlock_footer(job.device_id, job.target_rom_id)?;
             job.packets.push(footer);
@@ -440,17 +550,26 @@ impl PriorityMux {
         Ok(assigned_id)
     }
 
-    /// Cancels an in-flight or queued `Q3` dump cleanly between packets.
+    /// Cancels an in-flight or queued `Q3` dump cleanly between complete SysEx frames.
+    /// If an unclosed `0xF0` partial chunk is currently open on the wire, replaces remaining
+    /// packets of the front job with a single closing `0xF7` EOX byte so hardware never hangs
+    /// mid-SysEx.
     /// If `job_id` is `None`, cancels all pending `Q3` jobs.
     pub fn cancel_q3_dump(&mut self, job_id: Option<u64>) -> bool {
         let mut canceled_any = false;
-        for job in &mut self.q3 {
+        for (i, job) in self.q3.iter_mut().enumerate() {
             if (job_id.is_none() || job_id == Some(job.job_id))
                 && !job.canceled
                 && !job.is_finished()
             {
-                job.canceled = true;
-                canceled_any = true;
+                if i == 0 && self.q3_sysex_open {
+                    job.packets.truncate(job.next_packet_idx);
+                    job.packets.push(vec![0xF7]);
+                    canceled_any = true;
+                } else {
+                    job.canceled = true;
+                    canceled_any = true;
+                }
             }
         }
         self.q3.retain(|j| !j.is_finished());
@@ -484,7 +603,7 @@ impl PriorityMux {
 
     /// Polls the highest-priority ready packet strictly in `Q0 > Q1 > Q2 > Q3` order.
     pub fn poll_tx(&mut self, profile: &Profile, now_ms: u64) -> Option<MuxOutput> {
-        // Q0: MIDI System Realtime always first.
+        // Q0: MIDI System Realtime (`0xF8..=0xFF`) always drains first (legal mid-SysEx per MIDI 1.0).
         if let Some(rt) = self.q0.pop_front() {
             self.q0_sent += 1;
             return Some(MuxOutput {
@@ -497,6 +616,16 @@ impl PriorityMux {
                 q3_packet_index: None,
                 q3_packets_total: None,
             });
+        }
+
+        // If a partial Q3 0xF0 chunk is currently open on the wire without a closing 0xF7,
+        // NEVER emit Q1/Q2 status bytes (0x80..0xF6 aborts SysEx per MIDI 1.0!) and drain
+        // continuation chunks immediately until 0xF7 closes the frame.
+        if self.q3_sysex_open {
+            if let Some(out) = self.poll_q3_next(now_ms, true) {
+                return Some(out);
+            }
+            self.q3_sysex_open = false;
         }
 
         // Q1: Performance messages drain strictly before Q2/Q3.
@@ -562,44 +691,71 @@ impl PriorityMux {
 
         // Q3: Bulk dumps are strictly paused while transport is playing or Q2 edits are pending.
         if !self.transport_playing() && self.q2_order.is_empty() {
-            while let Some(front) = self.q3.front() {
-                if front.is_finished() {
-                    self.q3.pop_front();
-                } else {
-                    break;
-                }
-            }
-            if let Some(job) = self.q3.front_mut()
-                && now_ms >= job.next_send_at_ms
-            {
-                let idx = job.next_packet_idx;
-                let total = job.packets.len();
-                let job_id = job.job_id;
-                let bytes = job.packets[idx].clone();
-                job.next_packet_idx += 1;
-                job.next_send_at_ms = now_ms + job.inter_packet_pause_ms as u64;
-
-                self.running_status.notify_non_q1_frame(&bytes);
-                self.q3_packets_sent += 1;
-                self.q3_bytes_sent += bytes.len() as u64;
-
-                if job.is_finished() {
-                    self.q3.pop_front();
-                }
-
-                return Some(MuxOutput {
-                    priority: TxPriority::Q3BulkDump,
-                    bytes,
-                    queued_at_ms: now_ms,
-                    q2_edits: Vec::new(),
-                    q2_pair_count: 0,
-                    q3_job_id: Some(job_id),
-                    q3_packet_index: Some(idx),
-                    q3_packets_total: Some(total),
-                });
-            }
+            return self.poll_q3_next(now_ms, false);
         }
 
+        None
+    }
+
+    fn poll_q3_next(&mut self, now_ms: u64, force_continuation: bool) -> Option<MuxOutput> {
+        while let Some(front) = self.q3.front() {
+            if front.is_finished() {
+                self.q3.pop_front();
+            } else {
+                break;
+            }
+        }
+        if let Some(job) = self.q3.front_mut()
+            && (force_continuation || now_ms >= job.next_send_at_ms)
+        {
+            let idx = job.next_packet_idx;
+            let total = job.packets.len();
+            let job_id = job.job_id;
+            let job_dev = job.device_id;
+            let bytes = job.packets[idx].clone();
+            job.next_packet_idx += 1;
+
+            // Update SysEx open/closed wire state across packet boundaries.
+            let mut open = self.q3_sysex_open;
+            for &b in &bytes {
+                if b == 0xF0 {
+                    open = true;
+                } else if b == 0xF7 || ((0x80..0xF7).contains(&b)) {
+                    open = false;
+                }
+            }
+            self.q3_sysex_open = open;
+
+            // Never insert a 150 ms pause while an unclosed 0xF0 frame is still open on the wire.
+            job.next_send_at_ms = if open {
+                now_ms
+            } else {
+                now_ms + job.inter_packet_pause_ms as u64
+            };
+
+            self.running_status.notify_non_q1_frame(&bytes);
+            // Invalidate Q2 tx_context for this device whenever a Q3 bulk dump / unlock footer
+            // or post-dump Program Change executes on the wire (`#45 P0-2`, `P1-8`).
+            self.q2_serializer.reset_context(Some(job_dev));
+            self.q3_packets_sent += 1;
+            self.q3_bytes_sent += bytes.len() as u64;
+
+            if job.is_finished() {
+                self.q3_sysex_open = false;
+                self.q3.pop_front();
+            }
+
+            return Some(MuxOutput {
+                priority: TxPriority::Q3BulkDump,
+                bytes,
+                queued_at_ms: now_ms,
+                q2_edits: Vec::new(),
+                q2_pair_count: 0,
+                q3_job_id: Some(job_id),
+                q3_packet_index: Some(idx),
+                q3_packets_total: Some(total),
+            });
+        }
         None
     }
 
@@ -615,52 +771,62 @@ impl PriorityMux {
     }
 
     fn pop_q2_batch(&mut self, profile: &Profile, max_pairs: usize) -> Option<(SerializedFrame, u64)> {
-        // Peek up to max_pairs items on the same device & codec, serialize into one frame,
-        // and re-queue any overflow items that didn't fit in the first frame.
-        let mut popped_keys = Vec::new();
-        let mut items = Vec::new();
-        let mut earliest_ts = u64::MAX;
-        let mut target_device: Option<u8> = None;
+        loop {
+            let mut popped: Vec<(Q2Key, Q2EditItem, u64)> = Vec::new();
+            let mut target_device: Option<u8> = None;
 
-        while popped_keys.len() < max_pairs {
-            let Some(key) = self.q2_order.front().copied() else {
-                break;
-            };
-            if target_device.is_some() && target_device != Some(key.0) {
-                break;
+            while popped.len() < max_pairs {
+                let Some(key) = self.q2_order.front().copied() else {
+                    break;
+                };
+                if target_device.is_some() && target_device != Some(key.0) {
+                    break;
+                }
+                self.q2_order.pop_front();
+                if let Some((item, ts)) = self.q2_dirty.remove(&key) {
+                    target_device = Some(item.device_id);
+                    popped.push((key, item, ts));
+                }
             }
-            self.q2_order.pop_front();
-            if let Some((item, ts)) = self.q2_dirty.remove(&key) {
-                target_device = Some(item.device_id);
-                earliest_ts = earliest_ts.min(ts);
-                popped_keys.push(key);
-                items.push(item);
+
+            if popped.is_empty() {
+                return None;
+            }
+
+            let items: Vec<Q2EditItem> = popped.iter().map(|(_, item, _)| item.clone()).collect();
+            match self
+                .q2_serializer
+                .serialize_first_batch_frame(profile, &items, max_pairs)
+            {
+                Ok(Some((first, consumed))) => {
+                    let earliest_ts = popped[..consumed]
+                        .iter()
+                        .map(|(_, _, ts)| *ts)
+                        .min()
+                        .unwrap_or(0);
+                    // Re-queue spilled items (`consumed..`) at the front of `q2_order` with their
+                    // original timestamps while `tx_context` reflects ONLY `first` (`Frame 1`)!
+                    for (key, item, ts) in popped.into_iter().skip(consumed).rev() {
+                        self.q2_dirty.insert(key, (item, ts));
+                        self.q2_order.push_front(key);
+                    }
+                    return Some((first, earliest_ts));
+                }
+                Ok(None) => return None,
+                Err(_) => {
+                    // Head item could not be serialized (e.g. `# UNVERIFIED` parameter with no wire
+                    // address): drop ONLY `popped[0]`, restore `popped[1..]` to `q2_order`, and
+                    // continue draining remaining valid items.
+                    for (key, item, ts) in popped.into_iter().skip(1).rev() {
+                        self.q2_dirty.insert(key, (item, ts));
+                        self.q2_order.push_front(key);
+                    }
+                    if self.q2_order.is_empty() {
+                        return None;
+                    }
+                }
             }
         }
-
-        if items.is_empty() {
-            return None;
-        }
-
-        let frames = match self.q2_serializer.serialize_batch(profile, &items, max_pairs) {
-            Ok(f) => f,
-            Err(_) => return None,
-        };
-        let mut iter = frames.into_iter();
-        let first = iter.next()?;
-
-        // Put back any edits that spilled past the first frame (preserving order at front).
-        let mut spilled: Vec<Q2EditItem> = Vec::new();
-        for extra in iter {
-            spilled.extend(extra.edits);
-        }
-        for item in spilled.into_iter().rev() {
-            let key = (item.device_id, item.part, item.param_index);
-            self.q2_dirty.insert(key, (item, earliest_ts));
-            self.q2_order.push_front(key);
-        }
-
-        Some((first, earliest_ts))
     }
 
     pub fn q3_packets_remaining(&self) -> usize {

@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS instrument_prefs (
     display_name       TEXT NOT NULL,
     midi_in_port       TEXT,
     midi_out_port      TEXT,
+    midi_out_port_b    TEXT,
     sysex_device_id    INTEGER NOT NULL DEFAULT 0
                        CHECK (sysex_device_id BETWEEN 0 AND 126),
     packet_delay_ms    INTEGER NOT NULL DEFAULT 0 CHECK (packet_delay_ms >= 0),
@@ -258,6 +259,7 @@ fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
         "custom_labels_json",
         "TEXT NOT NULL DEFAULT '{}'",
     )?;
+    add_column_if_missing(conn, "instrument_prefs", "midi_out_port_b", "TEXT")?;
 
     // Idempotent Q5 SHA-256 .syx Vault tables for any pre-existing database file
     conn.execute_batch(
@@ -506,6 +508,56 @@ impl EngineDb {
     /// Exposes the underlying connection for advanced queries or constraint verification in tests.
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Runs `f` inside an explicit atomic SQLite write transaction (`BEGIN IMMEDIATE ... COMMIT`
+    /// when in autocommit mode, or a nested `SAVEPOINT` when already inside an outer transaction),
+    /// rolling back automatically on `Err` or panic (`#45 P1-13`).
+    pub fn with_immediate_tx<T>(
+        &self,
+        f: impl FnOnce() -> Result<T, EngineError>,
+    ) -> Result<T, EngineError> {
+        struct TxGuard<'a> {
+            conn: &'a Connection,
+            savepoint: Option<String>,
+            committed: bool,
+        }
+        impl Drop for TxGuard<'_> {
+            fn drop(&mut self) {
+                if !self.committed {
+                    if let Some(ref sp) = self.savepoint {
+                        let _ = self
+                            .conn
+                            .execute_batch(&format!("ROLLBACK TO SAVEPOINT {sp}; RELEASE SAVEPOINT {sp}"));
+                    } else {
+                        let _ = self.conn.execute_batch("ROLLBACK");
+                    }
+                }
+            }
+        }
+
+        let savepoint = if self.conn.is_autocommit() {
+            self.conn.execute_batch("BEGIN IMMEDIATE")?;
+            None
+        } else {
+            let sp = format!("sp_synthmod_{}", next_local_nonce());
+            self.conn.execute_batch(&format!("SAVEPOINT {sp}"))?;
+            Some(sp)
+        };
+        let mut guard = TxGuard {
+            conn: &self.conn,
+            savepoint,
+            committed: false,
+        };
+        let result = f()?;
+        if let Some(ref sp) = guard.savepoint {
+            self.conn
+                .execute_batch(&format!("RELEASE SAVEPOINT {sp}"))?;
+        } else {
+            self.conn.execute_batch("COMMIT")?;
+        }
+        guard.committed = true;
+        Ok(result)
     }
 
     // ---- presets + presets_fts ----
@@ -1069,6 +1121,40 @@ impl EngineDb {
             .map_err(Into::into)
     }
 
+    /// Profile-scoped patch lookup preventing cross-instrument patch reads (`#45 P1-13`).
+    pub fn get_patch_for_profile(
+        &self,
+        inst_id: &str,
+        inst_profile_id: &str,
+        preset_id: &str,
+    ) -> Result<Option<PatchDto>, EngineError> {
+        self.conn
+            .query_row(
+                "SELECT preset_id, inst_profile_id, name, category, source_bank, tags,
+                        rom_id, is_favorite, updated_at,
+                        params_json, custom_labels_json, hw_bank_id, hw_slot,
+                        hw_rom_id, hw_synced_sha256, hw_sync_state
+                 FROM presets WHERE preset_id = ?1 AND inst_profile_id = ?2",
+                params![preset_id, inst_profile_id],
+                |row| map_patch_dto(row, inst_id),
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Profile-scoped patch deletion preventing cross-instrument patch deletes (`#45 P1-13`).
+    pub fn delete_patch_for_profile(
+        &self,
+        inst_profile_id: &str,
+        preset_id: &str,
+    ) -> Result<bool, EngineError> {
+        let rows = self.conn.execute(
+            "DELETE FROM presets WHERE preset_id = ?1 AND inst_profile_id = ?2",
+            params![preset_id, inst_profile_id],
+        )?;
+        Ok(rows > 0)
+    }
+
     /// Inserts or updates a software patch. When `input.as_copy` is true, always mints a new ID.
     pub fn upsert_patch(
         &self,
@@ -1091,6 +1177,14 @@ impl EngineDb {
         };
 
         let existing = self.get_preset(&preset_id)?;
+        if let Some(ref ex) = existing
+            && ex.inst_profile_id != inst_profile_id
+        {
+            return Err(EngineError::Validation(format!(
+                "patch '{preset_id}' belongs to profile '{}', cannot overwrite from '{inst_profile_id}'",
+                ex.inst_profile_id
+            )));
+        }
         let raw_blob = input
             .raw_blob
             .clone()
@@ -1246,6 +1340,19 @@ impl EngineDb {
 
     // ---- v0.2 Instrument Settings (SettingsDto) ----
 
+    /// Returns the persisted secondary 5-pin DIN output port (`Port B`, Parts 17..32) for `inst_id`.
+    pub fn get_midi_out_port_b(&self, inst_id: &str) -> Result<Option<String>, EngineError> {
+        let row: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT midi_out_port_b FROM instrument_prefs WHERE inst_id = ?1",
+                params![inst_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(row.flatten())
+    }
+
     pub fn get_settings(
         &self,
         inst_id: &str,
@@ -1254,77 +1361,83 @@ impl EngineDb {
         default_device_id: u8,
         default_packet_delay_ms: u32,
     ) -> Result<SettingsDto, EngineError> {
-        let row = self
+        let row_json = self
             .conn
             .query_row(
-                "SELECT inst_id, display_name, midi_in_port, midi_out_port,
+                "SELECT inst_id, display_name, midi_in_port, midi_out_port, midi_out_port_b,
                         sysex_device_id, packet_delay_ms, soft_thru, tier2b_enabled,
                         experimental_hw_write, default_view_id, ui_prefs_json,
                         midi_learn_json, custom_labels_json, checklist_ack_json, updated_at
                  FROM instrument_prefs WHERE inst_id = ?1",
                 params![inst_id],
                 |r| {
-                    let ui_prefs_raw: String = r.get(10)?;
+                    let ui_prefs_raw: String = r.get(11)?;
                     let ui_prefs: UiPrefsBlob =
                         serde_json::from_str(&ui_prefs_raw).unwrap_or_default();
-                    let midi_learn_raw: String = r.get(11)?;
+                    let midi_learn_raw: String = r.get(12)?;
                     let midi_learn_bindings: serde_json::Value =
                         serde_json::from_str(&midi_learn_raw)
                             .unwrap_or_else(|_| serde_json::json!({}));
-                    let labels_raw: String = r.get(12)?;
+                    let labels_raw: String = r.get(13)?;
                     let custom_labels: BTreeMap<String, String> =
                         serde_json::from_str(&labels_raw).unwrap_or_default();
-                    let ack_raw: String = r.get(13)?;
+                    let ack_raw: String = r.get(14)?;
                     let checklist_ack = ack_raw.contains("\"acked\":true")
                         || ack_raw.contains("\"acknowledged\":true")
                         || ack_raw == "true";
-                    let updated_ms: i64 = r.get(14)?;
-                    Ok(SettingsDto {
-                        inst_id: r.get(0)?,
-                        display_name: r.get(1)?,
-                        midi_in_port: r.get(2)?,
-                        midi_out_port: r.get(3)?,
-                        sysex_device_id: r.get::<_, i64>(4)? as u8,
-                        packet_delay_ms: r.get::<_, i64>(5)? as u32,
-                        soft_thru: r.get(6)?,
-                        tier2b_enabled: r.get::<_, i64>(7)? != 0,
-                        experimental_hw_write: r.get::<_, i64>(8)? != 0,
-                        default_view_id: r.get(9)?,
-                        theme_id: ui_prefs.theme_id,
-                        layout_id: ui_prefs.layout_id,
-                        complexity: ui_prefs.complexity,
-                        midi_learn_bindings,
-                        custom_labels,
-                        checklist_ack,
-                        updated_at: format!("{}.{:03}Z", updated_ms / 1000, updated_ms % 1000),
-                    })
+                    let updated_ms: i64 = r.get(15)?;
+                    Ok(serde_json::json!({
+                        "inst_id": r.get::<_, String>(0)?,
+                        "display_name": r.get::<_, String>(1)?,
+                        "midi_in_port": r.get::<_, Option<String>>(2)?,
+                        "midi_out_port": r.get::<_, Option<String>>(3)?,
+                        "midi_out_port_b": r.get::<_, Option<String>>(4)?,
+                        "sysex_device_id": r.get::<_, i64>(5)? as u8,
+                        "packet_delay_ms": r.get::<_, i64>(6)? as u32,
+                        "soft_thru": r.get::<_, String>(7)?,
+                        "tier2b_enabled": r.get::<_, i64>(8)? != 0,
+                        "experimental_hw_write": r.get::<_, i64>(9)? != 0,
+                        "default_view_id": r.get::<_, Option<String>>(10)?,
+                        "theme_id": ui_prefs.theme_id,
+                        "layout_id": ui_prefs.layout_id,
+                        "complexity": ui_prefs.complexity,
+                        "midi_learn_bindings": midi_learn_bindings,
+                        "custom_labels": custom_labels,
+                        "checklist_ack": checklist_ack,
+                        "updated_at": format!("{}.{:03}Z", updated_ms / 1000, updated_ms % 1000),
+                    }))
                 },
             )
             .optional()?;
 
-        Ok(row.unwrap_or_else(|| SettingsDto {
-            inst_id: inst_id.to_string(),
-            display_name: if default_display_name.is_empty() {
+        let val = row_json.unwrap_or_else(|| {
+            let disp = if default_display_name.is_empty() {
                 inst_profile_id.to_string()
             } else {
                 default_display_name.to_string()
-            },
-            midi_in_port: None,
-            midi_out_port: None,
-            sysex_device_id: default_device_id.min(126),
-            packet_delay_ms: default_packet_delay_ms,
-            soft_thru: "auto".to_string(),
-            tier2b_enabled: false,
-            experimental_hw_write: false,
-            default_view_id: None,
-            theme_id: None,
-            layout_id: None,
-            complexity: None,
-            midi_learn_bindings: serde_json::json!({}),
-            custom_labels: BTreeMap::new(),
-            checklist_ack: false,
-            updated_at: String::new(),
-        }))
+            };
+            serde_json::json!({
+                "inst_id": inst_id,
+                "display_name": disp,
+                "midi_in_port": serde_json::Value::Null,
+                "midi_out_port": serde_json::Value::Null,
+                "midi_out_port_b": serde_json::Value::Null,
+                "sysex_device_id": default_device_id.min(126),
+                "packet_delay_ms": default_packet_delay_ms,
+                "soft_thru": "auto",
+                "tier2b_enabled": false,
+                "experimental_hw_write": false,
+                "default_view_id": serde_json::Value::Null,
+                "theme_id": serde_json::Value::Null,
+                "layout_id": serde_json::Value::Null,
+                "complexity": serde_json::Value::Null,
+                "midi_learn_bindings": {},
+                "custom_labels": {},
+                "checklist_ack": false,
+                "updated_at": "",
+            })
+        });
+        Ok(serde_json::from_value(val)?)
     }
 
     pub fn put_settings(
@@ -1344,6 +1457,11 @@ impl EngineDb {
                 settings.soft_thru
             )));
         }
+        let settings_val = serde_json::to_value(settings)?;
+        let midi_out_port_b: Option<String> = settings_val
+            .get("midi_out_port_b")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
         let ui_prefs_json = serde_json::to_string(&UiPrefsBlob {
             theme_id: settings.theme_id.clone(),
             layout_id: settings.layout_id.clone(),
@@ -1360,16 +1478,17 @@ impl EngineDb {
 
         self.conn.execute(
             "INSERT INTO instrument_prefs (
-                inst_id, inst_profile_id, display_name, midi_in_port, midi_out_port,
+                inst_id, inst_profile_id, display_name, midi_in_port, midi_out_port, midi_out_port_b,
                 sysex_device_id, packet_delay_ms, soft_thru, tier2b_enabled,
                 experimental_hw_write, default_view_id, ui_prefs_json,
                 midi_learn_json, custom_labels_json, checklist_ack_json, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
              ON CONFLICT(inst_id) DO UPDATE SET
                 inst_profile_id = excluded.inst_profile_id,
                 display_name = excluded.display_name,
                 midi_in_port = excluded.midi_in_port,
                 midi_out_port = excluded.midi_out_port,
+                midi_out_port_b = excluded.midi_out_port_b,
                 sysex_device_id = excluded.sysex_device_id,
                 packet_delay_ms = excluded.packet_delay_ms,
                 soft_thru = excluded.soft_thru,
@@ -1387,6 +1506,7 @@ impl EngineDb {
                 settings.display_name,
                 settings.midi_in_port,
                 settings.midi_out_port,
+                midi_out_port_b,
                 settings.sysex_device_id as i64,
                 settings.packet_delay_ms as i64,
                 settings.soft_thru,
@@ -1665,7 +1785,11 @@ impl EngineDb {
         };
 
         let configs = self.list_configs(inst_id)?;
-        let views = self.list_ui_views()?;
+        let views = self
+            .list_ui_views()?
+            .into_iter()
+            .filter(|v| !v.view_id.starts_with("__meta."))
+            .collect();
 
         Ok(BackupBundle {
             schema: BACKUP_SCHEMA_V1.to_string(),
@@ -1677,8 +1801,10 @@ impl EngineDb {
         })
     }
 
-    /// Imports a portable `synthmod.backup/v1` bundle into SQLite only.
-    /// NEVER overwrites readonly `daw_recall` configs and NEVER writes to hardware.
+    /// Imports a portable `synthmod.backup/v1` bundle atomically inside an explicit SQLite
+    /// transaction (`#45 P1-13`).
+    /// NEVER overwrites readonly `daw_recall` configs, NEVER writes `__meta.*` or `is_builtin`
+    /// views, enforces XSS/URL hygiene on imported views (`#42 P1-6`), and NEVER writes to hardware.
     pub fn import_bundle(
         &self,
         bundle: &BackupBundle,
@@ -1691,56 +1817,88 @@ impl EngineDb {
             )));
         }
 
-        let mut imported_patches = 0usize;
-        for p in &bundle.patches {
-            let prof_id = profile_lookup(&p.inst_id);
-            let input = UpsertPatchInput {
-                preset_id: Some(p.preset_id.clone()),
-                name: p.name.clone(),
-                category: p.category.clone(),
-                source_bank: p.source_bank.clone(),
-                tags: p.tags.clone(),
-                params: p.params.clone(),
-                custom_labels: p.custom_labels.clone(),
-                is_favorite: p.is_favorite,
-                as_copy: false,
-                hw_link: p.hw_link.clone(),
-                raw_blob: None,
-            };
-            self.upsert_patch(&p.inst_id, &prof_id, &input)?;
-            imported_patches += 1;
-        }
-
-        let mut imported_settings = 0usize;
-        for s in &bundle.settings {
-            let prof_id = profile_lookup(&s.inst_id);
-            self.put_settings(&prof_id, s)?;
-            imported_settings += 1;
-        }
-
-        let mut imported_configs = 0usize;
-        for c in &bundle.configs {
-            // Never overwrite or import-clobber daw_recall configs.
-            if c.kind == "daw_recall" || c.readonly {
-                continue;
+        self.with_immediate_tx(|| {
+            let mut imported_patches = 0usize;
+            for p in &bundle.patches {
+                let prof_id = profile_lookup(&p.inst_id);
+                let input = UpsertPatchInput {
+                    preset_id: Some(p.preset_id.clone()),
+                    name: p.name.clone(),
+                    category: p.category.clone(),
+                    source_bank: p.source_bank.clone(),
+                    tags: p.tags.clone(),
+                    params: p.params.clone(),
+                    custom_labels: p.custom_labels.clone(),
+                    is_favorite: p.is_favorite,
+                    as_copy: false,
+                    hw_link: p.hw_link.clone(),
+                    raw_blob: None,
+                };
+                self.upsert_patch(&p.inst_id, &prof_id, &input)?;
+                imported_patches += 1;
             }
-            if let Some(existing) = self.get_config(&c.config_id)?
-                && (existing.readonly || existing.kind == "daw_recall")
-            {
-                continue;
+
+            let mut imported_settings = 0usize;
+            for s in &bundle.settings {
+                let prof_id = profile_lookup(&s.inst_id);
+                self.put_settings(&prof_id, s)?;
+                imported_settings += 1;
             }
-            self.save_config(c)?;
-            imported_configs += 1;
-        }
 
-        for v in &bundle.views {
-            self.upsert_ui_view(v)?;
-        }
+            let mut imported_configs = 0usize;
+            for c in &bundle.configs {
+                // Never overwrite or import-clobber daw_recall configs.
+                if c.kind == "daw_recall" || c.readonly {
+                    continue;
+                }
+                if let Some(existing) = self.get_config(&c.config_id)?
+                    && (existing.readonly || existing.kind == "daw_recall")
+                {
+                    continue;
+                }
+                self.save_config(c)?;
+                imported_configs += 1;
+            }
 
-        Ok(ImportBundleResult {
-            imported_patches,
-            imported_settings,
-            imported_configs,
+            const FORBIDDEN_PATTERNS: &[&str] = &[
+                "<script",
+                "<svg",
+                "onerror=",
+                "javascript:",
+                "http://",
+                "https://",
+                "data:image/",
+            ];
+            for v in &bundle.views {
+                if v.view_id.starts_with("__meta.") {
+                    continue;
+                }
+                for (field, text) in [
+                    ("view_id", v.view_id.as_str()),
+                    ("name", v.name.as_str()),
+                    ("targets_json", v.targets_json.as_str()),
+                    ("view_json", v.view_json.as_str()),
+                ] {
+                    let lower = text.to_ascii_lowercase();
+                    for pat in FORBIDDEN_PATTERNS {
+                        if lower.contains(pat) {
+                            return Err(EngineError::Validation(format!(
+                                "hygiene violation in imported ui_view '{}' ({field} contains '{pat}')",
+                                v.view_id
+                            )));
+                        }
+                    }
+                }
+                let mut sanitized = v.clone();
+                sanitized.is_builtin = false;
+                self.upsert_ui_view(&sanitized)?;
+            }
+
+            Ok(ImportBundleResult {
+                imported_patches,
+                imported_settings,
+                imported_configs,
+            })
         })
     }
 }

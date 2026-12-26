@@ -19,7 +19,26 @@ use synthmod_core::storage::{
 };
 
 use crate::error::EngineError;
-use crate::mux::build_unlock_footer;
+use crate::mux::build_channel_unlock_footer;
+use crate::sysex_asm::validate_unicast_device_id;
+
+/// Renders all SysEx dump request frames required to pull `(bank, slot)`:
+/// - Emits one `RQ1` per block for `TransferKind::MultiBlockAddressed` (`#45 P0-4`, e.g. 5 frames
+///   for Roland JV-1080 Common + Tone 1..4).
+/// - Emits the single `render_request_frame` for `SinglePacket`, `MultiPacketChunked`, and
+///   `BankContainer`.
+pub fn render_all_request_frames(
+    storage: &StorageSpec,
+    device_id: u8,
+    bank: &StorageBank,
+    slot: u16,
+) -> Result<Vec<Vec<u8>>, EngineError> {
+    validate_unicast_device_id(device_id)?;
+    if storage.transfer.request_frame.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(storage.render_request_frames(device_id, bank, slot)?)
+}
 
 /// Abstraction over a hardware SysEx transport used by [`crate::librarian::LibrarianEngine`].
 pub trait HwTransport {
@@ -29,6 +48,19 @@ pub trait HwTransport {
         _device_id: u8,
     ) -> Result<Option<Vec<u8>>, EngineError> {
         Ok(None)
+    }
+
+    /// Emits `bank.select_sysex` (e.g. Oberheim Matrix-1000 `F0 10 06 0A <bank> F7`) prior to
+    /// slot queries, dump requests, or slot writes (`#45 P1-10`).
+    fn select_bank(
+        &mut self,
+        _profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+    ) -> Result<(), EngineError> {
+        validate_unicast_device_id(device_id)?;
+        let _ = bank;
+        Ok(())
     }
 
     fn query_name(
@@ -64,6 +96,21 @@ pub trait HwTransport {
         slot: u16,
         action: PostWriteAction,
     ) -> Result<(), EngineError>;
+
+    /// Executes post-write actions scoped to an explicit 1-based multitimbral `part` (`1..=32`)
+    /// when known (`#45 P1-8`).
+    fn post_write_for_part(
+        &mut self,
+        profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+        part: Option<u8>,
+        action: PostWriteAction,
+    ) -> Result<(), EngineError> {
+        let _ = part;
+        self.post_write(profile, device_id, bank, slot, action)
+    }
 }
 
 /// Deterministic in-memory virtual synth responding to declarative `Profile.storage` wire frames.
@@ -91,6 +138,8 @@ pub struct VirtualSynthSim {
     pub total_bytes_written: usize,
     /// Recorded bytes sent over `request_dump`.
     pub total_bytes_sent: usize,
+    /// Last active bank selected via `bank.select_sysex` (`#45 P1-10`).
+    pub active_selected_bank: Option<String>,
 }
 
 impl VirtualSynthSim {
@@ -110,37 +159,45 @@ impl VirtualSynthSim {
             nak_next_packet: false,
             total_bytes_written: 0,
             total_bytes_sent: 0,
+            active_selected_bank: None,
         };
+        sim.sync_profile(profile);
+        sim
+    }
 
+    /// Synchronizes simulator banks after live hardware overlays are toggled, preserving all
+    /// existing slot/bank buffers while seeding newly added expansion banks (`#45 P1-14`).
+    pub fn sync_profile(&mut self, profile: &Profile) {
+        self.profile_id = profile.meta.id.clone();
         let Some(storage) = &profile.storage else {
-            return sim;
+            return;
         };
 
-        // Pre-seed bank containers.
         if storage.transfer.kind == TransferKind::BankContainer
             && let Some(bc) = &storage.transfer.bank_container
         {
             for bank in &storage.banks {
-                let buf = synthesize_bank_buffer(profile, storage, bank, bc);
-                sim.bank_buffers.insert(bank.id.clone(), buf);
+                self.bank_buffers
+                    .entry(bank.id.clone())
+                    .or_insert_with(|| synthesize_bank_buffer(profile, storage, bank, bc));
             }
         }
 
-        // Seed any synthetic storage_golden_tests dump vectors into matching slots.
         for gt in &profile.storage_golden_tests {
             if let Ok(msgs) = gt.dump_hex.parse_messages()
                 && let Ok(unpacked) = storage.unpack_dump(&msgs)
             {
                 if storage.transfer.kind == TransferKind::BankContainer {
-                    sim.bank_buffers.insert(gt.bank_id.clone(), unpacked);
+                    self.bank_buffers
+                        .entry(gt.bank_id.clone())
+                        .or_insert(unpacked);
                 } else {
-                    sim.slot_buffers
-                        .insert((gt.bank_id.clone(), gt.slot), unpacked);
+                    self.slot_buffers
+                        .entry((gt.bank_id.clone(), gt.slot))
+                        .or_insert(unpacked);
                 }
             }
         }
-
-        sim
     }
 
     /// Returns the unpacked slot bytes for `(bank_id, slot)`, synthesizing a deterministic
@@ -215,18 +272,43 @@ impl VirtualSynthSim {
             return Ok(Vec::new());
         };
 
-        // 1. E-MU unlock footer: F0 18 0F <dev> 55 01 02 0A 01 <rom_lo> <rom_hi> F7
-        if frame.len() >= 10
+        // 1. E-MU unlock footer:
+        //    - K=1 (12 B): F0 18 0F <dev> 55 01 02 0A 01 <rom_lo> <rom_hi> F7
+        //    - K=2 (16 B): F0 18 0F <dev> 55 01 04 01 01 <ch> 00 0A 01 <rom_lo> <rom_hi> F7
+        let is_k1_unlock = frame.len() == 12
             && frame[0] == 0xF0
             && frame[1] == 0x18
             && frame[2] == 0x0F
             && frame[4] == 0x55
             && frame[5] == 0x01
-            && frame.len() >= 9
+            && frame[6] == 0x02
             && frame[7] == 0x0A
             && frame[8] == 0x01
-        {
+            && frame[11] == 0xF7;
+        let is_k2_unlock = frame.len() == 16
+            && frame[0] == 0xF0
+            && frame[1] == 0x18
+            && frame[2] == 0x0F
+            && frame[4] == 0x55
+            && frame[5] == 0x01
+            && frame[6] == 0x04
+            && frame[7] == 0x01
+            && frame[8] == 0x01
+            && frame[11] == 0x0A
+            && frame[12] == 0x01
+            && frame[15] == 0xF7;
+        if is_k1_unlock || is_k2_unlock {
             self.unlock_footer_count += 1;
+            return Ok(Vec::new());
+        }
+
+        // 1b. Bank-select SysEx frame (`bank.select_sysex`, e.g. Matrix-1000 `F0 10 06 0A <bank> F7`).
+        if let Some(matched_bank) = storage
+            .banks
+            .iter()
+            .find(|b| b.select_sysex.as_deref() == Some(frame))
+        {
+            self.active_selected_bank = Some(matched_bank.id.clone());
             return Ok(Vec::new());
         }
 
@@ -363,6 +445,23 @@ impl HwTransport for VirtualSynthSim {
         Ok(None)
     }
 
+    fn select_bank(
+        &mut self,
+        _profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+    ) -> Result<(), EngineError> {
+        validate_unicast_device_id(device_id)?;
+        if let Some(sel) = &bank.select_sysex
+            && !sel.is_empty()
+            && self.active_selected_bank.as_deref() != Some(bank.id.as_str())
+        {
+            self.rx_log.push(sel.clone());
+            self.active_selected_bank = Some(bank.id.clone());
+        }
+        Ok(())
+    }
+
     fn query_name(
         &mut self,
         profile: &Profile,
@@ -374,6 +473,7 @@ impl HwTransport for VirtualSynthSim {
             .storage
             .as_ref()
             .ok_or_else(|| EngineError::StorageUnsupported(profile.meta.id.clone()))?;
+        self.select_bank(profile, device_id, bank)?;
         if let Ok(req) = storage.render_name_query_frame(device_id, bank, slot) {
             self.rx_log.push(req);
         }
@@ -391,8 +491,8 @@ impl HwTransport for VirtualSynthSim {
             .storage
             .as_ref()
             .ok_or_else(|| EngineError::StorageUnsupported(profile.meta.id.clone()))?;
-        if !storage.transfer.request_frame.is_empty() {
-            let req = storage.render_request_frame(device_id, bank, slot)?;
+        self.select_bank(profile, device_id, bank)?;
+        for req in render_all_request_frames(storage, device_id, bank, slot)? {
             self.rx_log.push(req);
         }
         let frames = self.encode_slot_or_bank(profile, device_id, bank, slot)?;
@@ -414,6 +514,7 @@ impl HwTransport for VirtualSynthSim {
             .ok_or_else(|| EngineError::StorageUnsupported(profile.meta.id.clone()))?;
         // Check slot writability on the simulated hardware side too.
         storage.check_slot_writable(&bank.id, slot)?;
+        self.select_bank(profile, device_id, bank)?;
 
         let mut acks = Vec::new();
         for (idx, frame) in frames.iter().enumerate() {
@@ -440,7 +541,6 @@ impl HwTransport for VirtualSynthSim {
             self.slot_buffers
                 .insert((bank.id.clone(), slot), unpacked);
         }
-        let _ = device_id;
         Ok(acks)
     }
 
@@ -449,14 +549,26 @@ impl HwTransport for VirtualSynthSim {
         profile: &Profile,
         device_id: u8,
         bank: &StorageBank,
+        slot: u16,
+        action: PostWriteAction,
+    ) -> Result<(), EngineError> {
+        self.post_write_for_part(profile, device_id, bank, slot, Some(1), action)
+    }
+
+    fn post_write_for_part(
+        &mut self,
+        profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
         _slot: u16,
+        part: Option<u8>,
         action: PostWriteAction,
     ) -> Result<(), EngineError> {
         match action {
             PostWriteAction::None => {}
             PostWriteAction::EmuUnlockFooter => {
                 let rom_id = bank.rom_id.unwrap_or(0);
-                let footer = build_unlock_footer(device_id, rom_id)?;
+                let footer = build_channel_unlock_footer(device_id, part, rom_id)?;
                 self.rx_log.push(footer);
                 self.unlock_footer_count += 1;
             }

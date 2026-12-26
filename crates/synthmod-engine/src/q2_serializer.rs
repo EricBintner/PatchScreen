@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 
 use synthmod_core::csv_table::ParamScope;
 use synthmod_core::hooks::{
-    compute_checksum, decode_i7_offset64, decode_u7, decode_u14_be, decode_value, encode_id,
-    encode_u14_be, encode_value, verify_checksum,
+    compute_checksum, decode_i7_offset64, decode_u7, decode_u14_be, decode_value, encode_u14_be,
+    encode_value, verify_checksum,
 };
 use synthmod_core::profile::{
     AddressingStrategy, ChecksumSpec, CodecDef, CodecKind, DecodeReport, DecodedParamValue,
@@ -65,6 +65,20 @@ pub struct SerializedFrame {
 #[derive(Debug, Default)]
 pub struct Q2Serializer {
     contexts: BTreeMap<u8, TxContext>,
+    /// Tracks explicit `edit.layer_select == -1` (`ALL` layers) engagement per `device_id`
+    /// (`Some(part)`), preventing individual layer-0 knob turns from clobbering `02 07` back to `0`.
+    all_layers_engaged: BTreeMap<u8, Option<u8>>,
+}
+
+/// Encodes a parameter value into a 7-bit MIDI CC wire byte (`0..=127`), applying the `+ 64`
+/// center offset for signed bipolar ranges (`[-64..63]`, `[-24..24]`, etc.).
+pub fn encode_cc_wire_value(param: &ParameterDef, raw_value: i32) -> u8 {
+    let clamped = raw_value.clamp(param.range[0], param.range[1]);
+    if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63 {
+        (clamped + 64).clamp(0, 127) as u8
+    } else {
+        clamped.clamp(0, 127) as u8
+    }
 }
 
 impl Q2Serializer {
@@ -77,8 +91,12 @@ impl Q2Serializer {
         match device_id {
             Some(id) => {
                 self.contexts.remove(&id);
+                self.all_layers_engaged.remove(&id);
             }
-            None => self.contexts.clear(),
+            None => {
+                self.contexts.clear();
+                self.all_layers_engaged.clear();
+            }
         }
     }
 
@@ -93,12 +111,13 @@ impl Q2Serializer {
     }
 
     /// Computes the `(wire_id, value)` pairs needed for `item`, including changed context prefixes,
-    /// without mutating `tx_context` yet (call with a mutable copy when committing).
+    /// without mutating `self.contexts` yet (call with mutable copies when committing).
     fn compute_pairs(
         profile: &Profile,
         param: &ParameterDef,
         item: &Q2EditItem,
         ctx: &mut TxContext,
+        all_layers_part: &mut Option<Option<u8>>,
     ) -> Result<Vec<(Vec<u8>, i32)>, EngineError> {
         let param_wire = param
             .param_id_wire
@@ -122,12 +141,50 @@ impl Q2Serializer {
             return Ok(vec![(param_wire, item.value)]);
         }
         if preset_sel == Some(param_wire.as_slice()) {
+            let mut pairs = Vec::with_capacity(2);
+            if item.part >= profile.addressing.part_base_offset
+                && let Some(wire) = ch_sel
+            {
+                let wire_ch = item.part as i32 - profile.addressing.part_base_offset as i32;
+                if ctx.active_channel != Some(wire_ch) {
+                    pairs.push((wire.to_vec(), wire_ch));
+                    ctx.active_channel = Some(wire_ch);
+                }
+            }
             ctx.active_preset = Some(item.value);
-            return Ok(vec![(param_wire, item.value)]);
+            pairs.push((param_wire, item.value));
+            return Ok(pairs);
         }
         if layer_sel == Some(param_wire.as_slice()) {
+            let mut pairs = Vec::with_capacity(3);
+            if item.part >= profile.addressing.part_base_offset
+                && let Some(wire) = ch_sel
+            {
+                let wire_ch = item.part as i32 - profile.addressing.part_base_offset as i32;
+                if ctx.active_channel != Some(wire_ch) {
+                    pairs.push((wire.to_vec(), wire_ch));
+                    ctx.active_channel = Some(wire_ch);
+                }
+            }
+            if let Some(wire) = preset_sel {
+                let target_preset = item
+                    .preset_context
+                    .or(profile.addressing.edit_buffer_preset_value);
+                if let Some(preset_val) = target_preset
+                    && ctx.active_preset != Some(preset_val)
+                {
+                    pairs.push((wire.to_vec(), preset_val));
+                    ctx.active_preset = Some(preset_val);
+                }
+            }
             ctx.active_layer = Some(item.value);
-            return Ok(vec![(param_wire, item.value)]);
+            if item.value == -1 {
+                *all_layers_part = Some(Some(item.part));
+            } else {
+                *all_layers_part = None;
+            }
+            pairs.push((param_wire, item.value));
+            return Ok(pairs);
         }
 
         let mut pairs = Vec::with_capacity(4);
@@ -167,7 +224,12 @@ impl Q2Serializer {
         if lc >= 0
             && let Some(wire) = layer_sel
         {
-            let target_layer = lc as i32;
+            let all_active_for_part = matches!(all_layers_part, Some(Some(p)) if *p == item.part || *p == 0);
+            let target_layer = if all_active_for_part && lc == 0 {
+                -1
+            } else {
+                lc as i32
+            };
             if ctx.active_layer != Some(target_layer) {
                 pairs.push((wire.to_vec(), target_layer));
                 ctx.active_layer = Some(target_layer);
@@ -246,13 +308,10 @@ impl Q2Serializer {
         if let Some(cc) = param.fast_path_cc {
             return Ok(vec![cc & 0x7F]);
         }
-        let id_enc = codec.id_encoding.as_deref().unwrap_or("u7");
-        encode_id(id_enc, param.index as u32).map_err(|e| {
-            EngineError::InvalidMessage(format!(
-                "failed to encode param id for '{}' with {id_enc}: {e}",
-                param.id
-            ))
-        })
+        Err(EngineError::InvalidMessage(format!(
+            "single-param SysEx parameter '{}' has no verified wire address (param_id_wire / addr_4b / fast_path_nrpn / fast_path_cc)",
+            param.id
+        )))
     }
 
     pub(crate) fn encode_single_param_value_bytes(
@@ -355,6 +414,9 @@ impl Q2Serializer {
     }
 
     /// Resolves the 14-bit NRPN parameter number (`0..=16383`) for a `CodecKind::MidiNrpn` parameter.
+    ///
+    /// Never fabricates `param.index` when both `fast_path_nrpn` and `param_id_wire` are unmapped
+    /// (`AGENTS.md` Rule #3: never fabricate `# UNVERIFIED` wire addresses).
     fn resolve_nrpn_addr(param: &ParameterDef) -> Result<u16, EngineError> {
         let addr = if let Some(nrpn) = param.fast_path_nrpn {
             nrpn
@@ -362,10 +424,18 @@ impl Q2Serializer {
             match wire {
                 [b] => (*b & 0x7F) as u16,
                 [msb, lsb, ..] => (((*msb & 0x7F) as u16) << 7) | ((*lsb & 0x7F) as u16),
-                [] => param.index,
+                [] => {
+                    return Err(EngineError::InvalidMessage(format!(
+                        "NRPN parameter '{}' has empty param_id_wire",
+                        param.id
+                    )));
+                }
             }
         } else {
-            param.index
+            return Err(EngineError::InvalidMessage(format!(
+                "NRPN parameter '{}' has no verified wire address (fast_path_nrpn / param_id_wire)",
+                param.id
+            )));
         };
         if addr > 0x3FFF {
             return Err(EngineError::InvalidMessage(format!(
@@ -408,11 +478,7 @@ impl Q2Serializer {
                     ))
                 })?;
                 let wire_ch = item.part.saturating_sub(profile.addressing.part_base_offset) & 0x0F;
-                let val = if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63 {
-                    (item.value.clamp(param.range[0], param.range[1]) + 64).clamp(0, 127) as u8
-                } else {
-                    item.value.clamp(0, 127) as u8
-                };
+                let val = encode_cc_wire_value(param, item.value);
                 return Ok(SerializedFrame {
                     bytes: vec![0xB0 | wire_ch, cc & 0x7F, val],
                     pair_count: 0,
@@ -431,12 +497,7 @@ impl Q2Serializer {
                     && param.param_id_wire.is_none()
                     && let Some(cc) = param.fast_path_cc
                 {
-                    let val = if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63
-                    {
-                        (clamped + 64).clamp(0, 127) as u8
-                    } else {
-                        clamped.clamp(0, 127) as u8
-                    };
+                    let val = encode_cc_wire_value(param, item.value);
                     return Ok(SerializedFrame {
                         bytes: vec![status, cc & 0x7F, val],
                         pair_count: 0,
@@ -534,16 +595,166 @@ impl Q2Serializer {
         }
 
         let mut next_ctx = self.context_for(item.device_id);
-        let pairs = Self::compute_pairs(profile, param, item, &mut next_ctx)?;
+        let mut next_all_layers = self.all_layers_engaged.get(&item.device_id).copied();
+        let pairs = Self::compute_pairs(profile, param, item, &mut next_ctx, &mut next_all_layers)?;
         let pair_count = pairs.len();
         let bytes = profile.encode_param_edit(&param.codec_ref, item.device_id, &pairs)?;
         self.contexts.insert(item.device_id, next_ctx);
+        match next_all_layers {
+            Some(part_opt) => {
+                self.all_layers_engaged.insert(item.device_id, part_opt);
+            }
+            None => {
+                self.all_layers_engaged.remove(&item.device_id);
+            }
+        }
 
         Ok(SerializedFrame {
             bytes,
             pair_count,
             edits: vec![item.clone()],
         })
+    }
+
+    /// Serializes ONLY the first wire frame (`Frame 1`) from `items` (packing up to `max_pairs`
+    /// `(id, value)` pairs) and returns `Some((first_frame, consumed_item_count))`.
+    ///
+    /// **Critical `tx_context` invariant (`#45 P0-1`):** `self.contexts` is mutated strictly
+    /// through `items[..consumed_item_count]` and NEVER through spilled items `items[consumed_item_count..]`.
+    /// On error, `self.contexts` is restored unchanged.
+    pub fn serialize_first_batch_frame(
+        &mut self,
+        profile: &Profile,
+        items: &[Q2EditItem],
+        max_pairs: usize,
+    ) -> Result<Option<(SerializedFrame, usize)>, EngineError> {
+        if items.is_empty() {
+            return Ok(None);
+        }
+        let hard_max = (profile.capabilities.batch_edit.spec_hard_max_pairs as usize).max(1);
+        let limit = max_pairs.clamp(1, hard_max);
+
+        let saved_contexts = self.contexts.clone();
+        let saved_all_layers = self.all_layers_engaged.clone();
+
+        let mut cur_device: Option<u8> = None;
+        let mut cur_codec: Option<String> = None;
+        let mut cur_pairs: Vec<(Vec<u8>, i32)> = Vec::new();
+        let mut cur_edits: Vec<Q2EditItem> = Vec::new();
+
+        for (idx, item) in items.iter().enumerate() {
+            if let Err(err) = validate_unicast_device_id(item.device_id) {
+                if !cur_pairs.is_empty() {
+                    break;
+                }
+                self.contexts = saved_contexts;
+                self.all_layers_engaged = saved_all_layers;
+                return Err(err);
+            }
+            let Some(param) = profile.param_by_index(item.param_index) else {
+                if !cur_pairs.is_empty() {
+                    break;
+                }
+                self.contexts = saved_contexts;
+                self.all_layers_engaged = saved_all_layers;
+                return Err(EngineError::UnknownParamIndex(item.param_index));
+            };
+            let Some(codec) = profile.codecs.get(&param.codec_ref) else {
+                if !cur_pairs.is_empty() {
+                    break;
+                }
+                self.contexts = saved_contexts;
+                self.all_layers_engaged = saved_all_layers;
+                return Err(EngineError::InvalidMessage(format!(
+                    "unknown codec '{}' on parameter '{}'",
+                    param.codec_ref, param.id
+                )));
+            };
+
+            let non_batchable = codec.kind != CodecKind::Sysex
+                || Self::is_addressed_sysex(codec, param)
+                || Self::is_single_param_sysex(codec)
+                || !profile.capabilities.batch_edit.enabled;
+            if non_batchable {
+                if cur_pairs.is_empty() {
+                    match self.serialize_single(profile, item) {
+                        Ok(frame) => return Ok(Some((frame, 1))),
+                        Err(err) => {
+                            self.contexts = saved_contexts;
+                            self.all_layers_engaged = saved_all_layers;
+                            return Err(err);
+                        }
+                    }
+                }
+                break;
+            }
+
+            if (cur_device.is_some() && cur_device != Some(item.device_id))
+                || (cur_codec.is_some() && cur_codec.as_deref() != Some(param.codec_ref.as_str()))
+            {
+                break;
+            }
+
+            let mut trial_ctx = self.context_for(item.device_id);
+            let mut trial_all_layers = self.all_layers_engaged.get(&item.device_id).copied();
+            let pairs = match Self::compute_pairs(
+                profile,
+                param,
+                item,
+                &mut trial_ctx,
+                &mut trial_all_layers,
+            ) {
+                Ok(p) => p,
+                Err(err) => {
+                    if !cur_pairs.is_empty() {
+                        break;
+                    }
+                    self.contexts = saved_contexts;
+                    self.all_layers_engaged = saved_all_layers;
+                    return Err(err);
+                }
+            };
+
+            if !cur_pairs.is_empty() && cur_pairs.len() + pairs.len() > limit {
+                // Stop BEFORE committing trial_ctx so tx_context reflects only Frame 1!
+                break;
+            }
+
+            self.contexts.insert(item.device_id, trial_ctx);
+            match trial_all_layers {
+                Some(part_opt) => {
+                    self.all_layers_engaged.insert(item.device_id, part_opt);
+                }
+                None => {
+                    self.all_layers_engaged.remove(&item.device_id);
+                }
+            }
+            cur_device = Some(item.device_id);
+            cur_codec = Some(param.codec_ref.clone());
+            cur_pairs.extend(pairs);
+            cur_edits.push(item.clone());
+            let _ = idx;
+        }
+
+        let dev = cur_device.unwrap();
+        let codec_name = cur_codec.unwrap();
+        let bytes = match profile.encode_param_edit(&codec_name, dev, &cur_pairs) {
+            Ok(b) => b,
+            Err(err) => {
+                self.contexts = saved_contexts;
+                self.all_layers_engaged = saved_all_layers;
+                return Err(err.into());
+            }
+        };
+        let consumed = cur_edits.len();
+        Ok(Some((
+            SerializedFrame {
+                bytes,
+                pair_count: cur_pairs.len(),
+                edits: cur_edits,
+            },
+            consumed,
+        )))
     }
 
     /// Serializes a slice of edits using batched `param_edit` frames up to `max_pairs` per frame
@@ -554,113 +765,24 @@ impl Q2Serializer {
         items: &[Q2EditItem],
         max_pairs: usize,
     ) -> Result<Vec<SerializedFrame>, EngineError> {
-        let hard_max = (profile.capabilities.batch_edit.spec_hard_max_pairs as usize).max(1);
-        let limit = max_pairs.clamp(1, hard_max);
-
+        let saved_contexts = self.contexts.clone();
+        let saved_all_layers = self.all_layers_engaged.clone();
         let mut frames = Vec::new();
-        let mut cur_device: Option<u8> = None;
-        let mut cur_codec: Option<String> = None;
-        let mut cur_pairs: Vec<(Vec<u8>, i32)> = Vec::new();
-        let mut cur_edits: Vec<Q2EditItem> = Vec::new();
-
-        let flush = |frames: &mut Vec<SerializedFrame>,
-                     cur_device: &mut Option<u8>,
-                     cur_codec: &mut Option<String>,
-                     cur_pairs: &mut Vec<(Vec<u8>, i32)>,
-                     cur_edits: &mut Vec<Q2EditItem>|
-         -> Result<(), EngineError> {
-            if cur_pairs.is_empty() {
-                return Ok(());
-            }
-            let dev = cur_device.take().unwrap();
-            let codec_name = cur_codec.take().unwrap();
-            let bytes = profile.encode_param_edit(&codec_name, dev, cur_pairs)?;
-            frames.push(SerializedFrame {
-                bytes,
-                pair_count: cur_pairs.len(),
-                edits: std::mem::take(cur_edits),
-            });
-            cur_pairs.clear();
-            Ok(())
-        };
-
-        for item in items {
-            validate_unicast_device_id(item.device_id)?;
-            let param = profile
-                .param_by_index(item.param_index)
-                .ok_or(EngineError::UnknownParamIndex(item.param_index))?;
-            let codec = profile
-                .codecs
-                .get(&param.codec_ref)
-                .ok_or_else(|| EngineError::InvalidMessage(format!(
-                    "unknown codec '{}' on parameter '{}'",
-                    param.codec_ref, param.id
-                )))?;
-
-            if codec.kind != CodecKind::Sysex
-                || Self::is_addressed_sysex(codec, param)
-                || Self::is_single_param_sysex(codec)
-                || !profile.capabilities.batch_edit.enabled
-            {
-                flush(
-                    &mut frames,
-                    &mut cur_device,
-                    &mut cur_codec,
-                    &mut cur_pairs,
-                    &mut cur_edits,
-                )?;
-                frames.push(self.serialize_single(profile, item)?);
-                continue;
-            }
-
-            // Flush if device or codec changes.
-            if (cur_device.is_some() && cur_device != Some(item.device_id))
-                || (cur_codec.is_some() && cur_codec.as_deref() != Some(param.codec_ref.as_str()))
-            {
-                flush(
-                    &mut frames,
-                    &mut cur_device,
-                    &mut cur_codec,
-                    &mut cur_pairs,
-                    &mut cur_edits,
-                )?;
-            }
-
-            // Simulate adding item to current context; flush if it would exceed limit.
-            let mut trial_ctx = self.context_for(item.device_id);
-            let pairs = Self::compute_pairs(profile, param, item, &mut trial_ctx)?;
-            if !cur_pairs.is_empty() && cur_pairs.len() + pairs.len() > limit {
-                flush(
-                    &mut frames,
-                    &mut cur_device,
-                    &mut cur_codec,
-                    &mut cur_pairs,
-                    &mut cur_edits,
-                )?;
-                // Recompute against fresh committed context (same as trial_ctx since flush didn't change ctx).
-                let mut fresh_ctx = self.context_for(item.device_id);
-                let fresh_pairs = Self::compute_pairs(profile, param, item, &mut fresh_ctx)?;
-                self.contexts.insert(item.device_id, fresh_ctx);
-                cur_device = Some(item.device_id);
-                cur_codec = Some(param.codec_ref.clone());
-                cur_pairs.extend(fresh_pairs);
-                cur_edits.push(item.clone());
-            } else {
-                self.contexts.insert(item.device_id, trial_ctx);
-                cur_device = Some(item.device_id);
-                cur_codec = Some(param.codec_ref.clone());
-                cur_pairs.extend(pairs);
-                cur_edits.push(item.clone());
+        let mut offset = 0usize;
+        while offset < items.len() {
+            match self.serialize_first_batch_frame(profile, &items[offset..], max_pairs) {
+                Ok(Some((frame, consumed))) => {
+                    offset += consumed.max(1);
+                    frames.push(frame);
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    self.contexts = saved_contexts;
+                    self.all_layers_engaged = saved_all_layers;
+                    return Err(err);
+                }
             }
         }
-
-        flush(
-            &mut frames,
-            &mut cur_device,
-            &mut cur_codec,
-            &mut cur_pairs,
-            &mut cur_edits,
-        )?;
         Ok(frames)
     }
 }
@@ -1081,8 +1203,7 @@ fn try_decode_vintage_fallback(
         let matched = profile
             .parameters
             .iter()
-            .find(|p| p.param_id_wire.as_deref() == Some(&[pid]))
-            .or_else(|| profile.parameters.iter().find(|p| p.index == pid as u16));
+            .find(|p| p.param_id_wire.as_deref() == Some(&[pid]));
         let mut report = DecodeReport {
             context: ctx.clone(),
             ..Default::default()
@@ -1122,18 +1243,10 @@ fn try_decode_vintage_fallback(
         let grp = frame[3];
         let pid = frame[4];
         let v_byte = &frame[5..6];
-        let matched = profile
-            .parameters
-            .iter()
-            .find(|p| {
-                p.param_id_wire.as_deref() == Some(&[grp, pid])
-                    || (grp == 0x12 && p.param_id_wire.as_deref() == Some(&[pid]))
-            })
-            .or_else(|| {
-                (grp == 0x12)
-                    .then(|| profile.parameters.iter().find(|p| p.index == pid as u16))
-                    .flatten()
-            });
+        let matched = profile.parameters.iter().find(|p| {
+            p.param_id_wire.as_deref() == Some(&[grp, pid])
+                || (grp == 0x12 && p.param_id_wire.as_deref() == Some(&[pid]))
+        });
         let mut report = DecodeReport {
             context: ctx.clone(),
             ..Default::default()

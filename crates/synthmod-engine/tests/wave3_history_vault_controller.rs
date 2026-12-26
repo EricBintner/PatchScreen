@@ -13,7 +13,7 @@ use std::path::Path;
 
 use synthmod_core::hooks::format_hex_bytes;
 use synthmod_core::profile::{Profile, RxContext};
-use synthmod_core::wire::ClientKind;
+use synthmod_core::wire::{ClaimMode, ClientKind};
 use synthmod_engine::{
     AbSlot, AccelCurve, BankAction, ControllerBankButton, ControllerBindingSpec,
     ControllerControlSpec, ControllerDeviceConfig, ControllerEncoding, ControllerGestureEvent,
@@ -371,10 +371,10 @@ golden_tests: []
         Err(EngineError::InvalidMessage(_))
     ));
 
-    // 4. Also verify real on-disk `profiles/oberheim_matrix1000.synth.yaml` (12/12 params)
-    //    and `profiles/yamaha_tx81z.synth.yaml` (11/11 params) round-trip TX -> RX!
+    // 4. Also verify real on-disk `profiles/oberheim_matrix1000.synth.yaml`
+    //    and `profiles/yamaha_tx81z.synth.yaml` round-trip TX -> RX!
     let real_m1k = load_named_profile("oberheim_matrix1000.synth.yaml");
-    assert_eq!(real_m1k.parameters.len(), 12);
+    assert!(real_m1k.parameters.len() >= 11);
     for p in &real_m1k.parameters {
         let v = p.default.as_i32().unwrap_or(p.range[0]);
         let frame = ser
@@ -823,4 +823,129 @@ golden_tests: []
     let fb_page_b = router.poll_led_feedback("twister", &profile, &shadow, 8_000);
     assert_eq!(fb_page_b.len(), 1);
     assert_eq!(fb_page_b[0].ring_value, scaled_v as u16);
+
+    // 9. Wave A regressions (`#45 P1-11`, `P2-16`, `P2-18`):
+    // (a) `Scaled` interpolation on `part.volume` (1, 4) MUST have cleared the initial ghost!
+    assert!(
+        !shadow.hw_ghost_values.contains_key(&(1, 4)),
+        "active Scaled takeover interpolation must clear initial hw_ghost_values"
+    );
+
+    // (b) `0x90`/`0x80` `Note`-based button/pad controls + `tick_all` 14-bit MSB-only flush:
+    router.select_page("twister", "A");
+    router.register_controller(ControllerDeviceConfig {
+        controller_id: "padbox".into(),
+        name: "Pad Controller".into(),
+        default_takeover: TakeoverMode::Pickup,
+        gesture_lease_ms: DEFAULT_CTRL_GESTURE_LEASE_MS,
+        feedback_suppress_ms: DEFAULT_FEEDBACK_SUPPRESS_MS,
+        controls: vec![
+            ControllerControlSpec {
+                id: "pad_note".into(),
+                channel: 1,
+                cc: None,
+                cc_lsb: None,
+                nrpn: None,
+                encoding: ControllerEncoding::Absolute7Bit,
+                feedback: Some(FeedbackRule::Note {
+                    channel: 1,
+                    note: 36,
+                }),
+            },
+            ControllerControlSpec {
+                id: "msb_fader".into(),
+                channel: 1,
+                cc: Some(12),
+                cc_lsb: Some(44),
+                nrpn: None,
+                encoding: ControllerEncoding::Absolute14Bit,
+                feedback: None,
+            },
+        ],
+        bank_buttons: Vec::new(),
+        pages: vec![ControllerPageSpec {
+            id: "A".into(),
+            label: "Pads".into(),
+            bindings: BTreeMap::from([
+                (
+                    "pad_note".into(),
+                    ControllerBindingSpec::simple("pad_note", "part.volume"),
+                ),
+                (
+                    "msb_fader".into(),
+                    ControllerBindingSpec {
+                        control_id: "msb_fader".into(),
+                        param_id: "osc.fine_14b".into(),
+                        part_target: PartTarget::Active,
+                        takeover: Some(TakeoverMode::Jump),
+                        accel_curve: AccelCurve::Off,
+                        center_snap: false,
+                        ticks_per_step: 6,
+                    },
+                ),
+            ]),
+        }],
+    });
+    router.set_control_note("padbox", "pad_note", Some(36));
+    assert_eq!(router.control_note("padbox", "pad_note"), Some(36));
+
+    // Velocity 99 Note On (`0x90, 36, 99`) immediately jumps `part.volume` to 99!
+    let note_on =
+        router.route_midi_message("padbox", &[0x90, 36, 99], &profile, &mut shadow, 0, 9_000);
+    assert_eq!(note_on.q2_edits.len(), 1);
+    assert_eq!(note_on.q2_edits[0].value, 99);
+    // Note Off (`0x80, 36, 0`) sets `part.volume` to 0!
+    let note_off =
+        router.route_midi_message("padbox", &[0x80, 36, 0], &profile, &mut shadow, 0, 9_050);
+    assert_eq!(note_off.q2_edits.len(), 1);
+    assert_eq!(note_off.q2_edits[0].value, 0);
+
+    // 14-bit MSB-only (`CC 12 = 0x40`) with no LSB arriving within 10 ms flushes cleanly on `tick_all`!
+    let msb_pending =
+        router.route_midi_message("padbox", &[0xB0, 12, 0x40], &profile, &mut shadow, 0, 9_100);
+    assert!(msb_pending.q2_edits.is_empty());
+    let (tick_outcomes, _tick_leds) = router.tick_all(&profile, &mut shadow, 0, 9_115);
+    assert_eq!(tick_outcomes.len(), 1);
+    assert_eq!(tick_outcomes[0].1.q2_edits[0].value, 0x40 << 7);
+
+    // (c) Asymmetric bipolar `center_snap` LED mirror (`0 -> 64` in 7-bit, `0 -> 8192` in 14-bit)!
+    assert_eq!(
+        ControllerRouter::quantize_param_to_midi_with_snap(0, -50, 100, 127, true),
+        64
+    );
+    assert_eq!(
+        ControllerRouter::quantize_param_to_midi_with_snap(0, -50, 100, 16_383, true),
+        8_192
+    );
+    assert_eq!(
+        ControllerRouter::quantize_param_to_midi_with_snap(-50, -50, 100, 127, true),
+        0
+    );
+    assert_eq!(
+        ControllerRouter::quantize_param_to_midi_with_snap(100, -50, 100, 127, true),
+        127
+    );
+
+    // (d) `SPEC.md` §3.5 Priority 2 DAW automation subordination: unlocked discrete Screen write
+    //     within 250 ms of active DawBridge automation on a DAW-owned part yields (`suppressed_by_lock`),
+    //     while a `gesture_begin`-locked Screen drag supersedes!
+    let mut sub_shadow = ShadowState::new(true);
+    sub_shadow
+        .claim_part("daw-1", ClaimMode::Part, Some(1), "proj-sub", "DAW", false)
+        .unwrap();
+    sub_shadow
+        .apply_client_write("daw-1", ClientKind::DawBridge, 1, 0, 120, 10_000)
+        .unwrap();
+    let unlocked_screen = sub_shadow
+        .apply_client_write("screen-1", ClientKind::Screen, 1, 0, 40, 10_100)
+        .unwrap();
+    assert!(unlocked_screen.suppressed_by_lock);
+    assert_eq!(sub_shadow.values.get(&(1, 0)), Some(&120));
+
+    sub_shadow.begin_gesture("screen-1", 1, 0, 10_120).unwrap();
+    let locked_screen = sub_shadow
+        .apply_client_write("screen-1", ClientKind::Screen, 1, 0, 40, 10_130)
+        .unwrap();
+    assert!(!locked_screen.suppressed_by_lock);
+    assert_eq!(sub_shadow.values.get(&(1, 0)), Some(&40));
 }

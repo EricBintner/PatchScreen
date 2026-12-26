@@ -83,7 +83,7 @@ pub struct VaultEngine;
 
 impl VaultEngine {
     /// Stores a raw `.syx` dump for `(inst_id, bank_id, slot)`, deduplicating identical payloads
-    /// by SHA-256 in `vault_blobs`.
+    /// by SHA-256 in `vault_blobs` inside an explicit atomic SQLite transaction (`#45 P1-13`).
     #[allow(clippy::too_many_arguments)]
     pub fn store_slot_syx(
         db: &EngineDb,
@@ -96,61 +96,63 @@ impl VaultEngine {
         raw_syx: &[u8],
         now_ms: i64,
     ) -> Result<VaultCaptureSlotResult, EngineError> {
-        let sha = sha256_hex(raw_syx);
-        let byte_size = raw_syx.len();
+        db.with_immediate_tx(|| {
+            let sha = sha256_hex(raw_syx);
+            let byte_size = raw_syx.len();
 
-        let inserted = db.conn().execute(
-            "INSERT OR IGNORE INTO vault_blobs (sha256, raw_syx, byte_size, created_at)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![sha, raw_syx, byte_size as i64, now_ms],
-        )?;
-        let deduplicated = inserted == 0;
+            let inserted = db.conn().execute(
+                "INSERT OR IGNORE INTO vault_blobs (sha256, raw_syx, byte_size, created_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![sha, raw_syx, byte_size as i64, now_ms],
+            )?;
+            let deduplicated = inserted == 0;
 
-        let entry_id = next_vault_id("vent", inst_id, now_ms);
-        let effective_run = if run_id.is_empty() {
-            next_vault_id("vrun", inst_id, now_ms)
-        } else {
-            run_id.to_string()
-        };
+            let entry_id = next_vault_id("vent", inst_id, now_ms);
+            let effective_run = if run_id.is_empty() {
+                next_vault_id("vrun", inst_id, now_ms)
+            } else {
+                run_id.to_string()
+            };
 
-        db.conn().execute(
-            "INSERT INTO vault_entries (
-                entry_id, run_id, inst_id, inst_profile_id, bank_id, slot,
-                patch_name, blob_sha256, byte_size, captured_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-            params![
-                entry_id,
-                effective_run,
-                inst_id,
-                inst_profile_id,
-                bank_id,
-                slot as i64,
-                patch_name,
-                sha,
-                byte_size as i64,
-                now_ms,
-            ],
-        )?;
+            db.conn().execute(
+                "INSERT INTO vault_entries (
+                    entry_id, run_id, inst_id, inst_profile_id, bank_id, slot,
+                    patch_name, blob_sha256, byte_size, captured_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    entry_id,
+                    effective_run,
+                    inst_id,
+                    inst_profile_id,
+                    bank_id,
+                    slot as i64,
+                    patch_name,
+                    sha,
+                    byte_size as i64,
+                    now_ms,
+                ],
+            )?;
 
-        Ok(VaultCaptureSlotResult {
-            entry: VaultEntryRecord {
-                entry_id,
-                run_id: effective_run,
-                inst_id: inst_id.to_string(),
-                inst_profile_id: inst_profile_id.to_string(),
-                bank_id: bank_id.to_string(),
-                slot,
-                patch_name: patch_name.map(|s| s.to_string()),
-                blob_sha256: sha,
-                byte_size,
-                captured_at: now_ms,
-            },
-            deduplicated,
+            Ok(VaultCaptureSlotResult {
+                entry: VaultEntryRecord {
+                    entry_id,
+                    run_id: effective_run,
+                    inst_id: inst_id.to_string(),
+                    inst_profile_id: inst_profile_id.to_string(),
+                    bank_id: bank_id.to_string(),
+                    slot,
+                    patch_name: patch_name.map(|s| s.to_string()),
+                    blob_sha256: sha,
+                    byte_size,
+                    captured_at: now_ms,
+                },
+                deduplicated,
+            })
         })
     }
 
-    /// Pulls `.syx` dumps from `transport` across `bank_id` (up to `max_slots`) and stores them
-    /// in the content-addressed Vault.
+    /// Pulls `.syx` dumps from `transport` across `bank_id` (up to `max_slots`) and commits the
+    /// entire captured batch atomically inside one SQLite transaction (`#45 P1-10`, `#45 P1-13`).
     #[allow(clippy::too_many_arguments)]
     pub fn capture_bank<T: HwTransport>(
         profile: &Profile,
@@ -177,15 +179,13 @@ impl VaultEngine {
         };
         let run_id = next_vault_id("vrun", inst_id, now_ms);
 
-        let mut slots_captured = 0usize;
-        let mut new_blobs = 0usize;
-        let mut deduplicated_blobs = 0usize;
-        let mut logical_bytes = 0usize;
-        let mut stored_new_bytes = 0usize;
+        // Emit `bank.select_sysex` before pulling slots from hardware (`#45 P1-10`).
+        transport.select_bank(profile, device_id, bank)?;
 
+        // Collect all wire dumps first so transport errors never write partial DB state and
+        // slow 5-pin DIN transfers never hold an open SQLite write transaction.
+        let mut pulled_slots: Vec<(u16, Option<String>, Vec<u8>)> = Vec::new();
         if storage.transfer.kind == TransferKind::BankContainer {
-            // Pull whole-bank container once (e.g. TX81Z 4,104 B VMEM) and store as bank container
-            // at slot_start while also indexing decoded slot names if available.
             let frames = transport.request_dump(profile, device_id, bank, bank.slot_start)?;
             let mut raw_syx = Vec::new();
             for f in &frames {
@@ -201,26 +201,7 @@ impl VaultEngine {
             } else {
                 None
             };
-
-            let res = Self::store_slot_syx(
-                db,
-                inst_id,
-                &profile.meta.id,
-                &run_id,
-                bank_id,
-                bank.slot_start,
-                patch_name.as_deref(),
-                &raw_syx,
-                now_ms,
-            )?;
-            slots_captured = 1;
-            logical_bytes += raw_syx.len();
-            if res.deduplicated {
-                deduplicated_blobs += 1;
-            } else {
-                new_blobs += 1;
-                stored_new_bytes += raw_syx.len();
-            }
+            pulled_slots.push((bank.slot_start, patch_name, raw_syx));
         } else {
             for slot in bank.slot_start..=cap_end {
                 let frames = transport.request_dump(profile, device_id, bank, slot)?;
@@ -234,16 +215,28 @@ impl VaultEngine {
                     .and_then(|u| storage.decode_params(&u).ok())
                     .map(|(n, _)| n.trim().to_string())
                     .filter(|n| !n.is_empty());
+                pulled_slots.push((slot, patch_name, raw_syx));
+            }
+        }
 
+        // Commit all captured blobs + entries in one atomic SQLite transaction (`#45 P1-13`).
+        db.with_immediate_tx(|| {
+            let mut slots_captured = 0usize;
+            let mut new_blobs = 0usize;
+            let mut deduplicated_blobs = 0usize;
+            let mut logical_bytes = 0usize;
+            let mut stored_new_bytes = 0usize;
+
+            for (slot, patch_name, raw_syx) in &pulled_slots {
                 let res = Self::store_slot_syx(
                     db,
                     inst_id,
                     &profile.meta.id,
                     &run_id,
                     bank_id,
-                    slot,
+                    *slot,
                     patch_name.as_deref(),
-                    &raw_syx,
+                    raw_syx,
                     now_ms,
                 )?;
                 slots_captured += 1;
@@ -255,17 +248,17 @@ impl VaultEngine {
                     stored_new_bytes += raw_syx.len();
                 }
             }
-        }
 
-        Ok(VaultBankCaptureResult {
-            run_id,
-            inst_id: inst_id.to_string(),
-            bank_id: bank_id.to_string(),
-            slots_captured,
-            new_blobs,
-            deduplicated_blobs,
-            logical_bytes,
-            stored_new_bytes,
+            Ok(VaultBankCaptureResult {
+                run_id: run_id.clone(),
+                inst_id: inst_id.to_string(),
+                bank_id: bank_id.to_string(),
+                slots_captured,
+                new_blobs,
+                deduplicated_blobs,
+                logical_bytes,
+                stored_new_bytes,
+            })
         })
     }
 

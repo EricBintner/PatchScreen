@@ -18,9 +18,9 @@ use synthmod_core::wire::{RecallPartState, RecallTier, WireMessage};
 use crate::db::{EngineDb, SlotLeaseRecord};
 use crate::error::EngineError;
 use crate::mux::{
-    BulkDumpJob, DEFAULT_DUMP_UPLOAD_MIN_MS, build_unlock_footer, chunk_sysex_for_usb_midi,
+    BulkDumpJob, DEFAULT_DUMP_UPLOAD_MIN_MS, build_channel_unlock_footer, split_sysex_frames,
 };
-use crate::q2_serializer::Q2EditItem;
+use crate::q2_serializer::{Q2EditItem, encode_cc_wire_value};
 use crate::shadow_state::ShadowState;
 use crate::sysex_asm::validate_unicast_device_id;
 
@@ -46,6 +46,11 @@ pub struct RecallPlan {
     pub q1_messages: Vec<Vec<u8>>,
     pub q2_edits: Vec<Q2EditItem>,
     pub q3_jobs: Vec<BulkDumpJob>,
+    /// Scratch-slot SHA-256 lease rows planned for cold `Q3` uploads.
+    /// Under [`RecallEngine::plan_recall_deferred`] / [`RecallEngine::plan_tier2b_deferred`],
+    /// these are NOT yet committed to SQLite so a canceled `Q3` transfer never poisons
+    /// `slot_leases`; call [`RecallEngine::commit_pending_leases`] once `Q3` finishes draining.
+    pub pending_leases: Vec<SlotLeaseRecord>,
     pub bytes_planned: usize,
     pub flash_writes_count: u32,
     pub cache_hits: u32,
@@ -65,6 +70,60 @@ impl RecallEngine {
         req: &RecallRequest,
         now_ms: u64,
     ) -> Result<RecallPlan, EngineError> {
+        Self::plan_recall_with_mode(profile, shadow, db, req, now_ms, true)
+    }
+
+    /// Plans recall identically to [`Self::plan_recall`], except Tier 2B cold-miss `slot_leases`
+    /// are recorded in [`RecallPlan::pending_leases`] WITHOUT writing to SQLite until the caller
+    /// invokes [`Self::commit_pending_leases`] after `Q3` completes on the wire (`#42 P0-4`).
+    pub fn plan_recall_deferred(
+        profile: &Profile,
+        shadow: &mut ShadowState,
+        db: &EngineDb,
+        req: &RecallRequest,
+        now_ms: u64,
+    ) -> Result<RecallPlan, EngineError> {
+        Self::plan_recall_with_mode(profile, shadow, db, req, now_ms, false)
+    }
+
+    /// Convenience alias for deferred Tier 2B recall planning (`#42 P0-4`).
+    pub fn plan_tier2b_deferred(
+        profile: &Profile,
+        shadow: &mut ShadowState,
+        db: &EngineDb,
+        req: &RecallRequest,
+        now_ms: u64,
+    ) -> Result<RecallPlan, EngineError> {
+        validate_unicast_device_id(req.device_id)?;
+        let mut plan = RecallPlan::default();
+        Self::plan_tier2b(profile, shadow, db, req, now_ms, false, &mut plan)?;
+        Ok(plan)
+    }
+
+    /// Commits deferred Tier 2B `pending_leases` into SQLite `slot_leases` and updates
+    /// `ShadowState::part_rom_ids` after all `Q3` dump packets have finished transmitting.
+    pub fn commit_pending_leases(
+        db: &EngineDb,
+        shadow: &mut ShadowState,
+        leases: &[SlotLeaseRecord],
+    ) -> Result<(), EngineError> {
+        for lease in leases {
+            db.upsert_slot_lease(lease)?;
+            if let Some(p) = lease.part {
+                shadow.part_rom_ids.insert(p, lease.rom_id);
+            }
+        }
+        Ok(())
+    }
+
+    fn plan_recall_with_mode(
+        profile: &Profile,
+        shadow: &mut ShadowState,
+        db: &EngineDb,
+        req: &RecallRequest,
+        now_ms: u64,
+        commit_leases_immediately: bool,
+    ) -> Result<RecallPlan, EngineError> {
         validate_unicast_device_id(req.device_id)?;
         let mut plan = RecallPlan::default();
 
@@ -76,7 +135,15 @@ impl RecallEngine {
                 Self::plan_tier2a(profile, shadow, req, &mut plan)?;
             }
             RecallTier::Tier2bScratchSlots => {
-                Self::plan_tier2b(profile, shadow, db, req, now_ms, &mut plan)?;
+                Self::plan_tier2b(
+                    profile,
+                    shadow,
+                    db,
+                    req,
+                    now_ms,
+                    commit_leases_immediately,
+                    &mut plan,
+                )?;
             }
         }
 
@@ -167,6 +234,7 @@ impl RecallEngine {
         db: &EngineDb,
         req: &RecallRequest,
         now_ms: u64,
+        commit_leases_immediately: bool,
         plan: &mut RecallPlan,
     ) -> Result<(), EngineError> {
         let scratch = profile
@@ -181,14 +249,13 @@ impl RecallEngine {
             .dump_upload_min_ms
             .unwrap_or(DEFAULT_DUMP_UPLOAD_MIN_MS);
         let pause_ms = dump_min_ms.max(req.pkt_delay_ms);
-        let max_pkt_bytes = profile
-            .dumps
-            .get("preset_edit_buffer")
-            .map(|d| d.max_packet_bytes as usize)
-            .filter(|&n| n >= 4)
-            .unwrap_or(244);
 
         let total_parts = req.parts.len() as u32;
+        // Map of `blob_sha256 -> (q3_job_idx, bank_cc0, bank_cc32, slot_num)` for cold uploads
+        // already queued in THIS plan so two parts sharing the same blob upload once and both
+        // switch to the scratch slot strictly AFTER Q3 completes!
+        let mut in_plan_jobs: BTreeMap<String, (usize, u8, u8, u16)> = BTreeMap::new();
+
         for (i, ps) in req.parts.iter().enumerate() {
             let wire_ch = ps
                 .part
@@ -196,7 +263,26 @@ impl RecallEngine {
                 & 0x0F;
 
             if let Some(sha) = &ps.deep_blob_sha256 {
-                // 1. Check SHA-256 scratch slot lease cache.
+                // 1a. Intra-plan deduplication: if an earlier part in this recall already queued
+                // a cold Q3 upload for the same SHA-256, append this part's Bank/PC onto that job!
+                if let Some(&(job_idx, bank_cc0, bank_cc32, slot_num)) = in_plan_jobs.get(sha) {
+                    plan.cache_hits += 1;
+                    let trailing = [
+                        vec![0xB0 | wire_ch, 0, bank_cc0 & 0x7F],
+                        vec![0xB0 | wire_ch, 32, bank_cc32 & 0x7F],
+                        vec![0xC0 | wire_ch, (slot_num as u8) & 0x7F],
+                    ];
+                    for msg in trailing {
+                        plan.bytes_planned += msg.len();
+                        plan.q3_jobs[job_idx].packets.push(msg);
+                    }
+                    if commit_leases_immediately {
+                        shadow.part_rom_ids.insert(ps.part, 0);
+                    }
+                    continue;
+                }
+
+                // 1b. Check committed SQLite SHA-256 scratch slot lease cache.
                 if let Some(lease) = db.find_slot_lease_by_sha256(&req.inst_id, sha)? {
                     db.touch_slot_lease(&req.inst_id, lease.slot_index, now_ms as i64)?;
                     plan.cache_hits += 1;
@@ -229,16 +315,29 @@ impl RecallEngine {
                         ))
                     })?;
 
+                    let reserved_in_plan: Vec<u16> =
+                        plan.pending_leases.iter().map(|l| l.slot_index).collect();
                     let (slot_index, slot_num, global_index) =
-                        db.allocate_lru_scratch_slot(&req.inst_id, scratch)?;
+                        Self::allocate_scratch_slot_excluding(db, &req.inst_id, scratch, &reserved_in_plan)?;
                     let is_user_slot = slot_num >= scratch.slot_start && slot_num <= scratch.slot_end;
                     if !is_user_slot {
                         return Err(EngineError::NonUserSlotRefused);
                     }
 
-                    let mut packets = chunk_sysex_for_usb_midi(raw_blob, max_pkt_bytes);
-                    // User Flash scratch slots use rom_id = 0 for the 0A 01 unlock footer.
-                    let unlock_footer = build_unlock_footer(req.device_id, 0)?;
+                    // Build complete 0xF0..0xF7 SysEx frames for `slot_num` (`#42 P0-2`, `#45 P1-7`):
+                    // - If `raw_blob` is an unpacked preset payload (not starting with `0xF0`),
+                    //   encode it via `profile.storage` targeting the exact allocated `slot_num`!
+                    // - If `raw_blob` is already wire SysEx, split strictly on `0xF0..0xF7` frame boundaries.
+                    let mut packets = Self::encode_or_split_recall_dump(
+                        profile,
+                        req.device_id,
+                        scratch.bank_cc32,
+                        slot_num,
+                        raw_blob,
+                    )?;
+
+                    // Channel-targeted ROM-ID-preserving `01 01 <ch> 00 0A 01 00 00` unlock footer (`#45 P1-8`).
+                    let unlock_footer = build_channel_unlock_footer(req.device_id, Some(ps.part), 0)?;
                     packets.push(unlock_footer);
 
                     // Select the newly written scratch slot AFTER the Q3 bulk dump + unlock footer
@@ -267,9 +366,11 @@ impl RecallEngine {
                         canceled: false,
                         append_unlock_footer: false, // already appended above
                     };
+                    let job_idx = plan.q3_jobs.len();
                     plan.q3_jobs.push(job);
+                    in_plan_jobs.insert(sha.clone(), (job_idx, bank_cc0, bank_cc32, slot_num));
 
-                    db.upsert_slot_lease(&SlotLeaseRecord {
+                    let lease_record = SlotLeaseRecord {
                         inst_id: req.inst_id.clone(),
                         slot_index,
                         global_index,
@@ -283,8 +384,12 @@ impl RecallEngine {
                         write_count: 1,
                         written_at: now_ms as i64,
                         last_used_at: now_ms as i64,
-                    })?;
-                    shadow.part_rom_ids.insert(ps.part, 0);
+                    };
+                    if commit_leases_immediately {
+                        db.upsert_slot_lease(&lease_record)?;
+                        shadow.part_rom_ids.insert(ps.part, 0);
+                    }
+                    plan.pending_leases.push(lease_record);
 
                     let remaining = (total_parts as usize).saturating_sub(i + 1) as u64;
                     let per_ch_est_ms = (job_bytes as u64 * 1000) / 3_125
@@ -307,6 +412,81 @@ impl RecallEngine {
             }
         }
         Ok(())
+    }
+
+    fn allocate_scratch_slot_excluding(
+        db: &EngineDb,
+        inst_id: &str,
+        scratch: &synthmod_core::profile::ScratchUserSlots,
+        excluded_indices: &[u16],
+    ) -> Result<(u16, u16, u16), EngineError> {
+        if excluded_indices.is_empty() {
+            return db.allocate_lru_scratch_slot(inst_id, scratch);
+        }
+        let capacity = scratch.slot_end.saturating_sub(scratch.slot_start) + 1;
+        let leases = db.list_slot_leases(inst_id)?;
+        for idx in 0..capacity {
+            if !excluded_indices.contains(&idx) && !leases.iter().any(|l| l.slot_index == idx) {
+                return Ok((
+                    idx,
+                    scratch.slot_start + idx,
+                    scratch.global_index_start + idx,
+                ));
+            }
+        }
+        let lru = leases
+            .iter()
+            .filter(|l| !excluded_indices.contains(&l.slot_index))
+            .min_by_key(|l| (l.last_used_at, l.slot_index))
+            .map(|l| l.slot_index)
+            .or_else(|| (0..capacity).find(|idx| !excluded_indices.contains(idx)))
+            .unwrap_or(0);
+        Ok((
+            lru,
+            scratch.slot_start + lru,
+            scratch.global_index_start + lru,
+        ))
+    }
+
+    fn encode_or_split_recall_dump(
+        profile: &Profile,
+        device_id: u8,
+        scratch_cc32: Option<u8>,
+        slot_num: u16,
+        raw_blob: &[u8],
+    ) -> Result<Vec<Vec<u8>>, EngineError> {
+        if raw_blob.is_empty() {
+            return Err(EngineError::InvalidDump("empty recall dump payload".into()));
+        }
+        if raw_blob[0] != 0xF0
+            && let Some(storage) = &profile.storage
+        {
+            let bank_opt = storage
+                .banks
+                .iter()
+                .find(|b| {
+                    b.writable
+                        && b.is_slot_in_range(slot_num)
+                        && (scratch_cc32.is_none() || b.select_cc32 == scratch_cc32)
+                })
+                .or_else(|| {
+                    storage
+                        .banks
+                        .iter()
+                        .find(|b| b.writable && b.is_slot_in_range(slot_num))
+                });
+            if let Some(bank) = bank_opt {
+                let mut frames = Vec::new();
+                if let Some(sel) = &bank.select_sysex
+                    && !sel.is_empty()
+                {
+                    frames.push(sel.clone());
+                }
+                frames.extend(storage.encode_dump(device_id, bank, slot_num, raw_blob)?);
+                return Ok(frames);
+            }
+        }
+        Ok(split_sysex_frames(raw_blob))
     }
 
     fn diff_part_values(
@@ -350,7 +530,8 @@ impl RecallEngine {
                     .part
                     .saturating_sub(profile.addressing.part_base_offset)
                     & 0x0F;
-                let msg = vec![0xB0 | wire_ch, cc & 0x7F, target_val.clamp(0, 127) as u8];
+                let wire_val = encode_cc_wire_value(param, target_val);
+                let msg = vec![0xB0 | wire_ch, cc & 0x7F, wire_val];
                 plan.bytes_planned += msg.len();
                 plan.q1_messages.push(msg);
             } else {

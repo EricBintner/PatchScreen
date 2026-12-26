@@ -24,7 +24,10 @@ use synthmod_core::wire::{
 
 use crate::db::{EngineDb, HwSlotBackupRecord, HwSlotRecord, UpsertPatchInput, sha256_hex};
 use crate::error::EngineError;
-use crate::storage_sim::{HwTransport, extract_container_slot, splice_container_slot};
+use crate::mux::build_channel_unlock_footer;
+use crate::storage_sim::{
+    HwTransport, extract_container_slot, render_all_request_frames, splice_container_slot,
+};
 
 fn now_iso() -> String {
     let ms = SystemTime::now()
@@ -129,6 +132,54 @@ impl LibrarianEngine {
             .ok_or_else(|| EngineError::UnknownBank(bank_id.to_string()))
     }
 
+    /// Builds the full sequence of wire request frames for `(bank, slot)`, prepending
+    /// `bank.select_sysex` (`#45 P1-10`) and emitting all multi-block `RQ1` frames (`#45 P0-4`).
+    pub fn build_bank_slot_request_frames(
+        profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+    ) -> Result<Vec<Vec<u8>>, EngineError> {
+        let storage = Self::require_storage(profile)?;
+        let mut out = Vec::new();
+        if let Some(sel) = &bank.select_sysex
+            && !sel.is_empty()
+        {
+            out.push(sel.clone());
+        }
+        out.extend(render_all_request_frames(storage, device_id, bank, slot)?);
+        Ok(out)
+    }
+
+    /// Builds the full sequence of wire write frames for `(bank, slot)`, prepending
+    /// `bank.select_sysex` (`#45 P1-10`) ahead of `storage.encode_dump`.
+    pub fn build_bank_slot_write_frames(
+        profile: &Profile,
+        device_id: u8,
+        bank: &StorageBank,
+        slot: u16,
+        payload: &[u8],
+    ) -> Result<Vec<Vec<u8>>, EngineError> {
+        let storage = Self::require_storage(profile)?;
+        let mut out = Vec::new();
+        if let Some(sel) = &bank.select_sysex
+            && !sel.is_empty()
+        {
+            out.push(sel.clone());
+        }
+        out.extend(storage.encode_dump(device_id, bank, slot, payload)?);
+        Ok(out)
+    }
+
+    /// Builds a channel-targeted ROM-ID-preserving E-MU post-write unlock footer (`#45 P1-8`).
+    pub fn build_post_write_unlock_footer(
+        device_id: u8,
+        part: Option<u8>,
+        bank: &StorageBank,
+    ) -> Result<Vec<u8>, EngineError> {
+        build_channel_unlock_footer(device_id, part, bank.rom_id.unwrap_or(0))
+    }
+
     /// Scans a hardware bank (using fast `name_query` when available and `mode == "names"`,
     /// otherwise requesting full dumps) and caches results in `hw_slots`.
     #[allow(clippy::too_many_arguments)]
@@ -168,6 +219,9 @@ impl LibrarianEngine {
             _ => bank.slot_end,
         };
 
+        // Emit `bank.select_sysex` once before scanning slots of `bank` (`#45 P1-10`).
+        transport.select_bank(profile, device_id, bank)?;
+
         // For full bank_container scans, pull the container ONCE.
         let container_unpacked = if !use_fast_names
             && storage.transfer.kind == TransferKind::BankContainer
@@ -194,7 +248,8 @@ impl LibrarianEngine {
                 let sha = sha256_hex(&slot_bytes);
                 (Some(n), c, Some(slot_bytes), Some(sha))
             } else {
-                let frames = transport.request_dump(profile, device_id, bank, slot)?;
+                transport.select_bank(profile, device_id, bank)?;
+        let frames = transport.request_dump(profile, device_id, bank, slot)?;
                 let unpacked = storage.unpack_dump(&frames)?;
                 let (raw_name, _) = storage.decode_params(&unpacked)?;
                 let (n, c) = split_name_category(&raw_name, sep);
@@ -264,6 +319,7 @@ impl LibrarianEngine {
             ));
         }
 
+        transport.select_bank(profile, device_id, bank)?;
         let frames = transport.request_dump(profile, device_id, bank, slot)?;
         let bytes_received: usize = frames.iter().map(|f| f.len()).sum();
         let full_unpacked = storage.unpack_dump(&frames)?;
@@ -389,7 +445,7 @@ impl LibrarianEngine {
         let bank = storage.check_slot_writable(&req.bank_id, req.slot)?;
 
         let patch = db
-            .get_patch(&req.inst_id, &req.preset_id)?
+            .get_patch_for_profile(&req.inst_id, &profile.meta.id, &req.preset_id)?
             .ok_or_else(|| EngineError::NotFound(format!("patch '{}'", req.preset_id)))?;
         let base_slot = Self::load_base_slot_bytes(storage, db, &req.inst_id, bank, req.slot, &patch)?;
         let (_, base_params) = storage
@@ -419,7 +475,13 @@ impl LibrarianEngine {
             patched_slot
         };
 
-        let frames = storage.encode_dump(req.device_id, bank, req.slot, &payload_to_encode)?;
+        let frames = Self::build_bank_slot_write_frames(
+            profile,
+            req.device_id,
+            bank,
+            req.slot,
+            &payload_to_encode,
+        )?;
         let bytes_to_send: usize = frames.iter().map(|f| f.len()).sum();
 
         let mut warnings = Vec::new();
@@ -477,10 +539,12 @@ impl LibrarianEngine {
         }
 
         let patch = db
-            .get_patch(&req.inst_id, &req.preset_id)?
+            .get_patch_for_profile(&req.inst_id, &profile.meta.id, &req.preset_id)?
             .ok_or_else(|| EngineError::NotFound(format!("patch '{}'", req.preset_id)))?;
 
-        // Pull destination slot FIRST to capture untouched pre-overwrite backup.
+        // Select target bank (`bank.select_sysex`) and pull destination slot FIRST to capture
+        // untouched pre-overwrite backup.
+        transport.select_bank(profile, req.device_id, bank)?;
         let orig_frames = transport.request_dump(profile, req.device_id, bank, req.slot)?;
         let orig_full_unpacked = storage.unpack_dump(&orig_frames)?;
         let (orig_slot_unpacked, bank_container_base) =
@@ -537,11 +601,12 @@ impl LibrarianEngine {
         let bytes_sent: usize = wire_frames.iter().map(|f| f.len()).sum();
 
         let _acks = transport.write_dump(profile, req.device_id, bank, req.slot, &wire_frames)?;
-        transport.post_write(
+        transport.post_write_for_part(
             profile,
             req.device_id,
             bank,
             req.slot,
+            Some(1),
             storage.quirks.post_write_action,
         )?;
 
@@ -622,12 +687,14 @@ impl LibrarianEngine {
 
         let frames = storage.encode_dump(device_id, bank, backup.slot, &backup.raw_blob)?;
         let bytes_sent: usize = frames.iter().map(|f| f.len()).sum();
+        transport.select_bank(profile, device_id, bank)?;
         transport.write_dump(profile, device_id, bank, backup.slot, &frames)?;
-        transport.post_write(
+        transport.post_write_for_part(
             profile,
             device_id,
             bank,
             backup.slot,
+            Some(1),
             storage.quirks.post_write_action,
         )?;
 

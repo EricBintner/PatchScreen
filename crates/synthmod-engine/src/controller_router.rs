@@ -110,6 +110,10 @@ pub enum FeedbackRule {
         nrpn: u16,
         is_14bit: bool,
     },
+    Note {
+        channel: u8,
+        note: u8,
+    },
 }
 
 /// Bank/page or active-part navigation button action.
@@ -316,6 +320,12 @@ struct ActiveControllerLease {
 #[derive(Debug, Clone)]
 struct ManagedController {
     config: ControllerDeviceConfig,
+    /// Optional per-control MIDI Note numbers (`0..=127`) for `button`/`pad` `controls[]` (`#45 P1-11`).
+    /// Stored sidecar-style so existing `ControllerControlSpec` struct literals compile unchanged.
+    control_notes: BTreeMap<String, u8>,
+    /// Optional per-control active-turn LED suppression window (`ms`), falling back to
+    /// `config.feedback_suppress_ms`.
+    control_suppress_ms: BTreeMap<String, u64>,
     active_page_idx: usize,
     active_part: u8,
     online: bool,
@@ -358,12 +368,221 @@ impl ControllerRouter {
             cid,
             ManagedController {
                 config,
+                control_notes: BTreeMap::new(),
+                control_suppress_ms: BTreeMap::new(),
                 active_page_idx: 0,
                 active_part: 1,
                 online: true,
                 nrpn_by_ch: std::array::from_fn(|_| ChannelNrpnAssembler::default()),
             },
         );
+    }
+
+    /// Associates (or clears) a 7-bit MIDI `note` (`0x90` / `0x80`) with `control_id` on
+    /// `controller_id` (`#45 P1-11`), enabling `Note`-based `button`/`pad` `controls[]`.
+    pub fn set_control_note(
+        &mut self,
+        controller_id: &str,
+        control_id: &str,
+        note: Option<u8>,
+    ) {
+        if let Some(dev) = self.devices.get_mut(controller_id) {
+            match note {
+                Some(n) => {
+                    dev.control_notes.insert(control_id.to_string(), n & 0x7F);
+                }
+                None => {
+                    dev.control_notes.remove(control_id);
+                }
+            }
+        }
+    }
+
+    /// Returns the MIDI `note` configured for `(controller_id, control_id)`, if any.
+    pub fn control_note(&self, controller_id: &str, control_id: &str) -> Option<u8> {
+        self.devices
+            .get(controller_id)
+            .and_then(|d| d.control_notes.get(control_id).copied())
+    }
+
+    /// Overrides the active-turn LED feedback suppression window (`ms`) for a specific control.
+    pub fn set_control_feedback_suppress_ms(
+        &mut self,
+        controller_id: &str,
+        control_id: &str,
+        suppress_ms: u64,
+    ) {
+        if let Some(dev) = self.devices.get_mut(controller_id) {
+            dev.control_suppress_ms
+                .insert(control_id.to_string(), suppress_ms);
+        }
+    }
+
+    /// Registers a controller directly from `synthmod-core` [`synthmod_core::controller::ControllerSpec`]
+    /// and optional [`synthmod_core::controller::ControllerMapSpec`], preserving every `c.note`,
+    /// per-control `fb.suppress_ms`, `rgb_channel`, `bank_buttons`, and `pages` (`#45 P1-11`).
+    pub fn register_controller_from_specs(
+        &mut self,
+        ctrl: &synthmod_core::controller::ControllerSpec,
+        map_opt: Option<&synthmod_core::controller::ControllerMapSpec>,
+    ) {
+        use synthmod_core::controller::{
+            AccelCurve as CoreAccel, BankButtonAction as CoreBankAction,
+            ControlEncoding as CoreEnc, FeedbackKind as CoreFbKind, PartTarget as CorePt,
+            TakeoverMode as CoreTakeover,
+        };
+
+        let mut notes = BTreeMap::new();
+        let mut per_ctrl_suppress = BTreeMap::new();
+        let controls: Vec<ControllerControlSpec> = ctrl
+            .controls
+            .iter()
+            .map(|c| {
+                if let Some(n) = c.note {
+                    notes.insert(c.id.clone(), n & 0x7F);
+                }
+                let enc = match c.encoding {
+                    CoreEnc::Absolute7Bit => ControllerEncoding::Absolute7Bit,
+                    CoreEnc::Absolute14Bit => ControllerEncoding::Absolute14Bit,
+                    CoreEnc::Nrpn => ControllerEncoding::Nrpn,
+                    CoreEnc::RelTwosComplement => ControllerEncoding::RelTwosComplement,
+                    CoreEnc::RelBinaryOffset => ControllerEncoding::RelBinaryOffset,
+                    CoreEnc::RelSignMagnitude => ControllerEncoding::RelSignMagnitude,
+                };
+                let feedback = c.feedback.as_ref().and_then(|fb| {
+                    per_ctrl_suppress.insert(c.id.clone(), fb.suppress_ms as u64);
+                    match fb.kind {
+                        CoreFbKind::None => None,
+                        CoreFbKind::Cc
+                        | CoreFbKind::LedRing
+                        | CoreFbKind::Motorized
+                        | CoreFbKind::RgbCc => {
+                            if c.encoding == CoreEnc::Nrpn
+                                && let Some(nrpn) = c.nrpn
+                            {
+                                Some(FeedbackRule::Nrpn {
+                                    channel: fb.channel.unwrap_or(c.channel),
+                                    nrpn,
+                                    is_14bit: true,
+                                })
+                            } else if let Some(cc_num) = fb.cc.or(c.cc) {
+                                Some(FeedbackRule::Cc {
+                                    channel: fb.channel.unwrap_or(c.channel),
+                                    cc: cc_num,
+                                    rgb_color_cc: fb.rgb_channel.map(|rch| (rch, cc_num, 65)),
+                                })
+                            } else {
+                                c.note.map(|n| FeedbackRule::Note {
+                                    channel: fb.channel.unwrap_or(c.channel),
+                                    note: n,
+                                })
+                            }
+                        }
+                    }
+                });
+                ControllerControlSpec {
+                    id: c.id.clone(),
+                    channel: c.channel,
+                    cc: c.cc,
+                    cc_lsb: c.cc_lsb,
+                    nrpn: c.nrpn,
+                    encoding: enc,
+                    feedback,
+                }
+            })
+            .collect();
+
+        let bank_buttons: Vec<ControllerBankButton> = ctrl
+            .bank_buttons
+            .iter()
+            .filter_map(|b| {
+                let action = match b.action {
+                    CoreBankAction::PagePrev => BankAction::PagePrev,
+                    CoreBankAction::PageNext => BankAction::PageNext,
+                    CoreBankAction::PageSelect => BankAction::SelectPage(b.target_page.clone()?),
+                    CoreBankAction::PartPrev => BankAction::PartPrev,
+                    CoreBankAction::PartNext => BankAction::PartNext,
+                };
+                Some(ControllerBankButton {
+                    id: b.id.clone(),
+                    channel: b.channel,
+                    cc: b.cc,
+                    note: b.note,
+                    action,
+                })
+            })
+            .collect();
+
+        let map_pt = |pt: CorePt| match pt {
+            CorePt::Active => PartTarget::Active,
+            CorePt::Global => PartTarget::Global,
+            CorePt::Fixed(p) => PartTarget::Fixed(p),
+        };
+        let map_to = |m: CoreTakeover| match m {
+            CoreTakeover::Pickup => TakeoverMode::Pickup,
+            CoreTakeover::Scaled => TakeoverMode::Scaled,
+            CoreTakeover::Jump => TakeoverMode::Jump,
+        };
+        let map_ac = |a: CoreAccel| match a {
+            CoreAccel::Off => AccelCurve::Off,
+            CoreAccel::Linear => AccelCurve::Linear,
+            CoreAccel::Expo => AccelCurve::Expo,
+        };
+
+        let (default_takeover, pages) = match map_opt {
+            Some(m) => {
+                let def_pt = map_pt(m.default_part_target);
+                let mapped_pages = m
+                    .pages
+                    .iter()
+                    .map(|page| {
+                        let mut bindings = BTreeMap::new();
+                        for b in &page.bindings {
+                            bindings.insert(
+                                b.control.clone(),
+                                ControllerBindingSpec {
+                                    control_id: b.control.clone(),
+                                    param_id: b.param.clone(),
+                                    part_target: b.part_target.map(map_pt).unwrap_or(def_pt),
+                                    takeover: b.takeover.map(map_to),
+                                    accel_curve: b
+                                        .accel_curve
+                                        .map(map_ac)
+                                        .unwrap_or(AccelCurve::Expo),
+                                    center_snap: b.center_snap.unwrap_or(false),
+                                    ticks_per_step: b
+                                        .ticks_per_step
+                                        .unwrap_or(DEFAULT_ENUM_TICKS_PER_STEP),
+                                },
+                            );
+                        }
+                        ControllerPageSpec {
+                            id: page.id.clone(),
+                            label: page.label.clone(),
+                            bindings,
+                        }
+                    })
+                    .collect();
+                (map_to(m.default_takeover), mapped_pages)
+            }
+            None => (TakeoverMode::Pickup, Vec::new()),
+        };
+
+        let cid = ctrl.id.clone();
+        self.register_controller(ControllerDeviceConfig {
+            controller_id: cid.clone(),
+            name: ctrl.name.clone(),
+            default_takeover,
+            gesture_lease_ms: DEFAULT_CTRL_GESTURE_LEASE_MS,
+            feedback_suppress_ms: DEFAULT_FEEDBACK_SUPPRESS_MS,
+            controls,
+            bank_buttons,
+            pages,
+        });
+        if let Some(dev) = self.devices.get_mut(&cid) {
+            dev.control_notes = notes;
+            dev.control_suppress_ms = per_ctrl_suppress;
+        }
     }
 
     /// Marks a controller offline on hot-unplug and immediately releases all of its `ctrl:<id>` locks.
@@ -585,13 +804,86 @@ impl ControllerRouter {
     /// Quantizes an authoritative parameter value `[min_val, max_val]` back into `0..=max_out`
     /// (`127` for 7-bit CC LED rings, `16383` for 14-bit NRPN feedback).
     pub fn quantize_param_to_midi(val: i32, min_val: i32, max_val: i32, max_out: u16) -> u16 {
+        Self::quantize_param_to_midi_with_snap(val, min_val, max_val, max_out, false)
+    }
+
+    /// Quantizes an authoritative parameter value `[min_val, max_val]` into `0..=max_out`,
+    /// mirroring piecewise bipolar `center_snap` (`0 -> 64` for 7-bit, `0 -> 8192` for 14-bit)
+    /// even across asymmetric bipolar ranges (`#45 P2-18`).
+    pub fn quantize_param_to_midi_with_snap(
+        val: i32,
+        min_val: i32,
+        max_val: i32,
+        max_out: u16,
+        center_snap: bool,
+    ) -> u16 {
         if max_val <= min_val || max_out == 0 {
             return 0;
         }
         let clamped = val.clamp(min_val, max_val);
+        if center_snap && min_val < 0 && max_val > 0 {
+            let center: i64 = if max_out <= 127 {
+                64
+            } else {
+                ((max_out as i64) + 1) / 2
+            };
+            if clamped == 0 {
+                return (center.min(max_out as i64)) as u16;
+            }
+            if clamped < 0 {
+                let max_lo = (center - 1).max(0);
+                if min_val >= -1 {
+                    return 0;
+                }
+                let neg_span = (-1 - min_val) as i64;
+                let pos = (clamped - min_val) as i64;
+                let v = (pos * max_lo + (neg_span / 2)) / neg_span;
+                return (v.clamp(0, max_lo)) as u16;
+            }
+            let min_hi = (center + 1).min(max_out as i64);
+            if max_val <= 1 {
+                return max_out;
+            }
+            let pos_span = (max_val - 1) as i64;
+            let hi_out_span = (max_out as i64 - min_hi).max(0);
+            let v = min_hi + ((clamped as i64 - 1) * hi_out_span + (pos_span / 2)) / pos_span;
+            return (v.clamp(min_hi, max_out as i64)) as u16;
+        }
         let num = (clamped - min_val) as i64 * (max_out as i64);
         let den = (max_val - min_val) as i64;
         (((num + den / 2) / den).clamp(0, max_out as i64)) as u16
+    }
+
+    /// Periodic background maintenance tick across all online controllers: flushes pending
+    /// `Absolute14Bit` MSB-only changes past `10 ms`, expires idle `250 ms` `ctrl:<id>` gesture
+    /// leases, and drains newly unsuppressed/dirty LED-ring feedback packets (`#45 P1-11`).
+    pub fn tick_all(
+        &mut self,
+        profile: &Profile,
+        shadow: &mut ShadowState,
+        device_id: u8,
+        now_ms: u64,
+    ) -> (Vec<(String, ControllerRouteOutcome)>, Vec<LedFeedbackPacket>) {
+        let controller_ids: Vec<String> = self
+            .devices
+            .iter()
+            .filter_map(|(cid, d)| d.online.then_some(cid.clone()))
+            .collect();
+        let mut outcomes = Vec::new();
+        let mut led_packets = Vec::new();
+        if controller_ids.is_empty() {
+            let _ = self.expire_leases(shadow, now_ms);
+            return (outcomes, led_packets);
+        }
+        for cid in controller_ids {
+            let out = self.flush_pending_14bit(&cid, profile, shadow, device_id, now_ms);
+            if !out.q2_edits.is_empty() || !out.gestures.is_empty() || !out.ghost_updates.is_empty()
+            {
+                outcomes.push((cid.clone(), out));
+            }
+            led_packets.extend(self.poll_led_feedback(&cid, profile, shadow, now_ms));
+        }
+        (outcomes, led_packets)
     }
 
     /// Expires any `ctrl:<id>` rolling `250 ms` gesture leases idle past their deadline,
@@ -731,6 +1023,68 @@ impl ControllerRouter {
                 );
                 return outcome;
             }
+        }
+
+        // 1b. Check `Note On` (`0x90`) / `Note Off` (`0x80` or `0x90` vel=0) button/pad controls (`#45 P1-11`).
+        if status == 0x90 || status == 0x80 {
+            let is_note_on = status == 0x90 && d2 > 0;
+            let matched_note_ctrl = self.devices.get(controller_id).and_then(|dev| {
+                dev.config
+                    .controls
+                    .iter()
+                    .find(|c| {
+                        c.channel == ch_1based && dev.control_notes.get(&c.id) == Some(&d1)
+                    })
+                    .cloned()
+            });
+            let raw_activity = if is_note_on { d2 as i32 } else { 0 };
+            let Some(ctrl) = matched_note_ctrl else {
+                outcome.activity = Some(ControllerActivityEvent {
+                    controller_id: controller_id.to_string(),
+                    control_id: None,
+                    channel: ch_1based,
+                    cc: None,
+                    nrpn: None,
+                    raw_value: raw_activity,
+                    encoding_hint: ControllerEncoding::Absolute7Bit,
+                    ts_ms: now_ms,
+                });
+                return outcome;
+            };
+            outcome.activity = Some(ControllerActivityEvent {
+                controller_id: controller_id.to_string(),
+                control_id: Some(ctrl.id.clone()),
+                channel: ch_1based,
+                cc: None,
+                nrpn: None,
+                raw_value: raw_activity,
+                encoding_hint: ControllerEncoding::Absolute7Bit,
+                ts_ms: now_ms,
+            });
+            let is_binary_param = self
+                .bound_param_for(controller_id, &ctrl.id, profile)
+                .is_none_or(|p| {
+                    p.value_type == ValueType::Bool || (p.range[1] - p.range[0]) <= 1
+                });
+            let note_raw = if is_note_on {
+                if is_binary_param { 127 } else { d2 as i32 }
+            } else {
+                0
+            };
+            self.apply_resolved_control_event_with_force_jump(
+                controller_id,
+                &ctrl.id,
+                ControllerEncoding::Absolute7Bit,
+                note_raw,
+                127,
+                true,
+                profile,
+                shadow,
+                device_id,
+                now_ms,
+                &mut outcome,
+            );
+            return outcome;
         }
 
         if status != 0xB0 {
@@ -1050,6 +1404,36 @@ impl ControllerRouter {
         now_ms: u64,
         outcome: &mut ControllerRouteOutcome,
     ) {
+        self.apply_resolved_control_event_with_force_jump(
+            controller_id,
+            control_id,
+            encoding,
+            raw_val,
+            max_raw,
+            false,
+            profile,
+            shadow,
+            device_id,
+            now_ms,
+            outcome,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_resolved_control_event_with_force_jump(
+        &mut self,
+        controller_id: &str,
+        control_id: &str,
+        encoding: ControllerEncoding,
+        raw_val: i32,
+        max_raw: i32,
+        force_jump: bool,
+        profile: &Profile,
+        shadow: &mut ShadowState,
+        device_id: u8,
+        now_ms: u64,
+        outcome: &mut ControllerRouteOutcome,
+    ) {
         let Some((page_id, binding, default_takeover, lease_ms, active_part)) =
             self.devices.get(controller_id).and_then(|dev| {
                 let page = dev.config.pages.get(dev.active_page_idx)?;
@@ -1173,7 +1557,11 @@ impl ControllerRouter {
             );
             st.last_page_mapped = Some(mapped);
 
-            let takeover = binding.takeover.unwrap_or(default_takeover);
+            let takeover = if force_jump {
+                TakeoverMode::Jump
+            } else {
+                binding.takeover.unwrap_or(default_takeover)
+            };
             match takeover {
                 TakeoverMode::Jump => {
                     st.engaged = true;
@@ -1204,6 +1592,7 @@ impl ControllerRouter {
                 }
                 TakeoverMode::Scaled => {
                     if st.engaged {
+                        shadow.hw_ghost_values.remove(&(part, param.index));
                         Some(mapped)
                     } else if let Some(prev) = prev_raw_mapped {
                         let crossed_or_rail = (prev <= current_target && mapped >= current_target)
@@ -1215,12 +1604,15 @@ impl ControllerRouter {
                             shadow.hw_ghost_values.remove(&(part, param.index));
                             Some(mapped)
                         } else if mapped > prev && prev < max_val {
+                            // Clear initial touch ghost during active Scaled interpolation (`#45 P1-11`).
+                            shadow.hw_ghost_values.remove(&(part, param.index));
                             let frac = (mapped - prev) as f64 / (max_val - prev) as f64;
                             let scaled = (current_target as f64
                                 + frac * (max_val - current_target) as f64)
                                 .round() as i32;
                             Some(scaled.clamp(min_val, max_val))
                         } else if mapped < prev && prev > min_val {
+                            shadow.hw_ghost_values.remove(&(part, param.index));
                             let frac = (prev - mapped) as f64 / (prev - min_val) as f64;
                             let scaled = (current_target as f64
                                 - frac * (current_target - min_val) as f64)
@@ -1231,6 +1623,7 @@ impl ControllerRouter {
                         }
                     } else if mapped == current_target {
                         st.engaged = true;
+                        shadow.hw_ghost_values.remove(&(part, param.index));
                         Some(mapped)
                     } else {
                         shadow.hw_ghost_values.insert((part, param.index), mapped);
@@ -1328,7 +1721,8 @@ impl ControllerRouter {
             return Vec::new();
         };
 
-        let suppress_ms = dev.config.feedback_suppress_ms;
+        let default_suppress_ms = dev.config.feedback_suppress_ms;
+        let per_ctrl_suppress = dev.control_suppress_ms.clone();
         let active_part = dev.active_part;
         let page_id = page.id.clone();
         let controls = dev.config.controls.clone();
@@ -1350,6 +1744,10 @@ impl ControllerRouter {
             let st = self.control_states.entry(state_key).or_default();
 
             // Trap 3: `150 ms` active-turn TX suppression lease per `(controller_id, control_id)`.
+            let suppress_ms = per_ctrl_suppress
+                .get(&ctrl.id)
+                .copied()
+                .unwrap_or(default_suppress_ms);
             if let Some(last_turn) = st.last_turn_ms
                 && now_ms.saturating_sub(last_turn) < suppress_ms
             {
@@ -1369,11 +1767,12 @@ impl ControllerRouter {
                     cc,
                     rgb_color_cc,
                 } => {
-                    let ring_val = Self::quantize_param_to_midi(
+                    let ring_val = Self::quantize_param_to_midi_with_snap(
                         cur_val,
                         param.range[0],
                         param.range[1],
                         127,
+                        binding.center_snap,
                     );
                     if let Some((rgb_ch, rgb_cc, rgb_val)) = *rgb_color_cc
                         && st.rgb_color_sent_page.as_deref() != Some(page_id.as_str())
@@ -1405,11 +1804,12 @@ impl ControllerRouter {
                     is_14bit,
                 } => {
                     let max_out = if *is_14bit { 16_383 } else { 127 };
-                    let ring_val = Self::quantize_param_to_midi(
+                    let ring_val = Self::quantize_param_to_midi_with_snap(
                         cur_val,
                         param.range[0],
                         param.range[1],
                         max_out,
+                        binding.center_snap,
                     );
                     if st.last_sent_ring_val == Some(ring_val) {
                         continue;
@@ -1440,6 +1840,26 @@ impl ControllerRouter {
                         controller_id: controller_id.to_string(),
                         control_id: ctrl.id.clone(),
                         bytes,
+                        ring_value: ring_val,
+                    });
+                }
+                FeedbackRule::Note { channel, note } => {
+                    let ring_val = Self::quantize_param_to_midi_with_snap(
+                        cur_val,
+                        param.range[0],
+                        param.range[1],
+                        127,
+                        binding.center_snap,
+                    );
+                    if st.last_sent_ring_val == Some(ring_val) {
+                        continue;
+                    }
+                    st.last_sent_ring_val = Some(ring_val);
+                    let wch = channel.saturating_sub(1) & 0x0F;
+                    packets.push(LedFeedbackPacket {
+                        controller_id: controller_id.to_string(),
+                        control_id: ctrl.id.clone(),
+                        bytes: vec![0x90 | wch, note & 0x7F, (ring_val as u8) & 0x7F],
                         ring_value: ring_val,
                     });
                 }
