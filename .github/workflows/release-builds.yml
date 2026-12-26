@@ -62,7 +62,6 @@ jobs:
         run: ./scripts/fetch-sparkle.sh
 
       - name: Configure Apple Developer ID signing & notarization (when secrets exist)
-        if: ${{ secrets.MACOS_APP_CERT_P12 != '' }}
         shell: bash
         env:
           MACOS_APP_CERT_P12: ${{ secrets.MACOS_APP_CERT_P12 }}
@@ -76,6 +75,11 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           set -euo pipefail
+          if [[ -z "${MACOS_APP_CERT_P12:-}" ]]; then
+            echo "MACOS_APP_CERT_P12 secret not set; skipping Apple Developer ID signing (ad-hoc mode)."
+            exit 0
+          fi
+
           KEYCHAIN_PATH="${RUNNER_TEMP}/patchscreen-signing.keychain-db"
           KEYCHAIN_PW="$(uuidgen)"
           echo "SIGN_KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "${GITHUB_ENV}"
@@ -86,27 +90,27 @@ jobs:
 
           APP_P12="${RUNNER_TEMP}/app-cert.p12"
           printf '%s' "${MACOS_APP_CERT_P12}" | base64 --decode > "${APP_P12}"
-          security import "${APP_P12}" -P "${MACOS_APP_CERT_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+          security import "${APP_P12}" -P "${MACOS_APP_CERT_PASSWORD:-}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
           rm -f "${APP_P12}"
 
-          if [[ -n "${MACOS_INSTALLER_CERT_P12}" ]]; then
+          if [[ -n "${MACOS_INSTALLER_CERT_P12:-}" ]]; then
             INST_P12="${RUNNER_TEMP}/installer-cert.p12"
             printf '%s' "${MACOS_INSTALLER_CERT_P12}" | base64 --decode > "${INST_P12}"
-            security import "${INST_P12}" -P "${MACOS_INSTALLER_CERT_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security import "${INST_P12}" -P "${MACOS_INSTALLER_CERT_PASSWORD:-}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
             rm -f "${INST_P12}"
           fi
 
           security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PW}" "${KEYCHAIN_PATH}"
 
-          if [[ -n "${MACOS_SIGN_IDENTITY}" ]]; then
+          if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
             echo "SIGN_IDENTITY=${MACOS_SIGN_IDENTITY}" >> "${GITHUB_ENV}"
           fi
-          if [[ -n "${MACOS_INSTALLER_SIGN_IDENTITY}" ]]; then
+          if [[ -n "${MACOS_INSTALLER_SIGN_IDENTITY:-}" ]]; then
             echo "INSTALLER_SIGN_IDENTITY=${MACOS_INSTALLER_SIGN_IDENTITY}" >> "${GITHUB_ENV}"
           fi
 
-          if [[ -n "${APPLE_ID}" && -n "${APPLE_TEAM_ID}" && -n "${APPLE_APP_PASSWORD}" ]]; then
+          if [[ -n "${APPLE_ID:-}" && -n "${APPLE_TEAM_ID:-}" && -n "${APPLE_APP_PASSWORD:-}" ]]; then
             xcrun notarytool store-credentials "${NOTARY_PROFILE}" \
               --apple-id "${APPLE_ID}" \
               --team-id "${APPLE_TEAM_ID}" \
@@ -160,7 +164,9 @@ jobs:
           cp -R target/universal/PatchScreenBridge.component "${STAGE}/DAW-Plugins/PatchScreenBridge.component"
           cp README.md SYNTHS.md "${STAGE}/"
           ditto -c -k --sequesterRsrc --keepParent "${STAGE}" target/release-dist/PatchScreen-macos-universal2.zip
-          ls -lh target/release-dist/PatchScreen-macos-universal2.zip target/macos-installers/
+          cp target/macos-installers/PatchScreen_v*.dmg target/release-dist/
+          cp target/macos-installers/PatchScreen_v*.pkg target/release-dist/
+          ls -lh target/release-dist/PatchScreen-macos-universal2.zip target/release-dist/PatchScreen_v*.dmg target/release-dist/PatchScreen_v*.pkg
 
       - name: Clean up temporary signing keychain
         if: always() && env.SIGN_KEYCHAIN_PATH != ''
@@ -174,8 +180,8 @@ jobs:
           name: PatchScreen-macos-universal2
           path: |
             target/release-dist/PatchScreen-macos-universal2.zip
-            target/macos-installers/PatchScreen_v*.dmg
-            target/macos-installers/PatchScreen_v*.pkg
+            target/release-dist/PatchScreen_v*.dmg
+            target/release-dist/PatchScreen_v*.pkg
           if-no-files-found: error
 
   linux-release:
@@ -348,8 +354,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
           cd release-assets
-          sha256sum PatchScreen-* > SHA256SUMS.txt
+          sha256sum PatchScreen-* PatchScreen_* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create / Update GitHub Release
@@ -357,5 +364,6 @@ jobs:
         with:
           files: |
             release-assets/PatchScreen-*
+            release-assets/PatchScreen_*
             release-assets/SHA256SUMS.txt
           generate_release_notes: true
