@@ -23,7 +23,9 @@ use synthmod_core::controller::{
 };
 use synthmod_core::overlay::HardwareOverlay;
 use synthmod_core::panel::{PanelSpec, validate_panel};
-use synthmod_core::profile::{BinaryEncoding, CompiledSchema, Profile, ProfileReadiness};
+use synthmod_core::profile::{
+    AddressingStrategy, BinaryEncoding, CodecKind, CompiledSchema, Profile, ProfileReadiness,
+};
 use synthmod_core::storage::{
     PostWriteAction, StorageBank, StorageMedium, StorageTier, TransferKind, VerificationTier,
 };
@@ -39,11 +41,13 @@ use synthmod_engine::controller_router::{
 };
 use synthmod_engine::vault::{VaultBankCaptureResult, VaultEngine, VaultEntryRecord, VaultStats};
 use synthmod_engine::{
-    AbSlot, BackupBundle, CurrentSetupDump, DinRouteResult, EngineDb, EngineError, HistoryEngine,
-    HwSlotBackupRecord, HwSlotRecord, HwTransport, HwUpdateOutcome, HwWriteRequest,
-    LibrarianEngine, ParamDiffEntry, PatchDiffSummary, PresetRecord, PriorityMux, Q2EditItem,
-    RecallEngine, RecallRequest, RestoreBackupResult, SavedConfigRecord, ShadowState,
-    SlotLeaseRecord, SoftThruMode, UpsertPatchInput, VirtualSynthSim, sha256_hex,
+    AbSlot, BackupBundle, CurrentSetupDump, DEFAULT_14BIT_COALESCE_MS, DinRouteResult, EngineDb,
+    EngineError, HistoryEngine, HwSlotBackupRecord, HwSlotRecord, HwTransport, HwUpdateOutcome,
+    HwWriteRequest, LibrarianEngine, ParamDiffEntry, PatchDiffSummary, PresetRecord, PriorityMux,
+    Q2EditItem, RecallEngine, RecallRequest, RestoreBackupResult, SavedConfigRecord, ShadowState,
+    SlotLeaseRecord, SoftThruMode, UpsertPatchInput, VirtualSynthSim, decode_cc_wire_value,
+    encode_cc_wire_value, extract_container_slot, nrpn_addr_for_param, resolve_wire_channel,
+    sha256_hex, splice_container_slot,
 };
 use tokio::sync::mpsc;
 use tower_http::services::ServeDir;
@@ -54,7 +58,7 @@ use crate::auth::{
 };
 use crate::midi_io::{
     DEFAULT_LIVE_DIN_TIMEOUT_MS, LiveDinTransport, MidiBridge, MidiCablePort, MidiPortPool,
-    MidiStreamParser, now_epoch_ms,
+    MidiStreamParser, normalize_midi_port_name, now_epoch_ms,
 };
 
 pub const DEFAULT_PORT: u16 = 48100;
@@ -277,6 +281,17 @@ struct ConnectedClient {
     follow_hw_touch: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+struct DinNrpnChannelState {
+    nrpn_msb: Option<u8>,
+    nrpn_lsb: Option<u8>,
+    rpn_active: bool,
+    last_data_msb: Option<u8>,
+    /// Pending 14-bit NRPN MSB waiting up to `10 ms` for a matching `CC 38` LSB:
+    /// `(inst_id, part, param_index, nrpn_addr, data_msb, ts_ms)`.
+    pending_14bit: Vec<(String, u8, u16, u16, u8, u64)>,
+}
+
 pub struct HubInner {
     pub hub_id: String,
     pub bind_host: String,
@@ -288,9 +303,16 @@ pub struct HubInner {
     next_client_num: u64,
     pub loaded_controllers: Vec<ControllerSpec>,
     controller_parsers: BTreeMap<String, MidiStreamParser>,
+    din_nrpn_state: [DinNrpnChannelState; 16],
 }
 
-type DeferredDinBatch = (Vec<(Vec<u8>, DinRouteResult)>, u64);
+#[derive(Debug, Clone, Default)]
+struct DinRxScope {
+    source_port_norm: Option<String>,
+    target_inst_id: Option<String>,
+}
+
+type DeferredDinBatch = (Vec<(Vec<u8>, DinRouteResult)>, u64, DinRxScope);
 
 /// Shared application state cloned cheaply across Axum handlers and WS tasks.
 #[derive(Clone)]
@@ -491,6 +513,7 @@ impl HubState {
                 next_client_num: 1,
                 loaded_controllers,
                 controller_parsers: BTreeMap::new(),
+                din_nrpn_state: std::array::from_fn(|_| DinNrpnChannelState::default()),
             })),
             token,
             allowlist: Arc::new(allowlist),
@@ -612,6 +635,55 @@ impl HubState {
     /// `process_din_in_for_mux` delivers assembled SysEx frames immediately to `LiveDinTransport`'s
     /// tap channel, while any `ShadowState` updates are deferred if `self.inner` is busy.
     pub fn handle_raw_din_in(&self, raw_bytes: &[u8], now_ms: u64) {
+        let primary_in_norm = self
+            .midi
+            .hardware_in_port()
+            .as_deref()
+            .map(normalize_midi_port_name)
+            .filter(|s| !s.is_empty());
+        self.handle_raw_din_in_scoped(
+            raw_bytes,
+            now_ms,
+            DinRxScope {
+                source_port_norm: primary_in_norm,
+                target_inst_id: None,
+            },
+        );
+    }
+
+    /// Processes raw incoming DIN bytes scoped explicitly to a named hardware input port.
+    pub fn handle_raw_din_in_for_port(
+        &self,
+        source_port: Option<&str>,
+        raw_bytes: &[u8],
+        now_ms: u64,
+    ) {
+        let source_port_norm = source_port
+            .map(normalize_midi_port_name)
+            .filter(|s| !s.is_empty());
+        self.handle_raw_din_in_scoped(
+            raw_bytes,
+            now_ms,
+            DinRxScope {
+                source_port_norm,
+                target_inst_id: None,
+            },
+        );
+    }
+
+    /// Processes raw incoming DIN bytes scoped explicitly to a single managed instrument.
+    pub fn handle_raw_din_in_for_inst(&self, inst_id: &str, raw_bytes: &[u8], now_ms: u64) {
+        self.handle_raw_din_in_scoped(
+            raw_bytes,
+            now_ms,
+            DinRxScope {
+                source_port_norm: None,
+                target_inst_id: Some(inst_id.to_string()),
+            },
+        );
+    }
+
+    fn handle_raw_din_in_scoped(&self, raw_bytes: &[u8], now_ms: u64, scope: DinRxScope) {
         let routed = self.midi.process_din_in_for_mux(raw_bytes, now_ms);
         if routed.is_empty() {
             return;
@@ -619,18 +691,30 @@ impl HubState {
         match self.inner.try_lock() {
             Ok(mut guard) => {
                 let mut leds = self.drain_deferred_din_locked(&mut guard);
-                leds.extend(process_routed_din_locked(&mut guard, routed, now_ms));
+                leds.extend(process_routed_din_locked(
+                    &mut guard,
+                    &self.port_pool,
+                    routed,
+                    now_ms,
+                    &scope,
+                ));
                 drop(guard);
                 self.send_led_feedback_packets(&leds);
                 self.flush_mux_tx(now_ms);
             }
             Err(std::sync::TryLockError::WouldBlock) => {
-                lock_unpoisoned(&self.deferred_din_rx).push_back((routed, now_ms));
+                lock_unpoisoned(&self.deferred_din_rx).push_back((routed, now_ms, scope));
             }
             Err(std::sync::TryLockError::Poisoned(e)) => {
                 let mut guard = e.into_inner();
                 let mut leds = self.drain_deferred_din_locked(&mut guard);
-                leds.extend(process_routed_din_locked(&mut guard, routed, now_ms));
+                leds.extend(process_routed_din_locked(
+                    &mut guard,
+                    &self.port_pool,
+                    routed,
+                    now_ms,
+                    &scope,
+                ));
                 drop(guard);
                 self.send_led_feedback_packets(&leds);
                 self.flush_mux_tx(now_ms);
@@ -642,8 +726,14 @@ impl HubState {
         let pending: Vec<DeferredDinBatch> =
             lock_unpoisoned(&self.deferred_din_rx).drain(..).collect();
         let mut leds = Vec::new();
-        for (batch, ts) in pending {
-            leds.extend(process_routed_din_locked(guard, batch, ts));
+        for (batch, ts, scope) in pending {
+            leds.extend(process_routed_din_locked(
+                guard,
+                &self.port_pool,
+                batch,
+                ts,
+                &scope,
+            ));
         }
         leds
     }
@@ -729,6 +819,35 @@ impl HubState {
             let mut guard = lock_unpoisoned(&self.inner);
             let mut bin_broadcasts: Vec<(String, Vec<u8>)> = Vec::new();
             let mut json_broadcasts: Vec<(String, String, Option<String>)> = Vec::new();
+            let mut hw_broadcasts: Vec<String> = Vec::new();
+
+            // Flush any pending 14-bit DIN NRPN MSB-only edits after `DEFAULT_14BIT_COALESCE_MS`.
+            let mut matured_nrpns: Vec<(String, u8, u16, u8)> = Vec::new();
+            for ch_state in &mut guard.din_nrpn_state {
+                ch_state.pending_14bit.retain(|(iid, part, pidx, _addr, msb, ts)| {
+                    if now_ms.saturating_sub(*ts) >= DEFAULT_14BIT_COALESCE_MS {
+                        matured_nrpns.push((iid.clone(), *part, *pidx, *msb));
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            for (iid, part, pidx, msb) in matured_nrpns {
+                let val_opt = guard
+                    .instruments
+                    .get(&iid)
+                    .and_then(|inst| inst.profile.param_by_index(pidx))
+                    .map(|p| decode_nrpn_msb_only(p, msb));
+                if let Some(val) = val_opt {
+                    let (mut b, mut h) = apply_hw_param_locked(&mut guard, &iid, part, pidx, val, now_ms);
+                    bin_broadcasts.append(&mut b);
+                    hw_broadcasts.append(&mut h);
+                    if let Some(inst) = guard.instruments.get_mut(&iid) {
+                        led_packets.extend(poll_all_controllers_led_feedback_locked(inst, now_ms));
+                    }
+                }
+            }
 
             {
                 let HubInner {
@@ -777,6 +896,9 @@ impl HubState {
             }
             for (iid, txt, excl) in json_broadcasts {
                 broadcast_json_locked(&guard, &iid, txt, excl.as_deref());
+            }
+            for txt in hw_broadcasts {
+                broadcast_hw_activity_locked(&guard, txt);
             }
         }
 
@@ -1181,27 +1303,172 @@ fn apply_controller_outcome_locked(
     }
 }
 
+fn param_needs_14bit_nrpn(param: &synthmod_core::profile::ParameterDef) -> bool {
+    param.range[1] > 127 || param.range[0] < -64 || (param.range[1] - param.range[0]) > 127
+}
+
+fn decode_nrpn_7bit(param: &synthmod_core::profile::ParameterDef, data_msb: u8) -> i32 {
+    let raw = (data_msb & 0x7F) as i32;
+    if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63 {
+        (raw - 64).clamp(param.range[0], param.range[1])
+    } else {
+        raw.clamp(param.range[0], param.range[1])
+    }
+}
+
+fn decode_nrpn_14bit(
+    param: &synthmod_core::profile::ParameterDef,
+    data_msb: u8,
+    data_lsb: u8,
+) -> i32 {
+    let raw_14 = (((data_msb & 0x7F) as i32) << 7) | ((data_lsb & 0x7F) as i32);
+    if param.range[0] < 0 {
+        (raw_14 - 8_192).clamp(param.range[0], param.range[1])
+    } else {
+        raw_14.clamp(param.range[0], param.range[1])
+    }
+}
+
+fn decode_nrpn_msb_only(param: &synthmod_core::profile::ParameterDef, data_msb: u8) -> i32 {
+    decode_nrpn_14bit(param, data_msb, 0)
+}
+
+fn resolve_rx_part_for_channel(inst: &ManagedInstrument, wire_ch: u8) -> Option<u8> {
+    let max_parts = inst.profile.capabilities.multitimbral_parts.max(1);
+    if inst.profile.addressing.strategy == AddressingStrategy::SinglePart && max_parts <= 1 {
+        if wire_ch == 0 || wire_ch == (inst.device_id & 0x0F) {
+            Some(inst.profile.addressing.part_base_offset.max(1))
+        } else {
+            None
+        }
+    } else {
+        let part = wire_ch.saturating_add(inst.profile.addressing.part_base_offset);
+        (part >= 1 && part <= max_parts).then_some(part)
+    }
+}
+
+fn eligible_din_channel_inst_ids(
+    guard: &HubInner,
+    port_pool: &MidiPortPool,
+    scope: &DinRxScope,
+) -> Vec<String> {
+    if let Some(ref target_id) = scope.target_inst_id {
+        return guard
+            .instruments
+            .get(target_id)
+            .filter(|i| i.online)
+            .map(|i| vec![i.inst_id.clone()])
+            .unwrap_or_default();
+    }
+
+    // 1. If a source port name is known and one or more online instruments explicitly bind that exact
+    //    `midi_in_port`, route exclusively to those port-bound instruments.
+    if let Some(ref src_norm) = scope.source_port_norm {
+        let explicit_matches: Vec<String> = guard
+            .instruments
+            .values()
+            .filter(|i| i.online)
+            .filter(|i| {
+                port_pool
+                    .explicit_normalized_in_port(&i.inst_id)
+                    .is_some_and(|p| p.eq_ignore_ascii_case(src_norm))
+            })
+            .map(|i| i.inst_id.clone())
+            .collect();
+        if !explicit_matches.is_empty() {
+            return explicit_matches;
+        }
+    }
+
+    // 2. Otherwise consider online instruments sharing the default primary input (excluding instruments
+    //    explicitly bound to some other distinct `midi_in_port`).
+    let unbound_online: Vec<String> = guard
+        .instruments
+        .values()
+        .filter(|i| i.online)
+        .filter(|i| match (
+            port_pool.explicit_normalized_in_port(&i.inst_id),
+            scope.source_port_norm.as_deref(),
+        ) {
+            (Some(inst_p), Some(src_p)) => inst_p.eq_ignore_ascii_case(src_p),
+            (Some(_), None) => false,
+            (None, _) => true,
+        })
+        .map(|i| i.inst_id.clone())
+        .collect();
+
+    if unbound_online.len() <= 1 {
+        return unbound_online;
+    }
+
+    // 3. When multiple synths share the default port in a multi-profile Hub session, route channel-voice
+    //    CC/NRPN/PC to actively subscribed instrument(s), or fall back to primary slot-0 instrument.
+    let subscribed: BTreeSet<&str> = guard
+        .clients
+        .values()
+        .flat_map(|c| c.subscribed_parts.keys().map(String::as_str))
+        .collect();
+    let active_sub: Vec<String> = unbound_online
+        .iter()
+        .filter(|id| subscribed.contains(id.as_str()))
+        .cloned()
+        .collect();
+    if !active_sub.is_empty() {
+        return active_sub;
+    }
+
+    if let Some(primary) = guard
+        .slot_to_inst
+        .get(&0)
+        .filter(|id| unbound_online.contains(id))
+    {
+        return vec![primary.clone()];
+    }
+
+    unbound_online.into_iter().take(1).collect()
+}
+
 fn process_routed_din_locked(
     guard: &mut HubInner,
+    port_pool: &MidiPortPool,
     routed: Vec<(Vec<u8>, DinRouteResult)>,
     now_ms: u64,
+    scope: &DinRxScope,
 ) -> Vec<LedFeedbackPacket> {
     let mut led_packets = Vec::new();
     for (msg, route) in routed {
         if msg.is_empty() {
             continue;
         }
-        if let Some(echo) = route.to_q1_soft_thru
-            && let Some(inst) = guard.instruments.values_mut().find(|i| i.online)
-        {
-            inst.mux.enqueue_q1(echo, now_ms);
+        if let Some(echo) = route.to_q1_soft_thru {
+            let eligible = eligible_din_channel_inst_ids(guard, port_pool, scope);
+            if let Some(first_id) = eligible.first()
+                && let Some(inst) = guard.instruments.get_mut(first_id)
+            {
+                inst.mux.enqueue_q1(echo, now_ms);
+            }
         }
         let status = msg[0];
         if status == 0xF0 {
             let mut to_bin: Vec<(String, Vec<u8>)> = Vec::new();
             let mut to_hw: Vec<String> = Vec::new();
             let mut to_json: Vec<(String, String)> = Vec::new();
-            let ids: Vec<String> = guard.instruments.keys().cloned().collect();
+            let ids: Vec<String> = match &scope.target_inst_id {
+                Some(tid) => vec![tid.clone()],
+                None => guard
+                    .instruments
+                    .keys()
+                    .filter(|id| match (
+                        port_pool.explicit_normalized_in_port(id),
+                        scope.source_port_norm.as_deref(),
+                    ) {
+                        (Some(inst_p), Some(src_p)) => inst_p.eq_ignore_ascii_case(src_p),
+                        (Some(_), None) => false,
+                        (None, _) => true,
+                    })
+                    .cloned()
+                    .collect(),
+            };
             for id in ids {
                 let Some(inst) = guard.instruments.get_mut(&id) else {
                     continue;
@@ -1336,46 +1603,251 @@ fn process_routed_din_locked(
                 inst.mux.observe_midi_transport(status);
             }
         } else if (0xB0..=0xBF).contains(&status) && msg.len() >= 3 {
+            let wire_ch = status & 0x0F;
             let cc = msg[1] & 0x7F;
-            let val = (msg[2] & 0x7F) as i32;
+            let val_u7 = msg[2] & 0x7F;
+            let eligible_ids = eligible_din_channel_inst_ids(guard, port_pool, scope);
+
             if cc == 0 || cc == 32 {
-                for inst in guard.instruments.values_mut().filter(|i| i.online) {
-                    let part = (status & 0x0F) + inst.profile.addressing.part_base_offset;
-                    let entry = inst
-                        .shadow
-                        .part_bank_program
-                        .entry(part)
-                        .or_insert((None, None, None));
-                    if cc == 0 {
-                        entry.0 = Some(val as u8);
-                    } else {
-                        entry.1 = Some(val as u8);
+                for iid in &eligible_ids {
+                    if let Some(inst) = guard.instruments.get_mut(iid)
+                        && let Some(part) = resolve_rx_part_for_channel(inst, wire_ch)
+                    {
+                        let entry = inst
+                            .shadow
+                            .part_bank_program
+                            .entry(part)
+                            .or_insert((None, None, None));
+                        if cc == 0 {
+                            entry.0 = Some(val_u7);
+                        } else {
+                            entry.1 = Some(val_u7);
+                        }
                     }
                 }
             }
+
             let mut to_bin: Vec<(String, Vec<u8>)> = Vec::new();
             let mut to_hw: Vec<String> = Vec::new();
-            let targets: Vec<(String, u8, u16)> = guard
-                .instruments
-                .values()
-                .filter(|inst| inst.online)
-                .filter_map(|inst| {
-                    let part = (status & 0x0F) + inst.profile.addressing.part_base_offset;
-                    let param = inst
-                        .profile
-                        .parameters
-                        .iter()
-                        .find(|p| p.fast_path_cc == Some(cc))?;
-                    Some((inst.inst_id.clone(), part, param.index))
-                })
-                .collect();
-            for (iid, part, param_index) in targets {
-                let (mut b, mut h) =
-                    apply_hw_param_locked(guard, &iid, part, param_index, val, now_ms);
-                to_bin.append(&mut b);
-                to_hw.append(&mut h);
-                if let Some(inst) = guard.instruments.get_mut(&iid) {
-                    led_packets.extend(poll_all_controllers_led_feedback_locked(inst, now_ms));
+
+            // Flush any older pending 14-bit NRPN MSB on this channel if a new address/CC arrives (not CC 38).
+            if cc != 38 && !guard.din_nrpn_state[wire_ch as usize].pending_14bit.is_empty() {
+                let flushed = std::mem::take(
+                    &mut guard.din_nrpn_state[wire_ch as usize].pending_14bit,
+                );
+                for (iid, part, pidx, _addr, msb, _ts) in flushed {
+                    let val_opt = guard
+                        .instruments
+                        .get(&iid)
+                        .and_then(|inst| inst.profile.param_by_index(pidx))
+                        .map(|p| decode_nrpn_msb_only(p, msb));
+                    if let Some(val) = val_opt {
+                        let (mut b, mut h) =
+                            apply_hw_param_locked(guard, &iid, part, pidx, val, now_ms);
+                        to_bin.append(&mut b);
+                        to_hw.append(&mut h);
+                        if let Some(inst) = guard.instruments.get_mut(&iid) {
+                            led_packets
+                                .extend(poll_all_controllers_led_feedback_locked(inst, now_ms));
+                        }
+                    }
+                }
+            }
+
+            // Per-channel NRPN / RPN state machine (`CC 99/98` addr, `CC 101/100` RPN guard, `CC 6/38` data).
+            let mut nrpn_consumed = false;
+            match cc {
+                99 => {
+                    let st = &mut guard.din_nrpn_state[wire_ch as usize];
+                    st.rpn_active = false;
+                    st.nrpn_msb = Some(val_u7);
+                    st.last_data_msb = None;
+                    if st.nrpn_msb == Some(0x7F) && st.nrpn_lsb == Some(0x7F) {
+                        st.nrpn_msb = None;
+                        st.nrpn_lsb = None;
+                    }
+                    nrpn_consumed = true;
+                }
+                98 => {
+                    let st = &mut guard.din_nrpn_state[wire_ch as usize];
+                    st.rpn_active = false;
+                    st.nrpn_lsb = Some(val_u7);
+                    st.last_data_msb = None;
+                    if st.nrpn_msb == Some(0x7F) && st.nrpn_lsb == Some(0x7F) {
+                        st.nrpn_msb = None;
+                        st.nrpn_lsb = None;
+                    }
+                    nrpn_consumed = true;
+                }
+                101 | 100 => {
+                    let st = &mut guard.din_nrpn_state[wire_ch as usize];
+                    st.rpn_active = true;
+                    st.nrpn_msb = None;
+                    st.nrpn_lsb = None;
+                    st.last_data_msb = None;
+                    nrpn_consumed = true;
+                }
+                6 => {
+                    let addr_opt = {
+                        let st = &mut guard.din_nrpn_state[wire_ch as usize];
+                        if !st.rpn_active
+                            && let (Some(msb), Some(lsb)) = (st.nrpn_msb, st.nrpn_lsb)
+                        {
+                            st.last_data_msb = Some(val_u7);
+                            Some(((msb as u16) << 7) | (lsb as u16))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(nrpn_addr) = addr_opt {
+                        let mut matched_7bit = Vec::new();
+                        let mut pending_14 = Vec::new();
+                        for iid in &eligible_ids {
+                            let Some(inst) = guard.instruments.get(iid) else {
+                                continue;
+                            };
+                            let Some(part) = resolve_rx_part_for_channel(inst, wire_ch) else {
+                                continue;
+                            };
+                            if let Some(param) = inst.profile.parameters.iter().find(|p| {
+                                inst.profile
+                                    .codecs
+                                    .get(&p.codec_ref)
+                                    .is_some_and(|c| c.kind == CodecKind::MidiNrpn)
+                                    && nrpn_addr_for_param(p) == Some(nrpn_addr)
+                            }) {
+                                nrpn_consumed = true;
+                                if param_needs_14bit_nrpn(param) {
+                                    pending_14.push((
+                                        iid.clone(),
+                                        part,
+                                        param.index,
+                                        nrpn_addr,
+                                        val_u7,
+                                        now_ms,
+                                    ));
+                                } else {
+                                    matched_7bit.push((
+                                        iid.clone(),
+                                        part,
+                                        param.index,
+                                        decode_nrpn_7bit(param, val_u7),
+                                    ));
+                                }
+                            }
+                        }
+                        guard.din_nrpn_state[wire_ch as usize]
+                            .pending_14bit
+                            .extend(pending_14);
+                        for (iid, part, param_index, decoded_val) in matched_7bit {
+                            let (mut b, mut h) = apply_hw_param_locked(
+                                guard,
+                                &iid,
+                                part,
+                                param_index,
+                                decoded_val,
+                                now_ms,
+                            );
+                            to_bin.append(&mut b);
+                            to_hw.append(&mut h);
+                            if let Some(inst) = guard.instruments.get_mut(&iid) {
+                                led_packets.extend(poll_all_controllers_led_feedback_locked(
+                                    inst, now_ms,
+                                ));
+                            }
+                        }
+                    }
+                }
+                38 => {
+                    let addr_msb_opt = {
+                        let st = &mut guard.din_nrpn_state[wire_ch as usize];
+                        st.pending_14bit.clear();
+                        if !st.rpn_active
+                            && let (Some(msb), Some(lsb)) = (st.nrpn_msb, st.nrpn_lsb)
+                        {
+                            Some((((msb as u16) << 7) | (lsb as u16), st.last_data_msb.unwrap_or(0)))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some((nrpn_addr, data_msb)) = addr_msb_opt {
+                        let mut matched_14bit = Vec::new();
+                        for iid in &eligible_ids {
+                            let Some(inst) = guard.instruments.get(iid) else {
+                                continue;
+                            };
+                            let Some(part) = resolve_rx_part_for_channel(inst, wire_ch) else {
+                                continue;
+                            };
+                            if let Some(param) = inst.profile.parameters.iter().find(|p| {
+                                inst.profile
+                                    .codecs
+                                    .get(&p.codec_ref)
+                                    .is_some_and(|c| c.kind == CodecKind::MidiNrpn)
+                                    && nrpn_addr_for_param(p) == Some(nrpn_addr)
+                            }) {
+                                nrpn_consumed = true;
+                                if param_needs_14bit_nrpn(param) {
+                                    matched_14bit.push((
+                                        iid.clone(),
+                                        part,
+                                        param.index,
+                                        decode_nrpn_14bit(param, data_msb, val_u7),
+                                    ));
+                                }
+                            }
+                        }
+                        for (iid, part, param_index, decoded_val) in matched_14bit {
+                            let (mut b, mut h) = apply_hw_param_locked(
+                                guard,
+                                &iid,
+                                part,
+                                param_index,
+                                decoded_val,
+                                now_ms,
+                            );
+                            to_bin.append(&mut b);
+                            to_hw.append(&mut h);
+                            if let Some(inst) = guard.instruments.get_mut(&iid) {
+                                led_packets.extend(poll_all_controllers_led_feedback_locked(
+                                    inst, now_ms,
+                                ));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            if !nrpn_consumed {
+                let targets: Vec<(String, u8, u16, i32)> = eligible_ids
+                    .iter()
+                    .filter_map(|iid| {
+                        let inst = guard.instruments.get(iid)?;
+                        let part = resolve_rx_part_for_channel(inst, wire_ch)?;
+                        let param = inst
+                            .profile
+                            .parameters
+                            .iter()
+                            .find(|p| p.fast_path_cc == Some(cc))?;
+                        let decoded_val = decode_cc_wire_value(param, val_u7);
+                        Some((inst.inst_id.clone(), part, param.index, decoded_val))
+                    })
+                    .collect();
+                for (iid, part, param_index, decoded_val) in targets {
+                    let (mut b, mut h) = apply_hw_param_locked(
+                        guard,
+                        &iid,
+                        part,
+                        param_index,
+                        decoded_val,
+                        now_ms,
+                    );
+                    to_bin.append(&mut b);
+                    to_hw.append(&mut h);
+                    if let Some(inst) = guard.instruments.get_mut(&iid) {
+                        led_packets.extend(poll_all_controllers_led_feedback_locked(inst, now_ms));
+                    }
                 }
             }
             for (iid, raw) in to_bin {
@@ -1385,10 +1857,17 @@ fn process_routed_din_locked(
                 broadcast_hw_activity_locked(guard, text);
             }
         } else if (0xC0..=0xCF).contains(&status) && msg.len() >= 2 {
+            let wire_ch = status & 0x0F;
             let program = msg[1] & 0x7F;
+            let eligible_ids = eligible_din_channel_inst_ids(guard, port_pool, scope);
             let mut activity_msgs = Vec::new();
-            for inst in guard.instruments.values_mut().filter(|i| i.online) {
-                let part = (status & 0x0F) + inst.profile.addressing.part_base_offset;
+            for iid in &eligible_ids {
+                let Some(inst) = guard.instruments.get_mut(iid) else {
+                    continue;
+                };
+                let Some(part) = resolve_rx_part_for_channel(inst, wire_ch) else {
+                    continue;
+                };
                 let entry = inst
                     .shadow
                     .part_bank_program
@@ -1416,9 +1895,14 @@ fn process_routed_din_locked(
                 broadcast_hw_activity_locked(guard, s);
             }
         } else if (0x90..=0x9F).contains(&status) && msg.len() >= 3 && msg[2] > 0 {
-            let part = (status & 0x0F) + 1;
+            let wire_ch = status & 0x0F;
+            let eligible_ids = eligible_din_channel_inst_ids(guard, port_pool, scope);
             let mut activity_msgs = Vec::new();
-            for inst in guard.instruments.values_mut() {
+            for iid in &eligible_ids {
+                let Some(inst) = guard.instruments.get_mut(iid) else {
+                    continue;
+                };
+                let part = resolve_rx_part_for_channel(inst, wire_ch).unwrap_or(1);
                 inst.last_hw_activity_ms = Some(now_ms);
                 let env = WireEnvelope::new(
                     None,
@@ -1774,8 +2258,13 @@ pub fn build_router(state: HubState) -> Router {
         .route("/v1/hub", get(get_hub_info))
         .route("/v1/hub/pairing", get(get_hub_pairing_handler))
         .route("/v1/midi/ports", get(get_midi_ports_handler))
+        .route("/v1/panels", get(get_all_panels_handler))
         .route("/v1/instruments", get(get_instruments))
         .route("/v1/instruments/{inst_id}/schema", get(get_instrument_schema))
+        .route(
+            "/v1/instruments/{inst_id}/panel",
+            get(get_instrument_primary_panel_handler),
+        )
         .route("/v1/instruments/{inst_id}/panels", get(get_instrument_panels))
         .route(
             "/v1/instruments/{inst_id}/panels/{panel_id}",
@@ -2305,6 +2794,106 @@ fn resolve_panels_dir(ui_dir: &Path) -> Option<PathBuf> {
         return Some(fallback);
     }
     None
+}
+
+fn build_panel_discovery_entry(spec: &PanelSpec, raw_yaml: &str) -> serde_json::Value {
+    let panel_json = serde_json::to_value(spec).unwrap_or_default();
+    let mut out = panel_json.clone();
+    if let Some(obj) = out.as_object_mut() {
+        obj.insert("yaml".into(), serde_json::json!(raw_yaml));
+        obj.insert("panel".into(), panel_json);
+    }
+    out
+}
+
+fn load_disk_panel_entries(ui_dir: &Path) -> Vec<(PanelSpec, String)> {
+    let Some(panels_dir) = resolve_panels_dir(ui_dir) else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&panels_dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".panel.yaml"))
+        })
+        .collect();
+    paths.sort();
+
+    let mut out = Vec::with_capacity(paths.len());
+    for path in paths {
+        let Ok(raw_yaml) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(spec) = PanelSpec::load_from_str(&raw_yaml, &path.display().to_string()) else {
+            continue;
+        };
+        out.push((spec, raw_yaml));
+    }
+    out
+}
+
+async fn get_all_panels_handler(State(state): State<HubState>, headers: HeaderMap) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let list: Vec<serde_json::Value> = load_disk_panel_entries(&state.ui_dir)
+        .into_iter()
+        .map(|(spec, raw_yaml)| build_panel_discovery_entry(&spec, &raw_yaml))
+        .collect();
+    Json(list).into_response()
+}
+
+async fn get_instrument_primary_panel_handler(
+    State(state): State<HubState>,
+    headers: HeaderMap,
+    AxumPath(inst_id): AxumPath<String>,
+) -> Response {
+    if let Err(resp) = require_bearer_auth(&headers, &state.token) {
+        return resp;
+    }
+    let profile_id = {
+        let guard = lock_unpoisoned(&state.inner);
+        let Some(inst) = guard.instruments.get(&inst_id) else {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+        inst.profile.meta.id.clone()
+    };
+
+    let mut candidates: Vec<(PanelSpec, String)> = load_disk_panel_entries(&state.ui_dir)
+        .into_iter()
+        .filter(|(spec, _)| spec.profile_id == profile_id)
+        .collect();
+
+    // Prefer primary `.hardware` faceplates over `.twister_companion` companion panels.
+    candidates.sort_by_key(|(spec, _)| {
+        let is_companion = spec.id.contains("companion");
+        let is_hardware = spec.id.ends_with(".hardware");
+        (is_companion, !is_hardware, spec.id.clone())
+    });
+
+    if let Some((spec, raw_yaml)) = candidates.into_iter().next() {
+        let mut entry = build_panel_discovery_entry(&spec, &raw_yaml);
+        if let Some(obj) = entry.as_object_mut() {
+            obj.insert("inst_id".into(), serde_json::json!(inst_id));
+        }
+        return Json(entry).into_response();
+    }
+
+    json_error_response(
+        StatusCode::NOT_FOUND,
+        ErrorCode::InvalidSchema,
+        format!("no panel found for instrument '{inst_id}' (profile '{profile_id}')"),
+    )
 }
 
 async fn get_instrument_panels(
@@ -3393,21 +3982,7 @@ fn extract_bank_container_slot(
     bank_unpacked: &[u8],
     slot: u16,
 ) -> Result<Vec<u8>, EngineError> {
-    let payload_only_len = bc.slots_per_bank * bc.slot_stride_bytes;
-    if bank_unpacked.len() == payload_only_len {
-        let idx = slot as usize;
-        if idx >= bc.slots_per_bank {
-            return Err(EngineError::Storage(
-                synthmod_core::storage::StorageError::SlotOutOfRange {
-                    bank_id: "bank_container".into(),
-                    slot,
-                },
-            ));
-        }
-        let start = idx * bc.slot_stride_bytes;
-        return Ok(bank_unpacked[start..start + bc.slot_stride_bytes].to_vec());
-    }
-    Ok(storage.extract_bank_slot(bank_unpacked, slot)?)
+    extract_container_slot(storage, bc, bank_unpacked, slot)
 }
 
 fn splice_bank_container_slot(
@@ -3417,30 +3992,7 @@ fn splice_bank_container_slot(
     slot: u16,
     slot_unpacked: &[u8],
 ) -> Result<Vec<u8>, EngineError> {
-    let payload_only_len = bc.slots_per_bank * bc.slot_stride_bytes;
-    if bank_unpacked.len() == payload_only_len {
-        let idx = slot as usize;
-        if idx >= bc.slots_per_bank {
-            return Err(EngineError::Storage(
-                synthmod_core::storage::StorageError::SlotOutOfRange {
-                    bank_id: "bank_container".into(),
-                    slot,
-                },
-            ));
-        }
-        if slot_unpacked.len() != bc.slot_stride_bytes {
-            return Err(EngineError::InvalidDump(format!(
-                "slot buffer length {} != slot_stride_bytes {}",
-                slot_unpacked.len(),
-                bc.slot_stride_bytes
-            )));
-        }
-        let mut out = bank_unpacked.to_vec();
-        let start = idx * bc.slot_stride_bytes;
-        out[start..start + bc.slot_stride_bytes].copy_from_slice(slot_unpacked);
-        return Ok(out);
-    }
-    Ok(storage.splice_bank_container(bank_unpacked, slot, slot_unpacked)?)
+    splice_container_slot(storage, bc, bank_unpacked, slot, slot_unpacked)
 }
 
 fn now_iso_utc_approx() -> String {
@@ -4687,9 +5239,7 @@ async fn audition_instrument_handler(
                 _ => unreachable!(),
             }
         } else {
-            let wire_ch = part
-                .saturating_sub(inst.profile.addressing.part_base_offset)
-                & 0x0F;
+            let wire_ch = resolve_wire_channel(&inst.profile, part);
             match action.as_str() {
                 "note_on" | "chord" => {
                     for note in notes {
@@ -6844,6 +7394,17 @@ fn handle_binary_frame(
             {
                 inst.history.record_snapshot(&inst_id, part, pre);
             }
+            if inst
+                .profile
+                .codecs
+                .get(&param.codec_ref)
+                .is_some_and(|c| c.kind == CodecKind::MidiCc)
+            {
+                let rt = decode_cc_wire_value(&param, encode_cc_wire_value(&param, outcome.value));
+                if rt != outcome.value {
+                    inst.shadow.record_hub_tx(part, param_index, rt, now_ms);
+                }
+            }
 
             if let Err(err) = inst.mux.enqueue_q2(
                 Q2EditItem {
@@ -7192,6 +7753,20 @@ fn handle_text_message(
                             {
                                 record_history = true;
                             }
+                            if inst
+                                .profile
+                                .codecs
+                                .get(&param.codec_ref)
+                                .is_some_and(|c| c.kind == CodecKind::MidiCc)
+                            {
+                                let rt = decode_cc_wire_value(
+                                    &param,
+                                    encode_cc_wire_value(&param, out.value),
+                                );
+                                if rt != out.value {
+                                    inst.shadow.record_hub_tx(part, param.index, rt, now_ms);
+                                }
+                            }
                             let _ = inst.mux.enqueue_q2(
                                 Q2EditItem {
                                     device_id: inst.device_id,
@@ -7327,7 +7902,10 @@ fn handle_text_message(
                     );
                     inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
 
-                    // Parse params_json (object mapping param_id or numeric index -> i32) and enqueue Q2 RAM edits.
+                    // Parse params_json (object mapping param_id or numeric index -> i32) and update ShadowState.
+                    let mut parsed_params_by_id: BTreeMap<String, i32> = BTreeMap::new();
+                    let mut resolved_params: Vec<(synthmod_core::profile::ParameterDef, i32)> =
+                        Vec::new();
                     if let Some(raw_json) = params_json
                         && let Ok(serde_json::Value::Object(map)) =
                             serde_json::from_str::<serde_json::Value>(&raw_json)
@@ -7348,16 +7926,8 @@ fn handle_text_message(
                             let clamped = val.clamp(min, max);
                             inst.shadow.values.insert((part, param.index), clamped);
                             inst.shadow.rev = inst.shadow.rev.wrapping_add(1);
-                            let _ = inst.mux.enqueue_q2(
-                                Q2EditItem {
-                                    device_id: inst.device_id,
-                                    part,
-                                    param_index: param.index,
-                                    value: clamped,
-                                    preset_context: None,
-                                },
-                                now_ms,
-                            );
+                            parsed_params_by_id.insert(param.id.clone(), clamped);
+                            resolved_params.push((param.clone(), clamped));
                             let enc = param.binary_encoding();
                             if enc != BinaryEncoding::JsonOnly
                                 && let Ok(encoded) = (BinaryFrame {
@@ -7377,6 +7947,43 @@ fn handle_text_message(
                                 bin_broadcasts.push(encoded.to_vec());
                             }
                         }
+                    }
+
+                    // Prefer single-patch RAM Edit Buffer SysEx dump when available, avoiding lossy partial Q2 sprays.
+                    let mut covered_by_eb = BTreeSet::new();
+                    let raw_blob_opt = (!p.raw_blob.is_empty()).then_some(p.raw_blob.as_slice());
+                    if (raw_blob_opt.is_some() || !parsed_params_by_id.is_empty())
+                        && let Some(storage) = &inst.profile.storage
+                        && let Ok(Some((eb_frames, covered))) = storage.encode_edit_buffer_dump(
+                            &inst.profile,
+                            inst.device_id,
+                            part,
+                            Some(&p.name),
+                            &parsed_params_by_id,
+                            raw_blob_opt,
+                        )
+                        && !eb_frames.is_empty()
+                    {
+                        for frame in eb_frames {
+                            inst.mux.enqueue_q1(frame, now_ms);
+                        }
+                        covered_by_eb = covered;
+                    }
+
+                    for (param, clamped) in resolved_params {
+                        if covered_by_eb.contains(&param.id) {
+                            continue;
+                        }
+                        let _ = inst.mux.enqueue_q2(
+                            Q2EditItem {
+                                device_id: inst.device_id,
+                                part,
+                                param_index: param.index,
+                                value: clamped,
+                                preset_context: None,
+                            },
+                            now_ms,
+                        );
                     }
                     let post_vals = HistoryEngine::extract_part_values(&inst.shadow, part);
                     if post_vals != pre_vals {

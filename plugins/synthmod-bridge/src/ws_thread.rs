@@ -547,6 +547,64 @@ fn send_handshake_sequence(
     Ok(())
 }
 
+pub fn select_welcome_instrument<'a>(
+    instruments: &'a [synthmod_core::wire::InstrumentSummary],
+    wanted_inst_id: &str,
+    wanted_profile_id: Option<&str>,
+    is_fresh_default: bool,
+) -> Option<&'a synthmod_core::wire::InstrumentSummary> {
+    if is_fresh_default {
+        return instruments
+            .iter()
+            .find(|i| i.inst_slot == 0 && i.online)
+            .or_else(|| instruments.iter().find(|i| i.inst_slot == 0))
+            .or_else(|| instruments.first());
+    }
+
+    if let Some(pid) = wanted_profile_id {
+        if !wanted_inst_id.is_empty()
+            && let Some(exact) = instruments
+                .iter()
+                .find(|i| i.inst_id == wanted_inst_id && i.profile_id == pid)
+        {
+            return Some(exact);
+        }
+        if let Some(by_profile) = instruments.iter().find(|i| i.profile_id == pid) {
+            return Some(by_profile);
+        }
+    }
+
+    if !wanted_inst_id.is_empty() {
+        if let Some(exact) = instruments.iter().find(|i| i.inst_id == wanted_inst_id) {
+            return Some(exact);
+        }
+        let lower = wanted_inst_id.to_ascii_lowercase();
+        if lower.starts_with("xl7") {
+            if let Some(xl7) = instruments
+                .iter()
+                .find(|i| i.profile_id == "emu.xl7_command_station")
+            {
+                return Some(xl7);
+            }
+        } else if let Some(prefix_match) = instruments.iter().find(|i| {
+            let iid = i.inst_id.to_ascii_lowercase();
+            lower.starts_with(&iid)
+                || iid.starts_with(&lower)
+                || i.profile_id
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|s| lower.starts_with(&s.replace('_', "-")))
+        }) {
+            return Some(prefix_match);
+        }
+    }
+
+    instruments
+        .iter()
+        .find(|i| i.inst_slot == 0 && i.online)
+        .or_else(|| instruments.first())
+}
+
 fn is_timeout_err(err: &tungstenite::Error) -> bool {
     matches!(
         err,
@@ -628,9 +686,11 @@ fn run_ws_loop(
         }
 
         let mut handshake_sent = false;
-        let mut active_inst_id = chunk.snapshot().inst_id;
-        let mut active_profile_id = String::new();
+        let boot_snap = chunk.snapshot();
+        let mut active_inst_id = boot_snap.inst_id;
+        let mut active_profile_id = boot_snap.profile_id.unwrap_or_default();
         let mut active_inst_slot: u8 = 0;
+        let mut known_instruments: Vec<synthmod_core::wire::InstrumentSummary> = Vec::new();
 
         mappings.set_connected(true);
         let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: true });
@@ -764,7 +824,42 @@ fn run_ws_loop(
                             reconnect_for_new_url = true;
                             break;
                         }
-                        active_inst_id = snap.inst_id;
+                        let wanted_profile = snap
+                            .profile_id
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty());
+                        if let Some(matched) = select_welcome_instrument(
+                            &known_instruments,
+                            &snap.inst_id,
+                            wanted_profile,
+                            snap.parts.is_empty()
+                                && crate::state::is_default_xl7_automation_map(&snap.automation_map),
+                        ) {
+                            active_inst_id = matched.inst_id.clone();
+                            active_profile_id = matched.profile_id.clone();
+                            active_inst_slot = matched.inst_slot;
+                            chunk.update(|c| {
+                                c.inst_id = matched.inst_id.clone();
+                                c.profile_id = Some(matched.profile_id.clone());
+                            });
+                            mappings.set_inst_slot_all(matched.inst_slot);
+                            hydrate_macros_for_instrument(
+                                &config,
+                                &active_ws_url,
+                                &session_token,
+                                matched,
+                                &chunk,
+                                &mappings,
+                                &mut schema_cache,
+                                &shutdown,
+                            );
+                        } else {
+                            active_inst_id = snap.inst_id;
+                            if let Some(pid) = wanted_profile {
+                                active_profile_id = pid.to_string();
+                            }
+                        }
                         if send_handshake_sequence(
                             &mut ws,
                             &mut seq,
@@ -791,20 +886,32 @@ fn run_ws_loop(
                     if let Ok(env) = serde_json::from_str::<WireEnvelope>(&text) {
                         match env.message {
                             WireMessage::Welcome { instruments, .. } => {
-                                if let Some(inst) = instruments
-                                    .iter()
-                                    .find(|i| i.inst_id == active_inst_id)
-                                    .or_else(|| {
-                                        instruments
-                                            .iter()
-                                            .find(|i| i.profile_id == "emu.xl7_command_station")
-                                    })
-                                    .or_else(|| instruments.first())
-                                {
+                                known_instruments = instruments.clone();
+                                let snap = chunk.snapshot();
+                                let saved_profile = snap
+                                    .profile_id
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty());
+                                let is_fresh_default = saved_profile.is_none()
+                                    && active_inst_id == "xl7"
+                                    && snap.parts.is_empty()
+                                    && crate::state::is_default_xl7_automation_map(
+                                        &snap.automation_map,
+                                    );
+                                if let Some(inst) = select_welcome_instrument(
+                                    &instruments,
+                                    &active_inst_id,
+                                    saved_profile,
+                                    is_fresh_default,
+                                ) {
                                     active_inst_id = inst.inst_id.clone();
                                     active_profile_id = inst.profile_id.clone();
                                     active_inst_slot = inst.inst_slot;
-                                    chunk.update(|c| c.inst_id = inst.inst_id.clone());
+                                    chunk.update(|c| {
+                                        c.inst_id = inst.inst_id.clone();
+                                        c.profile_id = Some(inst.profile_id.clone());
+                                    });
                                     mappings.set_inst_slot_all(inst.inst_slot);
                                     hydrate_macros_for_instrument(
                                         &config,
@@ -914,7 +1021,10 @@ fn run_ws_loop(
                                         active_inst_slot,
                                         &mappings,
                                     );
-                                } else {
+                                } else if active_profile_id.is_empty()
+                                    || active_profile_id == "emu.xl7_command_station"
+                                    || active_profile_id == "emu.proteus_2000"
+                                {
                                     sync_fixed_xl7_fallback(&slots, active_inst_slot, &mappings);
                                 }
                                 chunk.set_automation_map(slots);

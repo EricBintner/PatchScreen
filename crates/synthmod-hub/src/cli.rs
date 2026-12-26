@@ -369,6 +369,9 @@ pub fn run_profile_test(path: &Path) -> Result<(), String> {
         storage_report.passed,
         storage_report.total
     );
+    for warn in profile.audit_warnings() {
+        println!("  WARN {}: {warn}", profile.meta.id);
+    }
     if !report.is_ok() {
         for f in &report.failures {
             eprintln!("  FAIL golden [{}]: {}", f.name, f.reason);
@@ -1239,10 +1242,21 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         collect_synth_yaml_in_dir(dir, &mut profile_paths);
     }
     if profile_paths.is_empty() {
-        profile_paths.push(PathBuf::from("profiles/emu_xl7.synth.yaml"));
+        let cwd_profiles = Path::new("profiles");
+        if cwd_profiles.is_dir() {
+            collect_synth_yaml_in_dir(cwd_profiles, &mut profile_paths);
+        } else if let Some(sibling_profiles) = args.ui_dir.parent().map(|p| p.join("profiles"))
+            && sibling_profiles.is_dir()
+        {
+            collect_synth_yaml_in_dir(&sibling_profiles, &mut profile_paths);
+        }
+        if profile_paths.is_empty() {
+            profile_paths.push(PathBuf::from("profiles/emu_xl7.synth.yaml"));
+        }
     }
 
     let mut loaded_profiles = Vec::with_capacity(profile_paths.len());
+    let mut used_inst_ids = std::collections::BTreeSet::new();
     let single = profile_paths.len() == 1;
     for (idx, p) in profile_paths.iter().enumerate() {
         let profile = Profile::load_from_path(p)
@@ -1256,7 +1270,7 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
                 report.total
             ));
         }
-        let inst_id = if single {
+        let base_inst_id = if single {
             args.inst_id
                 .as_deref()
                 .map(str::trim)
@@ -1266,6 +1280,12 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         } else {
             derive_inst_id(&profile, idx)
         };
+        let mut inst_id = base_inst_id.clone();
+        let mut suffix = 2usize;
+        while !used_inst_ids.insert(inst_id.clone()) {
+            inst_id = format!("{base_inst_id}-{suffix}");
+            suffix += 1;
+        }
         let display_name = format!("{} {}", profile.meta.manufacturer, profile.meta.model);
         let device_id = profile.capabilities.sysex_device_id.default.min(126);
         loaded_profiles.push((inst_id, display_name, device_id, profile));

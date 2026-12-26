@@ -30,6 +30,10 @@ pub struct GoldenInputs {
     pub codec: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<u8>,
     #[serde(default)]
     pub pairs: Vec<GoldenPairInput>,
     #[serde(default)]
@@ -218,7 +222,13 @@ fn run_encode_test(profile: &Profile, test: &GoldenTest) -> Result<(), String> {
             .map(|p| (p.param_id_wire.clone(), p.value))
             .collect();
         profile
-            .encode_param_edit(codec_name, device_id, &pairs)
+            .encode_param_edit_with_channel(
+                codec_name,
+                device_id,
+                inputs.part,
+                inputs.channel,
+                &pairs,
+            )
             .map_err(|e| e.to_string())?
     } else if !inputs.ids.is_empty() {
         profile

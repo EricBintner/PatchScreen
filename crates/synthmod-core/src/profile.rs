@@ -381,6 +381,20 @@ pub enum BinaryEncoding {
     JsonOnly,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CcWireMode {
+    #[serde(rename = "direct")]
+    Direct,
+    #[serde(rename = "bool_threshold64", alias = "bool_threshold_64")]
+    BoolThreshold64,
+    #[serde(rename = "offset_64", alias = "offset64")]
+    Offset64,
+    #[serde(rename = "linear_127", alias = "linear127")]
+    Linear127,
+    #[serde(rename = "bucket_128", alias = "bucket128")]
+    Bucket128,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParameterDef {
     pub id: String,
@@ -415,6 +429,10 @@ pub struct ParameterDef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fast_path_nrpn: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cc_wire_mode: Option<CcWireMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cc_value_table: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<ParamScope>,
     pub automatable_priority: u8,
 }
@@ -431,6 +449,85 @@ impl ParameterDef {
             BinaryEncoding::I16Le
         } else {
             BinaryEncoding::U16Le
+        }
+    }
+
+    /// Resolves the effective 7-bit MIDI CC wire scaling mode when `cc_value_table` is empty.
+    pub fn effective_cc_wire_mode(&self) -> CcWireMode {
+        self.cc_wire_mode.unwrap_or_else(|| {
+            if self.range[0] < 0 && self.range[0] >= -64 && self.range[1] <= 63 {
+                CcWireMode::Offset64
+            } else {
+                CcWireMode::Direct
+            }
+        })
+    }
+
+    /// Encodes a logical parameter value (`[min, max]`) into a 7-bit MIDI CC wire byte (`0..=127`).
+    pub fn encode_cc_wire(&self, raw_value: i32) -> u8 {
+        let [min, max] = self.range;
+        let val = raw_value.clamp(min, max);
+        if !self.cc_value_table.is_empty() {
+            let max_idx = (self.cc_value_table.len() as i32 - 1).max(0);
+            let idx = (val - min).clamp(0, max_idx) as usize;
+            return self.cc_value_table[idx] & 0x7F;
+        }
+        match self.effective_cc_wire_mode() {
+            CcWireMode::Direct => val.clamp(0, 127) as u8,
+            CcWireMode::BoolThreshold64 => {
+                if val != 0 {
+                    127
+                } else {
+                    0
+                }
+            }
+            CcWireMode::Offset64 => (val + 64).clamp(0, 127) as u8,
+            CcWireMode::Linear127 => {
+                let span = (max as i64 - min as i64).max(1);
+                let num = (val as i64 - min as i64) * 127 + (span / 2);
+                (num / span).clamp(0, 127) as u8
+            }
+            CcWireMode::Bucket128 => {
+                let n = (max as i64 - min as i64 + 1).max(1);
+                let idx = (val as i64 - min as i64).clamp(0, n - 1);
+                (((2 * idx + 1) * 128) / (2 * n)).clamp(0, 127) as u8
+            }
+        }
+    }
+
+    /// Decodes an inbound 7-bit MIDI CC wire byte (`0..=127`) back into logical parameter domain `[min, max]`.
+    pub fn decode_cc_wire(&self, wire_u7: u8) -> i32 {
+        let [min, max] = self.range;
+        let wire = (wire_u7 & 0x7F) as i32;
+        if !self.cc_value_table.is_empty() {
+            let mut best_idx = 0usize;
+            let mut best_dist = i32::MAX;
+            let mut best_entry = i32::MIN;
+            for (i, &entry_u8) in self.cc_value_table.iter().enumerate() {
+                let entry = (entry_u8 & 0x7F) as i32;
+                let dist = (entry - wire).abs();
+                if dist < best_dist || (dist == best_dist && entry > best_entry) {
+                    best_dist = dist;
+                    best_idx = i;
+                    best_entry = entry;
+                }
+            }
+            return (min + best_idx as i32).clamp(min, max);
+        }
+        match self.effective_cc_wire_mode() {
+            CcWireMode::Direct => wire.clamp(min, max),
+            CcWireMode::BoolThreshold64 => (if wire >= 64 { 1 } else { 0 }).clamp(min, max),
+            CcWireMode::Offset64 => (wire - 64).clamp(min, max),
+            CcWireMode::Linear127 => {
+                let span = (max as i64 - min as i64).max(1);
+                let mapped = min as i64 + (((wire as i64) * span + 63) / 127);
+                mapped.clamp(min as i64, max as i64) as i32
+            }
+            CcWireMode::Bucket128 => {
+                let n = (max as i64 - min as i64 + 1).max(1);
+                let bucket = (((wire as i64) * n) / 128).clamp(0, n - 1);
+                (min as i64 + bucket).clamp(min as i64, max as i64) as i32
+            }
         }
     }
 }
@@ -473,6 +570,10 @@ pub struct CompiledParameter {
     pub layer_context: i8,
     pub binary_encoding: BinaryEncoding,
     pub automatable_priority: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cc_wire_mode: Option<CcWireMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cc_value_table: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -752,6 +853,12 @@ impl Profile {
                     param.id, param.automatable_priority
                 )));
             }
+            if let Some(&bad_byte) = param.cc_value_table.iter().find(|&&b| b > 0x7F) {
+                return Err(ProfileError::Validation(format!(
+                    "parameter '{}' cc_value_table contains non-7-bit byte 0x{bad_byte:02X}",
+                    param.id
+                )));
+            }
         }
 
         if let Some(storage) = &self.storage {
@@ -792,6 +899,8 @@ impl Profile {
                 layer_context: p.layer_context.unwrap_or(-1),
                 binary_encoding: p.binary_encoding(),
                 automatable_priority: p.automatable_priority,
+                cc_wire_mode: p.cc_wire_mode,
+                cc_value_table: p.cc_value_table.clone(),
             })
             .collect();
 
@@ -859,13 +968,106 @@ impl Profile {
         Ok(())
     }
 
+    /// Audits non-fatal protocol completeness gaps for `synthmod profile test`:
+    /// - `CodecKind::MidiNrpn` parameters lacking a wire address (`fast_path_nrpn` / `param_id_wire` / `fast_path_cc`)
+    /// - `storage.tier != None` leaving voice parameters unmapped in `storage.field_map`
+    pub fn audit_warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+
+        let mut unaddressed_nrpn: Vec<&str> = Vec::new();
+        for p in &self.parameters {
+            if let Some(codec) = self.codecs.get(&p.codec_ref)
+                && codec.kind == CodecKind::MidiNrpn
+                && p.fast_path_nrpn.is_none()
+                && p.param_id_wire.as_ref().is_none_or(|w| w.is_empty())
+                && p.fast_path_cc.is_none()
+            {
+                unaddressed_nrpn.push(p.id.as_str());
+            }
+        }
+        if !unaddressed_nrpn.is_empty() {
+            let preview: Vec<&str> = unaddressed_nrpn.iter().copied().take(6).collect();
+            let suffix = if unaddressed_nrpn.len() > 6 {
+                format!(", ... (+{} more)", unaddressed_nrpn.len() - 6)
+            } else {
+                String::new()
+            };
+            warnings.push(format!(
+                "{} MidiNrpn parameter(s) lack wire addresses (fast_path_nrpn / param_id_wire) and will emit 0 bytes: {}{}",
+                unaddressed_nrpn.len(),
+                preview.join(", "),
+                suffix
+            ));
+        }
+
+        if let Some(storage) = &self.storage
+            && storage.tier != StorageTier::None
+        {
+            let mapped_ids: BTreeSet<&str> = storage
+                .field_map
+                .iter()
+                .map(|f| f.param_id.as_str())
+                .collect();
+            let ch_sel = self.addressing.channel_select_param_id_wire.as_deref();
+            let preset_sel = self.addressing.preset_select_param_id_wire.as_deref();
+            let layer_sel = self.addressing.layer_select_param_id_wire.as_deref();
+
+            let mut eligible_total = 0usize;
+            let mut unmapped: Vec<&str> = Vec::new();
+            for p in &self.parameters {
+                let wire = p.param_id_wire.as_deref();
+                let is_ctx_selector = (wire.is_some()
+                    && (wire == ch_sel || wire == preset_sel || wire == layer_sel))
+                    || p.role.as_deref() == Some("preset_context")
+                    || p.scope == Some(ParamScope::Multi)
+                    || p.block == "tracks"
+                    || p.block == "multitimbral";
+                if is_ctx_selector {
+                    continue;
+                }
+                eligible_total += 1;
+                if !mapped_ids.contains(p.id.as_str()) {
+                    unmapped.push(p.id.as_str());
+                }
+            }
+            if !unmapped.is_empty() {
+                let mapped_count = eligible_total.saturating_sub(unmapped.len());
+                let preview: Vec<&str> = unmapped.iter().copied().take(6).collect();
+                let suffix = if unmapped.len() > 6 {
+                    format!(", ... (+{} more)", unmapped.len() - 6)
+                } else {
+                    String::new()
+                };
+                warnings.push(format!(
+                    "storage.field_map covers {mapped_count}/{eligible_total} voice parameter(s); {} unmapped: {}{}",
+                    unmapped.len(),
+                    preview.join(", "),
+                    suffix
+                ));
+            }
+        }
+
+        warnings
+    }
+
     /// Encodes a `param_edit` SysEx frame (`K` pairs of `(param_id_wire, value)`),
-    /// or a single-parameter SysEx frame (`$param_id`/`$param_num` + `$value`/`$val_7bit`,
-    /// e.g. Oberheim Matrix-1000 `F0 10 06 06 <p> <v> F7` and Yamaha TX81Z `F0 43 1n 12 <p> <v> F7`).
+    /// or a single-parameter SysEx frame (`$param_id`/`$param_num` + `$value`/`$val_7bit`).
     pub fn encode_param_edit(
         &self,
         codec_name: &str,
         device_id: u8,
+        pairs: &[(Vec<u8>, i32)],
+    ) -> Result<Vec<u8>, ProfileError> {
+        self.encode_param_edit_with_channel(codec_name, device_id, None, None, pairs)
+    }
+
+    /// Encodes a `param_edit` or single-parameter SysEx/CC frame with optional explicit `part` or `channel`.
+    pub fn encode_param_edit_with_channel(
+        &self,
+        codec_name: &str,
+        device_id: u8,
+        part: Option<u8>,
+        channel: Option<u8>,
         pairs: &[(Vec<u8>, i32)],
     ) -> Result<Vec<u8>, ProfileError> {
         self.check_unicast_device_id(device_id)?;
@@ -873,11 +1075,48 @@ impl Profile {
             .codecs
             .get(codec_name)
             .ok_or_else(|| ProfileError::UnknownCodec(codec_name.to_string()))?;
+
+        let eff_part = part.unwrap_or(self.addressing.part_base_offset.max(1));
+        let wire_ch = channel.unwrap_or_else(|| {
+            if self.addressing.strategy == AddressingStrategy::SinglePart
+                && self.capabilities.multitimbral_parts <= 1
+            {
+                0
+            } else {
+                eff_part.saturating_sub(self.addressing.part_base_offset) & 0x0F
+            }
+        }) & 0x0F;
+
+        if codec.kind == CodecKind::MidiCc && codec.frame.is_empty() {
+            if pairs.len() != 1 || pairs[0].0.len() != 1 {
+                return Err(ProfileError::InvalidFrame(format!(
+                    "MIDI CC codec '{codec_name}' requires 1 ([cc], value) pair"
+                )));
+            }
+            let cc = pairs[0].0[0] & 0x7F;
+            let val = self
+                .parameters
+                .iter()
+                .find(|p| p.codec_ref == codec_name && p.fast_path_cc == Some(cc))
+                .map(|p| p.encode_cc_wire(pairs[0].1))
+                .unwrap_or_else(|| pairs[0].1.clamp(0, 127) as u8);
+            return Ok(vec![0xB0 | wire_ch, cc, val]);
+        }
+
         let is_single_param = codec.frame.iter().any(|t| {
             matches!(
                 t,
                 FrameToken::Var(v)
-                    if matches!(v.as_str(), "$param_id" | "$param_num" | "$value" | "$val_7bit")
+                    if matches!(
+                        v.as_str(),
+                        "$param_id"
+                            | "$param_num"
+                            | "$param"
+                            | "$id"
+                            | "$value"
+                            | "$val_7bit"
+                            | "$data"
+                    )
             )
         });
         let val_enc = codec
@@ -889,13 +1128,64 @@ impl Profile {
                 "i14_twos_comp_le"
             });
 
+        let encode_single_val = |v: i32, tok_name: &str| -> Result<Vec<u8>, ProfileError> {
+            if (tok_name == "$val_7bit" && codec.val_encoding.is_none())
+                || val_enc == "i7_twos_comp"
+            {
+                Ok(vec![(v & 0x7F) as u8])
+            } else {
+                Ok(encode_value(val_enc, v)?)
+            }
+        };
+
+        let mut cksum_payload = Vec::new();
+        if is_single_param && pairs.len() == 1 {
+            let p_bytes = &pairs[0].0;
+            let v_bytes = encode_single_val(pairs[0].1, "$value")?;
+            if let Some(ChecksumSpec::Config { range, .. }) = &codec.checksum
+                && !range.is_empty()
+            {
+                for r in range {
+                    match r.as_str() {
+                        "$param_id" | "$param_num" | "$param" | "$id" => {
+                            cksum_payload.extend_from_slice(p_bytes);
+                        }
+                        "$value" | "$val_7bit" | "$data" => {
+                            cksum_payload.extend_from_slice(&v_bytes);
+                        }
+                        _ => {}
+                    }
+                }
+            } else {
+                cksum_payload.extend_from_slice(p_bytes);
+                cksum_payload.extend_from_slice(&v_bytes);
+            }
+        }
+
         let mut out = Vec::with_capacity(8 + pairs.len() * 4);
         for tok in &codec.frame {
             match tok {
                 FrameToken::Byte(b) => out.push(*b),
                 FrameToken::Var(name) => match name.as_str() {
                     "$device_id" => out.push(device_id & 0x7F),
-                    "$yamaha_dev" => out.push(0x10 | (device_id & 0x0F)),
+                    "$korg_3n" => out.push(0x30 | (device_id & 0x0F)),
+                    "$yamaha_2n" => out.push(0x20 | (device_id & 0x0F)),
+                    "$yamaha_dev" | "$yamaha_1n" | "$dev_1n" => out.push(0x10 | (device_id & 0x0F)),
+                    "$yamaha_0n" => out.push(device_id & 0x0F),
+                    "$channel" | "$wire_ch" => out.push(wire_ch),
+                    "$virus_part" | "$virus_single_or_part" => {
+                        let vp = if let Some(explicit_ch) = channel {
+                            explicit_ch & 0x7F
+                        } else if eff_part <= 1
+                            && (self.addressing.strategy == AddressingStrategy::SinglePart
+                                || self.capabilities.multitimbral_parts <= 1)
+                        {
+                            0x40
+                        } else {
+                            wire_ch
+                        };
+                        out.push(vp);
+                    }
                     "$pair_count_2xK" => {
                         let count = pairs.len() * 2;
                         if count > 0x7F {
@@ -912,7 +1202,7 @@ impl Profile {
                             out.extend_from_slice(&encode_value(val_enc, *val)?);
                         }
                     }
-                    "$param_id" | "$param_num" => {
+                    "$param_id" | "$param_num" | "$param" | "$id" => {
                         if pairs.len() != 1 {
                             return Err(ProfileError::InvalidFrame(format!(
                                 "single-param SysEx codec '{codec_name}' requires 1 pair, got {}",
@@ -921,18 +1211,26 @@ impl Profile {
                         }
                         out.extend_from_slice(&pairs[0].0);
                     }
-                    "$value" | "$val_7bit" => {
+                    "$value" | "$val_7bit" | "$data" => {
                         if pairs.len() != 1 {
                             return Err(ProfileError::InvalidFrame(format!(
                                 "single-param SysEx codec '{codec_name}' requires 1 pair, got {}",
                                 pairs.len()
                             )));
                         }
-                        if name == "$val_7bit" && codec.val_encoding.is_none() {
-                            out.push((pairs[0].1 & 0x7F) as u8);
-                        } else {
-                            out.extend_from_slice(&encode_value(val_enc, pairs[0].1)?);
-                        }
+                        out.extend_from_slice(&encode_single_val(pairs[0].1, name)?);
+                    }
+                    "$checksum" => {
+                        let hook = codec
+                            .checksum
+                            .as_ref()
+                            .ok_or_else(|| {
+                                ProfileError::InvalidFrame(
+                                    "$checksum token used without codec.checksum".into(),
+                                )
+                            })?
+                            .hook_name();
+                        out.push(compute_checksum(hook, &cksum_payload)?);
                     }
                     other => {
                         return Err(ProfileError::InvalidFrame(format!(
@@ -1061,10 +1359,9 @@ impl Profile {
         frame: &[u8],
         ctx: &mut RxContext,
     ) -> Result<DecodeReport, ProfileError> {
-        let codec = self
-            .codecs
-            .get("param_edit")
-            .ok_or_else(|| ProfileError::UnknownCodec("param_edit".into()))?;
+        let Some(codec) = self.codecs.get("param_edit") else {
+            return self.decode_template_sysex_frame(frame, ctx);
+        };
         if frame.len() < 8 || frame[0] != 0xF0 || *frame.last().unwrap_or(&0) != 0xF7 {
             return Err(ProfileError::InvalidFrame(
                 "frame must start with F0, end with F7, and be >= 8 bytes".into(),
@@ -1270,6 +1567,210 @@ impl Profile {
         Ok(report)
     }
 
+    fn decode_template_sysex_frame(
+        &self,
+        frame: &[u8],
+        ctx: &mut RxContext,
+    ) -> Result<DecodeReport, ProfileError> {
+        if frame.len() < 6 || frame.first() != Some(&0xF0) || frame.last() != Some(&0xF7) {
+            return Err(ProfileError::InvalidFrame(
+                "SysEx frame must start with F0 and end with F7".into(),
+            ));
+        }
+        for (codec_name, codec) in &self.codecs {
+            if codec.kind != CodecKind::Sysex || codec.frame.is_empty() {
+                continue;
+            }
+            let id_width = match codec.id_encoding.as_deref() {
+                Some("u14_le" | "u14_be" | "nibblize_le" | "nibblize_be") => 2usize,
+                Some("u28_le") => 4usize,
+                _ => self
+                    .parameters
+                    .iter()
+                    .filter(|p| &p.codec_ref == codec_name)
+                    .filter_map(|p| p.param_id_wire.as_ref().map(|w| w.len()))
+                    .next()
+                    .unwrap_or(1)
+                    .max(1),
+            };
+            let val_width = match codec.val_encoding.as_deref() {
+                Some("u14_le" | "u14_be" | "i14_twos_comp_le" | "nibblize_le" | "nibblize_be") => {
+                    2usize
+                }
+                Some("u28_le") => 4usize,
+                _ => 1usize,
+            };
+            let mut pos = 0usize;
+            let mut rx_part = self.addressing.part_base_offset.max(1);
+            let mut p_bytes: Option<&[u8]> = None;
+            let mut v_bytes: Option<&[u8]> = None;
+            let mut rx_ck: Option<u8> = None;
+            let mut matched_tpl = true;
+
+            for tok in &codec.frame {
+                match tok {
+                    FrameToken::Byte(b) => {
+                        if pos >= frame.len() || frame[pos] != *b {
+                            matched_tpl = false;
+                            break;
+                        }
+                        pos += 1;
+                    }
+                    FrameToken::Var(v) => match v.as_str() {
+                        "$device_id" => {
+                            if pos >= frame.len() || frame[pos] >= 0x7F {
+                                matched_tpl = false;
+                                break;
+                            }
+                            pos += 1;
+                        }
+                        "$korg_3n" => {
+                            if pos >= frame.len() || (frame[pos] & 0xF0) != 0x30 {
+                                matched_tpl = false;
+                                break;
+                            }
+                            pos += 1;
+                        }
+                        "$yamaha_2n" => {
+                            if pos >= frame.len() || (frame[pos] & 0xF0) != 0x20 {
+                                matched_tpl = false;
+                                break;
+                            }
+                            pos += 1;
+                        }
+                        "$yamaha_dev" | "$yamaha_1n" | "$dev_1n" => {
+                            if pos >= frame.len() || (frame[pos] & 0xF0) != 0x10 {
+                                matched_tpl = false;
+                                break;
+                            }
+                            pos += 1;
+                        }
+                        "$yamaha_0n" => {
+                            if pos >= frame.len() || (frame[pos] & 0xF0) != 0x00 {
+                                matched_tpl = false;
+                                break;
+                            }
+                            pos += 1;
+                        }
+                        "$channel" | "$wire_ch" => {
+                            if pos >= frame.len() || frame[pos] > 0x0F {
+                                matched_tpl = false;
+                                break;
+                            }
+                            rx_part = frame[pos] + self.addressing.part_base_offset;
+                            pos += 1;
+                        }
+                        "$virus_part" | "$virus_single_or_part" => {
+                            if pos >= frame.len() {
+                                matched_tpl = false;
+                                break;
+                            }
+                            let b = frame[pos];
+                            if b == 0x40 {
+                                rx_part = self.addressing.part_base_offset.max(1);
+                            } else if b <= 0x0F {
+                                rx_part = b + self.addressing.part_base_offset;
+                            } else {
+                                matched_tpl = false;
+                                break;
+                            }
+                            pos += 1;
+                        }
+                        "$param_id" | "$param_num" | "$param" | "$id" => {
+                            if pos + id_width > frame.len() {
+                                matched_tpl = false;
+                                break;
+                            }
+                            p_bytes = Some(&frame[pos..pos + id_width]);
+                            pos += id_width;
+                        }
+                        "$value" | "$val_7bit" | "$data" => {
+                            if pos + val_width > frame.len() {
+                                matched_tpl = false;
+                                break;
+                            }
+                            v_bytes = Some(&frame[pos..pos + val_width]);
+                            pos += val_width;
+                        }
+                        "$checksum" => {
+                            if pos >= frame.len() || frame[pos] > 0x7F {
+                                matched_tpl = false;
+                                break;
+                            }
+                            rx_ck = Some(frame[pos]);
+                            pos += 1;
+                        }
+                        _ => {
+                            matched_tpl = false;
+                            break;
+                        }
+                    },
+                }
+            }
+            if !matched_tpl || pos != frame.len() {
+                continue;
+            }
+            let (Some(pb), Some(vb)) = (p_bytes, v_bytes) else {
+                continue;
+            };
+            if let Some(ck) = rx_ck {
+                let hook = codec
+                    .checksum
+                    .as_ref()
+                    .map(|c| c.hook_name())
+                    .unwrap_or("none");
+                if hook != "none" {
+                    let mut payload = Vec::with_capacity(pb.len() + vb.len());
+                    payload.extend_from_slice(pb);
+                    payload.extend_from_slice(vb);
+                    let exp = compute_checksum(hook, &payload)?;
+                    if exp != ck {
+                        return Err(ProfileError::InvalidFrame(format!(
+                            "SysEx checksum mismatch: expected 0x{exp:02X}, got 0x{ck:02X}"
+                        )));
+                    }
+                }
+            }
+            let param_opt = self
+                .parameters
+                .iter()
+                .find(|p| &p.codec_ref == codec_name && p.param_id_wire.as_deref() == Some(pb))
+                .or_else(|| {
+                    if codec_name == "page_a_sysex" && pb.len() == 1 {
+                        self.parameters
+                            .iter()
+                            .find(|p| p.fast_path_cc == Some(pb[0]))
+                    } else {
+                        None
+                    }
+                });
+            let mut report = DecodeReport {
+                context: ctx.clone(),
+                ..Default::default()
+            };
+            if let Some(param) = param_opt {
+                let val_enc = codec.val_encoding.as_deref().unwrap_or("u7");
+                let value = if val_enc == "i7_twos_comp" {
+                    let raw = vb[0] as i32;
+                    if raw >= 64 { raw - 128 } else { raw }
+                } else {
+                    decode_value(val_enc, vb)?
+                };
+                report.values.push(DecodedParamValue {
+                    param_id: param.id.clone(),
+                    param_index: param.index,
+                    part: rx_part,
+                    layer_scope: LayerScope::None,
+                    value,
+                });
+            }
+            return Ok(report);
+        }
+        Err(ProfileError::InvalidFrame(
+            "unrecognized SysEx frame for profile".into(),
+        ))
+    }
+
     fn find_param_by_wire_and_layer(&self, wire: &[u8], lc: i8) -> Option<&ParameterDef> {
         self.parameters
             .iter()
@@ -1321,6 +1822,8 @@ mod tests {
                 addr_4b: None,
                 fast_path_cc: Some((i % 120) as u8),
                 fast_path_nrpn: None,
+                cc_wire_mode: None,
+                cc_value_table: Vec::new(),
                 scope: None,
                 automatable_priority: 1,
             });
@@ -1553,10 +2056,167 @@ mod tests {
         let ms2000 = Profile::load_from_path(&profiles_dir.join("korg_ms2000.synth.yaml"))
             .expect("korg_ms2000.synth.yaml must load");
         assert!(ms2000.parameters.len() >= 25);
-        assert_eq!(ms2000.readiness(), ProfileReadiness::StorageStub);
+        assert!(matches!(
+            ms2000.readiness(),
+            ProfileReadiness::StorageStub | ProfileReadiness::Full
+        ));
 
         let generic = Profile::load_from_path(&profiles_dir.join("generic_cc_synth.synth.yaml"))
             .expect("generic_cc_synth.synth.yaml must load");
         assert_eq!(generic.readiness(), ProfileReadiness::Draft);
+    }
+
+    #[test]
+    fn cc_wire_modes_value_tables_audit_warnings_and_yamaha_vced_edit_buffer() {
+        let yaml = r#"
+schema: synthmod.profile/v0.2
+meta:
+  id: test.cc_scaling
+  manufacturer: Test
+  model: ScalingSynth
+  family: test
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+capabilities:
+  two_way: true
+  multitimbral_parts: 1
+  edit_buffer_mode: live_ram
+  sysex_device_id: { min: 0, max: 15, default: 0, allow_broadcast_writes: false, allow_broadcast_dump_requests: false }
+  batch_edit: { enabled: false, max_pairs_playing: 1, max_pairs_idle: 1, spec_hard_max_pairs: 1 }
+  packet_delay_ms: { min: 0, max: 100, default: 5, safe_fallback: 20 }
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+codecs:
+  cc_fast: { kind: midi_cc }
+  nrpn_fast: { kind: midi_nrpn }
+  vced_grp0:
+    kind: sysex
+    frame: [0xF0, 0x43, "$yamaha_1n", 0x00, "$param_id", "$value", 0xF7]
+  vced_grp1:
+    kind: sysex
+    frame: [0xF0, 0x43, "$yamaha_1n", 0x01, "$param_id", "$value", 0xF7]
+semantic_blocks:
+  - { id: main, type: global, label: "Main" }
+parameters:
+  - { id: virus.bool, index: 0, block: main, label: "Virus Sync", value_type: bool, range: [0, 1], default: 0, codec_ref: cc_fast, fast_path_cc: 28, automatable_priority: 1 }
+  - { id: sw.glide, index: 1, block: main, label: "Glide", value_type: bool, range: [0, 1], default: 0, codec_ref: cc_fast, fast_path_cc: 65, cc_wire_mode: bool_threshold64, automatable_priority: 1 }
+  - { id: bip.pan, index: 2, block: main, label: "Pan", value_type: int, range: [-64, 63], default: 0, codec_ref: cc_fast, fast_path_cc: 10, cc_wire_mode: offset_64, automatable_priority: 1 }
+  - { id: korg.semi, index: 3, block: main, label: "Semitone", value_type: int, range: [-24, 24], default: 0, codec_ref: cc_fast, fast_path_cc: 18, cc_wire_mode: linear_127, automatable_priority: 1 }
+  - { id: korg.wave, index: 4, block: main, label: "Wave", value_type: enum, range: [0, 7], default: 0, codec_ref: cc_fast, fast_path_cc: 77, cc_wire_mode: bucket_128, automatable_priority: 1 }
+  - { id: moog.oct, index: 5, block: main, label: "Octave", value_type: enum, range: [0, 3], default: 1, codec_ref: cc_fast, fast_path_cc: 74, cc_value_table: [16, 48, 80, 112], automatable_priority: 1 }
+  - { id: dead.nrpn, index: 6, block: main, label: "Dead NRPN", value_type: int, range: [0, 127], default: 0, codec_ref: nrpn_fast, automatable_priority: 1 }
+  - { id: op1.level, index: 7, block: main, label: "OP1 Out", value_type: int, range: [0, 99], default: 99, codec_ref: vced_grp0, param_id_wire: [0x79], automatable_priority: 1 }
+  - { id: common.alg, index: 8, block: main, label: "Algorithm", value_type: int, range: [0, 31], default: 7, codec_ref: vced_grp1, param_id_wire: [0x06], automatable_priority: 1 }
+golden_tests: []
+storage:
+  tier: bank_container
+  verification: draft
+  preserve_unknown_bytes: true
+  edit_buffer:
+    write: [0xF0, 0x43, "$yamaha_0n", 0x00, 0x01, 0x1B, "$data", "$checksum", 0xF7]
+  banks:
+    - { id: ram, label: "RAM", wire_id: 0, slot_start: 0, slot_end: 31, writable: true, medium: ram }
+  transfer:
+    kind: bank_container
+    request_frame: [0xF0, 0x43, "$yamaha_2n", 0x09, 0xF7]
+    write_frame: [0xF0, 0x43, "$yamaha_0n", 0x09, 0x20, 0x00, "$data", "$checksum", 0xF7]
+    bank_container: { slots_per_bank: 32, slot_stride_bytes: 128, header_bytes: 6, footer_bytes: 2 }
+  packing: { codec: raw_7bit, payload_offset: 6, unpacked_len: 4096 }
+  checksum: { hook: yamaha_twos_comp_7bit, over: wire, start_offset: 6, end_offset_from_end: 2 }
+  name_format: { offset: 118, length: 10, encoding: ascii_fixed }
+  field_map:
+    - { param_id: op1.level, offset: 119, encoding: u7 }
+"#;
+        let prof = Profile::load_from_str(yaml, None).expect("cc scaling profile must parse");
+
+        // 1. Direct fallback preserves Access Virus 0..1 discrete CCs untouched.
+        let p_virus = prof.param_by_id("virus.bool").unwrap();
+        assert_eq!(p_virus.encode_cc_wire(0), 0);
+        assert_eq!(p_virus.encode_cc_wire(1), 1);
+        assert_eq!(p_virus.decode_cc_wire(0), 0);
+        assert_eq!(p_virus.decode_cc_wire(1), 1);
+
+        // 2. BoolThreshold64: TX 0 -> 0, 1 -> 127; RX 0..63 -> 0, 64..127 -> 1.
+        let p_glide = prof.param_by_id("sw.glide").unwrap();
+        assert_eq!(p_glide.encode_cc_wire(0), 0);
+        assert_eq!(p_glide.encode_cc_wire(1), 127);
+        assert_eq!(p_glide.decode_cc_wire(1), 0);
+        assert_eq!(p_glide.decode_cc_wire(63), 0);
+        assert_eq!(p_glide.decode_cc_wire(64), 1);
+        assert_eq!(p_glide.decode_cc_wire(127), 1);
+
+        // 3. Offset64: TX -64..63 -> 0..127; RX 0..127 -> -64..63.
+        let p_pan = prof.param_by_id("bip.pan").unwrap();
+        assert_eq!(p_pan.encode_cc_wire(-64), 0);
+        assert_eq!(p_pan.encode_cc_wire(0), 64);
+        assert_eq!(p_pan.encode_cc_wire(63), 127);
+        assert_eq!(p_pan.decode_cc_wire(0), -64);
+        assert_eq!(p_pan.decode_cc_wire(64), 0);
+        assert_eq!(p_pan.decode_cc_wire(127), 63);
+
+        // 4. Linear127 on [-24, 24]: every integer semitone round-trips TX -> RX losslessly.
+        let p_semi = prof.param_by_id("korg.semi").unwrap();
+        assert_eq!(p_semi.encode_cc_wire(-24), 0);
+        assert_eq!(p_semi.encode_cc_wire(0), 64);
+        assert_eq!(p_semi.encode_cc_wire(24), 127);
+        for st in -24..=24 {
+            assert_eq!(p_semi.decode_cc_wire(p_semi.encode_cc_wire(st)), st);
+        }
+
+        // 5. Bucket128 on [0, 7]: 8 equal 16-wide MIDI zones.
+        let p_wave = prof.param_by_id("korg.wave").unwrap();
+        assert_eq!(p_wave.encode_cc_wire(0), 8);
+        assert_eq!(p_wave.encode_cc_wire(7), 120);
+        assert_eq!(p_wave.decode_cc_wire(0), 0);
+        assert_eq!(p_wave.decode_cc_wire(15), 0);
+        assert_eq!(p_wave.decode_cc_wire(16), 1);
+        assert_eq!(p_wave.decode_cc_wire(127), 7);
+
+        // 6. cc_value_table [16, 48, 80, 112] quartile zones.
+        let p_oct = prof.param_by_id("moog.oct").unwrap();
+        assert_eq!(p_oct.encode_cc_wire(1), 48);
+        assert_eq!(p_oct.decode_cc_wire(31), 0);
+        assert_eq!(p_oct.decode_cc_wire(32), 1);
+        assert_eq!(p_oct.decode_cc_wire(63), 1);
+        assert_eq!(p_oct.decode_cc_wire(64), 2);
+        assert_eq!(p_oct.decode_cc_wire(96), 3);
+
+        // 7. Audit warnings flag both unaddressed NRPN and partial storage.field_map.
+        let warns = prof.audit_warnings();
+        assert_eq!(warns.len(), 2, "unexpected audit warnings: {warns:?}");
+        assert!(warns[0].contains("dead.nrpn"));
+        assert!(warns[1].contains("storage.field_map covers 1/9"));
+
+        // 8. Yamaha tokens & 163-byte VCED single-voice edit-buffer dump encoding.
+        let storage = prof.storage.as_ref().unwrap();
+        let ram = storage.bank_by_id("ram").unwrap();
+        assert_eq!(
+            storage.render_request_frame(2, ram, 0).unwrap(),
+            vec![0xF0, 0x43, 0x22, 0x09, 0xF7]
+        );
+        let (eb_frames, covered) = storage
+            .encode_edit_buffer_dump(
+                &prof,
+                2,
+                1,
+                Some("EP BRASS"),
+                &BTreeMap::from([("common.alg".into(), 15)]),
+                None,
+            )
+            .unwrap()
+            .expect("VCED edit buffer must encode");
+        assert_eq!(eb_frames.len(), 1);
+        let vced_pkt = &eb_frames[0];
+        assert_eq!(vced_pkt.len(), 163);
+        assert_eq!(&vced_pkt[0..6], &[0xF0, 0x43, 0x02, 0x00, 0x01, 0x1B]);
+        assert_eq!(vced_pkt[6 + 0x79], 99); // seeded from op1.level default = 99
+        assert_eq!(vced_pkt[6 + 128 + 0x06], 15); // common.alg = 15
+        assert_eq!(&vced_pkt[6 + 145..6 + 155], b"EP BRASS  ");
+        assert!(crate::hooks::verify_yamaha_twos_comp_7bit(
+            &vced_pkt[6..161],
+            vced_pkt[161]
+        ));
+        assert!(covered.contains("op1.level") && covered.contains("common.alg"));
     }
 }

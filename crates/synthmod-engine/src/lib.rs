@@ -57,8 +57,8 @@ pub use mux::{
     round_usb_midi_chunk, split_sysex_frames,
 };
 pub use q2_serializer::{
-    Q2EditItem, Q2Serializer, SerializedFrame, TxContext, decode_live_edit_sysex,
-    encode_cc_wire_value,
+    Q2EditItem, Q2Serializer, SerializedFrame, TxContext, decode_cc_wire_value,
+    decode_live_edit_sysex, encode_cc_wire_value, nrpn_addr_for_param, resolve_wire_channel,
 };
 pub use recall::{RecallEngine, RecallPlan, RecallRequest};
 pub use shadow_state::{
@@ -66,7 +66,10 @@ pub use shadow_state::{
     DEFAULT_HW_ECHO_WINDOW_MS, HwUpdateOutcome, SetupChannelParams, ShadowState, WriteOutcome,
 };
 pub use soft_thru::{DinRouteResult, SoftThruMode, SoftThruRouter};
-pub use storage_sim::{HwTransport, VirtualSynthSim, render_all_request_frames};
+pub use storage_sim::{
+    HwTransport, VirtualSynthSim, extract_container_slot, render_all_request_frames,
+    splice_container_slot,
+};
 pub use sysex_asm::{
     AssembledEvent, SYSEX_END, SYSEX_START, SysexAssembler, is_emu_sysex, is_sysex_frame,
     is_universal_identity_inquiry, validate_sysex_device_id, validate_unicast_device_id,

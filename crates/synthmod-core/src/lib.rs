@@ -42,12 +42,12 @@ pub use panel::{
     SectionOrTabGroup, TabSpec, validate_panel,
 };
 pub use profile::{
-    Addressing, AddressingStrategy, BatchEdit, BinaryEncoding, Capabilities, ChecksumSpec,
-    CodecDef, CodecKind, CompiledCapabilities, CompiledParameter, CompiledSchema, DecodeReport,
-    DecodedParamValue, DumpDef, DumpHeaderField, DumpMode, FrameToken, LayerScope, PROFILE_SCHEMA,
-    PROFILE_SCHEMA_V02, PacketDelayMs, ParamDefault, ParameterDef, Profile, ProfileError,
-    ProfileMeta, ProfileReadiness, RxContext, ScratchUserSlots, SemanticBlock, SetupChecklistItem,
-    SysexDeviceId, UnlockFooter, ValueType,
+    Addressing, AddressingStrategy, BatchEdit, BinaryEncoding, Capabilities, CcWireMode,
+    ChecksumSpec, CodecDef, CodecKind, CompiledCapabilities, CompiledParameter, CompiledSchema,
+    DecodeReport, DecodedParamValue, DumpDef, DumpHeaderField, DumpMode, FrameToken, LayerScope,
+    PROFILE_SCHEMA, PROFILE_SCHEMA_V02, PacketDelayMs, ParamDefault, ParameterDef, Profile,
+    ProfileError, ProfileMeta, ProfileReadiness, RxContext, ScratchUserSlots, SemanticBlock,
+    SetupChecklistItem, SysexDeviceId, UnlockFooter, ValueType,
 };
 pub use storage::{
     AddressBlockDef, BankContainerDef, ChecksumOver, ClosedLoopBytes, CompiledStorageBank,

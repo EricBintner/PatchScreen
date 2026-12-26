@@ -1887,3 +1887,51 @@ fn clap_inbound_ws_writeback_updates_float_param_emits_live_events_and_hydrates_
         ((*plugin).destroy.unwrap())(plugin);
     }
 }
+
+#[test]
+fn welcome_instrument_selection_persists_non_xl7_profile_and_adopts_primary_slot() {
+    use synthmod_bridge::ws_thread::select_welcome_instrument;
+    use synthmod_core::profile::ProfileReadiness;
+
+    let summary = |inst_id: &str, slot: u8, profile_id: &str| InstrumentSummary {
+        inst_id: inst_id.to_string(),
+        inst_slot: slot,
+        profile_id: profile_id.to_string(),
+        schema_hash: "sha256:test".to_string(),
+        display_name: inst_id.to_string(),
+        two_way: true,
+        online: true,
+        readiness: ProfileReadiness::Full,
+        parameter_count: 145,
+    };
+
+    // Multi-synth Hub where Yamaha DX7 is primary (`inst_slot = 0`) and XL-7 is secondary (`inst_slot = 1`).
+    let roster = vec![
+        summary("dx7", 0, "yamaha.dx7"),
+        summary("xl7", 1, "emu.xl7_command_station"),
+        summary("virus", 2, "access.virus"),
+        summary("nord-lead-2x", 3, "clavia.nord_lead_2x"),
+    ];
+
+    // 1. Fresh unbound default Bridge instance adopts primary `inst_slot == 0` (`dx7`), NOT `xl7`!
+    let fresh = select_welcome_instrument(&roster, "xl7", None, true).unwrap();
+    assert_eq!(fresh.inst_id, "dx7");
+    assert_eq!(fresh.profile_id, "yamaha.dx7");
+
+    // 2. Saved project with `profile_id = Some("access.virus")` and renamed old `inst_id = "virus-rack"`
+    //    reconnects to `"virus"` (`access.virus`) instead of falling back to `"xl7"`!
+    let rebound =
+        select_welcome_instrument(&roster, "virus-rack", Some("access.virus"), false).unwrap();
+    assert_eq!(rebound.inst_id, "virus");
+    assert_eq!(rebound.profile_id, "access.virus");
+
+    // 3. Saved project explicitly bound to XL-7 (`is_fresh_default = false`) keeps `xl7` even when `xl7` is slot 1.
+    let explicit_xl7 = select_welcome_instrument(
+        &roster,
+        "xl7",
+        Some("emu.xl7_command_station"),
+        false,
+    )
+    .unwrap();
+    assert_eq!(explicit_xl7.inst_id, "xl7");
+}

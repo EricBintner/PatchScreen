@@ -364,10 +364,22 @@ fn validates_all_shipped_profiles_templates_overlays_panels_and_controllers() {
     // Overlays
     let overlays = HardwareOverlay::load_dir(&overlays_dir).unwrap();
     assert!(overlays.len() >= 3);
+    let overlay_ids: BTreeSet<&str> = overlays.iter().map(|o| o.id.as_str()).collect();
+    for expected_ov in [
+        "emu.rom.composer",
+        "roland.sr_jv80.vintage",
+        "oberheim.matrix1000.v120",
+    ] {
+        assert!(
+            overlay_ids.contains(expected_ov),
+            "missing starter overlay '{expected_ov}'"
+        );
+    }
 
     // Panels + display.title JSON preservation across shipped faceplates
     let panel_paths = collect_yaml_files(&panels_dir, ".panel.yaml");
     assert!(panel_paths.len() >= 4);
+    let mut panel_ids = BTreeSet::new();
     let mut display_titles_found = 0usize;
     for path in &panel_paths {
         let panel = PanelSpec::load_from_path(path).unwrap();
@@ -385,6 +397,18 @@ fn validates_all_shipped_profiles_templates_overlays_panels_and_controllers() {
         if json.contains("\"title\":") {
             display_titles_found += 1;
         }
+        panel_ids.insert(panel.id);
+    }
+    for expected_panel in [
+        "official.emu_xl7.hardware",
+        "official.emu_proteus2000.hardware",
+        "official.korg_ms2000.hardware",
+        "official.emu_xl7.twister_companion",
+    ] {
+        assert!(
+            panel_ids.contains(expected_panel),
+            "missing flagship/companion panel '{expected_panel}'"
+        );
     }
     assert!(display_titles_found >= 4);
 

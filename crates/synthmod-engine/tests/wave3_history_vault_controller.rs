@@ -949,3 +949,203 @@ golden_tests: []
     assert!(!locked_screen.suppressed_by_lock);
     assert_eq!(sub_shadow.values.get(&(1, 0)), Some(&40));
 }
+
+#[test]
+fn cross_codec_sysex_rx_virus_part_tokens_vault_container_and_default_seed() {
+    use synthmod_core::profile::RxContext;
+    use synthmod_engine::{
+        HwWriteRequest, LibrarianEngine, Q2EditItem, Q2Serializer, UpsertPatchInput,
+        decode_live_edit_sysex,
+    };
+
+    // 1. Cross-codec RX safety (`vced_grp0` wire [0x10] vs `vced_grp1` wire [0x10])
+    //    AND Access Virus `$virus_part` (`0x40` Single / `0x00..0x0F` Multi) + `page_a_sysex` vs `page_b_sysex`.
+    let yaml = r#"
+schema: synthmod.profile/v0.2
+meta:
+  id: test.multicodec
+  manufacturer: Test
+  model: MultiCodec
+  family: test
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+capabilities:
+  two_way: true
+  multitimbral_parts: 16
+  edit_buffer_mode: temp_memory_area
+  sysex_device_id: { min: 0, max: 15, default: 0, allow_broadcast_writes: false, allow_broadcast_dump_requests: false }
+  batch_edit: { enabled: false, max_pairs_playing: 1, max_pairs_idle: 1, spec_hard_max_pairs: 1 }
+  packet_delay_ms: { min: 0, max: 100, default: 5, safe_fallback: 20 }
+addressing:
+  strategy: single_part
+  part_base_offset: 1
+codecs:
+  cc_fast: { kind: midi_cc }
+  vced_grp1:
+    kind: sysex
+    frame: [0xF0, 0x43, "$yamaha_1n", 0x01, "$param_id", "$value", 0xF7]
+  vced_grp0:
+    kind: sysex
+    frame: [0xF0, 0x43, "$yamaha_1n", 0x00, "$param_id", "$value", 0xF7]
+  page_a_sysex:
+    kind: sysex
+    frame: [0xF0, 0x00, 0x20, 0x33, 0x01, "$device_id", 0x70, "$virus_part", "$param_num", "$val_7bit", 0xF7]
+  page_b_sysex:
+    kind: sysex
+    frame: [0xF0, 0x00, 0x20, 0x33, 0x01, "$device_id", 0x71, "$virus_part", "$param_num", "$val_7bit", 0xF7]
+semantic_blocks:
+  - { id: main, type: global, label: "Main" }
+parameters:
+  # Listed FIRST so a broken codec-blind `.find()` would match `common.transpose` instead of `op6.output_level`!
+  - { id: common.transpose, index: 0, block: main, label: "Transpose", value_type: int, range: [0, 48], default: 24, codec_ref: vced_grp1, param_id_wire: [0x10], automatable_priority: 1 }
+  - { id: op6.output_level, index: 1, block: main, label: "OP6 Level", value_type: int, range: [0, 99], default: 85, codec_ref: vced_grp0, param_id_wire: [0x10], automatable_priority: 1 }
+  - { id: filter1.cutoff, index: 2, block: main, label: "Cutoff", value_type: int, range: [0, 127], default: 64, codec_ref: cc_fast, fast_path_cc: 40, automatable_priority: 1 }
+  - { id: osc3.vol, index: 3, block: main, label: "Osc 3 Vol", value_type: int, range: [0, 127], default: 0, codec_ref: page_b_sysex, param_id_wire: [40], automatable_priority: 1 }
+golden_tests: []
+"#;
+    let prof = Profile::load_from_str(yaml, None).unwrap();
+    let mut ctx = RxContext::default();
+
+    // Inbound `vced_grp0` (`0x00`) param `0x10` MUST decode to `op6.output_level`, NEVER `common.transpose`!
+    let rep_g0 = decode_live_edit_sysex(&prof, Some(0), &[0xF0, 0x43, 0x10, 0x00, 0x10, 99, 0xF7], &mut ctx).unwrap();
+    assert_eq!(rep_g0.values.len(), 1);
+    assert_eq!(rep_g0.values[0].param_id, "op6.output_level");
+    assert_eq!(rep_g0.values[0].value, 99);
+
+    let rep_g1 = decode_live_edit_sysex(&prof, Some(0), &[0xF0, 0x43, 0x10, 0x01, 0x10, 12, 0xF7], &mut ctx).unwrap();
+    assert_eq!(rep_g1.values[0].param_id, "common.transpose");
+    assert_eq!(rep_g1.values[0].value, 12);
+
+    // Virus Page B (`0x71`) param 40 MUST match `osc3.vol` (`page_b_sysex`), NEVER `filter1.cutoff` (`cc_fast` CC 40)!
+    let mut ser = Q2Serializer::new();
+    let tx_single = ser
+        .serialize_single(
+            &prof,
+            &Q2EditItem {
+                device_id: 0,
+                part: 1,
+                param_index: 3,
+                value: 100,
+                preset_context: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        tx_single.bytes,
+        vec![0xF0, 0x00, 0x20, 0x33, 0x01, 0x00, 0x71, 0x40, 40, 100, 0xF7]
+    );
+    let tx_multi_p3 = ser
+        .serialize_single(
+            &prof,
+            &Q2EditItem {
+                device_id: 0,
+                part: 3,
+                param_index: 3,
+                value: 77,
+                preset_context: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(tx_multi_p3.bytes[7], 0x02);
+
+    let rx_pb_single = decode_live_edit_sysex(&prof, Some(0), &tx_single.bytes, &mut ctx).unwrap();
+    assert_eq!(rx_pb_single.values[0].param_id, "osc3.vol");
+    assert_eq!(rx_pb_single.values[0].part, 1);
+    assert_eq!(rx_pb_single.values[0].value, 100);
+
+    let rx_pb_p3 = decode_live_edit_sysex(&prof, Some(0), &tx_multi_p3.bytes, &mut ctx).unwrap();
+    assert_eq!(rx_pb_p3.values[0].param_id, "osc3.vol");
+    assert_eq!(rx_pb_p3.values[0].part, 3);
+
+    // Virus Page A (`0x70`) param 40 resolves 1:1 to `filter1.cutoff` (`cc_fast` CC 40) in both Single (`0x40`) and Multi (`0x01` -> Part 2)!
+    let rx_pa_p2 = decode_live_edit_sysex(
+        &prof,
+        Some(0),
+        &[0xF0, 0x00, 0x20, 0x33, 0x01, 0x00, 0x70, 0x01, 40, 115, 0xF7],
+        &mut ctx,
+    )
+    .unwrap();
+    assert_eq!(rx_pa_p2.values[0].param_id, "filter1.cutoff");
+    assert_eq!(rx_pa_p2.values[0].part, 2);
+    assert_eq!(rx_pa_p2.values[0].value, 115);
+
+    // 2. `VaultEngine::capture_bank` on a 32-slot `BankContainer` (`yamaha_tx81z.synth.yaml`) indexes all 32 slots
+    //    without duplicating the 4,104 B container on `export_bank_syx`!
+    let tx81z = load_named_profile("yamaha_tx81z.synth.yaml");
+    let db = EngineDb::open_in_memory().unwrap();
+    let mut sim = VirtualSynthSim::from_profile(&tx81z);
+    let bank_id = tx81z.storage.as_ref().unwrap().banks[0].id.clone();
+
+    let cap = VaultEngine::capture_bank(&tx81z, &db, &mut sim, "tx81z-1", 0, &bank_id, None, 5_000)
+        .unwrap();
+    assert_eq!(cap.slots_captured, 32);
+    assert_eq!(cap.new_blobs, 1);
+    assert_eq!(cap.deduplicated_blobs, 31);
+    assert_eq!(cap.stored_new_bytes, 4_104);
+
+    let slot17 = VaultEngine::latest_slot_entry(&db, "tx81z-1", &bank_id, 17)
+        .unwrap()
+        .expect("slot 17 must be indexed in vault_entries");
+    assert!(slot17.patch_name.as_deref().is_some_and(|n| !n.is_empty()));
+
+    let exported = VaultEngine::export_bank_syx(&db, "tx81z-1", &bank_id, None).unwrap();
+    assert_eq!(
+        exported.len(),
+        4_104,
+        "export_bank_syx must emit one 4,104 B VMEM container, not 32x"
+    );
+
+    // 3. `LibrarianEngine::dry_run_write` on an uncached slot seeds parameter `default`s instead of raw `0x00`!
+    let fresh_db = EngineDb::open_in_memory().unwrap();
+    let first_field_param = tx81z.storage.as_ref().unwrap().field_map[0].param_id.clone();
+    let created = fresh_db
+        .upsert_patch(
+            "tx81z-fresh",
+            &tx81z.meta.id,
+            &UpsertPatchInput {
+                preset_id: None,
+                name: "CLEAN SEED".into(),
+                category: None,
+                source_bank: None,
+                tags: vec![],
+                params: std::collections::BTreeMap::from([(
+                    first_field_param.clone(),
+                    serde_json::json!(12),
+                )]),
+                custom_labels: Default::default(),
+                is_favorite: false,
+                as_copy: false,
+                hw_link: None,
+                raw_blob: None,
+            },
+        )
+        .unwrap();
+    let writable_bank_id = tx81z
+        .storage
+        .as_ref()
+        .unwrap()
+        .banks
+        .iter()
+        .find(|b| b.writable)
+        .unwrap()
+        .id
+        .clone();
+    let preview = LibrarianEngine::dry_run_write(
+        &tx81z,
+        &fresh_db,
+        &HwWriteRequest {
+            inst_id: "tx81z-fresh".into(),
+            preset_id: created.preset_id,
+            bank_id: writable_bank_id,
+            slot: 3,
+            device_id: 0,
+            allow_hw_write: false,
+            experimental_hw_write: false,
+            params_override: None,
+            name_override: None,
+        },
+    )
+    .unwrap();
+    // Only the single overridden parameter differs from the neutral default-seeded base slot!
+    assert!(preview.changed_params.len() <= 1);
+}

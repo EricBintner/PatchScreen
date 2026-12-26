@@ -584,7 +584,7 @@ impl HwTransport for VirtualSynthSim {
 /// Extracts a slot buffer from an unpacked `bank_container`, supporting BOTH conventions:
 /// - `bank_unpacked.len() == slots_per_bank * slot_stride_bytes` (headers already stripped by `unpack_dump`)
 /// - `bank_unpacked.len() >= header_bytes + slots_per_bank * slot_stride_bytes` (headers retained inside buffer)
-pub(crate) fn extract_container_slot(
+pub fn extract_container_slot(
     storage: &StorageSpec,
     bc: &BankContainerDef,
     bank_unpacked: &[u8],
@@ -609,7 +609,7 @@ pub(crate) fn extract_container_slot(
 
 /// Splices a slot buffer into an unpacked `bank_container`, supporting BOTH conventions
 /// (headers already stripped vs retained inside buffer).
-pub(crate) fn splice_container_slot(
+pub fn splice_container_slot(
     storage: &StorageSpec,
     bc: &BankContainerDef,
     bank_unpacked: &[u8],

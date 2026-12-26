@@ -4393,3 +4393,204 @@ async fn wave_b_emu_0x1c_setup_rx_subscribe_part_filter_bridge_disconnect_and_is
 
     srv.handle.abort();
 }
+
+#[tokio::test]
+async fn panel_discovery_endpoints_din_cc_nrpn_symmetry_timeout_scaling_and_edit_buffer_audition() {
+    use synthmod_hub::midi_io::compute_dump_timeout_ms;
+
+    // 1. Dynamic 3,125 B/s DIN timeout scaling (`4,104 B` DX7 VMEM -> `1,313 + 1,500 = 2,813 ms`).
+    assert_eq!(compute_dump_timeout_ms(1_500, Some(4_104)), 2_813);
+    assert_eq!(compute_dump_timeout_ms(1_500, Some(139)), 1_544);
+    assert_eq!(compute_dump_timeout_ms(5_000, Some(267)), 5_000);
+
+    // 2. Synthetic 4-part `channel_indexed` synth with `bool_threshold64`, `offset_64`, `nrpn_fast`, and `edit_buffer.write`.
+    let test_synth_yaml = r#"
+schema: synthmod.profile/v0.2
+meta:
+  id: test.nord_like
+  manufacturer: Test
+  model: FourSlot
+  family: test
+  profile_version: 0.2.0
+  license: MIT OR Apache-2.0
+capabilities:
+  two_way: true
+  multitimbral_parts: 4
+  edit_buffer_mode: live_ram
+  edit_buffer_scope: per_part
+  sysex_device_id: { min: 0, max: 15, default: 0, allow_broadcast_writes: false, allow_broadcast_dump_requests: false }
+  batch_edit: { enabled: false, max_pairs_playing: 1, max_pairs_idle: 1, spec_hard_max_pairs: 1 }
+  packet_delay_ms: { min: 0, max: 100, default: 0, safe_fallback: 20 }
+addressing:
+  strategy: channel_indexed
+  part_base_offset: 1
+codecs:
+  cc_fast: { kind: midi_cc }
+  nrpn_fast: { kind: midi_nrpn }
+semantic_blocks:
+  - { id: main, type: global, label: "Main" }
+parameters:
+  - { id: global.unison, index: 0, block: main, label: "Unison", value_type: bool, range: [0, 1], default: 0, codec_ref: cc_fast, fast_path_cc: 16, cc_wire_mode: bool_threshold64, automatable_priority: 1 }
+  - { id: osc2.semi, index: 1, block: main, label: "Semi", value_type: int, range: [-64, 63], default: 0, codec_ref: cc_fast, fast_path_cc: 78, cc_wire_mode: offset_64, automatable_priority: 1 }
+  - { id: mod.nrpn7, index: 2, block: main, label: "NRPN7", value_type: int, range: [-63, 63], default: 0, codec_ref: nrpn_fast, param_id_wire: [0x00, 0x12], automatable_priority: 1 }
+  - { id: mod.nrpn14, index: 3, block: main, label: "NRPN14", value_type: int, range: [0, 500], default: 100, codec_ref: nrpn_fast, fast_path_nrpn: 9, automatable_priority: 1 }
+golden_tests: []
+storage:
+  tier: slot_read_write
+  verification: draft
+  preserve_unknown_bytes: true
+  edit_buffer:
+    bank_wire_id: 0
+    write: [0xF0, 0x7D, "$device_id", "$bank", "$slot", "$data", 0xF7]
+  banks:
+    - { id: ram, label: "RAM", wire_id: 1, slot_start: 0, slot_end: 9, writable: true, medium: ram }
+  transfer:
+    kind: single_packet
+    request_frame: [0xF0, 0x7D, "$device_id", 0x0A, "$slot", 0xF7]
+    write_frame: [0xF0, 0x7D, "$device_id", "$bank", "$slot", "$data", 0xF7]
+  packing: { codec: raw_7bit, payload_offset: 5, unpacked_len: 16 }
+  checksum: { hook: none }
+  name_format: { offset: 0, length: 8, encoding: ascii_fixed }
+  field_map:
+    - { param_id: global.unison, offset: 8, encoding: u7 }
+    - { param_id: osc2.semi, offset: 9, encoding: i7_offset64 }
+"#;
+    let four_slot = Profile::load_from_str(test_synth_yaml, None).unwrap();
+
+    let srv = TestServer::start(
+        vec![
+            ("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile()),
+            ("fourslot".into(), "Test FourSlot".into(), 0, four_slot),
+        ],
+        false,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // 3. `GET /v1/panels` and `GET /v1/instruments/xl7/panel` discovery endpoints.
+    let (st_panels, _, body_panels) = srv.raw_http_req("GET", "/v1/panels", &auth, None).await;
+    assert_eq!(st_panels, 200);
+    let panels_arr: serde_json::Value = serde_json::from_str(&body_panels).unwrap();
+    let arr = panels_arr.as_array().expect("/v1/panels must return JSON array");
+    assert!(arr.len() >= 4);
+    assert!(arr.iter().any(|p| {
+        p["profile_id"] == "emu.xl7_command_station"
+            && p["yaml"].as_str().is_some_and(|y| y.contains("synthmod.panel/v1"))
+    }));
+
+    let (st_xl7_panel, _, body_xl7_panel) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/panel", &auth, None)
+        .await;
+    assert_eq!(st_xl7_panel, 200);
+    let xl7_panel: serde_json::Value = serde_json::from_str(&body_xl7_panel).unwrap();
+    assert_eq!(xl7_panel["id"], "official.emu_xl7.hardware");
+    assert!(xl7_panel["yaml"].as_str().is_some_and(|y| !y.is_empty()));
+
+    // 4. Subscribe a WS Screen to `fourslot` -> scopes shared DIN RX to `fourslot`!
+    let (mut ws, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "Screen").await;
+    let sub = WireEnvelope::new(
+        Some(1),
+        WireMessage::Subscribe {
+            inst_id: "fourslot".into(),
+            parts: Default::default(),
+            follow_hw_touch: true,
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&sub).unwrap().into()))
+        .await
+        .unwrap();
+    let _snap = ws.next().await.unwrap().unwrap();
+
+    // Client sets `global.unison = 1` on Slot B (`part = 2`) -> wire TX emits `[0xB1, 16, 127]`,
+    // and immediate hardware echo `[0xB1, 16, 127]` is suppressed (`matches_recent_echo`)!
+    let pset = WireEnvelope::new(
+        Some(2),
+        WireMessage::ParamSet {
+            inst_id: "fourslot".into(),
+            part: 2,
+            changes: BTreeMap::from([("global.unison".into(), serde_json::json!(1))]),
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&pset).unwrap().into()))
+        .await
+        .unwrap();
+    let _delta = ws.next().await.unwrap().unwrap();
+    assert!(
+        srv.state
+            .port_pool
+            .mock_instrument_out_log("fourslot", synthmod_hub::midi_io::MidiCablePort::A)
+            .contains(&vec![0xB1, 16, 127])
+    );
+
+    // Hardware sends OFF (`CC 16 = 32` < 64) on Ch 2 (`part 2`), centered bipolar `CC 78 = 64` (`0`),
+    // negative bipolar `CC 78 = 40` (`-24`), plus dead Ch 6 (`0xB5`, out of 4-part bounds -> ignored!),
+    // 7-bit signed NRPN (`0x00, 0x12`, data `44` -> `-20`), RPN Pitch Bend (`101/100` -> ignored by NRPN),
+    // and 14-bit NRPN (`9`, MSB `3`, LSB `20` -> `(3<<7)|20 = 404`)!
+    srv.state.handle_raw_din_in(
+        &[
+            0xB1, 16, 32, // bool_threshold64: 32 < 64 -> 0 (OFF) on Part 2
+            0xB1, 78, 40, // offset_64: 40 - 64 -> -24 on Part 2
+            0xB5, 16, 127, // Ch 6 > multitimbral_parts (4) -> ignored!
+            0xB0, 99, 0x00, 0xB0, 98, 0x12, 0xB0, 6, 44, // 7-bit NRPN -> -20 on Part 1
+            0xB0, 101, 0, 0xB0, 100, 0, 0xB0, 6, 2, // RPN Pitch Bend Range -> must NOT corrupt NRPN!
+            0xB0, 99, 0x00, 0xB0, 98, 9, 0xB0, 6, 3, 0xB0, 38, 20, // 14-bit NRPN -> 404 on Part 1
+        ],
+        60_000,
+    );
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        let inst = guard.instruments.get("fourslot").unwrap();
+        assert_eq!(inst.shadow.values.get(&(2, 0)), Some(&0));
+        assert_eq!(inst.shadow.values.get(&(2, 1)), Some(&-24));
+        assert!(!inst.shadow.values.contains_key(&(6, 0)));
+        assert_eq!(inst.shadow.values.get(&(1, 2)), Some(&-20));
+        assert_eq!(inst.shadow.values.get(&(1, 3)), Some(&404));
+    }
+
+    // 5. Save a software preset & `PresetAudition` on Slot C (`part = 3`) -> emits single-patch RAM Edit Buffer SysEx (`F0 7D 00 00 02 ... F7`)!
+    let (st_save, _, save_raw) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/fourslot/patches",
+            &auth,
+            Some(r#"{"name":"MORPHLD","params":{"global.unison":1,"osc2.semi":-12}}"#),
+        )
+        .await;
+    assert_eq!(st_save, 200);
+    let preset_id = serde_json::from_str::<serde_json::Value>(&save_raw).unwrap()["patch"]["preset_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let aud = WireEnvelope::new(
+        Some(3),
+        WireMessage::PresetAudition {
+            inst_id: "fourslot".into(),
+            part: 3,
+            preset_id,
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&aud).unwrap().into()))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(40)).await;
+
+    let out_log = srv
+        .state
+        .port_pool
+        .mock_instrument_out_log("fourslot", synthmod_hub::midi_io::MidiCablePort::A);
+    assert!(
+        out_log.iter().any(|pkt| {
+            pkt.len() == 22
+                && pkt.starts_with(&[0xF0, 0x7D, 0x00, 0x00, 0x02])
+                && pkt[5 + 8] == 1
+                && pkt[5 + 9] == (64 - 12) as u8
+                && pkt.last() == Some(&0xF7)
+        }),
+        "expected per-part RAM Edit Buffer SysEx dump on PresetAudition, got {out_log:02X?}"
+    );
+
+    srv.handle.abort();
+}

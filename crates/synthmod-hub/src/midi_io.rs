@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use serde::{Deserialize, Serialize};
 use synthmod_core::profile::{FrameToken, Profile};
-use synthmod_core::storage::{PostWriteAction, StorageBank, TransferKind};
+use synthmod_core::storage::{PackingCodec, PostWriteAction, StorageBank, StorageSpec, TransferKind};
 use synthmod_engine::{
     AssembledEvent, DinRouteResult, EngineError, HwTransport, SoftThruMode, SoftThruRouter,
     SysexAssembler, build_channel_unlock_footer, render_all_request_frames,
@@ -857,6 +857,52 @@ impl LiveDinTransport {
     }
 }
 
+/// Computes a byte-size-aware 5-pin DIN SysEx transfer timeout at `3,125 B/s` (`31,250 baud / 10 bits`),
+/// adding a `1,500 ms` synth processing & OS jitter margin:
+/// `max(base_timeout_ms, ((expected_bytes * 1000) / 3125) + 1500)`.
+pub fn compute_dump_timeout_ms(base_timeout_ms: u64, expected_bytes: Option<usize>) -> u64 {
+    match expected_bytes {
+        Some(bytes) if bytes > 0 => {
+            let wire_plus_margin_ms = ((bytes as u64).saturating_mul(1000) / 3125)
+                .saturating_add(1500);
+            base_timeout_ms.max(wire_plus_margin_ms)
+        }
+        _ => base_timeout_ms,
+    }
+}
+
+/// Estimates total wire SysEx byte count for a [`StorageSpec`] dump transfer when
+/// `transfer.expected_bytes` is not explicitly specified.
+pub fn estimate_storage_dump_wire_bytes(storage: &StorageSpec) -> Option<usize> {
+    if let Some(exp) = storage.transfer.expected_bytes
+        && exp > 0
+    {
+        return Some(exp);
+    }
+    if storage.transfer.kind == TransferKind::BankContainer
+        && let Some(bc) = &storage.transfer.bank_container
+    {
+        let raw = bc.header_bytes
+            + bc.slots_per_bank.saturating_mul(bc.slot_stride_bytes)
+            + bc.footer_bytes;
+        if raw > 0 {
+            return Some(raw);
+        }
+    }
+    if storage.packing.unpacked_len > 0 {
+        let u = storage.packing.unpacked_len;
+        let packed = match storage.packing.codec {
+            PackingCodec::NibblizeLe | PackingCodec::NibblizeBe => u.saturating_mul(2),
+            PackingCodec::Packed7to8Lsb | PackingCodec::Packed7to8Msb => {
+                u.saturating_mul(8).div_ceil(7)
+            }
+            _ => u,
+        };
+        return Some(storage.packing.payload_offset + packed + 2);
+    }
+    None
+}
+
 fn matches_token_prefix(frame: &[u8], pattern: &[FrameToken], device_id: u8) -> bool {
     if frame.len() < pattern.len() {
         return false;
@@ -864,9 +910,18 @@ fn matches_token_prefix(frame: &[u8], pattern: &[FrameToken], device_id: u8) -> 
     for (idx, tok) in pattern.iter().enumerate() {
         match tok {
             FrameToken::Byte(b) if frame[idx] != *b => return false,
-            FrameToken::Var(v) if v == "$device_id" && frame[idx] != (device_id & 0x7F) => {
-                return false;
-            }
+            FrameToken::Var(v) => match v.as_str() {
+                "$device_id" if frame[idx] != (device_id & 0x7F) => return false,
+                "$korg_3n" if frame[idx] != (0x30 | (device_id & 0x0F)) => return false,
+                "$yamaha_2n" if frame[idx] != (0x20 | (device_id & 0x0F)) => return false,
+                "$yamaha_1n" | "$yamaha_dev" | "$dev_1n"
+                    if frame[idx] != (0x10 | (device_id & 0x0F)) =>
+                {
+                    return false;
+                }
+                "$yamaha_0n" if frame[idx] != (device_id & 0x0F) => return false,
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -1024,6 +1079,10 @@ impl HwTransport for LiveDinTransport {
                 profile.meta.id
             )));
         }
+        let dump_timeout = Duration::from_millis(compute_dump_timeout_ms(
+            self.timeout.as_millis() as u64,
+            estimate_storage_dump_wire_bytes(storage),
+        ));
 
         for _attempt in 0..=self.retries {
             self.drain_stale_rx();
@@ -1031,7 +1090,7 @@ impl HwTransport for LiveDinTransport {
             match storage.transfer.kind {
                 TransferKind::SinglePacket | TransferKind::BankContainer => {
                     self.midi.send_din_out(&req_frames[0]);
-                    let deadline = Instant::now() + self.timeout;
+                    let deadline = Instant::now() + dump_timeout;
                     let mut candidate: Option<Vec<u8>> = None;
                     while Instant::now() < deadline {
                         let rem = deadline.saturating_duration_since(Instant::now());
@@ -1056,7 +1115,7 @@ impl HwTransport for LiveDinTransport {
                         .min(25);
                     for (r_idx, req_frame) in req_frames.iter().enumerate() {
                         self.midi.send_din_out(req_frame);
-                        let deadline = Instant::now() + self.timeout;
+                        let deadline = Instant::now() + dump_timeout;
                         let mut got_block_for_req = false;
                         while Instant::now() < deadline {
                             let rem = deadline.saturating_duration_since(Instant::now());
@@ -1089,7 +1148,7 @@ impl HwTransport for LiveDinTransport {
                         }
                     }
                     if !frames.is_empty() {
-                        let deadline = Instant::now() + self.timeout;
+                        let deadline = Instant::now() + dump_timeout;
                         while Instant::now() < deadline {
                             if storage.unpack_dump(&frames).is_ok() {
                                 return Ok(frames);
@@ -1112,7 +1171,7 @@ impl HwTransport for LiveDinTransport {
                     let mut frames: Vec<Vec<u8>> = Vec::new();
                     let mut aborted = false;
                     loop {
-                        let deadline = Instant::now() + self.timeout;
+                        let deadline = Instant::now() + dump_timeout;
                         let rem = deadline.saturating_duration_since(Instant::now());
                         let Ok(frame) = self.rx.recv_timeout(rem) else {
                             break;
@@ -1294,8 +1353,16 @@ impl HwTransport for LiveDinTransport {
                     for tok in tokens {
                         match tok {
                             FrameToken::Byte(b) => req.push(*b),
-                            FrameToken::Var(v) if v == "$device_id" => req.push(device_id & 0x7F),
-                            _ => {}
+                            FrameToken::Var(v) => match v.as_str() {
+                                "$device_id" => req.push(device_id & 0x7F),
+                                "$korg_3n" => req.push(0x30 | (device_id & 0x0F)),
+                                "$yamaha_2n" => req.push(0x20 | (device_id & 0x0F)),
+                                "$yamaha_1n" | "$yamaha_dev" | "$dev_1n" => {
+                                    req.push(0x10 | (device_id & 0x0F));
+                                }
+                                "$yamaha_0n" => req.push(device_id & 0x0F),
+                                _ => {}
+                            },
                         }
                     }
                     if req.first() == Some(&0xF0) && req.last() == Some(&0xF7) {
@@ -1721,6 +1788,18 @@ impl MidiPortPool {
             midi_out_port_b: resolved_b_name,
             port_b_live,
         }
+    }
+
+    /// Returns the normalized explicit `midi_in_port` configured specifically for `inst_id`
+    /// (`None` when the instrument shares the default primary `MidiBridge` input).
+    pub fn explicit_normalized_in_port(&self, inst_id: &str) -> Option<String> {
+        let guard = lock_unpoisoned(&self.inner);
+        guard
+            .instruments
+            .get(inst_id)
+            .and_then(|e| e.midi_in_port.as_deref())
+            .map(normalize_midi_port_name)
+            .filter(|s| !s.is_empty())
     }
 
     pub fn instrument_ports(&self, inst_id: &str) -> InstrumentPortSnapshot {

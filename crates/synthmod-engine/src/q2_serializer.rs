@@ -70,15 +70,39 @@ pub struct Q2Serializer {
     all_layers_engaged: BTreeMap<u8, Option<u8>>,
 }
 
-/// Encodes a parameter value into a 7-bit MIDI CC wire byte (`0..=127`), applying the `+ 64`
-/// center offset for signed bipolar ranges (`[-64..63]`, `[-24..24]`, etc.).
+/// Encodes a parameter value into a 7-bit MIDI CC wire byte (`0..=127`) using the parameter's
+/// declarative `cc_value_table` or `cc_wire_mode` (falling back to `+64` for signed `[-64..63]`
+/// and `Direct` otherwise).
 pub fn encode_cc_wire_value(param: &ParameterDef, raw_value: i32) -> u8 {
-    let clamped = raw_value.clamp(param.range[0], param.range[1]);
-    if param.range[0] < 0 && param.range[0] >= -64 && param.range[1] <= 63 {
-        (clamped + 64).clamp(0, 127) as u8
+    param.encode_cc_wire(raw_value)
+}
+
+/// Decodes an inbound 7-bit MIDI CC wire byte (`0..=127`) back into the parameter's logical
+/// `[min, max]` domain symmetrically with [`encode_cc_wire_value`].
+pub fn decode_cc_wire_value(param: &ParameterDef, wire_u7: u8) -> i32 {
+    param.decode_cc_wire(wire_u7)
+}
+
+/// Resolves the 0-based MIDI wire channel (`0..=15`) for `part` according to the profile's
+/// `AddressingStrategy` and `multitimbral_parts` bounds.
+pub fn resolve_wire_channel(profile: &Profile, part: u8) -> u8 {
+    let max_parts = profile.capabilities.multitimbral_parts.max(1);
+    if profile.addressing.strategy == AddressingStrategy::SinglePart && max_parts <= 1 {
+        0
     } else {
-        clamped.clamp(0, 127) as u8
+        let clamped_part = if part == 0 {
+            profile.addressing.part_base_offset.max(1)
+        } else {
+            part.clamp(1, max_parts)
+        };
+        clamped_part.saturating_sub(profile.addressing.part_base_offset) & 0x0F
     }
+}
+
+/// Returns the 14-bit NRPN parameter address (`0..=16383`) if `param` uses `CodecKind::MidiNrpn`
+/// and declares an explicit `fast_path_nrpn` or `param_id_wire`.
+pub fn nrpn_addr_for_param(param: &ParameterDef) -> Option<u16> {
+    Q2Serializer::resolve_nrpn_addr(param).ok()
 }
 
 impl Q2Serializer {
@@ -284,7 +308,8 @@ impl Q2Serializer {
     }
 
     /// Resolves the wire parameter ID bytes for a single-parameter SysEx codec.
-    pub(crate) fn resolve_single_param_id_bytes(
+    pub(crate) fn resolve_single_param_id_bytes_for_codec(
+        codec_name: &str,
         codec: &CodecDef,
         param: &ParameterDef,
     ) -> Result<Vec<u8>, EngineError> {
@@ -305,7 +330,9 @@ impl Q2Serializer {
                 _ => Ok(vec![(nrpn & 0x7F) as u8]),
             };
         }
-        if let Some(cc) = param.fast_path_cc {
+        if param.codec_ref == codec_name
+            && let Some(cc) = param.fast_path_cc
+        {
             return Ok(vec![cc & 0x7F]);
         }
         Err(EngineError::InvalidMessage(format!(
@@ -348,9 +375,10 @@ impl Q2Serializer {
         param: &ParameterDef,
         item: &Q2EditItem,
     ) -> Result<Vec<u8>, EngineError> {
-        let param_bytes = Self::resolve_single_param_id_bytes(codec, param)?;
+        let param_bytes =
+            Self::resolve_single_param_id_bytes_for_codec(&param.codec_ref, codec, param)?;
         let val_bytes = Self::encode_single_param_value_bytes(codec, param, item.value)?;
-        let wire_ch = item.part.saturating_sub(profile.addressing.part_base_offset) & 0x0F;
+        let wire_ch = resolve_wire_channel(profile, item.part);
 
         let mut cksum_payload = Vec::new();
         if let Some(ChecksumSpec::Config { range, .. }) = &codec.checksum
@@ -378,10 +406,24 @@ impl Q2Serializer {
                 FrameToken::Byte(b) => out.push(*b),
                 FrameToken::Var(name) => match name.as_str() {
                     "$device_id" => out.push(item.device_id & 0x7F),
+                    "$korg_3n" => out.push(0x30 | (item.device_id & 0x0F)),
+                    "$yamaha_2n" => out.push(0x20 | (item.device_id & 0x0F)),
                     "$yamaha_dev" | "$yamaha_1n" | "$dev_1n" => {
                         out.push(0x10 | (item.device_id & 0x0F));
                     }
+                    "$yamaha_0n" => out.push(item.device_id & 0x0F),
                     "$channel" | "$wire_ch" => out.push(wire_ch),
+                    "$virus_part" | "$virus_single_or_part" => {
+                        let vp = if item.part <= 1
+                            && (profile.addressing.strategy == AddressingStrategy::SinglePart
+                                || profile.capabilities.multitimbral_parts <= 1)
+                        {
+                            0x40
+                        } else {
+                            wire_ch
+                        };
+                        out.push(vp);
+                    }
                     "$param_id" | "$param_num" | "$param" | "$id" => {
                         out.extend_from_slice(&param_bytes);
                     }
@@ -477,7 +519,7 @@ impl Q2Serializer {
                         param.id
                     ))
                 })?;
-                let wire_ch = item.part.saturating_sub(profile.addressing.part_base_offset) & 0x0F;
+                let wire_ch = resolve_wire_channel(profile, item.part);
                 let val = encode_cc_wire_value(param, item.value);
                 return Ok(SerializedFrame {
                     bytes: vec![0xB0 | wire_ch, cc & 0x7F, val],
@@ -486,7 +528,7 @@ impl Q2Serializer {
                 });
             }
             CodecKind::MidiNrpn => {
-                let wire_ch = item.part.saturating_sub(profile.addressing.part_base_offset) & 0x0F;
+                let wire_ch = resolve_wire_channel(profile, item.part);
                 let status = 0xB0 | wire_ch;
                 let clamped = item.value.clamp(param.range[0], param.range[1]);
 
@@ -811,7 +853,7 @@ pub fn decode_live_edit_sysex(
 
     let mut checksum_err: Option<EngineError> = None;
 
-    for codec in profile.codecs.values() {
+    for (codec_name, codec) in &profile.codecs {
         if codec.kind != CodecKind::Sysex || codec.frame.is_empty() {
             continue;
         }
@@ -822,7 +864,14 @@ pub fn decode_live_edit_sysex(
             .iter()
             .any(|t| matches!(t, FrameToken::Var(v) if v == "$addr_4b"))
         {
-            match try_decode_addressed_frame(profile, codec, expected_device_id, frame, ctx) {
+            match try_decode_addressed_frame(
+                profile,
+                codec_name,
+                codec,
+                expected_device_id,
+                frame,
+                ctx,
+            ) {
                 Ok(Some(rep)) => return Ok(rep),
                 Ok(None) => {}
                 Err(e) => checksum_err = Some(e),
@@ -832,7 +881,14 @@ pub fn decode_live_edit_sysex(
 
         // 2. Template single-param SysEx (`$param_id`/`$param_num` + `$value`/`$val_7bit`)
         if Q2Serializer::is_single_param_sysex(codec) {
-            match try_decode_single_param_template(profile, codec, expected_device_id, frame, ctx) {
+            match try_decode_single_param_template(
+                profile,
+                codec_name,
+                codec,
+                expected_device_id,
+                frame,
+                ctx,
+            ) {
                 Ok(Some(rep)) => return Ok(rep),
                 Ok(None) => {}
                 Err(e) => checksum_err = Some(e),
@@ -890,6 +946,7 @@ fn decode_raw_param_value(
 
 fn try_decode_addressed_frame(
     profile: &Profile,
+    codec_name: &str,
     codec: &CodecDef,
     expected_device_id: Option<u8>,
     frame: &[u8],
@@ -972,7 +1029,7 @@ fn try_decode_addressed_frame(
     let mut matched: Option<(&ParameterDef, u8)> = profile
         .parameters
         .iter()
-        .find(|p| p.addr_4b.as_deref() == Some(addr_4b))
+        .find(|p| p.codec_ref == codec_name && p.addr_4b.as_deref() == Some(addr_4b))
         .map(|p| (p, base_part));
 
     // Support Roland Performance Temp Patch per-part addresses (`0x02 <part_idx> a2 a3` -> `0x03 0x00 a2 a3`).
@@ -982,9 +1039,10 @@ fn try_decode_addressed_frame(
             .parameters
             .iter()
             .find(|p| {
-                p.addr_4b.as_deref().is_some_and(|pa| {
-                    pa.len() == 4 && pa[0] == 0x03 && pa[1] == 0x00 && pa[2..4] == addr_4b[2..4]
-                })
+                p.codec_ref == codec_name
+                    && p.addr_4b.as_deref().is_some_and(|pa| {
+                        pa.len() == 4 && pa[0] == 0x03 && pa[1] == 0x00 && pa[2..4] == addr_4b[2..4]
+                    })
             })
             .map(|p| (p, part));
     }
@@ -1019,6 +1077,7 @@ fn try_decode_addressed_frame(
 
 fn try_decode_single_param_template(
     profile: &Profile,
+    codec_name: &str,
     codec: &CodecDef,
     expected_device_id: Option<u8>,
     frame: &[u8],
@@ -1034,7 +1093,7 @@ fn try_decode_single_param_template(
         _ => profile
             .parameters
             .iter()
-            .filter(|p| p.codec_ref == profile.codecs.iter().find(|(_, c)| *c == codec).map(|(k, _)| k.as_str()).unwrap_or(""))
+            .filter(|p| p.codec_ref == codec_name)
             .filter_map(|p| p.param_id_wire.as_ref().map(|w| w.len()))
             .next()
             .unwrap_or(1)
@@ -1076,8 +1135,41 @@ fn try_decode_single_param_template(
                     }
                     pos += 1;
                 }
+                "$korg_3n" => {
+                    if pos >= frame.len() || (frame[pos] & 0xF0) != 0x30 {
+                        return Ok(None);
+                    }
+                    if let Some(exp) = expected_device_id
+                        && (frame[pos] & 0x0F) != (exp & 0x0F)
+                    {
+                        return Ok(None);
+                    }
+                    pos += 1;
+                }
+                "$yamaha_2n" => {
+                    if pos >= frame.len() || (frame[pos] & 0xF0) != 0x20 {
+                        return Ok(None);
+                    }
+                    if let Some(exp) = expected_device_id
+                        && (frame[pos] & 0x0F) != (exp & 0x0F)
+                    {
+                        return Ok(None);
+                    }
+                    pos += 1;
+                }
                 "$yamaha_dev" | "$yamaha_1n" | "$dev_1n" => {
                     if pos >= frame.len() || (frame[pos] & 0xF0) != 0x10 {
+                        return Ok(None);
+                    }
+                    if let Some(exp) = expected_device_id
+                        && (frame[pos] & 0x0F) != (exp & 0x0F)
+                    {
+                        return Ok(None);
+                    }
+                    pos += 1;
+                }
+                "$yamaha_0n" => {
+                    if pos >= frame.len() || (frame[pos] & 0xF0) != 0x00 {
                         return Ok(None);
                     }
                     if let Some(exp) = expected_device_id
@@ -1091,7 +1183,30 @@ fn try_decode_single_param_template(
                     if pos >= frame.len() || frame[pos] > 0x0F {
                         return Ok(None);
                     }
-                    rx_part = frame[pos] + profile.addressing.part_base_offset;
+                    let max_parts = profile.capabilities.multitimbral_parts.max(1);
+                    if profile.addressing.strategy == AddressingStrategy::SinglePart
+                        && max_parts <= 1
+                    {
+                        rx_part = profile.addressing.part_base_offset.max(1);
+                    } else {
+                        rx_part = (frame[pos] + profile.addressing.part_base_offset)
+                            .clamp(1, max_parts);
+                    }
+                    pos += 1;
+                }
+                "$virus_part" | "$virus_single_or_part" => {
+                    if pos >= frame.len() {
+                        return Ok(None);
+                    }
+                    let b = frame[pos];
+                    let max_parts = profile.capabilities.multitimbral_parts.max(1);
+                    if b == 0x40 {
+                        rx_part = profile.addressing.part_base_offset.max(1);
+                    } else if b <= 0x0F {
+                        rx_part = (b + profile.addressing.part_base_offset).clamp(1, max_parts);
+                    } else {
+                        return Ok(None);
+                    }
                     pos += 1;
                 }
                 "$param_id" | "$param_num" | "$param" | "$id" => {
@@ -1153,10 +1268,25 @@ fn try_decode_single_param_template(
         }
     }
 
-    let matched = profile.parameters.iter().find(|p| {
-        Q2Serializer::resolve_single_param_id_bytes(codec, p)
-            .is_ok_and(|b| b.as_slice() == p_bytes)
-    });
+    let matched = profile
+        .parameters
+        .iter()
+        .find(|p| {
+            p.codec_ref == codec_name
+                && Q2Serializer::resolve_single_param_id_bytes_for_codec(codec_name, codec, p)
+                    .is_ok_and(|b| b.as_slice() == p_bytes)
+        })
+        .or_else(|| {
+            // Access Virus Page A (`0x70`) SysEx parameter numbers map 1:1 with Page A MIDI CCs (`cc_fast`).
+            if codec_name == "page_a_sysex" && p_bytes.len() == 1 {
+                profile
+                    .parameters
+                    .iter()
+                    .find(|p| p.codec_ref == "cc_fast" && p.fast_path_cc == Some(p_bytes[0]))
+            } else {
+                None
+            }
+        });
 
     let mut report = DecodeReport {
         context: ctx.clone(),

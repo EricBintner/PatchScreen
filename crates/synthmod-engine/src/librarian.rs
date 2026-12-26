@@ -447,7 +447,8 @@ impl LibrarianEngine {
         let patch = db
             .get_patch_for_profile(&req.inst_id, &profile.meta.id, &req.preset_id)?
             .ok_or_else(|| EngineError::NotFound(format!("patch '{}'", req.preset_id)))?;
-        let base_slot = Self::load_base_slot_bytes(storage, db, &req.inst_id, bank, req.slot, &patch)?;
+        let base_slot =
+            Self::load_base_slot_bytes(profile, storage, db, &req.inst_id, bank, req.slot, &patch)?;
         let (_, base_params) = storage
             .decode_params(&base_slot)
             .unwrap_or_else(|_| (String::new(), BTreeMap::new()));
@@ -469,7 +470,8 @@ impl LibrarianEngine {
                 .bank_container
                 .as_ref()
                 .ok_or_else(|| EngineError::StorageUnsupported("missing bank_container".into()))?;
-            let bank_buf = Self::load_base_bank_bytes(storage, db, &req.inst_id, bank, bc)?;
+            let bank_buf =
+                Self::load_base_bank_bytes(profile, storage, db, &req.inst_id, bank, bc)?;
             splice_container_slot(storage, bc, &bank_buf, req.slot, &patched_slot)?
         } else {
             patched_slot
@@ -733,6 +735,7 @@ impl LibrarianEngine {
     }
 
     fn load_base_slot_bytes(
+        profile: &Profile,
         storage: &StorageSpec,
         db: &EngineDb,
         inst_id: &str,
@@ -751,20 +754,11 @@ impl LibrarianEngine {
         {
             return Ok(rec.raw_blob);
         }
-        let len = if storage.transfer.kind == TransferKind::BankContainer {
-            storage
-                .transfer
-                .bank_container
-                .as_ref()
-                .map(|b| b.slot_stride_bytes)
-                .unwrap_or(storage.packing.unpacked_len.max(64))
-        } else {
-            storage.packing.unpacked_len.max(64)
-        };
-        Ok(vec![0u8; len])
+        Ok(storage.build_default_unpacked_slot(profile))
     }
 
     fn load_base_bank_bytes(
+        profile: &Profile,
         storage: &StorageSpec,
         db: &EngineDb,
         inst_id: &str,
@@ -780,6 +774,17 @@ impl LibrarianEngine {
         } else {
             payload_len
         };
-        Ok(vec![0u8; len])
+        let mut bank_buf = vec![0u8; len];
+        let default_slot = storage.build_default_unpacked_slot(profile);
+        if default_slot.len() == bc.slot_stride_bytes {
+            for slot_idx in 0..bc.slots_per_bank {
+                if let Ok(spliced) =
+                    splice_container_slot(storage, bc, &bank_buf, slot_idx as u16, &default_slot)
+                {
+                    bank_buf = spliced;
+                }
+            }
+        }
+        Ok(bank_buf)
     }
 }

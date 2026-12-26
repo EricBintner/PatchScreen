@@ -20,7 +20,7 @@ use crate::error::EngineError;
 use crate::mux::{
     BulkDumpJob, DEFAULT_DUMP_UPLOAD_MIN_MS, build_channel_unlock_footer, split_sysex_frames,
 };
-use crate::q2_serializer::{Q2EditItem, encode_cc_wire_value};
+use crate::q2_serializer::{Q2EditItem, encode_cc_wire_value, resolve_wire_channel};
 use crate::shadow_state::ShadowState;
 use crate::sysex_asm::validate_unicast_device_id;
 
@@ -157,10 +157,7 @@ impl RecallEngine {
         plan: &mut RecallPlan,
     ) -> Result<(), EngineError> {
         for ps in &req.parts {
-            let wire_ch = ps
-                .part
-                .saturating_sub(profile.addressing.part_base_offset)
-                & 0x0F;
+            let wire_ch = resolve_wire_channel(profile, ps.part);
 
             // Diff Bank/Program changes (0 B when identical to Shadow State).
             let current_bp = shadow.part_bank_program.get(&ps.part).copied().unwrap_or((None, None, None));
@@ -210,7 +207,75 @@ impl RecallEngine {
         for ps in &req.parts {
             let is_focused = Some(ps.part) == focused;
             if is_focused {
-                Self::diff_part_values(profile, shadow, req.device_id, ps, preset_val, plan)?;
+                let raw_blob_opt = ps
+                    .deep_blob_sha256
+                    .as_ref()
+                    .and_then(|sha| req.dump_blobs.get(sha))
+                    .map(Vec::as_slice);
+                let mut desired_by_id = BTreeMap::new();
+                for (key, val_json) in &ps.values {
+                    let param = if let Ok(idx) = key.parse::<u16>() {
+                        profile.param_by_index(idx)
+                    } else {
+                        profile.param_by_id(key)
+                    };
+                    if let Some(p) = param
+                        && let Some(v) = val_json
+                            .as_i64()
+                            .map(|n| n as i32)
+                            .or_else(|| val_json.as_bool().map(|b| if b { 1 } else { 0 }))
+                    {
+                        desired_by_id.insert(p.id.clone(), v.clamp(p.range[0], p.range[1]));
+                    }
+                }
+
+                let mut emitted_edit_buffer = false;
+                let mut covered_ids = std::collections::BTreeSet::new();
+                if (raw_blob_opt.is_some() || !desired_by_id.is_empty())
+                    && let Some(storage) = &profile.storage
+                    && let Ok(Some((eb_frames, covered))) = storage.encode_edit_buffer_dump(
+                        profile,
+                        req.device_id,
+                        ps.part,
+                        None,
+                        &desired_by_id,
+                        raw_blob_opt,
+                    )
+                    && !eb_frames.is_empty()
+                {
+                    for f in eb_frames {
+                        plan.bytes_planned += f.len();
+                        plan.q1_messages.push(f);
+                    }
+                    covered_ids = covered;
+                    emitted_edit_buffer = true;
+                }
+
+                if emitted_edit_buffer {
+                    if !covered_ids.is_empty() {
+                        let mut uncovered = ps.clone();
+                        uncovered.values.retain(|key, _| {
+                            let p = if let Ok(idx) = key.parse::<u16>() {
+                                profile.param_by_index(idx)
+                            } else {
+                                profile.param_by_id(key)
+                            };
+                            p.is_none_or(|param| !covered_ids.contains(&param.id))
+                        });
+                        if !uncovered.values.is_empty() {
+                            Self::diff_part_values(
+                                profile,
+                                shadow,
+                                req.device_id,
+                                &uncovered,
+                                preset_val,
+                                plan,
+                            )?;
+                        }
+                    }
+                } else {
+                    Self::diff_part_values(profile, shadow, req.device_id, ps, preset_val, plan)?;
+                }
             } else {
                 // Non-focused parts still recall Tier 1 macros/program with 0 Flash writes.
                 let mut tier1_only = req.clone();
@@ -257,10 +322,7 @@ impl RecallEngine {
         let mut in_plan_jobs: BTreeMap<String, (usize, u8, u8, u16)> = BTreeMap::new();
 
         for (i, ps) in req.parts.iter().enumerate() {
-            let wire_ch = ps
-                .part
-                .saturating_sub(profile.addressing.part_base_offset)
-                & 0x0F;
+            let wire_ch = resolve_wire_channel(profile, ps.part);
 
             if let Some(sha) = &ps.deep_blob_sha256 {
                 // 1a. Intra-plan deduplication: if an earlier part in this recall already queued
@@ -526,10 +588,7 @@ impl RecallEngine {
                 .get(&param.codec_ref)
                 .is_some_and(|c| c.kind == CodecKind::MidiCc);
             if is_cc && let Some(cc) = param.fast_path_cc {
-                let wire_ch = ps
-                    .part
-                    .saturating_sub(profile.addressing.part_base_offset)
-                    & 0x0F;
+                let wire_ch = resolve_wire_channel(profile, ps.part);
                 let wire_val = encode_cc_wire_value(param, target_val);
                 let msg = vec![0xB0 | wire_ch, cc & 0x7F, wire_val];
                 plan.bytes_planned += msg.len();

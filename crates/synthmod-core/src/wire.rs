@@ -678,6 +678,8 @@ pub struct PluginChunkV1 {
     pub schema: String,
     pub project_key: String,
     pub inst_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
     pub mode: ClaimMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<u8>,
@@ -701,6 +703,7 @@ impl Default for PluginChunkV1 {
             schema: PLUGIN_CHUNK_SCHEMA.to_string(),
             project_key: String::new(),
             inst_id: String::new(),
+            profile_id: None,
             mode: ClaimMode::Multi,
             part: None,
             bridge_label: "SynthMod Bridge".to_string(),

@@ -691,6 +691,9 @@ pub struct StorageGoldenTest {
 // StorageSpec Implementation
 // ---------------------------------------------------------------------------
 
+/// `(wire_frames, covered_param_ids)` returned by [`StorageSpec::encode_edit_buffer_dump`].
+pub type EditBufferEncodePlan = (Vec<Vec<u8>>, BTreeSet<String>);
+
 impl StorageSpec {
     /// Validates all structural invariants of the storage specification.
     pub fn validate(&self, known_param_ids: &BTreeSet<String>) -> Result<(), StorageError> {
@@ -1571,6 +1574,306 @@ impl StorageSpec {
         Ok(frame)
     }
 
+    /// Builds a clean-room neutral unpacked slot buffer seeded with every mapped parameter's
+    /// declared `default` value (preventing muted operators or extreme pitch offsets when writing
+    /// a newly authored software patch without a prior hardware slot pull).
+    pub fn build_default_unpacked_slot(&self, profile: &Profile) -> Vec<u8> {
+        let len = if self.transfer.kind == TransferKind::BankContainer {
+            self.transfer
+                .bank_container
+                .as_ref()
+                .map(|b| b.slot_stride_bytes)
+                .unwrap_or(self.packing.unpacked_len.max(64))
+        } else if self.packing.unpacked_len > 0 {
+            self.packing.unpacked_len
+        } else {
+            64
+        };
+        let base = vec![0u8; len];
+        let mut defaults = BTreeMap::new();
+        for field in &self.field_map {
+            if let Some(p) = profile.parameters.iter().find(|p| p.id == field.param_id) {
+                if let Some(d) = p.default.as_i32() {
+                    defaults.insert(field.param_id.clone(), d);
+                } else if let Some(table) = &field.value_table
+                    && let Some(&first) = table.first()
+                {
+                    defaults.insert(field.param_id.clone(), first);
+                }
+            }
+        }
+        self.apply_params_to_base(&base, Some("INIT VOICE"), &defaults)
+            .unwrap_or(base)
+    }
+
+    /// Encodes a non-destructive single-voice RAM Edit Buffer SysEx dump (if the profile declares
+    /// `storage.edit_buffer` write capability or `raw_blob` is a complete wire SysEx frame),
+    /// returning `(wire_frames, covered_param_ids)`.
+    pub fn encode_edit_buffer_dump(
+        &self,
+        profile: &Profile,
+        device_id: u8,
+        part: u8,
+        patch_name: Option<&str>,
+        params: &BTreeMap<String, i32>,
+        raw_blob: Option<&[u8]>,
+    ) -> Result<Option<EditBufferEncodePlan>, StorageError> {
+        if device_id == 0x7F {
+            return Err(StorageError::BroadcastIdRefused);
+        }
+
+        // 1. If `raw_blob` is already an explicit wire SysEx dump (`0xF0 .. 0xF7`) and no parameter
+        //    mutations need re-packing onto a missing `edit_buffer.write`, emit it directly.
+        if let Some(blob) = raw_blob
+            && blob.len() >= 6
+            && blob.first() == Some(&0xF0)
+            && blob.last() == Some(&0xF7)
+            && self
+                .edit_buffer
+                .as_ref()
+                .and_then(|eb| eb.write.as_ref())
+                .is_none()
+        {
+            let covered: BTreeSet<String> =
+                self.field_map.iter().map(|f| f.param_id.clone()).collect();
+            return Ok(Some((vec![blob.to_vec()], covered)));
+        }
+
+        let Some(eb) = &self.edit_buffer else {
+            return Ok(None);
+        };
+        let write_tokens = if let Some(w) = &eb.write {
+            if w.is_empty() {
+                return Ok(None);
+            }
+            w.as_slice()
+        } else if (eb.bank_wire_id.is_some() || eb.slot_wire_id.is_some())
+            && !self.transfer.write_frame.is_empty()
+            && self.transfer.kind == TransferKind::SinglePacket
+        {
+            self.transfer.write_frame.as_slice()
+        } else {
+            return Ok(None);
+        };
+
+        let eb_slot = eb.slot_wire_id.unwrap_or_else(|| {
+            if profile.capabilities.edit_buffer_scope == "per_part" {
+                part.saturating_sub(profile.addressing.part_base_offset) as u16
+            } else {
+                0
+            }
+        });
+        let eb_bank = StorageBank {
+            id: "__edit_buffer".into(),
+            label: "Edit Buffer".into(),
+            wire_id: eb.bank_wire_id.unwrap_or(0),
+            rom_id: eb.rom_id,
+            slot_start: eb_slot,
+            slot_end: eb_slot,
+            writable: true,
+            medium: StorageMedium::Ram,
+            reserved_slots: Vec::new(),
+            select_cc0: None,
+            select_cc32: None,
+            select_sysex: None,
+        };
+
+        // 2. Yamaha 155-byte `VCED` Single Voice Edit Buffer (`F0 43 <0n> 00 01 1B <155 B> <ck> F7` = 163 B)
+        //    when `storage.transfer` is a 128-byte packed `VMEM` `BankContainer`.
+        let is_yamaha_vced_155 = write_tokens.len() >= 7
+            && matches!(write_tokens.first(), Some(FrameToken::Byte(0xF0)))
+            && matches!(write_tokens.get(1), Some(FrameToken::Byte(0x43)))
+            && matches!(write_tokens.get(3), Some(FrameToken::Byte(0x00)))
+            && matches!(write_tokens.get(4), Some(FrameToken::Byte(0x01)))
+            && matches!(write_tokens.get(5), Some(FrameToken::Byte(0x1B)));
+
+        if is_yamaha_vced_155 {
+            let expected_slot_len = self
+                .transfer
+                .bank_container
+                .as_ref()
+                .map(|bc| bc.slot_stride_bytes)
+                .unwrap_or(128);
+            let mut merged_params = BTreeMap::new();
+            for p in &profile.parameters {
+                if let Some(d) = p.default.as_i32() {
+                    merged_params.insert(p.id.clone(), d);
+                }
+            }
+            let mut effective_name = patch_name.map(str::to_string);
+            if let Some(blob) = raw_blob
+                && blob.len() == expected_slot_len
+                && let Ok((decoded_name, decoded_map)) = self.decode_params(blob)
+            {
+                if effective_name.as_ref().is_none_or(|s| s.is_empty()) && !decoded_name.is_empty() {
+                    effective_name = Some(decoded_name);
+                }
+                for (k, v) in decoded_map {
+                    merged_params.insert(k, v);
+                }
+            }
+            for (k, &v) in params {
+                merged_params.insert(k.clone(), v);
+            }
+
+            let mut vced = vec![0u8; 155];
+            // Seed neutral DX7 VCED baseline for any unmapped bytes (Pitch EG L1..L4 = 50, R1..R4 = 99).
+            for b in &mut vced[126..130] {
+                *b = 99;
+            }
+            for b in &mut vced[130..134] {
+                *b = 50;
+            }
+            let mut covered = BTreeSet::new();
+            for p in &profile.parameters {
+                let Some(&val) = merged_params.get(&p.id) else {
+                    continue;
+                };
+                let Some(wire) = p.param_id_wire.as_deref() else {
+                    continue;
+                };
+                if wire.len() != 1 {
+                    continue;
+                }
+                let vced_off = match p.codec_ref.as_str() {
+                    "vced_grp0" => Some(wire[0] as usize),
+                    "vced_grp1" => Some(128usize + wire[0] as usize),
+                    _ => None,
+                };
+                if let Some(off) = vced_off
+                    && off < 145
+                {
+                    let clamped = val.clamp(p.range[0], p.range[1]).clamp(0, 127) as u8;
+                    vced[off] = clamped;
+                    covered.insert(p.id.clone());
+                }
+            }
+            let name_fmt = NameFormatSpec {
+                offset: 145,
+                length: 10,
+                ..self.name_format.clone()
+            };
+            let name_bytes =
+                name_fmt.format_name(effective_name.as_deref().unwrap_or("INIT VOICE"));
+            vced[145..155].copy_from_slice(&name_bytes[..10]);
+
+            let mut frame = render_frame(
+                write_tokens,
+                RenderParams {
+                    device_id,
+                    bank: &eb_bank,
+                    slot: eb_slot,
+                    packet_num: 0,
+                    packet_count: 1,
+                    addr_4b: None,
+                    size_4b: None,
+                    payload: &vced,
+                },
+            )?;
+            if frame_has_checksum_token(write_tokens) {
+                let ck_idx = frame.len().saturating_sub(2);
+                let ck = yamaha_twos_comp_7bit(&vced);
+                if ck_idx > 0 && ck_idx < frame.len() {
+                    frame[ck_idx] = ck;
+                }
+            }
+            ensure_all_7bit("vced_edit_buffer_body", &frame[1..frame.len() - 1])?;
+            return Ok(Some((vec![frame], covered)));
+        }
+
+        // 3. Standard `S1`/`S2` single-patch unpacked -> packed edit-buffer SysEx frame
+        //    (e.g. Korg MS2000 `0x40` 297 B, Access Virus `0x10 0x00 0x40` 267 B, Clavia Nord Lead 2X 139 B).
+        let expected_len = if self.packing.unpacked_len > 0 {
+            self.packing.unpacked_len
+        } else {
+            raw_blob.map(|b| b.len()).unwrap_or(0)
+        };
+        if expected_len == 0 {
+            return Ok(None);
+        }
+        let base_unpacked = match raw_blob {
+            Some(b) if b.len() == expected_len => b.to_vec(),
+            _ => self.build_default_unpacked_slot(profile),
+        };
+        let mapped_subset: BTreeMap<String, i32> = self
+            .field_map
+            .iter()
+            .filter_map(|f| params.get(&f.param_id).map(|&v| (f.param_id.clone(), v)))
+            .collect();
+        let mutated = self.apply_params_to_base(&base_unpacked, patch_name, &mapped_subset)?;
+
+        let mut buf = mutated;
+        let mut unpacked_to_wire_ck: Option<u8> = None;
+        if self.checksum.hook != "none" && self.checksum.over == ChecksumOver::Unpacked {
+            let ck_end = self.checksum.effective_end_offset();
+            if buf.len() > self.checksum.start_offset + ck_end {
+                let ck_idx = buf.len() - ck_end;
+                buf[ck_idx] = self
+                    .checksum
+                    .compute_slice(&buf[self.checksum.start_offset..ck_idx])?;
+            }
+        } else if self.checksum.hook != "none"
+            && self.checksum.over == ChecksumOver::UnpackedToWire
+            && self.checksum.start_offset <= buf.len()
+        {
+            unpacked_to_wire_ck = Some(
+                self.checksum
+                    .compute_slice(&buf[self.checksum.start_offset..])?,
+            );
+        }
+
+        let packed = match self.packing.codec {
+            PackingCodec::Raw7bit => {
+                ensure_all_7bit("raw_7bit", &buf)?;
+                buf
+            }
+            PackingCodec::Word14bitLe | PackingCodec::Word14bitBe => {
+                ensure_all_7bit("word_14bit", &buf)?;
+                buf
+            }
+            PackingCodec::NibblizeLe => pack_nibbles_le(&buf),
+            PackingCodec::NibblizeBe => pack_nibbles_be(&buf),
+            PackingCodec::Packed7to8Lsb => pack_7to8_lsb(&buf),
+            PackingCodec::Packed7to8Msb => pack_7to8_msb(&buf),
+        };
+
+        let mut frame = render_frame(
+            write_tokens,
+            RenderParams {
+                device_id,
+                bank: &eb_bank,
+                slot: eb_slot,
+                packet_num: 0,
+                packet_count: 1,
+                addr_4b: None,
+                size_4b: None,
+                payload: &packed,
+            },
+        )?;
+        let end_off = self.checksum.effective_end_offset();
+        if frame_has_checksum_token(write_tokens) {
+            if self.checksum.hook != "none"
+                && self.checksum.over == ChecksumOver::Wire
+                && frame.len() > self.checksum.start_offset + end_off
+            {
+                let ck_idx = frame.len() - end_off;
+                frame[ck_idx] = self
+                    .checksum
+                    .compute_slice(&frame[self.checksum.start_offset..ck_idx])?;
+            } else if let Some(ck) = unpacked_to_wire_ck
+                && frame.len() > end_off
+            {
+                let ck_idx = frame.len() - end_off;
+                frame[ck_idx] = ck;
+            }
+        }
+        if frame.len() >= 2 && frame[0] == 0xF0 && frame[frame.len() - 1] == 0xF7 {
+            ensure_all_7bit("edit_buffer_sysex_body", &frame[1..frame.len() - 1])?;
+        }
+        let covered: BTreeSet<String> = self.field_map.iter().map(|f| f.param_id.clone()).collect();
+        Ok(Some((vec![frame], covered)))
+    }
+
     /// Renders `name_query.request_frame` for fast hardware name scanning.
     pub fn render_name_query_frame(
         &self,
@@ -1763,11 +2066,32 @@ fn frame_matches_header_prefix(msg: &[u8], tokens: &[FrameToken]) -> bool {
                 }
                 pos += 1;
             }
-            FrameToken::Var(v) if v == "$device_id" => {
+            FrameToken::Var(v)
+                if matches!(
+                    v.as_str(),
+                    "$device_id"
+                        | "$korg_3n"
+                        | "$yamaha_2n"
+                        | "$yamaha_1n"
+                        | "$yamaha_dev"
+                        | "$dev_1n"
+                        | "$yamaha_0n"
+                ) =>
+            {
                 let Some(&b) = msg.get(pos) else {
                     return false;
                 };
                 if b > 0x7F {
+                    return false;
+                }
+                let ok = match v.as_str() {
+                    "$korg_3n" => (b & 0xF0) == 0x30,
+                    "$yamaha_2n" => (b & 0xF0) == 0x20,
+                    "$yamaha_1n" | "$yamaha_dev" | "$dev_1n" => (b & 0xF0) == 0x10,
+                    "$yamaha_0n" => (b & 0xF0) == 0x00,
+                    _ => true,
+                };
+                if !ok {
                     return false;
                 }
                 pos += 1;
@@ -1905,6 +2229,12 @@ fn render_frame(tokens: &[FrameToken], p: RenderParams<'_>) -> Result<Vec<u8>, S
             FrameToken::Byte(b) => out.push(*b),
             FrameToken::Var(var) => match var.as_str() {
                 "$device_id" => out.push(p.device_id & 0x7F),
+                "$korg_3n" => out.push(0x30 | (p.device_id & 0x0F)),
+                "$yamaha_2n" => out.push(0x20 | (p.device_id & 0x0F)),
+                "$yamaha_1n" | "$yamaha_dev" | "$dev_1n" => {
+                    out.push(0x10 | (p.device_id & 0x0F));
+                }
+                "$yamaha_0n" => out.push(p.device_id & 0x0F),
                 "$bank" | "$bank_lsb" | "$bank_wire_id" => out.push((p.bank.wire_id & 0x7F) as u8),
                 "$bank_msb" => out.push(((p.bank.wire_id >> 7) & 0x7F) as u8),
                 "$bank_14le" => out.extend_from_slice(&encode_u14_le(p.bank.wire_id as i32)?),
@@ -2469,6 +2799,8 @@ mod tests {
                 addr_4b: None,
                 fast_path_cc: Some(74),
                 fast_path_nrpn: None,
+                cc_wire_mode: None,
+                cc_value_table: vec![],
                 scope: None,
                 automatable_priority: 1,
             }],

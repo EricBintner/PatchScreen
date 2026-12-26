@@ -191,17 +191,25 @@ impl VaultEngine {
             for f in &frames {
                 raw_syx.extend_from_slice(f);
             }
-            let patch_name = if let Ok(unpacked) = storage.unpack_dump(&frames)
+            if let Ok(unpacked) = storage.unpack_dump(&frames)
                 && let Some(bc) = &storage.transfer.bank_container
-                && let Ok(slot0) = extract_container_slot(storage, bc, &unpacked, bank.slot_start)
-                && let Ok((n, _)) = storage.decode_params(&slot0)
             {
-                let trimmed = n.trim().to_string();
-                (!trimmed.is_empty()).then_some(trimmed)
+                let max_container_end = bank
+                    .slot_start
+                    .saturating_add((bc.slots_per_bank as u16).saturating_sub(1));
+                let effective_end = cap_end.min(max_container_end);
+                for slot in bank.slot_start..=effective_end {
+                    let container_idx = slot.saturating_sub(bank.slot_start);
+                    let patch_name = extract_container_slot(storage, bc, &unpacked, container_idx)
+                        .ok()
+                        .and_then(|s| storage.decode_params(&s).ok())
+                        .map(|(n, _)| n.trim().to_string())
+                        .filter(|n| !n.is_empty());
+                    pulled_slots.push((slot, patch_name, raw_syx.clone()));
+                }
             } else {
-                None
-            };
-            pulled_slots.push((bank.slot_start, patch_name, raw_syx));
+                pulled_slots.push((bank.slot_start, None, raw_syx));
+            }
         } else {
             for slot in bank.slot_start..=cap_end {
                 let frames = transport.request_dump(profile, device_id, bank, slot)?;
@@ -349,21 +357,32 @@ impl VaultEngine {
         run_id: Option<&str>,
     ) -> Result<Vec<u8>, EngineError> {
         let mut syx = Vec::new();
+        let mut seen_container_runs = std::collections::BTreeSet::<(String, String)>::new();
         if let Some(rid) = run_id {
             let mut stmt = db.conn().prepare(
-                "SELECT b.raw_syx
+                "SELECT e.run_id, e.blob_sha256, b.raw_syx
                  FROM vault_entries e
                  JOIN vault_blobs b ON b.sha256 = e.blob_sha256
                  WHERE e.inst_id = ?1 AND e.bank_id = ?2 AND e.run_id = ?3
                  ORDER BY e.slot ASC, e.rowid ASC",
             )?;
-            let rows = stmt.query_map(params![inst_id, bank_id, rid], |r| r.get::<_, Vec<u8>>(0))?;
+            let rows = stmt.query_map(params![inst_id, bank_id, rid], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            })?;
             for r in rows {
-                syx.extend_from_slice(&r?);
+                let (entry_run, sha, raw) = r?;
+                if raw.len() > 1024 && !seen_container_runs.insert((entry_run, sha)) {
+                    continue;
+                }
+                syx.extend_from_slice(&raw);
             }
         } else {
             let mut stmt = db.conn().prepare(
-                "SELECT b.raw_syx
+                "SELECT e.run_id, e.blob_sha256, b.raw_syx
                  FROM vault_entries e
                  JOIN vault_blobs b ON b.sha256 = e.blob_sha256
                  WHERE e.rowid IN (
@@ -374,9 +393,19 @@ impl VaultEngine {
                  AND e.inst_id = ?1 AND e.bank_id = ?2
                  ORDER BY e.slot ASC",
             )?;
-            let rows = stmt.query_map(params![inst_id, bank_id], |r| r.get::<_, Vec<u8>>(0))?;
+            let rows = stmt.query_map(params![inst_id, bank_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Vec<u8>>(2)?,
+                ))
+            })?;
             for r in rows {
-                syx.extend_from_slice(&r?);
+                let (entry_run, sha, raw) = r?;
+                if raw.len() > 1024 && !seen_container_runs.insert((entry_run, sha)) {
+                    continue;
+                }
+                syx.extend_from_slice(&raw);
             }
         }
         Ok(syx)
