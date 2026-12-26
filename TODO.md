@@ -1,6 +1,6 @@
 # PatchScreen — Master Internal Engineering TODO
 
-> **Status:** Active Execution Checklist (Reconciled Dec 25 Waves 1–4 — Offline `R0–R4`, `P1–P5`, `C1–C3` Controller Mode, `synthmod.overlay/v1`, `MidiPortPool`, Hub Vault/History, & `PatchScreen.app` COMPLETE; Remaining Queue `H1 → H2 → P1 → P2 → P3`)  
+> **Status:** Active Execution Checklist (Reconciled Dec 25 Waves 1–4 + Pass 2 Cold-Eye 4-Layer Remediation Waves A+B — `120+` Rust tests, `1,825` `smoke-jsc.js` assertions, `4/4` JSON Schemas COMPLETE; Remaining Queue `H1 → H2 → P1 → P2 → P3`)  
 > **Companion Docs:** [docs/ADVERSARIAL-REVIEW.md](docs/ADVERSARIAL-REVIEW.md) · [docs/CUSTOMER-ENTRY-AND-SETUP.md](docs/CUSTOMER-ENTRY-AND-SETUP.md) · [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md) · [docs/feature-roadmap-and-ux-curation.md](docs/feature-roadmap-and-ux-curation.md) · [docs/HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md](docs/HARDWARE-DESIGN-SYSTEM-AND-AI-EDITOR-ROADMAP.md) · [SYNTHS.md](SYNTHS.md)
 
 ---
@@ -21,7 +21,7 @@
 ## 1. Active Hardening Gates (`R0 → R1 → R2 → R3 → R4`)
 
 ### Gate `R0` — Baseline Hygiene & Immediate MIDI Safety (`COMPLETE`)
-- [x] **Fix UI theme test drift:** Verified passing (`jsc ui/tests/smoke-jsc.js`: **`1,735+` assertions, `0` failed**; `cargo test --workspace`: **`105+` Rust tests passed**) across the 3 locked visual skins (`hardware`, `metal`, `vector`) in `ui/shell/synths.js` & `tokens.css`.
+- [x] **Fix UI theme test drift:** Verified passing (`jsc ui/tests/smoke-jsc.js`: **`1,825` assertions, `0` failed**; `cargo test --workspace`: **`120+` Rust tests passed**) across the 3 locked visual skins (`hardware`, `metal`, `vector`) in `ui/shell/synths.js` & `tokens.css`.
 - [x] **Fix `N×` DAW MIDI note duplication bug:** Updated `HubState::handle_daw_virtual_in` (and added `handle_daw_virtual_in_for`, `c923a00`, `crates/synthmod-hub/src/server.rs`) so incoming virtual-port DAW notes route strictly to the target/primary port-owning instrument (`inst_slot == 0`) instead of looping across all loaded profiles.
 - [x] **Explicit & honest profile readiness metadata:** Added `ProfileReadiness` (`full | storage_stub | draft`) and `parameter_count` on `InstrumentSummary` (`/v1/instruments`) and UI badges, and tightened `Profile::readiness()` (`crates/synthmod-core/src/profile.rs`) so `full` requires `>=25` params **plus** non-`none`, non-`draft` `storage` (`emu_xl7` & `emu_proteus2000` → `full`; `korg_ms2000` → `storage_stub`; `generic_cc_synth` → `draft`).
 
@@ -37,13 +37,13 @@
 - [ ] **Physical E-MU hardware sign-off *(Queued as `H1`)*:** Verify `0x0A/0x09` ROM discovery, `0x0C/0x0B` fast bank name scan, `K=1` live knob sweeps while playing notes/clock, RAM-only audition (`0` Flash wear), and safe Backup-Before-Write + `0A 01` unlock footer on real hardware.
 
 ### Gate `R2` — Real DAW Total-Recall Gate: Logic Pro & Reason (`SW + AUVAL COMPLETE → H2 HOST SESSION`)
-- [x] **Fix Tier 2B recall hydration, Bank/PC sequencing & cancellation (`server.rs` & `recall.rs`):**
-  1. Populated `RecallRequest.dump_blobs` from SQLite (`presets`, `hw_slots`, `hw_slot_backups`, normalized via `storage.encode_dump`).
-  2. Sequenced Tier 2B cold-miss `CC 0` / `CC 32` / `Program Change` packets *after* the `0A 01` unlock footer on the `Q3` `BulkDumpJob` (`recall.rs`) instead of emitting them prematurely in `q1_messages`.
-  3. Wired `ActiveRecallMeta` (`seq → q3_job_ids`) so `WireMessage::RecallCancel` stops active `Q3` dump jobs via `inst.mux.cancel_q3_dump(...)` and emits `RecallResult { status: Canceled }` + `RecallProgress { cancelable: false }`.
-- [x] **Profile-driven DAW Bridge macros (`Welcome` hydration):** Added `automation_map_from_schema` ordered by `automatable_priority` in `plugins/synthmod-bridge/` so non-XL-7 synths hydrate profile-driven macro labels and ranges on `Welcome`.
+- [x] **Fix Tier 2B recall hydration, Bank/PC sequencing, deferred `slot_leases` & async `Q3` progress/cancellation (`server.rs` & `recall.rs`):**
+  1. Populated `RecallRequest.dump_blobs` from SQLite (`presets`, `hw_slots`, `hw_slot_backups`, encoded to per-part `slot_start + (part - 1)` with E-MU 36-byte `0x10 0x03` header & `0xF0..0xF7` frame-safe `Q3` packets).
+  2. Sequenced Tier 2B cold-miss `CC 0` / `CC 32` / `Program Change` packets *after* the channel-targeted `16 B` `K=2` `01 01 <ch> 00 0A 01 <rom>` unlock footer on `BulkDumpJob` (`recall.rs`) and fixed bipolar CC `+ 64` wire offset.
+  3. Wired `RecallEngine::plan_recall_deferred` (`pending_leases`) so `flush_mux_tx` emits incremental `RecallProgress` and commits `slot_leases` + `RecallResult::Ok` strictly *after* `Q3` finishes draining (discarding pending leases cleanly on `RecallCancel` without cache poisoning).
+- [x] **Profile-driven DAW Bridge macros & dynamic host rescan (`Welcome` hydration):** Added `automation_map_from_schema` (including `CompiledSchema` cache for XL-7's 96 User Macros) + dynamic `clap_param_info.name` (`CLAP_PARAM_RESCAN_INFO`) in `plugins/synthmod-bridge/`.
 - [x] **Hub UI DAW Bridge instance configuration card:** Shipped `DAW Total-Recall Bridge` card (`Setup`) synced via `GET/PUT /v1/instruments/{id}/bridge-config` (`recall_tier`: `tier1|tier2a|tier2b`, `allow_flash_writes`, `hub_url`, profile-hydrated `macro_params`).
-- [x] **Inbound HW/Web → DAW automation write-back & WS gesture framing:** Connected wait-free, zero-alloc/zero-lock `WsToAudioEvent` drain in `SynthModBridge::process()` (`set_slot_normalized_atomic` without echo loops) and pushed `WireMessage::GestureBegin` / `GestureEnd` from `ws_thread.rs`.
+- [x] **Inbound HW/Web → DAW automation write-back & WS gesture framing:** Built zero-mutex/zero-alloc `#[repr(C)] BridgeClapInstance` (`ProcessStatus::KeepAlive`) flushing `FloatParam` values, pushing live `CLAP_EVENT_PARAM_{GESTURE_BEGIN,VALUE,GESTURE_END}` (`CLAP_EVENT_IS_LIVE`) onto `clap_process.out_events` for Logic/Reason `Touch`/`Latch` recording, and suppressing 8-block release-tail echo loops.
 - [x] **Resolve `auval -strict` `aufx` vs `aumf` MIDI warning (`R2.3`):** Updated `plugins/synthmod-bridge/Info.auv2.plist` to `aumf` + `LSMinimumSystemVersion = 10.15` (`plutil -lint` & `/usr/bin/auval -v aumf smbr SMod -strict` verified clean, build outputs isolated under gitignored `target/bridge-build`).
 - [ ] **Live Logic Pro (`AUHostingService`) & Reason VST3 interactive host session sign-off *(Queued as `H2`)*:** Verify `SynthModBridge.component` inside Logic Pro `AUHostingService` (`Info.auv2.plist` token read + WS + Touch/Latch automation recording) and `SynthModBridge.vst3` inside Reason (save → scramble → reopen Total Recall).
 - [x] **Remote LAN Hub config in `synthmod-bridge`:** Persisted backward-compatible `hub_url` (default `ws://127.0.0.1:48100/v1/ws`) on Bridge `PluginChunkV1` with live reconnect on `ChunkReloaded`.
@@ -123,16 +123,16 @@ See [docs/DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md](docs/DEDICATED-CONTR
 - [x] Echoed `ShadowState` diffs back to controller MIDI Out (`poll_led_feedback`) with `150 ms` active-turn TX suppression lease and `last_sent_ring_val` diff cache.
 - [x] Shipped clean-room controller templates (`djtechtools_midi_fighter_twister`, `arturia_beatstep`, `novation_launch_control_xl`) + pure `synthmod.panel/v1` 4-page Twister companion grid (`panels/emu_xl7_twister_companion.panel.yaml`, `64/736` params, zero MIDI bytes).
 
-### `C3` — Visual Binding, Validator CLI & Community Map Packs
-- [x] Added Controller Map Builder (`ui/components/midi-learn.js`) + `Learn Knob` / `Export .map.yaml` inside `ui/stages/panel-editor.js` producing deterministic, schema-valid `synthmod.controller_map/v1` YAML.
-- [x] Added `synthmod controller test [<path> | --all]` CLI validator (`crates/synthmod-hub/src/cli.rs`) and `.github/workflows/validate-synth-pr.yml` PR CI step.
+### `C3` — Visual Binding, Runtime Hot-Load, Validator CLI & Community Map Packs
+- [x] Added Controller Map Builder (`ui/components/midi-learn.js`) + `Learn Knob` / `Export .map.yaml` / **`Apply to Hub`** (`PUT /v1/instruments/{id}/controller-maps/{map_id}` runtime hot-load + `Page A–D` `select_page` sync) inside `ui/stages/panel-editor.js` and `crates/synthmod-hub/src/server.rs`.
+- [x] Added `synthmod controller test [<path> | --all]` CLI validator (`crates/synthmod-hub/src/cli.rs`) and `.github/workflows/validate-synth-pr.yml` PR CI step (alongside `schemas/synthmod.overlay.v1.schema.json` & `cargo-deny-action`).
 - [x] Shipped starter clean-room controller × synth map packs (`controllers/twister_emu_xl7.map.yaml`, `controllers/twister_korg_ms2000.map.yaml`); additional community packs (*BCR2000*, mixed-synth performance pages) welcome via PR.
 
 ---
 
 ## 6. Remaining Execution Queue (`H1 → H2 → P1 → P2 → P3`)
 
-Waves 1–4 completed all offline core, engine, Hub, DAW Bridge, `synthmod.overlay/v1`, `MidiPortPool`, 512-step `HistoryEngine`, SHA-256 `.syx` `VaultEngine`, `C1–C3` Controller Programmer Mode, `auval -strict` (`aumf`), `PatchScreen.app`, and cross-OS `release-builds.yml` CI milestones. Only physical-hardware sign-off, live commercial DAW host testing, Apple Developer ID notarization, deep non-E-MU parameter dictionaries, and `/how-to/` WebGL tutorials remain:
+Waves 1–4 **plus Pass 2 Cold-Eye 4-Layer Remediation Waves A+B** ([docs/ADVERSARIAL-REVIEW.md §7](docs/ADVERSARIAL-REVIEW.md)) completed all offline core, engine, Hub concurrency/locking, `MidiPortPool` `Port A+B`, CLAP `out_events` DAW Bridge write-back, `synthmod.overlay/v1` (`4/4` JSON Schemas), 512-step Hub `/history`, SHA-256 `.syx` `/vault*` UI+Hub round-trip, `C1–C3` Controller Programmer Mode + runtime `.map.yaml` hot-load, `auval -strict` (`aumf`), Cocoa `posix_spawn` `PatchScreen.app`, and cross-OS `release-builds.yml` CI milestones (`120+` Rust tests, `1,825` `smoke-jsc.js` assertions). Only physical-hardware sign-off, live commercial DAW host testing, Apple Developer ID notarization, deep non-E-MU parameter dictionaries, and `/how-to/` WebGL tutorials remain:
 
 | Queue | Milestone | External Dependency | Exact Scope & Exit Gate |
 | :---: | :--- | :--- | :--- |
