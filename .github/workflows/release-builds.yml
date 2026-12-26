@@ -19,11 +19,30 @@ env:
 
 jobs:
   macos-universal2:
-    name: macOS Universal 2 (PatchScreen.app + CLAP/VST3/AUv2)
+    name: macOS Universal 2 (PatchScreen.app + DMG/PKG + CLAP/VST3/AUv2)
     runs-on: macos-latest
+    env:
+      SIGN_IDENTITY: "-"
+      INSTALLER_SIGN_IDENTITY: "-"
+      NOTARIZE: "0"
+      NOTARY_PROFILE: "PatchScreen-Notarization"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Compute release version & build number
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            APP_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            APP_VERSION="$(awk -F'"' '/^version *= *"/ { print $2; exit }' Cargo.toml)"
+          fi
+          APP_BUILD="$(date -u +%Y%m%d%H%M)"
+          echo "PATCHSCREEN_APP_VERSION=${APP_VERSION}" >> "${GITHUB_ENV}"
+          echo "PATCHSCREEN_APP_BUILD=${APP_BUILD}" >> "${GITHUB_ENV}"
+          echo "Resolved version: ${APP_VERSION} (${APP_BUILD})"
 
       - name: Install Rust stable toolchain (aarch64 + x86_64)
         uses: dtolnay/rust-toolchain@stable
@@ -33,10 +52,73 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Check Universal 2 & App packaging toolchains
+      - name: Cache Sparkle 2.9.6 vendor archive
+        uses: actions/cache@v4
+        with:
+          path: target/vendor/sparkle-2.9.6
+          key: sparkle-2.9.6-52bf9e88
+
+      - name: Fetch & verify pinned Sparkle 2.9.6
+        run: ./scripts/fetch-sparkle.sh
+
+      - name: Configure Apple Developer ID signing & notarization (when secrets exist)
+        if: ${{ secrets.MACOS_APP_CERT_P12 != '' }}
+        shell: bash
+        env:
+          MACOS_APP_CERT_P12: ${{ secrets.MACOS_APP_CERT_P12 }}
+          MACOS_APP_CERT_PASSWORD: ${{ secrets.MACOS_APP_CERT_PASSWORD }}
+          MACOS_INSTALLER_CERT_P12: ${{ secrets.MACOS_INSTALLER_CERT_P12 }}
+          MACOS_INSTALLER_CERT_PASSWORD: ${{ secrets.MACOS_INSTALLER_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          MACOS_INSTALLER_SIGN_IDENTITY: ${{ secrets.MACOS_INSTALLER_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/patchscreen-signing.keychain-db"
+          KEYCHAIN_PW="$(uuidgen)"
+          echo "SIGN_KEYCHAIN_PATH=${KEYCHAIN_PATH}" >> "${GITHUB_ENV}"
+
+          security create-keychain -p "${KEYCHAIN_PW}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PW}" "${KEYCHAIN_PATH}"
+
+          APP_P12="${RUNNER_TEMP}/app-cert.p12"
+          printf '%s' "${MACOS_APP_CERT_P12}" | base64 --decode > "${APP_P12}"
+          security import "${APP_P12}" -P "${MACOS_APP_CERT_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+          rm -f "${APP_P12}"
+
+          if [[ -n "${MACOS_INSTALLER_CERT_P12}" ]]; then
+            INST_P12="${RUNNER_TEMP}/installer-cert.p12"
+            printf '%s' "${MACOS_INSTALLER_CERT_P12}" | base64 --decode > "${INST_P12}"
+            security import "${INST_P12}" -P "${MACOS_INSTALLER_CERT_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            rm -f "${INST_P12}"
+          fi
+
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PW}" "${KEYCHAIN_PATH}"
+
+          if [[ -n "${MACOS_SIGN_IDENTITY}" ]]; then
+            echo "SIGN_IDENTITY=${MACOS_SIGN_IDENTITY}" >> "${GITHUB_ENV}"
+          fi
+          if [[ -n "${MACOS_INSTALLER_SIGN_IDENTITY}" ]]; then
+            echo "INSTALLER_SIGN_IDENTITY=${MACOS_INSTALLER_SIGN_IDENTITY}" >> "${GITHUB_ENV}"
+          fi
+
+          if [[ -n "${APPLE_ID}" && -n "${APPLE_TEAM_ID}" && -n "${APPLE_APP_PASSWORD}" ]]; then
+            xcrun notarytool store-credentials "${NOTARY_PROFILE}" \
+              --apple-id "${APPLE_ID}" \
+              --team-id "${APPLE_TEAM_ID}" \
+              --password "${APPLE_APP_PASSWORD}"
+            echo "NOTARIZE=1" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Check Universal 2, App & Installer packaging toolchains
         run: |
           ./scripts/build-universal-macos.sh --check
           ./scripts/build-macos-app.sh --check
+          ./scripts/build-macos-installers.sh --check
 
       - name: Build Universal 2 Hub + DAW Bridge bundles (CLAP, VST3, AUv2)
         run: ./scripts/build-universal-macos.sh --universal
@@ -56,8 +138,13 @@ jobs:
           auval -v aumf psbr PScr
           rm -rf "${HOME}/Library/Audio/Plug-Ins/Components/PatchScreenBridge.component"
 
-      - name: Assemble Universal 2 PatchScreen.app
-        run: ./scripts/build-macos-app.sh --universal
+      - name: Assemble Universal 2 PatchScreen.app (with Sparkle 2.9.6)
+        env:
+          PATCHSCREEN_SPARKLE_PUBLIC_KEY: ${{ vars.PATCHSCREEN_SPARKLE_PUBLIC_KEY || 'REPLACE_WITH_YOUR_EDDSA_PUBLIC_KEY' }}
+        run: ./scripts/build-macos-app.sh --universal --with-sparkle
+
+      - name: Build macOS .dmg and .pkg installers
+        run: ./scripts/build-macos-installers.sh --universal --skip-build
 
       - name: Stage and zip macOS Universal 2 release archive
         shell: bash
@@ -73,13 +160,22 @@ jobs:
           cp -R target/universal/PatchScreenBridge.component "${STAGE}/DAW-Plugins/PatchScreenBridge.component"
           cp README.md SYNTHS.md "${STAGE}/"
           ditto -c -k --sequesterRsrc --keepParent "${STAGE}" target/release-dist/PatchScreen-macos-universal2.zip
-          ls -lh target/release-dist/PatchScreen-macos-universal2.zip
+          ls -lh target/release-dist/PatchScreen-macos-universal2.zip target/macos-installers/
 
-      - name: Upload macOS Universal 2 artifact
+      - name: Clean up temporary signing keychain
+        if: always() && env.SIGN_KEYCHAIN_PATH != ''
+        shell: bash
+        run: |
+          security delete-keychain "${SIGN_KEYCHAIN_PATH}" || true
+
+      - name: Upload macOS Universal 2 artifacts (zip + dmg + pkg)
         uses: actions/upload-artifact@v4
         with:
           name: PatchScreen-macos-universal2
-          path: target/release-dist/PatchScreen-macos-universal2.zip
+          path: |
+            target/release-dist/PatchScreen-macos-universal2.zip
+            target/macos-installers/PatchScreen_v*.dmg
+            target/macos-installers/PatchScreen_v*.pkg
           if-no-files-found: error
 
   linux-release:

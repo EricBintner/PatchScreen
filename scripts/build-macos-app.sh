@@ -4,11 +4,13 @@
 # Assembles a self-contained, double-clickable macOS application bundle:
 #   PatchScreen.app/
 #     Contents/
-#       Info.plist                 (LSMinimumSystemVersion = 10.15)
+#       Info.plist                 (Rendered from packaging/macos/Info.plist.template)
 #       PkgInfo                    (APPL????)
+#       Frameworks/
+#         Sparkle.framework/       (Pinned Sparkle 2.9.6 Universal 2, when enabled)
 #       MacOS/
-#         PatchScreen              (Native/Universal 2 Mach-O launcher starting Hub & opening :48100)
-#         patchscreen                 (Native/Universal 2 patchscreen Hub daemon & CLI binary)
+#         PatchScreen              (Native/Universal 2 Obj-C launcher + Sparkle + NSStatusItem)
+#         patchscreen-hub          (Native/Universal 2 patchscreen Hub daemon & CLI binary)
 #       Resources/
 #         ui/                      (Safari-12 ES2017 web faceplate runtime)
 #         profiles/                (Clean-room .synth.yaml profiles, CSVs & overlays)
@@ -16,9 +18,11 @@
 #         controllers/             (Declarative .controller.yaml & .map.yaml templates)
 #
 # Modes:
-#   ./scripts/build-macos-app.sh --check      # Validate toolchain & repo assets (exit 0)
-#   ./scripts/build-macos-app.sh --native     # Build host-architecture PatchScreen.app
-#   ./scripts/build-macos-app.sh --universal  # Build Universal 2 (arm64 + x86_64) PatchScreen.app
+#   ./scripts/build-macos-app.sh --check          # Validate toolchain & repo assets (exit 0)
+#   ./scripts/build-macos-app.sh --native         # Build host-architecture PatchScreen.app
+#   ./scripts/build-macos-app.sh --universal      # Build Universal 2 (arm64 + x86_64) PatchScreen.app
+#   ./scripts/build-macos-app.sh --with-sparkle   # Fetch (if needed) & embed Sparkle 2.9.6
+#   ./scripts/build-macos-app.sh --no-sparkle     # Build without Sparkle (offline dev builds)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,9 +31,23 @@ PROFILE="${PATCHSCREEN_APP_PROFILE:-release}"
 TARGET_DIR="${PATCHSCREEN_APP_TARGET_DIR:-${REPO_ROOT}/target/macos-app-build}"
 OUT_DIR="${PATCHSCREEN_APP_OUT_DIR:-${REPO_ROOT}/target/macos-app}"
 APP_DIR="${OUT_DIR}/PatchScreen.app"
-APP_VERSION="${PATCHSCREEN_APP_VERSION:-0.1.0}"
+DEFAULT_VERSION="$(awk -F'"' '/^version *= *"/ { print $2; exit }' "${REPO_ROOT}/Cargo.toml")"
+APP_VERSION="${PATCHSCREEN_APP_VERSION:-${DEFAULT_VERSION:-0.1.0}}"
+APP_BUILD="${PATCHSCREEN_APP_BUILD:-$(date +%Y%m%d%H%M)}"
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
+
+LAUNCHER_SRC="${REPO_ROOT}/packaging/macos/patchscreen_launcher.m"
+PLIST_TEMPLATE="${REPO_ROOT}/packaging/macos/Info.plist.template"
+ENTITLEMENTS="${REPO_ROOT}/packaging/macos/PatchScreen.entitlements"
+ICON_SRC="${REPO_ROOT}/packaging/macos/AppIcon.icns"
+FETCH_SPARKLE="${REPO_ROOT}/scripts/fetch-sparkle.sh"
+
+SPARKLE_FEED_URL="${PATCHSCREEN_SPARKLE_FEED_URL:-https://ericbintner.github.io/PatchScreen/appcast.xml}"
+SPARKLE_PUBLIC_KEY="${PATCHSCREEN_SPARKLE_PUBLIC_KEY:-REPLACE_WITH_YOUR_EDDSA_PUBLIC_KEY}"
 
 MODE="native"
+SPARKLE_MODE="auto" # auto | on | off
+
 for arg in "$@"; do
   case "${arg}" in
     --check)
@@ -41,14 +59,29 @@ for arg in "$@"; do
     --universal)
       MODE="universal"
       ;;
+    --with-sparkle)
+      SPARKLE_MODE="on"
+      ;;
+    --no-sparkle)
+      SPARKLE_MODE="off"
+      ;;
     -h|--help)
       cat <<'EOF'
-Usage: ./scripts/build-macos-app.sh [--check | --native | --universal]
+Usage: ./scripts/build-macos-app.sh [--check | --native | --universal] [--with-sparkle | --no-sparkle]
 
 Options:
-  --check      Validate rustc, cargo, clang, lipo, otool, codesign, plutil & repo resource dirs
-  --native     Assemble native host-architecture PatchScreen.app in target/macos-app/ (default)
-  --universal  Assemble Universal 2 (aarch64 + x86_64) PatchScreen.app in target/macos-app/
+  --check         Validate tools, templates, and repo resource dirs
+  --native        Assemble native host-architecture PatchScreen.app in target/macos-app/ (default)
+  --universal     Assemble Universal 2 (aarch64 + x86_64) PatchScreen.app in target/macos-app/
+  --with-sparkle  Ensure Sparkle 2.9.6 is fetched and embed Sparkle.framework (required)
+  --no-sparkle    Disable Sparkle embedding for offline development builds
+
+Environment:
+  PATCHSCREEN_APP_VERSION        CFBundleShortVersionString (default: Cargo.toml version)
+  PATCHSCREEN_APP_BUILD          CFBundleVersion (default: YYYYMMDDHHMM)
+  PATCHSCREEN_SPARKLE_FEED_URL   SUFeedURL (default: https://ericbintner.github.io/PatchScreen/appcast.xml)
+  PATCHSCREEN_SPARKLE_PUBLIC_KEY SUPublicEDKey (default: REPLACE_WITH_YOUR_EDDSA_PUBLIC_KEY)
+  SIGN_IDENTITY                  Signing identity (default: "-" for ad-hoc)
 EOF
       exit 0
       ;;
@@ -79,8 +112,16 @@ RUSTC_BIN="${RUSTC:-$(resolve_tool rustc "${HOME}/.cargo/bin/rustc")}"
 CLANG_BIN="$(resolve_tool clang)"
 LIPO_BIN="$(resolve_tool lipo)"
 OTOOL_BIN="$(resolve_tool otool)"
+INSTALL_NAME_TOOL_BIN="$(resolve_tool install_name_tool)"
 CODESIGN_BIN="$(resolve_tool codesign)"
 PLUTIL_BIN="$(resolve_tool plutil)"
+
+for req_file in "${LAUNCHER_SRC}" "${PLIST_TEMPLATE}" "${ENTITLEMENTS}" "${FETCH_SPARKLE}"; do
+  if [[ ! -f "${req_file}" ]]; then
+    echo "[build-macos-app] ERROR: required packaging file missing: ${req_file}" >&2
+    exit 1
+  fi
+done
 
 for req_dir in "${REPO_ROOT}/ui/shell" "${REPO_ROOT}/profiles" "${REPO_ROOT}/panels"; do
   if [[ ! -d "${req_dir}" ]]; then
@@ -89,23 +130,46 @@ for req_dir in "${REPO_ROOT}/ui/shell" "${REPO_ROOT}/profiles" "${REPO_ROOT}/pan
   fi
 done
 
+USE_SPARKLE=0
+SPARKLE_DIR=""
+if [[ "${SPARKLE_MODE}" == "on" ]]; then
+  USE_SPARKLE=1
+elif [[ "${SPARKLE_MODE}" == "auto" ]]; then
+  if "${FETCH_SPARKLE}" --check >/dev/null 2>&1; then
+    USE_SPARKLE=1
+  fi
+fi
+
 HOST_TRIPLE="$("${RUSTC_BIN}" -vV | awk '/^host:/ { print $2 }')"
 
 echo "MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}"
 echo "[build-macos-app] Toolchain & asset check:"
-echo "  rustc    : ${RUSTC_BIN} ($("${RUSTC_BIN}" --version))"
-echo "  cargo    : ${CARGO_BIN}"
-echo "  clang    : ${CLANG_BIN}"
-echo "  lipo     : ${LIPO_BIN}"
-echo "  otool    : ${OTOOL_BIN}"
-echo "  codesign : ${CODESIGN_BIN}"
-echo "  plutil   : ${PLUTIL_BIN}"
-echo "  host     : ${HOST_TRIPLE}"
-echo "  app_out  : ${APP_DIR}"
+echo "  rustc             : ${RUSTC_BIN} ($("${RUSTC_BIN}" --version))"
+echo "  cargo             : ${CARGO_BIN}"
+echo "  clang             : ${CLANG_BIN}"
+echo "  lipo              : ${LIPO_BIN}"
+echo "  otool             : ${OTOOL_BIN}"
+echo "  install_name_tool : ${INSTALL_NAME_TOOL_BIN}"
+echo "  codesign          : ${CODESIGN_BIN}"
+echo "  plutil            : ${PLUTIL_BIN}"
+echo "  host              : ${HOST_TRIPLE}"
+echo "  version           : ${APP_VERSION} (${APP_BUILD})"
+echo "  signing           : ${SIGN_IDENTITY}"
+echo "  sparkle           : $([[ "${USE_SPARKLE}" -eq 1 ]] && echo "enabled (${SPARKLE_MODE})" || echo "disabled (${SPARKLE_MODE})")"
+echo "  app_out           : ${APP_DIR}"
 
 if [[ "${MODE}" == "check" ]]; then
   echo "[build-macos-app] Check OK."
   exit 0
+fi
+
+if [[ "${USE_SPARKLE}" -eq 1 ]]; then
+  SPARKLE_DIR="$("${FETCH_SPARKLE}" --print-dir)"
+  if [[ ! -d "${SPARKLE_DIR}/Sparkle.framework" ]]; then
+    echo "[build-macos-app] ERROR: Sparkle.framework missing at ${SPARKLE_DIR}" >&2
+    exit 1
+  fi
+  echo "[build-macos-app] Embedding Sparkle from ${SPARKLE_DIR}"
 fi
 
 cargo_profile_flag() {
@@ -137,381 +201,27 @@ mkdir -p "${APP_DIR}/Contents/MacOS" \
          "${APP_DIR}/Contents/Resources/panels" \
          "${APP_DIR}/Contents/Resources/controllers"
 
-LAUNCHER_SRC="${TARGET_DIR}/patchscreen_launcher.m"
-cat > "${LAUNCHER_SRC}" <<'LAUNCHER_M'
-#import <Cocoa/Cocoa.h>
-#include <arpa/inet.h>
-#include <dispatch/dispatch.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <libgen.h>
-#include <limits.h>
-#include <mach-o/dyld.h>
-#include <netinet/in.h>
-#include <signal.h>
-#include <spawn.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-extern char **environ;
-
-static volatile sig_atomic_t g_child_pid = 0;
-static volatile sig_atomic_t g_stop_requested = 0;
-static char g_patchscreen_bin[PATH_MAX];
-
-static int hub_port_is_listening(unsigned short port) {
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
-        return 0;
-    }
-    struct sockaddr_in addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int ok = (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
-    close(fd);
-    return ok;
-}
-
-static void redirect_logs_if_gui_launch(void) {
-    if (isatty(STDERR_FILENO)) {
-        return;
-    }
-    const char *home = getenv("HOME");
-    if (!home || !home[0]) {
-        return;
-    }
-    char log_dir[PATH_MAX];
-    char log_file[PATH_MAX];
-    snprintf(log_dir, sizeof(log_dir), "%s/Library/Logs/PatchScreen", home);
-    mkdir(log_dir, 0700);
-    snprintf(log_file, sizeof(log_file), "%s/hub.log", log_dir);
-    int fd = open(log_file, O_CREAT | O_WRONLY | O_APPEND, 0600);
-    if (fd >= 0) {
-        dup2(fd, STDOUT_FILENO);
-        dup2(fd, STDERR_FILENO);
-        if (fd > STDERR_FILENO) {
-            close(fd);
-        }
-    }
-}
-
-/* Spawns `patchscreen token --url --port 48100` directly via posix_spawn (ZERO /bin/sh). */
-static int capture_pairing_url(const char *patchscreen_bin, char *out_url, size_t out_cap) {
-    if (!out_url || out_cap == 0) {
-        return 0;
-    }
-    out_url[0] = '\0';
-
-    int pipefd[2];
-    if (pipe(pipefd) != 0) {
-        return 0;
-    }
-
-    posix_spawn_file_actions_t actions;
-    if (posix_spawn_file_actions_init(&actions) != 0) {
-        close(pipefd[0]);
-        close(pipefd[1]);
-        return 0;
-    }
-    posix_spawn_file_actions_addclose(&actions, pipefd[0]);
-    posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
-    posix_spawn_file_actions_addclose(&actions, pipefd[1]);
-
-    char *tok_argv[] = {
-        (char *)patchscreen_bin,
-        "token",
-        "--url",
-        "--port",
-        "48100",
-        NULL
-    };
-
-    pid_t pid = 0;
-    int rc = posix_spawn(&pid, patchscreen_bin, &actions, NULL, tok_argv, environ);
-    posix_spawn_file_actions_destroy(&actions);
-    close(pipefd[1]);
-
-    if (rc != 0) {
-        close(pipefd[0]);
-        return 0;
-    }
-
-    size_t total = 0;
-    while (total + 1 < out_cap) {
-        ssize_t n = read(pipefd[0], out_url + total, out_cap - 1 - total);
-        if (n > 0) {
-            total += (size_t)n;
-        } else if (n == 0) {
-            break;
-        } else if (errno != EINTR) {
-            break;
-        }
-    }
-    out_url[total] = '\0';
-    close(pipefd[0]);
-
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-
-    while (total > 0 && (out_url[total - 1] == '\n' || out_url[total - 1] == '\r')) {
-        out_url[--total] = '\0';
-    }
-    return (total > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
-}
-
-/* Spawns `/usr/bin/open <url>` directly via posix_spawn (ZERO /bin/sh). */
-static void open_browser_url(const char *url) {
-    if (!url || !url[0]) {
-        return;
-    }
-    char *open_argv[] = {
-        "/usr/bin/open",
-        (char *)url,
-        NULL
-    };
-    pid_t pid = 0;
-    if (posix_spawn(&pid, "/usr/bin/open", NULL, NULL, open_argv, environ) == 0) {
-        int status = 0;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    }
-}
-
-static void open_authenticated_hub_in_browser(const char *patchscreen_bin) {
-    char url[1024];
-    if (capture_pairing_url(patchscreen_bin, url, sizeof(url))) {
-        open_browser_url(url);
-    } else {
-        open_browser_url("http://127.0.0.1:48100/shell/");
-    }
-}
-
-/* Gracefully stops the supervised `patchscreen hub` child via SIGINT -> SIGTERM -> SIGKILL. */
-static void terminate_hub_child(void) {
-    pid_t pid = (pid_t)g_child_pid;
-    if (pid <= 0) {
-        return;
-    }
-    g_child_pid = 0;
-
-    int status = 0;
-    pid_t r = waitpid(pid, &status, WNOHANG);
-    if (r == pid || (r < 0 && errno == ECHILD)) {
-        return;
-    }
-
-    /* Send SIGINT first so tokio::signal::ctrl_c() performs graceful Axum/mDNS/SQLite shutdown. */
-    kill(pid, SIGINT);
-    for (int i = 0; i < 60; ++i) {
-        usleep(25000);
-        r = waitpid(pid, &status, WNOHANG);
-        if (r == pid || (r < 0 && errno == ECHILD)) {
-            return;
-        }
-    }
-
-    kill(pid, SIGTERM);
-    for (int i = 0; i < 20; ++i) {
-        usleep(25000);
-        r = waitpid(pid, &status, WNOHANG);
-        if (r == pid || (r < 0 && errno == ECHILD)) {
-            return;
-        }
-    }
-
-    kill(pid, SIGKILL);
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-}
-
-static void tty_signal_handler(int sig) {
-    (void)sig;
-    g_stop_requested = 1;
-    pid_t pid = (pid_t)g_child_pid;
-    if (pid > 0) {
-        kill(pid, SIGINT);
-    }
-}
-
-@interface PatchScreenAppDelegate : NSObject <NSApplicationDelegate>
-@end
-
-@implementation PatchScreenAppDelegate
-
-- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)flag {
-    (void)sender;
-    (void)flag;
-    open_authenticated_hub_in_browser(g_patchscreen_bin);
-    return NO;
-}
-
-- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    (void)sender;
-    terminate_hub_child();
-    return NSTerminateNow;
-}
-
-- (void)applicationWillTerminate:(NSNotification *)notification {
-    (void)notification;
-    terminate_hub_child();
-}
-
-@end
-
-int main(int argc, char **argv) {
-    char exe_buf[PATH_MAX];
-    uint32_t exe_size = (uint32_t)sizeof(exe_buf);
-    if (_NSGetExecutablePath(exe_buf, &exe_size) != 0) {
-        fprintf(stderr, "[PatchScreen] failed to resolve executable path\n");
-        return 1;
-    }
-
-    char resolved_exe[PATH_MAX];
-    if (!realpath(exe_buf, resolved_exe)) {
-        strncpy(resolved_exe, exe_buf, sizeof(resolved_exe) - 1);
-        resolved_exe[sizeof(resolved_exe) - 1] = '\0';
-    }
-
-    char dir_copy[PATH_MAX];
-    strncpy(dir_copy, resolved_exe, sizeof(dir_copy) - 1);
-    dir_copy[sizeof(dir_copy) - 1] = '\0';
-    char *macos_dir = dirname(dir_copy);
-
-    char resources_dir[PATH_MAX];
-    char ui_dir[PATH_MAX];
-    char profiles_dir[PATH_MAX];
-    snprintf(g_patchscreen_bin, sizeof(g_patchscreen_bin), "%s/patchscreen", macos_dir);
-    snprintf(resources_dir, sizeof(resources_dir), "%s/../Resources", macos_dir);
-    snprintf(ui_dir, sizeof(ui_dir), "%s/ui", resources_dir);
-    snprintf(profiles_dir, sizeof(profiles_dir), "%s/profiles", resources_dir);
-
-    /* Ignore macOS LaunchServices legacy `-psn_*` argument; forward genuine CLI subcommands. */
-    int has_cli_args = (argc > 1 && !(argc == 2 && strncmp(argv[1], "-psn_", 5) == 0));
-    if (has_cli_args) {
-        char cwd_buf[PATH_MAX];
-        if (getcwd(cwd_buf, sizeof(cwd_buf)) && strcmp(cwd_buf, "/") == 0) {
-            (void)chdir(resources_dir);
-        }
-        argv[0] = g_patchscreen_bin;
-        execv(g_patchscreen_bin, argv);
-        perror("[PatchScreen] execv patchscreen failed");
-        return 1;
-    }
-
-    redirect_logs_if_gui_launch();
-    (void)chdir(resources_dir);
-
-    /* If Hub is already listening on 127.0.0.1:48100, open the authenticated pairing URL and exit. */
-    if (hub_port_is_listening(48100)) {
-        open_authenticated_hub_in_browser(g_patchscreen_bin);
-        return 0;
-    }
-
-    char *hub_argv[] = {
-        g_patchscreen_bin,
-        "hub",
-        "--port",
-        "48100",
-        "--ui-dir",
-        ui_dir,
-        "--profiles-dir",
-        profiles_dir,
-        "--open",
-        NULL
-    };
-
-    pid_t child = 0;
-    int spawn_rc = posix_spawn(&child, g_patchscreen_bin, NULL, NULL, hub_argv, environ);
-    if (spawn_rc != 0) {
-        fprintf(stderr, "[PatchScreen] posix_spawn patchscreen hub failed: %s\n", strerror(spawn_rc));
-        return 1;
-    }
-    g_child_pid = child;
-
-    const char *no_gui = getenv("PATCHSCREEN_LAUNCHER_NO_GUI");
-    if (isatty(STDERR_FILENO) || (no_gui && no_gui[0] == '1')) {
-        struct sigaction sa;
-        memset(&sa, 0, sizeof(sa));
-        sa.sa_handler = tty_signal_handler;
-        sigemptyset(&sa.sa_mask);
-        sigaction(SIGINT, &sa, NULL);
-        sigaction(SIGTERM, &sa, NULL);
-
-        int status = 0;
-        while (waitpid(child, &status, 0) < 0) {
-            if (errno == EINTR) {
-                if (g_stop_requested) {
-                    terminate_hub_child();
-                    return 0;
-                }
-                continue;
-            }
-            break;
-        }
-        g_child_pid = 0;
-        return WIFEXITED(status) ? WEXITSTATUS(status) : 0;
-    }
-
-    @autoreleasepool {
-        NSApplication *app = [NSApplication sharedApplication];
-        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
-        PatchScreenAppDelegate *delegate = [[PatchScreenAppDelegate alloc] init];
-        [app setDelegate:delegate];
-
-        signal(SIGINT, SIG_IGN);
-        signal(SIGTERM, SIG_IGN);
-        dispatch_queue_t main_q = dispatch_get_main_queue();
-
-        dispatch_source_t sigint_src =
-            dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGINT, 0, main_q);
-        dispatch_source_set_event_handler(sigint_src, ^{
-            terminate_hub_child();
-            [app terminate:nil];
-        });
-        dispatch_resume(sigint_src);
-
-        dispatch_source_t sigterm_src =
-            dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, main_q);
-        dispatch_source_set_event_handler(sigterm_src, ^{
-            terminate_hub_child();
-            [app terminate:nil];
-        });
-        dispatch_resume(sigterm_src);
-
-        dispatch_source_t proc_src = dispatch_source_create(
-            DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)child, DISPATCH_PROC_EXIT, main_q);
-        if (proc_src) {
-            dispatch_source_set_event_handler(proc_src, ^{
-                int st = 0;
-                (void)waitpid(child, &st, WNOHANG);
-                g_child_pid = 0;
-                [app terminate:nil];
-            });
-            dispatch_resume(proc_src);
-        }
-
-        [app run];
-    }
-    terminate_hub_child();
-    return 0;
-}
-LAUNCHER_M
-
-BUNDLED_HUB="${APP_DIR}/Contents/MacOS/patchscreen"
+BUNDLED_HUB="${APP_DIR}/Contents/MacOS/patchscreen-hub"
 BUNDLED_LAUNCHER="${APP_DIR}/Contents/MacOS/PatchScreen"
+
+CLANG_FLAGS=(
+  -O2 -Wall -Wextra -fobjc-arc
+  "-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
+  -framework Cocoa
+)
+if [[ "${USE_SPARKLE}" -eq 1 ]]; then
+  CLANG_FLAGS+=(
+    -DPATCHSCREEN_USE_SPARKLE=1
+    -F "${SPARKLE_DIR}"
+    -framework Sparkle
+    -Wl,-rpath,@executable_path/../Frameworks
+  )
+fi
 
 if [[ "${MODE}" == "native" ]]; then
   build_hub_slice "${HOST_TRIPLE}"
   cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/patchscreen" "${BUNDLED_HUB}"
-  "${CLANG_BIN}" -O2 -Wall -Wextra -fobjc-arc \
-    "-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}" \
-    -framework Cocoa \
-    "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
+  "${CLANG_BIN}" "${CLANG_FLAGS[@]}" "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
 else
   if command -v rustup >/dev/null 2>&1; then
     INSTALLED_TARGETS="$(rustup target list --installed || true)"
@@ -532,17 +242,55 @@ else
     "${TARGET_DIR}/x86_64-apple-darwin/${PROFILE_DIR}/patchscreen" \
     -output "${BUNDLED_HUB}"
 
-  "${CLANG_BIN}" -O2 -Wall -Wextra -fobjc-arc \
-    -arch arm64 -arch x86_64 \
-    "-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}" \
-    -framework Cocoa \
-    "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
+  "${CLANG_BIN}" -arch arm64 -arch x86_64 "${CLANG_FLAGS[@]}" "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
 fi
 
 chmod +x "${BUNDLED_HUB}" "${BUNDLED_LAUNCHER}"
 
 # ---------------------------------------------------------------------------
-# Bundle clean-room static UI, profiles, panels, and controller templates
+# Embed Sparkle.framework & rewrite launcher load command
+# ---------------------------------------------------------------------------
+SPARKLE_VER_DIR=""
+if [[ "${USE_SPARKLE}" -eq 1 ]]; then
+  mkdir -p "${APP_DIR}/Contents/Frameworks"
+  cp -R "${SPARKLE_DIR}/Sparkle.framework" "${APP_DIR}/Contents/Frameworks/"
+
+  SPARKLE_BINARY="${APP_DIR}/Contents/Frameworks/Sparkle.framework/Versions/Current/Sparkle"
+  if [[ ! -f "${SPARKLE_BINARY}" ]]; then
+    SPARKLE_BINARY="$(find "${APP_DIR}/Contents/Frameworks/Sparkle.framework/Versions" -type f -name Sparkle -print -quit 2>/dev/null)"
+  fi
+  if [[ -z "${SPARKLE_BINARY}" || ! -f "${SPARKLE_BINARY}" ]]; then
+    echo "[build-macos-app] ERROR: Sparkle binary not found inside bundled framework" >&2
+    exit 1
+  fi
+  SPARKLE_VER_DIR="$(basename "$(dirname "${SPARKLE_BINARY}")")"
+
+  # If Versions/Current is a symlink, resolve the real version directory name (e.g. "B").
+  if [[ "${SPARKLE_VER_DIR}" == "Current" ]]; then
+    REAL_SPARKLE_BIN="$(cd "$(dirname "${SPARKLE_BINARY}")" && pwd -P)/Sparkle"
+    SPARKLE_VER_DIR="$(basename "$(dirname "${REAL_SPARKLE_BIN}")")"
+  fi
+
+  SPARKLE_DEP="$("${OTOOL_BIN}" -L "${BUNDLED_LAUNCHER}" | grep 'Sparkle.framework' | head -n 1 | awk '{print $1}')"
+  if [[ -z "${SPARKLE_DEP}" ]]; then
+    echo "[build-macos-app] ERROR: Sparkle.framework dependency not found in ${BUNDLED_LAUNCHER} load commands" >&2
+    exit 1
+  fi
+
+  TARGET_SPARKLE_DEP="@executable_path/../Frameworks/Sparkle.framework/Versions/${SPARKLE_VER_DIR}/Sparkle"
+  if [[ "${SPARKLE_DEP}" != "${TARGET_SPARKLE_DEP}" ]]; then
+    "${INSTALL_NAME_TOOL_BIN}" -change "${SPARKLE_DEP}" "${TARGET_SPARKLE_DEP}" "${BUNDLED_LAUNCHER}"
+  fi
+
+  if ! "${OTOOL_BIN}" -L "${BUNDLED_LAUNCHER}" | grep -qF "${TARGET_SPARKLE_DEP}"; then
+    echo "[build-macos-app] ERROR: launcher failed to resolve Sparkle load command to ${TARGET_SPARKLE_DEP}" >&2
+    exit 1
+  fi
+  echo "[build-macos-app] Verified Sparkle load command: ${TARGET_SPARKLE_DEP}"
+fi
+
+# ---------------------------------------------------------------------------
+# Bundle clean-room static UI, profiles, panels, controller templates & icon
 # ---------------------------------------------------------------------------
 for ui_sub in shell components stages showcase; do
   if [[ -d "${REPO_ROOT}/ui/${ui_sub}" ]]; then
@@ -556,51 +304,51 @@ if [[ -d "${REPO_ROOT}/controllers" ]]; then
   cp -R "${REPO_ROOT}/controllers/." "${APP_DIR}/Contents/Resources/controllers/"
 fi
 
+if [[ -f "${ICON_SRC}" ]]; then
+  cp "${ICON_SRC}" "${APP_DIR}/Contents/Resources/AppIcon.icns"
+fi
+
 # ---------------------------------------------------------------------------
-# Write Contents/Info.plist & PkgInfo
+# Render Contents/Info.plist from source-controlled template & write PkgInfo
 # ---------------------------------------------------------------------------
-cat > "${APP_DIR}/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-  <dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleDisplayName</key>
-    <string>PatchScreen</string>
-    <key>CFBundleExecutable</key>
-    <string>PatchScreen</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.patchscreen.app</string>
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-    <key>CFBundleName</key>
-    <string>PatchScreen</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>${APP_VERSION}</string>
-    <key>CFBundleVersion</key>
-    <string>${APP_VERSION}</string>
-    <key>CFBundleSupportedPlatforms</key>
-    <array>
-      <string>MacOSX</string>
-    </array>
-    <key>LSMinimumSystemVersion</key>
-    <string>${MACOSX_DEPLOYMENT_TARGET}</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSHumanReadableCopyright</key>
-    <string>PatchScreen Contributors (MIT OR Apache-2.0)</string>
-  </dict>
-</plist>
-PLIST
+python3 - "${PLIST_TEMPLATE}" "${APP_DIR}/Contents/Info.plist" \
+  "${APP_VERSION}" "${APP_BUILD}" "${MACOSX_DEPLOYMENT_TARGET}" \
+  "${SPARKLE_FEED_URL}" "${SPARKLE_PUBLIC_KEY}" <<'PYEOF'
+import sys
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+src, dst, ver, build, min_os, feed_url, pub_key = sys.argv[1:8]
+text = Path(src).read_text(encoding="utf-8")
+replacements = {
+    "__APP_VERSION__": escape(ver),
+    "__APP_BUILD__": escape(build),
+    "__MIN_MACOS__": escape(min_os),
+    "__SU_FEED_URL__": escape(feed_url),
+    "__SU_PUBLIC_ED_KEY__": escape(pub_key),
+}
+for token, value in replacements.items():
+    text = text.replace(token, value)
+Path(dst).write_text(text, encoding="utf-8")
+PYEOF
+
+if [[ -f "${APP_DIR}/Contents/Resources/AppIcon.icns" ]]; then
+  "${PLUTIL_BIN}" -insert CFBundleIconFile -string "AppIcon" "${APP_DIR}/Contents/Info.plist"
+fi
+
 printf "APPL????" > "${APP_DIR}/Contents/PkgInfo"
 
 "${PLUTIL_BIN}" -lint "${APP_DIR}/Contents/Info.plist"
 
+# Stale-bundle guard: packaged Info.plist version must match requested APP_VERSION.
+PACKAGED_VERSION="$("${PLUTIL_BIN}" -extract CFBundleShortVersionString raw "${APP_DIR}/Contents/Info.plist")"
+if [[ "${PACKAGED_VERSION}" != "${APP_VERSION}" ]]; then
+  echo "[build-macos-app] ERROR: packaged version (${PACKAGED_VERSION}) != requested version (${APP_VERSION})" >&2
+  exit 1
+fi
+
 # ---------------------------------------------------------------------------
-# Verify Mach-O slices, deployment target load commands, and ad-hoc signature
+# Verify Mach-O slices & deployment target load commands
 # ---------------------------------------------------------------------------
 for mach_bin in "${BUNDLED_LAUNCHER}" "${BUNDLED_HUB}"; do
   INFO_OUT="$("${LIPO_BIN}" -info "${mach_bin}")"
@@ -618,10 +366,66 @@ for mach_bin in "${BUNDLED_LAUNCHER}" "${BUNDLED_HUB}"; do
   fi
 done
 
-echo "[build-macos-app] Ad-hoc signing ${APP_DIR} ..."
-"${CODESIGN_BIN}" --force -s - "${BUNDLED_HUB}"
-"${CODESIGN_BIN}" --force --deep -s - "${APP_DIR}"
+# ---------------------------------------------------------------------------
+# Strip extended attributes & sign strictly inside-out (ZERO `|| true`)
+# ---------------------------------------------------------------------------
+echo "[build-macos-app] Stripping extended attributes ..."
+xattr -cr "${APP_DIR}"
+
+sign_item() {
+  local target_path="$1"
+  if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+    "${CODESIGN_BIN}" --force -s - "${target_path}"
+  else
+    "${CODESIGN_BIN}" --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${target_path}"
+  fi
+}
+
+echo "[build-macos-app] Signing inside-out (identity: ${SIGN_IDENTITY}) ..."
+# 1. Helper Hub binary
+sign_item "${BUNDLED_HUB}"
+
+# 2. Embedded Sparkle.framework nested helpers (inside-out)
+if [[ "${USE_SPARKLE}" -eq 1 && -d "${APP_DIR}/Contents/Frameworks/Sparkle.framework" ]]; then
+  SPARKLE_VER_PATH="${APP_DIR}/Contents/Frameworks/Sparkle.framework/Versions/${SPARKLE_VER_DIR}"
+  for nested in \
+    "${SPARKLE_VER_PATH}/XPCServices/Installer.xpc" \
+    "${SPARKLE_VER_PATH}/XPCServices/Downloader.xpc" \
+    "${SPARKLE_VER_PATH}/Autoupdate" \
+    "${SPARKLE_VER_PATH}/Updater.app"; do
+    if [[ -e "${nested}" ]]; then
+      echo "  signing nested: ${nested}"
+      sign_item "${nested}"
+    fi
+  done
+  echo "  signing framework: ${APP_DIR}/Contents/Frameworks/Sparkle.framework"
+  sign_item "${APP_DIR}/Contents/Frameworks/Sparkle.framework"
+fi
+
+# 3. Outer application bundle (NO --deep for Developer ID signing!)
+if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+  "${CODESIGN_BIN}" --force -s - "${APP_DIR}"
+else
+  "${CODESIGN_BIN}" --force --options runtime --timestamp \
+    --entitlements "${ENTITLEMENTS}" \
+    --sign "${SIGN_IDENTITY}" \
+    "${APP_DIR}"
+fi
+
+# 4. Strict verification + distinct-binary & CLI-forwarding guard (catches case-insensitive APFS collisions)
+if [[ "${BUNDLED_HUB}" -ef "${BUNDLED_LAUNCHER}" ]]; then
+  echo "[build-macos-app] ERROR: bundled hub and launcher resolve to the same file (${BUNDLED_HUB})" >&2
+  exit 1
+fi
 "${CODESIGN_BIN}" --verify --deep --strict "${APP_DIR}"
+"${CODESIGN_BIN}" -dv --verbose=2 "${APP_DIR}" 2>&1 | grep -E "(Authority|TeamIdentifier|Signature|Format)" || true
+
+LAUNCHER_VER_OUT="$("${BUNDLED_LAUNCHER}" --version)"
+echo "[build-macos-app] CLI passthrough check: ${LAUNCHER_VER_OUT}"
+if [[ "${LAUNCHER_VER_OUT}" != "patchscreen "* ]]; then
+  echo "[build-macos-app] ERROR: unexpected launcher --version output: ${LAUNCHER_VER_OUT}" >&2
+  exit 1
+fi
 
 echo "[build-macos-app] Success! Assembled ${APP_DIR}"
 ls -la "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"

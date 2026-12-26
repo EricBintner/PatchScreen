@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>PatchScreen Updates</title>
+    <link>https://ericbintner.github.io/PatchScreen/appcast.xml</link>
+    <description>Updates for PatchScreen (macOS Universal 2)</description>
+    <language>en</language>
+
+    <!-- TEMPLATE: Copy this <item> block into docs/appcast.xml for each release, newest first -->
+    <item>
+      <title>PatchScreen X.Y.Z</title>
+      <description><![CDATA[
+        <h2>PatchScreen X.Y.Z</h2>
+        <ul>
+          <li>Release notes here</li>
+        </ul>
+      ]]></description>
+      <pubDate>REPLACE_WITH_RFC2822_DATE</pubDate>
+      <sparkle:version>REPLACE_WITH_BUILD_NUMBER</sparkle:version>
+      <sparkle:shortVersionString>X.Y.Z</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>10.15</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://github.com/EricBintner/PatchScreen/releases/download/vX.Y.Z/PatchScreen_vX.Y.Z.dmg"
+        length="REPLACE_WITH_FILE_SIZE_BYTES"
+        type="application/octet-stream"
+        sparkle:edSignature="REPLACE_WITH_EDDSA_SIGNATURE"
+      />
+    </item>
+
+  </channel>
+</rss>

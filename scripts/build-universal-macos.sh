@@ -3,7 +3,7 @@
 #
 # Modes:
 #   ./scripts/build-universal-macos.sh --check   # Validate toolchain + print MACOSX_DEPLOYMENT_TARGET (exit 0)
-#   ./scripts/build-universal-macos.sh --native  # Build & ad-hoc sign native host slice only
+#   ./scripts/build-universal-macos.sh --native  # Build & sign native host slice only
 #   ./scripts/build-universal-macos.sh           # Full Universal 2 (`aarch64` + `x86_64`) build, lipo, verify & sign
 set -euo pipefail
 
@@ -13,6 +13,10 @@ PROFILE="${PATCHSCREEN_UNIVERSAL_PROFILE:-release}"
 TARGET_DIR="${PATCHSCREEN_UNIVERSAL_TARGET_DIR:-${REPO_ROOT}/target/macos-universal-build}"
 OUT_DIR="${PATCHSCREEN_UNIVERSAL_OUT_DIR:-${REPO_ROOT}/target/universal}"
 PLIST_SRC="${REPO_ROOT}/plugins/patchscreen-bridge/Info.auv2.plist"
+DEFAULT_VERSION="$(awk -F'"' '/^version *= *"/ { print $2; exit }' "${REPO_ROOT}/Cargo.toml")"
+APP_VERSION="${PATCHSCREEN_APP_VERSION:-${DEFAULT_VERSION:-0.1.0}}"
+APP_BUILD="${PATCHSCREEN_APP_BUILD:-${APP_VERSION}}"
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 
 MODE="universal"
 for arg in "$@"; do
@@ -31,10 +35,15 @@ for arg in "$@"; do
 Usage: ./scripts/build-universal-macos.sh [--check | --native | --universal]
 
 Options:
-  --check      Validate rustc, clang, lipo, otool, codesign & print MACOSX_DEPLOYMENT_TARGET
+  --check      Validate rustc, clang, lipo, otool, codesign, plutil & print MACOSX_DEPLOYMENT_TARGET
   --native     Compile and package native macOS host architecture slice
   --universal  Compile aarch64-apple-darwin + x86_64-apple-darwin, merge via lipo -create,
-               verify with lipo -info + otool -l, and ad-hoc codesign (default)
+               verify with lipo -info + otool -l, and codesign (default)
+
+Environment:
+  PATCHSCREEN_APP_VERSION  Bundle CFBundleShortVersionString (default: Cargo.toml version)
+  PATCHSCREEN_APP_BUILD    Bundle CFBundleVersion (default: PATCHSCREEN_APP_VERSION)
+  SIGN_IDENTITY            Signing identity (default: "-" for ad-hoc)
 EOF
       exit 0
       ;;
@@ -66,6 +75,7 @@ CLANG_BIN="$(resolve_tool clang)"
 LIPO_BIN="$(resolve_tool lipo)"
 OTOOL_BIN="$(resolve_tool otool)"
 CODESIGN_BIN="$(resolve_tool codesign)"
+PLUTIL_BIN="$(resolve_tool plutil)"
 
 if [[ ! -f "${PLIST_SRC}" ]]; then
   echo "[build-universal-macos] ERROR: missing AUv2 plist at ${PLIST_SRC}" >&2
@@ -82,7 +92,10 @@ echo "  clang    : ${CLANG_BIN}"
 echo "  lipo     : ${LIPO_BIN}"
 echo "  otool    : ${OTOOL_BIN}"
 echo "  codesign : ${CODESIGN_BIN}"
+echo "  plutil   : ${PLUTIL_BIN}"
 echo "  host     : ${HOST_TRIPLE}"
+echo "  version  : ${APP_VERSION} (${APP_BUILD})"
+echo "  signing  : ${SIGN_IDENTITY}"
 
 if [[ "${MODE}" == "check" ]]; then
   if command -v rustup >/dev/null 2>&1; then
@@ -113,6 +126,29 @@ build_target_slice() {
   else
     "${CARGO_BIN}" build -p patchscreen-hub -p patchscreen-bridge --target "${triple}" --target-dir "${TARGET_DIR}"
   fi
+}
+
+sign_mach_binary() {
+  local bin_path="$1"
+  if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+    "${CODESIGN_BIN}" --force -s - "${bin_path}"
+  else
+    "${CODESIGN_BIN}" --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${bin_path}"
+  fi
+}
+
+sign_bundle() {
+  local bundle_path="$1"
+  local inner_bin="${bundle_path}/Contents/MacOS/PatchScreenBridge"
+  xattr -cr "${bundle_path}"
+  if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+    "${CODESIGN_BIN}" --force -s - "${inner_bin}"
+    "${CODESIGN_BIN}" --force --deep -s - "${bundle_path}"
+  else
+    "${CODESIGN_BIN}" --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${inner_bin}"
+    "${CODESIGN_BIN}" --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" "${bundle_path}"
+  fi
+  "${CODESIGN_BIN}" --verify --deep --strict "${bundle_path}"
 }
 
 rm -rf "${OUT_DIR}/patchscreen" \
@@ -175,9 +211,9 @@ write_generic_plist() {
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>0.1.0</string>
+    <string>${APP_BUILD}</string>
     <key>CFBundleSupportedPlatforms</key>
     <array>
       <string>MacOSX</string>
@@ -205,7 +241,14 @@ AU_DIR="${OUT_DIR}/PatchScreenBridge.component"
 mkdir -p "${AU_DIR}/Contents/MacOS"
 cp "${MERGED_DYLIB}" "${AU_DIR}/Contents/MacOS/PatchScreenBridge"
 cp "${PLIST_SRC}" "${AU_DIR}/Contents/Info.plist"
+"${PLUTIL_BIN}" -replace CFBundleShortVersionString -string "${APP_VERSION}" "${AU_DIR}/Contents/Info.plist"
+"${PLUTIL_BIN}" -replace CFBundleVersion -string "${APP_BUILD}" "${AU_DIR}/Contents/Info.plist"
+"${PLUTIL_BIN}" -replace LSMinimumSystemVersion -string "${MACOSX_DEPLOYMENT_TARGET}" "${AU_DIR}/Contents/Info.plist"
 printf "BNDL????" > "${AU_DIR}/Contents/PkgInfo"
+
+for bundle in "${CLAP_DIR}" "${VST3_DIR}" "${AU_DIR}"; do
+  "${PLUTIL_BIN}" -lint "${bundle}/Contents/Info.plist"
+done
 
 # ---------------------------------------------------------------------------
 # Verify Mach-O slices & deployment target load commands (`lipo -info` + `otool -l`)
@@ -227,16 +270,16 @@ for mach_bin in "${MERGED_HUB}" "${CLAP_DIR}/Contents/MacOS/PatchScreenBridge"; 
 done
 
 # ---------------------------------------------------------------------------
-# Ad-hoc codesign (strictly WITHOUT --timestamp for local ad-hoc signing)
+# Codesign (ad-hoc without --timestamp, or Developer ID inside-out w/ hardened runtime)
 # ---------------------------------------------------------------------------
-echo "[build-universal-macos] Ad-hoc signing ${MERGED_HUB} ..."
-"${CODESIGN_BIN}" --force -s - "${MERGED_HUB}"
+xattr -c "${MERGED_HUB}" 2>/dev/null || true
+echo "[build-universal-macos] Signing ${MERGED_HUB} (identity: ${SIGN_IDENTITY}) ..."
+sign_mach_binary "${MERGED_HUB}"
 "${CODESIGN_BIN}" --verify --strict "${MERGED_HUB}"
 
 for bundle in "${CLAP_DIR}" "${VST3_DIR}" "${AU_DIR}"; do
-  echo "[build-universal-macos] Ad-hoc signing ${bundle} ..."
-  "${CODESIGN_BIN}" --force --deep -s - "${bundle}"
-  "${CODESIGN_BIN}" --verify --deep --strict "${bundle}"
+  echo "[build-universal-macos] Signing ${bundle} (identity: ${SIGN_IDENTITY}) ..."
+  sign_bundle "${bundle}"
 done
 
 echo "[build-universal-macos] Success! Artifacts written to ${OUT_DIR}:"
