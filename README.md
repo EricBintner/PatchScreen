@@ -17,7 +17,7 @@ Core desktop apps, DAW plugins, and browser control remain **free and open sourc
 | :--- | :---: | :--- |
 | **Desktop Hub + DAW Bridge** (`macOS Universal 2`, `Windows`, `Linux / Raspberry Pi`) | **Free & Open Source** (`MIT OR Apache-2.0`) | Build from source today; free prebuilt installers & GitHub Releases (`PatchScreen.app` + AUv2/VST3/CLAP) coming soon after hardware/DAW sign-off (`H1`/`H2`). |
 | **Browser Control Surface** (`Safari 12+`, Chrome, Firefox, vintage `iOS 12+` iPads) | **Free Forever** | Served locally by the Hub over Wi-Fi/Ethernet. Zero install, zero WebMIDI, zero cloud. |
-| **Native Tablet Companion Apps** (`iPadOS` first, then `Android`) | **Optional `$9.99` one-time** *(no subscription)* | Coming soon — dedicated fullscreen companion adding 1-tap local Hub discovery (Bonjour/mDNS), screen wake-lock, persistent pairing, and tactile haptics while supporting development. |
+| **Native Tablet Apps** (`iPadOS` first, then `Android`) | **Optional `$9.99` one-time** *(no subscription)* | Coming soon (**Dual-Mode V1**) — works **wirelessly** with your Desktop Hub (1-tap Bonjour/mDNS discovery, fullscreen, wake-lock, persistent pairing, haptics) **or standalone** via a class-compliant USB-to-5-pin-DIN MIDI cable directly into your vintage synth (no computer required). |
 
 ## Repository Structure
 
