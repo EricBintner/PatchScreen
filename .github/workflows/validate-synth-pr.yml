@@ -88,7 +88,7 @@ jobs:
       - name: Audit Cargo advisories, licenses, and banned crates (deny.toml)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          arguments: advisories licenses bans
+          command-arguments: advisories licenses bans
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
