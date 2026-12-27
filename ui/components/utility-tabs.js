@@ -512,6 +512,9 @@
         '<h3 class="sm-section-title">Import Backup</h3>' +
         '<p class="sm-section-sub">Choose a PatchScreen backup (.json) or paste backup data below.</p>' +
         '<textarea class="sm-text-input sm-import-textarea" data-sm-import-json="1" data-sm-keep-focus="1" rows="5" placeholder="Paste backup JSON here…">' + escapeHtml(uiState.importDraft || '') + '</textarea>' +
+        (uiState.importError
+          ? '<p class="sm-import-error" role="alert">' + escapeHtml(uiState.importError) + '</p>'
+          : '') +
         '<div class="sm-save-actions">' +
         '<button type="button" class="sm-btn sm-btn-primary" data-sm-import-commit="1">Import Backup</button>' +
         '<button type="button" class="sm-btn sm-btn-ghost" data-sm-import-cancel="1">Cancel</button>' +
@@ -1604,6 +1607,7 @@
     if (importToggleBtn) {
       importToggleBtn.addEventListener('click', function () {
         state.importOpen = !state.importOpen;
+        state.importError = '';
         notify();
       });
     }
@@ -1619,11 +1623,17 @@
     if (importCommitBtn) {
       importCommitBtn.addEventListener('click', function () {
         var raw = importArea ? importArea.value : (state.importDraft || '');
-        if (typeof store.importBackup === 'function') {
+        state.importDraft = raw;
+        if (!String(raw).replace(/\s+/g, '')) {
+          state.importError = 'Paste backup data or choose a backup file first.';
+        } else if (typeof store.importBackup === 'function') {
           var res = store.importBackup(raw);
           if (res && res.ok) {
             state.importOpen = false;
             state.importDraft = '';
+            state.importError = '';
+          } else {
+            state.importError = (res && res.error) || 'This backup could not be imported.';
           }
         }
         notify();
@@ -1634,6 +1644,7 @@
     if (importCancelBtn) {
       importCancelBtn.addEventListener('click', function () {
         state.importOpen = false;
+        state.importError = '';
         notify();
       });
     }

@@ -1169,7 +1169,7 @@
       return '<div class="sm-pr-cell sm-pr-cell-' + esc(cType) + '"' + (colStyle ? ' style="' + colStyle + '"' : '') + '>' + inner + '</div>';
     }
 
-    function renderSection(secSpec, store, synth, themeId) {
+    function renderSection(secSpec, store, synth, themeId, parentCols) {
       var C = SM.Components || {};
       var sId = secSpec.id || 'sec';
       var sType = secSpec.type || 'section';
@@ -1206,12 +1206,12 @@
           var tabInner = '';
           var tSecs = Array.isArray(tab.sections) ? tab.sections : [];
           for (var ts = 0; ts < tSecs.length; ts++) {
-            tabInner += renderSection(tSecs[ts], store, synth, themeId);
+            tabInner += renderSection(tSecs[ts], store, synth, themeId, 12);
           }
           bodiesMap[tab.id] = '<div class="sm-pr-tab-sections" style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-gap:10px;">' + tabInner + '</div>';
         }
         return C.renderTabGroupHtml
-          ? C.renderTabGroupHtml(secSpec, currentTabId, bodiesMap, { themeId: themeId })
+          ? C.renderTabGroupHtml(secSpec, currentTabId, bodiesMap, { themeId: themeId, parentCols: parentCols })
           : ('<div class="sm-pr-chassis-slot" style="' + gridStyle + '">' + (bodiesMap[currentTabId] || '') + '</div>');
       }
 
@@ -1226,7 +1226,7 @@
       }
 
       return C.renderSectionFrameHtml
-        ? C.renderSectionFrameHtml(secSpec, controlsHtml, { collapsed: isCollapsed, themeId: themeId })
+        ? C.renderSectionFrameHtml(secSpec, controlsHtml, { collapsed: isCollapsed, themeId: themeId, parentCols: parentCols })
         : (
           '<div class="sm-pr-chassis-slot" style="' + gridStyle + '">' +
             '<section class="sm-pr-section" data-sm-sec-id="' + esc(sId) + '">' +
@@ -1476,7 +1476,7 @@
       html += '<div class="sm-pr-chassis" style="display:grid;grid-template-columns:repeat(' + cols + ',minmax(0,1fr));grid-gap:12px;">';
       var sections = Array.isArray(panelSpec.sections) ? panelSpec.sections : [];
       for (var s = 0; s < sections.length; s++) {
-        html += renderSection(sections[s], store, synth, themeId);
+        html += renderSection(sections[s], store, synth, themeId, cols);
       }
       html += '</div>';
 

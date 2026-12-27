@@ -1,6 +1,7 @@
 //! Unified `patchscreen` CLI (`clap`): `hub`, `profile test`, `profile sim`, `token`, `dump`, `midi`.
 
 use std::collections::BTreeMap;
+use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
@@ -202,6 +203,15 @@ pub struct TokenArgs {
     /// Hub port when used with --url.
     #[arg(long, default_value_t = DEFAULT_PORT)]
     pub port: u16,
+    /// Print nothing and exit non-zero unless the listener on --host/--port proves it holds this
+    /// token (GET /v1/hub/proof). Used by the macOS launcher so a pairing URL is never opened
+    /// against some other program that happens to occupy the Hub port.
+    #[arg(long = "verify-hub")]
+    pub verify_hub: bool,
+    /// Replace the token with a new one first (use after a token was exposed, e.g. in a shared
+    /// log). Restart the Hub and re-pair every screen afterwards; the old token stops working.
+    #[arg(long)]
+    pub rotate: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -1194,13 +1204,89 @@ pub fn run_controller_test_cmd(
 
 pub fn run_token_cmd(args: TokenArgs) -> Result<(), String> {
     let path = args.token_file.unwrap_or_else(default_token_path);
+    if args.rotate {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("failed to remove {}: {e}", path.display())),
+        }
+        eprintln!(
+            "[patchscreen] token rotated at {}; restart the Hub and re-pair your screens",
+            path.display()
+        );
+    }
     let token = load_or_create_token(&path).map_err(|e| e.to_string())?;
+    if args.verify_hub {
+        verify_hub_listener(&args.host, args.port, &token, std::time::Duration::from_secs(2))?;
+    }
     if args.url {
         println!("{}", format_pairing_url(&args.host, args.port, &args.inst, &token));
     } else {
         println!("{token}");
     }
     Ok(())
+}
+
+/// Challenges whatever listens on `host:port` to prove it holds `token` (see
+/// `patchscreen_core::hub_proof`). `Ok` only for a correct proof; a closed port, a timeout, an
+/// older Hub without the endpoint and a wrong answer are all errors.
+pub fn verify_hub_listener(
+    host: &str,
+    port: u16,
+    token: &str,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    use patchscreen_core::hub_proof::{
+        HUB_PROOF_PATH, extract_proof_from_json, proof_nonce_from_bytes, verify_hub_proof,
+    };
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, ToSocketAddrs};
+
+    let connect_host = match host.trim().trim_start_matches('[').trim_end_matches(']') {
+        "" | "0.0.0.0" | "::" => "127.0.0.1",
+        other => other,
+    };
+    let not_hub = |why: &str| {
+        format!("{connect_host}:{port} did not prove it is this PatchScreen Hub ({why})")
+    };
+    let addr = (connect_host, port)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addrs| addrs.next())
+        .ok_or_else(|| not_hub("address did not resolve"))?;
+    let mut stream =
+        TcpStream::connect_timeout(&addr, timeout).map_err(|e| not_hub(&e.to_string()))?;
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+
+    let nonce = proof_nonce_from_bytes(&rand::random::<[u8; 16]>());
+    let host_hdr = if connect_host.contains(':') {
+        format!("[{connect_host}]:{port}")
+    } else {
+        format!("{connect_host}:{port}")
+    };
+    let req = format!(
+        "GET {HUB_PROOF_PATH}?nonce={nonce} HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n"
+    );
+    stream
+        .write_all(req.as_bytes())
+        .map_err(|e| not_hub(&e.to_string()))?;
+    // The genuine answer is a few hundred bytes; never buffer more from an unknown listener.
+    let mut raw = Vec::new();
+    let _ = stream.take(16 * 1024).read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw);
+    let (head, body) = text
+        .split_once("\r\n\r\n")
+        .ok_or_else(|| not_hub("no HTTP response"))?;
+    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+        return Err(not_hub("no proof endpoint; is an older Hub or another program on this port?"));
+    }
+    let proof = extract_proof_from_json(body).ok_or_else(|| not_hub("malformed proof"))?;
+    if verify_hub_proof(token, &nonce, proof) {
+        Ok(())
+    } else {
+        Err(not_hub("wrong proof; it does not hold this token"))
+    }
 }
 
 pub fn run_dump_cmd(args: DumpArgs) -> Result<(), String> {
@@ -1450,8 +1536,17 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         "[patchscreen] listening on http://{local_addr} | midi virtual: {} | hw: {midi_summary}",
         midi.virtual_port_name
     );
-    eprintln!("[patchscreen] pair {}: {pair_inst_url}", primary_inst_id);
-    eprintln!("[patchscreen] pair follow: {pair_follow_url}");
+    // The pairing URLs carry the long-lived Hub token. Print them only to an interactive
+    // terminal: when stderr is a file or pipe (e.g. the macOS launcher's hub.log) they would be
+    // persisted, and logs get attached to bug reports.
+    if std::io::stderr().is_terminal() {
+        eprintln!("[patchscreen] pair {}: {pair_inst_url}", primary_inst_id);
+        eprintln!("[patchscreen] pair follow: {pair_follow_url}");
+    } else {
+        eprintln!(
+            "[patchscreen] pairing URLs withheld from this log (they contain the Hub token); run `patchscreen token --url` to print one"
+        );
+    }
     eprintln!(
         "[patchscreen] daw bridge: auto-reads {} (zero config in Logic Pro / Reason)",
         token_path.display()

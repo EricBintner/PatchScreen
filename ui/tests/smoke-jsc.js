@@ -768,6 +768,10 @@ demoStore.setUtilityTab('patches');
 var impHtml = SM.Components.renderUtilityHtml(demoStore, {});
 assert(impHtml.indexOf('<img src=x>') === -1, 'XSS escaped in imported patch name');
 assert(impHtml.indexOf('&lt;img src=x&gt;') !== -1, 'HTML entities escaped in imported patch name');
+var impErrHtml = SM.Components.renderUtilityHtml(demoStore, { importOpen: true, importDraft: '{bad', importError: 'Invalid <b>JSON</b> backup file.' });
+assert(impErrHtml.indexOf('class="sm-import-error" role="alert"') !== -1, 'import dialog renders the error as an alert');
+assert(impErrHtml.indexOf('Invalid &lt;b&gt;JSON&lt;/b&gt; backup file.') !== -1, 'import error text is escaped');
+assert(SM.Components.renderUtilityHtml(demoStore, { importOpen: true }).indexOf('sm-import-error') === -1, 'no error block without an error');
 assert(impHtml.indexOf('data-sm-util-delete=') !== -1, 'Delete button shown on user copy');
 assert(impHtml.indexOf('data-sm-export-json=') !== -1, 'Export JSON button shown');
 assert(impHtml.indexOf('data-sm-import-toggle=') !== -1, 'Import JSON button shown');
@@ -1358,6 +1362,18 @@ fetch = undefined;
   assert(typeof C.bindTabGroups === 'function', 'bindTabGroups loaded');
   assert(typeof C.updateDisplaysLive === 'function', 'updateDisplaysLive loaded');
   assert(typeof C.updateBasicControlLive === 'function', 'updateBasicControlLive loaded');
+
+  /* Narrow-screen rack reflow: frames wider than half the rack are marked so
+     they keep a full row, and each body carries its column count for CSS. */
+  var fullSec = C.renderSectionFrameHtml({ id: 'full', colSpan: 12, grid: { cols: 9 } }, '');
+  var halfSec = C.renderSectionFrameHtml({ id: 'half', colSpan: 6, grid: { cols: 4 } }, '');
+  assert(fullSec.indexOf('sm-hw-section sm-hw-sec-accent-neutral sm-hw-wide') !== -1, '12-of-12 section is marked wide');
+  assert(halfSec.indexOf('sm-hw-wide') === -1, '6-of-12 section is not marked wide');
+  assert(fullSec.indexOf('--sm-sec-cols:9;') !== -1, 'section body exposes its column count');
+  assert(C.renderSectionFrameHtml({ id: 'half24', colSpan: 12 }, '', { parentCols: 24 }).indexOf('sm-hw-wide') === -1, '12-of-24 section is not marked wide');
+  var oneTab = [{ id: 't1', label: 'One' }];
+  assert(C.renderTabGroupHtml({ id: 'tgFull', colSpan: 12, tabs: oneTab }, 't1', {}).indexOf('class="sm-hw-tab-group sm-hw-wide"') !== -1, '12-of-12 tab group is marked wide');
+  assert(C.renderTabGroupHtml({ id: 'tgHalf', colSpan: 6, tabs: oneTab }, 't1', {}).indexOf('class="sm-hw-tab-group"') !== -1, '6-of-12 tab group is not marked wide');
 
   var kStyles = ['skirted', 'pointer', 'miniknob', 'encoder'];
   var kModes = ['unipolar', 'bipolar', 'stepped'];
@@ -2970,6 +2986,35 @@ fetch = undefined;
   assertEq(impDriftRes.imported_views, 1, 'P1-8 jv-1080 view restored into userPanelsBySynth.jv1080');
   assertEq(remStore.getSynthSettings('jv1080').sysex_device_id, 21, 'P1-8 jv1080 device_id=21 hydrated from jv-1080');
   assertEq(remStore.getPanel('jv1080').id, 'custom.jv1080.view', 'P1-8 jv1080 custom view active');
+  assertEq(impDriftRes.hub_sync, true, 'importBackup reports that the Hub was asked to import');
+  assertEq(remStore.getToast().message, 'Imported 1 patch', 'success toast only after the Hub accepted the bundle');
+  assert(remStore.getToast().kind !== 'warn', 'accepted import is not a warning');
+
+  /* A Hub that rejects POST /v1/import must not be reported as a successful import. */
+  (function () {
+    var okFetch = fetch;
+    fetch = function (url, init) {
+      if (String(url).indexOf('/v1/import') !== -1) {
+        var errBody = { type: 'error', code: 'INVALID_SCHEMA', message: 'bundle rejected' };
+        return syncProm({
+          ok: false,
+          status: 400,
+          json: function () { return syncProm(errBody); },
+          text: function () { return syncProm(JSON.stringify(errBody)); }
+        });
+      }
+      return okFetch(url, init);
+    };
+    window.fetch = fetch;
+    var rejectedRes = remStore.importBackup(hubJsonBackupOut.json);
+    assertEq(rejectedRes.ok, true, 'local import still succeeds when the Hub rejects the bundle');
+    var rejToast = remStore.getToast();
+    assertEq(rejToast.kind, 'warn', 'Hub rejection surfaces as a warning toast');
+    assert(rejToast.message.indexOf('on this screen only') !== -1, 'toast says the import is local only');
+    assert(rejToast.message.indexOf('bundle rejected') !== -1, 'toast carries the Hub error message');
+    fetch = okFetch;
+    window.fetch = okFetch;
+  })();
 
   /* P1-3: Controller page POST /v1/controllers/event & PUT /controller-maps/{map_id} */
   capturedHttp = [];
@@ -3527,6 +3572,38 @@ assert(showcaseHtml.indexOf('controls-basic.js') !== -1, 'ui/showcase/index.html
 assert(showcaseHtml.indexOf('controls-display.js') !== -1, 'ui/showcase/index.html loads controls-display.js');
 assert(showcaseHtml.indexOf('panel-editor.js') !== -1, 'ui/showcase/index.html loads panel-editor.js');
 assert(showcaseHtml.indexOf('panel-renderer.js') !== -1, 'ui/showcase/index.html loads panel-renderer.js');
+
+/* ---------- ?ws= / ?hub= overrides never carry the pairing token off-host ---------- */
+(function () {
+  var savedLoc = window.location;
+  function autoWs(protocol, host, hostname, search) {
+    window.location = { protocol: protocol, host: host, hostname: hostname, pathname: '/shell/', search: search, hash: '' };
+    try {
+      return SM.Transport.resolveAutoWsUrl(true);
+    } finally {
+      window.location = savedLoc;
+    }
+  }
+  var own = 'ws://127.0.0.1:48100/v1/ws';
+  assertEq(autoWs('http:', '127.0.0.1:48100', '127.0.0.1', '?ws=wss://attacker.example/x'), own,
+    'foreign ?ws= target is ignored in favour of the page host');
+  assertEq(autoWs('http:', '127.0.0.1:48100', '127.0.0.1', '?hub=http://attacker.example'), own,
+    'foreign ?hub= target is ignored in favour of the page host');
+  assertEq(autoWs('http:', '127.0.0.1:48100', '127.0.0.1', '?ws=ws://attacker.example%5C@127.0.0.1/x'), own,
+    'backslash/userinfo host confusion does not pass as loopback');
+  assertEq(autoWs('http:', '127.0.0.1:48100', '127.0.0.1', '?ws=ws://127.0.0.1@attacker.example/x'), own,
+    'userinfo host confusion does not pass as loopback');
+  assertEq(autoWs('http:', '192.168.1.20:48100', '192.168.1.20', '?ws=ws://127.0.0.1:9/v1/ws'), 'ws://192.168.1.20:48100/v1/ws',
+    'LAN page ignores a loopback ?ws= target');
+  assertEq(autoWs('http:', 'localhost:8080', 'localhost', '?ws=ws://127.0.0.1:48100/v1/ws'), own,
+    'local dev server may target the local Hub');
+  assertEq(autoWs('http:', '192.168.1.20:8080', '192.168.1.20', '?hub=http://192.168.1.20:48100'), 'ws://192.168.1.20:48100/v1/ws',
+    'same-host ?hub= on another port is honoured');
+  assertEq(autoWs('file:', '', '', '?ws=wss://attacker.example/x'), null,
+    'file: page ignores a foreign ?ws= target and stays offline');
+  assertEq(autoWs('file:', '', '', '?ws=ws://localhost:48100/v1/ws'), 'ws://localhost:48100/v1/ws',
+    'file: page may target the local Hub');
+})();
 
 Date.now = origDateNow;
 print('PASS: ' + passed + ' assertions passed, ' + failed + ' failed.');

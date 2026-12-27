@@ -774,6 +774,182 @@ fn welcome_resolves_legacy_inst_id_hydrates_state_and_replays_on_reload() {
 }
 
 #[test]
+fn local_hub_token_is_only_offered_to_loopback_hubs() {
+    use patchscreen_bridge::ws_thread::{
+        is_loopback_host, remote_hub_token_path, token_path_for_hub_url,
+    };
+    use std::path::{Path, PathBuf};
+
+    let local = Path::new("/home/studio/.patchscreen/hub.token");
+
+    // Loopback Hubs (any port) get the local Hub token file.
+    for url in [
+        DEFAULT_WS_URL,
+        "ws://localhost:48100/v1/ws",
+        "ws://LOCALHOST:9/v1/ws",
+        "ws://127.0.0.2:48100/v1/ws",
+        "ws://[::1]:48100/v1/ws",
+    ] {
+        assert_eq!(
+            token_path_for_hub_url(local, url).as_deref(),
+            Some(local),
+            "loopback url {url} must use hub.token"
+        );
+    }
+
+    // A Hub named by a project file on another machine never gets hub.token: it gets the
+    // per-host file the user created for it, or nothing.
+    assert_eq!(
+        token_path_for_hub_url(local, "ws://192.168.1.50:48100/v1/ws"),
+        Some(PathBuf::from("/home/studio/.patchscreen/hubs/192.168.1.50.token"))
+    );
+    assert_eq!(
+        token_path_for_hub_url(local, "ws://Studio-Mac.local:48100/v1/ws"),
+        Some(PathBuf::from("/home/studio/.patchscreen/hubs/studio-mac.local.token"))
+    );
+    assert_eq!(
+        token_path_for_hub_url(local, "ws://[fd00::1]:48100/v1/ws"),
+        Some(PathBuf::from("/home/studio/.patchscreen/hubs/fd00__1.token"))
+    );
+    for url in [
+        "ws://203.0.113.9/v1/ws",
+        "ws://127.0.0.1.attacker.example:48100/v1/ws",
+        "ws://localhost.attacker.example/v1/ws",
+    ] {
+        let chosen = token_path_for_hub_url(local, url).expect("remote host maps to a hubs/ file");
+        assert_ne!(chosen.as_path(), local, "{url} must not receive hub.token");
+        assert!(chosen.starts_with("/home/studio/.patchscreen/hubs"));
+    }
+
+    // Hosts can never escape the hubs/ directory, and unusable hosts map to no file at all.
+    assert_eq!(
+        remote_hub_token_path(local, "a/../../etc"),
+        Some(PathBuf::from("/home/studio/.patchscreen/hubs/a_.._.._etc.token"))
+    );
+    assert_eq!(remote_hub_token_path(local, ".."), None);
+    assert_eq!(remote_hub_token_path(local, ""), None);
+    assert_eq!(token_path_for_hub_url(local, "wss://192.168.1.50/v1/ws"), None);
+    assert_eq!(token_path_for_hub_url(local, "http://127.0.0.1:48100"), None);
+
+    assert!(is_loopback_host("127.0.0.1") && is_loopback_host("::1") && is_loopback_host("localhost"));
+    assert!(!is_loopback_host("0.0.0.0") && !is_loopback_host("192.168.1.50"));
+}
+
+/// Mock listener for the file-token tests: answers `GET /v1/hub/proof` with `proof_for(nonce)`
+/// and reports what else arrives. Returns the `hello.token` it received, if any, within `window`.
+fn run_proof_mock_hub(
+    listener: TcpListener,
+    window: Duration,
+    proof_for: impl Fn(&str) -> String,
+) -> Option<String> {
+    use std::io::{Read, Write};
+    listener.set_nonblocking(true).unwrap();
+    let deadline = std::time::Instant::now() + window;
+    while std::time::Instant::now() < deadline {
+        let (mut stream, _) = match listener.accept() {
+            Ok(conn) => conn,
+            Err(_) => {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut peek = [0u8; 20];
+        let n = stream.peek(&mut peek).unwrap_or(0);
+        if peek[..n].starts_with(b"GET /v1/hub/proof") {
+            let mut req = Vec::new();
+            let mut byte = [0u8; 1];
+            while !req.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                req.push(byte[0]);
+            }
+            let req = String::from_utf8_lossy(&req).to_string();
+            let nonce = req
+                .split_once("nonce=")
+                .map(|(_, rest)| rest.split([' ', '&']).next().unwrap_or("").to_string())
+                .unwrap_or_default();
+            let body = format!("{{\"alg\":\"hmac-sha256\",\"proof\":\"{}\"}}", proof_for(&nonce));
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            continue;
+        }
+        // Anything else is the WebSocket upgrade carrying `hello`.
+        let mut ws = tungstenite::accept(stream).expect("ws handshake");
+        if let Ok(Message::Text(t)) = ws.read() {
+            let env: WireEnvelope = serde_json::from_str(&t).unwrap();
+            if let WireMessage::Hello { token, .. } = env.message {
+                return Some(token);
+            }
+        }
+        return None;
+    }
+    None
+}
+
+#[test]
+fn file_token_is_sent_only_after_the_listener_proves_it_is_the_hub() {
+    use patchscreen_core::hub_proof::hub_proof_hex;
+
+    let dir = std::env::temp_dir().join(format!(
+        "patchscreen-bridge-proof-{}-{:?}",
+        std::process::id(),
+        thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let token_path = dir.join("hub.token");
+    let real_token = "5ec2e7".repeat(10);
+    std::fs::write(&token_path, format!("{real_token}\n")).unwrap();
+
+    let start_bridge = |ws_url: String| {
+        let queues = RtQueuePair::new(RT_QUEUE_CAPACITY);
+        let handle = WsThreadHandle::spawn(
+            BridgeWsConfig {
+                ws_url,
+                token_path: Some(token_path.clone()),
+                explicit_token: None,
+                client_name: "Proof Bridge".to_string(),
+                reconnect_initial: Duration::from_millis(20),
+                reconnect_max: Duration::from_millis(60),
+                io_poll_timeout: Duration::from_millis(10),
+                ..BridgeWsConfig::default()
+            },
+            Arc::new(BridgeChunkField::default()),
+            Arc::new(SlotMappingTable::default()),
+            queues.audio_rx,
+            queues.ws_tx,
+        );
+        (handle, queues.audio_tx, queues.ws_rx)
+    };
+
+    // 1. A program squatting the Hub port answers the challenge without knowing the token:
+    //    the bridge keeps challenging but never opens the WebSocket, so `hello.token` never leaves.
+    let squatter = TcpListener::bind("127.0.0.1:0").unwrap();
+    let squat_url = format!("ws://127.0.0.1:{}/v1/ws", squatter.local_addr().unwrap().port());
+    let bridge = start_bridge(squat_url);
+    let leaked = run_proof_mock_hub(squatter, Duration::from_millis(700), |nonce| {
+        hub_proof_hex(&"0".repeat(64), nonce).unwrap_or_else(|| "0".repeat(64))
+    });
+    drop(bridge);
+    assert_eq!(leaked, None, "token must not be sent to a listener that failed the proof");
+
+    // 2. The genuine Hub (knows the token) passes, and only then receives `hello` with it.
+    let hub = TcpListener::bind("127.0.0.1:0").unwrap();
+    let hub_url = format!("ws://127.0.0.1:{}/v1/ws", hub.local_addr().unwrap().port());
+    let bridge = start_bridge(hub_url);
+    let token_for_hub = real_token.clone();
+    let received = run_proof_mock_hub(hub, Duration::from_secs(5), move |nonce| {
+        hub_proof_hex(&token_for_hub, nonce).expect("bridge sends a well-formed nonce")
+    });
+    drop(bridge);
+    assert_eq!(received.as_deref(), Some(real_token.as_str()));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn hub_url_persists_backward_compatibly_and_drives_lan_connection() {
     // 1. Default chunk initializes hub_url to ws://127.0.0.1:48100/v1/ws.
     let def = new_default_chunk();

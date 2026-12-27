@@ -2275,6 +2275,7 @@ pub fn build_router(state: HubState) -> Router {
         .route("/screen/follow", get(serve_screen_index))
         .route("/screen/{name}", get(serve_screen_or_shell_asset))
         .route("/v1/hub", get(get_hub_info))
+        .route(patchscreen_core::hub_proof::HUB_PROOF_PATH, get(get_hub_proof))
         .route("/v1/hub/pairing", get(get_hub_pairing_handler))
         .route("/v1/midi/ports", get(get_midi_ports_handler))
         .route("/v1/panels", get(get_all_panels_handler))
@@ -2414,8 +2415,25 @@ fn attach_security_headers(headers: &mut HeaderMap) {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    // The UI is same-origin scripts and stylesheets only (no inline <script>, no eval), so a
+    // strict script policy costs nothing and turns any future HTML-injection bug into a
+    // non-executing one. Inline `style=""` attributes are used throughout the rendered markup.
+    // `connect-src` stays open to ws/http because Settings can point the UI at another Hub.
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY_VALUE),
+    );
+    // Never render inside another site's frame (clickjacking of destructive controls).
+    // `frame-ancestors` covers current browsers; X-Frame-Options covers the Safari 12 target.
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
 }
+
+/// Content-Security-Policy sent with every Hub response. See [`attach_security_headers`].
+pub const CONTENT_SECURITY_POLICY_VALUE: &str = "default-src 'self'; script-src 'self'; \
+style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
+connect-src 'self' ws: wss: http: https:; object-src 'none'; base-uri 'none'; \
+form-action 'none'; frame-ancestors 'none'";
 
 fn json_error_response(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Response {
     let env = WireEnvelope::new(
@@ -2661,6 +2679,26 @@ async fn get_hub_info(State(state): State<HubState>) -> Json<HubInfoResponse> {
             "two_tier_recall".to_string(),
         ],
     })
+}
+
+#[derive(Debug, Deserialize)]
+struct HubProofQuery {
+    #[serde(default)]
+    nonce: String,
+}
+
+/// `GET /v1/hub/proof?nonce=<32..128 hex>`: proves this listener holds the Hub token without
+/// revealing it (see `patchscreen_core::hub_proof`). Public on purpose: the launcher and the DAW
+/// bridge call it *before* they are willing to present the token to this port.
+async fn get_hub_proof(State(state): State<HubState>, Query(query): Query<HubProofQuery>) -> Response {
+    match patchscreen_core::hub_proof::hub_proof_hex(&state.token, &query.nonce) {
+        Some(proof) => Json(serde_json::json!({ "alg": "hmac-sha256", "proof": proof })).into_response(),
+        None => json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "nonce must be 32..=128 hex characters",
+        ),
+    }
 }
 
 async fn get_midi_ports_handler(State(state): State<HubState>, headers: HeaderMap) -> Response {
@@ -3047,6 +3085,24 @@ async fn get_instrument_panels(
     .into_response()
 }
 
+/// Whether an official `panels/*.panel.yaml` exists for this panel id and profile. Reads the
+/// panels directory and parses each file, so callers must not hold the Hub lock.
+fn official_panel_file_exists(ui_dir: &Path, panel_id: &str, profile_id: &str) -> bool {
+    resolve_panels_dir(ui_dir)
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .is_some_and(|entries| {
+            entries.flatten().any(|e| {
+                let p = e.path();
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".panel.yaml"))
+                    && PanelSpec::load_from_path(&p)
+                        .is_ok_and(|s| s.id == panel_id && s.profile_id == profile_id)
+            })
+        })
+}
+
 async fn put_instrument_panel(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -3087,15 +3143,22 @@ async fn put_instrument_panel(
         }
     };
 
-    let guard = lock_unpoisoned(&state.inner);
-    let Some(inst) = guard.instruments.get(&inst_id) else {
-        return json_error_response(
-            StatusCode::NOT_FOUND,
-            ErrorCode::UnknownInstrument,
-            format!("unknown instrument '{inst_id}'"),
-        );
+    // The Hub-wide lock is shared with the 2 ms MUX pump, MIDI input and every WebSocket frame,
+    // so it is held only for the two short in-memory/SQLite steps below. Validation, JSON
+    // serialization and the panels-directory scan (disk I/O plus one YAML parse per file) all run
+    // without it.
+    let (profile, display_name, device_id) = {
+        let guard = lock_unpoisoned(&state.inner);
+        let Some(inst) = guard.instruments.get(&inst_id) else {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+        (inst.profile.clone(), inst.display_name.clone(), inst.device_id)
     };
-    let profile_id = inst.profile.meta.id.clone();
+    let profile_id = profile.meta.id.clone();
 
     if spec.id.starts_with("__meta.") {
         return json_error_response(
@@ -3126,7 +3189,7 @@ async fn put_instrument_panel(
             .into_response();
     }
 
-    let report = validate_panel(&spec, Some(&inst.profile));
+    let report = validate_panel(&spec, Some(&profile));
     if !report.ok {
         return (
             StatusCode::BAD_REQUEST,
@@ -3154,35 +3217,50 @@ async fn put_instrument_panel(
         is_builtin: false,
         updated_at: now_epoch_ms() as i64,
     };
-    if let Err(e) = guard.db.upsert_ui_view(&rec) {
-        return engine_err_response(e);
-    }
 
-    if set_default
-        && let Ok(mut settings) = guard.db.get_settings(
-            &inst_id,
-            &profile_id,
-            &inst.display_name,
-            inst.device_id,
-            inst.profile.capabilities.packet_delay_ms.default,
-        )
+    // Disk scan off the async workers and outside the lock.
+    let has_official_base = {
+        let ui_dir = state.ui_dir.clone();
+        let scan_panel_id = panel_id.clone();
+        let scan_profile_id = profile_id.clone();
+        tokio::task::spawn_blocking(move || {
+            official_panel_file_exists(&ui_dir, &scan_panel_id, &scan_profile_id)
+        })
+        .await
+        .unwrap_or(false)
+    };
+
     {
-        settings.default_view_id = Some(panel_id.clone());
-        let _ = guard.db.put_settings(&profile_id, &settings);
-    }
+        let guard = lock_unpoisoned(&state.inner);
+        // The instrument may have been removed or re-profiled while the lock was released.
+        if !guard
+            .instruments
+            .get(&inst_id)
+            .is_some_and(|inst| inst.profile.meta.id == profile_id)
+        {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        }
+        if let Err(e) = guard.db.upsert_ui_view(&rec) {
+            return engine_err_response(e);
+        }
 
-    let has_official_base = resolve_panels_dir(&state.ui_dir)
-        .and_then(|dir| std::fs::read_dir(dir).ok())
-        .is_some_and(|entries| {
-            entries.flatten().any(|e| {
-                let p = e.path();
-                p.is_file()
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.ends_with(".panel.yaml"))
-                    && PanelSpec::load_from_path(&p).is_ok_and(|s| s.id == panel_id && s.profile_id == profile_id)
-            })
-        });
+        if set_default
+            && let Ok(mut settings) = guard.db.get_settings(
+                &inst_id,
+                &profile_id,
+                &display_name,
+                device_id,
+                profile.capabilities.packet_delay_ms.default,
+            )
+        {
+            settings.default_view_id = Some(panel_id.clone());
+            let _ = guard.db.put_settings(&profile_id, &settings);
+        }
+    }
 
     let mut panel_val = serde_json::to_value(&spec).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(obj) = panel_val.as_object_mut() {
@@ -8418,6 +8496,22 @@ fn handle_recall_snapshot(
                 return;
             };
             let effective_pkt_delay_ms = inst.mux.q2_packet_delay_ms();
+            // `allow_flash_writes` in the message is only a request: bridges copy it from plugin
+            // state saved inside a DAW project, which may have been authored on another machine.
+            // Writing to the synth's Flash needs the owner's own opt-in for this instrument on
+            // this Hub (Settings -> Tier 2B / bridge config `allow_flash_writes`). A failed
+            // settings read denies.
+            let flash_writes_enabled_here = db
+                .get_settings(
+                    &inst_id,
+                    &inst.profile.meta.id,
+                    &inst.display_name,
+                    inst.device_id,
+                    inst.profile.capabilities.packet_delay_ms.default,
+                )
+                .map(|s| s.tier2b_enabled)
+                .unwrap_or(false);
+            let allow_flash_writes = allow_flash_writes && flash_writes_enabled_here;
             let dump_blobs = load_recall_dump_blobs(db, inst, &parts);
             let req = RecallRequest {
                 seq,

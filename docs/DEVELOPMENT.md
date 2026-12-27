@@ -70,10 +70,19 @@ patchscreen profile sim [<path/to/profile.synth.yaml> | --all]
 patchscreen overlay test [<path/to/overlay.yaml> | --all]
 patchscreen panel test [<path/to/panel.panel.yaml> [--profile <yaml>] | --all] [--markdown-summary]
 patchscreen controller test [<path/to/controller_or_map.yaml> [--controller <yaml>] [--profile <yaml>] | --all]
-patchscreen token [--token-file <path>]
+patchscreen token [--token-file <path>] [--url [--inst xl7] [--host 127.0.0.1] [--port 48100]] [--verify-hub] [--rotate]
 patchscreen dump [--list-ports | --inspect <file.syx>]
 patchscreen midi list
 ```
+
+### Hub token handling
+
+- **Logs never contain the token.** `patchscreen hub` prints the `#token=` pairing URLs only when stderr is an interactive terminal. Under the macOS launcher (stderr → `~/Library/Logs/PatchScreen/hub.log`) it prints a one-line notice instead; use `patchscreen token --url` to get a pairing URL.
+- **Rotation.** `patchscreen token --rotate` replaces `~/.patchscreen/hub.token`. Restart the Hub and re-pair every screen afterwards. Do this if a token was ever exposed (for example in a `hub.log` written by a build that still logged pairing URLs).
+- **Hub identity proof.** `GET /v1/hub/proof?nonce=<32..128 hex>` (public) returns `HMAC-SHA256(token, "patchscreen-hub-proof-v1:" + nonce)`. The launcher (`patchscreen token --url --verify-hub`) and the DAW bridge challenge the listener on the Hub port with a random nonce and only open the pairing URL / send `hello.token` after a correct answer, so a program that merely occupies port `48100` never receives the token. A bridge therefore needs a Hub that serves this endpoint.
+- **Bridge and remote Hubs.** The bridge sends `~/.patchscreen/hub.token` only to a loopback Hub. When a project's `hub_url` names another machine, the bridge reads that Hub's token from `~/.patchscreen/hubs/<host>.token` (host lower-cased, characters outside `[a-z0-9.-]` replaced by `_`, e.g. `hubs/192.168.1.50.token`); copy the remote Hub's token there once (`0600`). Without that file the bridge stays disconnected rather than send the local token to an address taken from a project file.
+- **Flash writes.** `allow_flash_writes` in a `recall_snapshot` message is a request, not a grant: the Hub also requires Tier 2B to be enabled for that instrument in its own settings (`PUT /v1/instruments/{id}/settings` `tier2b_enabled`, or the bridge-config `allow_flash_writes` switch in the UI). Otherwise the recall fails with `FLASH_WRITE_DENIED`.
+- **`?ws=` / `?hub=` links.** The UI honours these overrides only when the target is the page's own host, or both the page and the target are loopback. Other targets are ignored; use Setup → Connect to a Different Hub.
 
 ## Building DAW Plugins, `PatchScreen.app` & macOS Installers
 

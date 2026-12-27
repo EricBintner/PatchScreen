@@ -5833,6 +5833,7 @@
         }
       }
 
+      var hubReq = null;
       if (isHubConnected() && transport && typeof transport.importBackup === 'function') {
         var hubPayload = deepCloneJson(data);
         var mapLocalToHubId = function (localOrHubId, profId) {
@@ -5865,17 +5866,45 @@
             }
           }
         }
-        transport.importBackup(hubPayload);
+        hubReq = transport.importBackup(hubPayload);
       }
       persistAll();
-      setToast('Imported ' + importedPatches + ' patch' + (importedPatches === 1 ? '' : 'es'));
+      var patchWord = importedPatches + ' patch' + (importedPatches === 1 ? '' : 'es');
+      if (hubReq && typeof hubReq.then === 'function') {
+        /* The Hub owns the shared library: do not claim success until it has accepted the
+         * bundle, and say so plainly when it has not (other screens and the DAW bridge would
+         * otherwise never see patches this screen reports as imported). */
+        var hubImportFailed = function (why) {
+          setToast(
+            'Imported ' + patchWord + ' on this screen only — the Hub did not accept the backup' +
+              (why ? ' (' + why + ')' : ''),
+            { kind: 'warn' }
+          );
+          emit();
+        };
+        setToast('Importing ' + patchWord + ' to the Hub…');
+        hubReq.then(function (res) {
+          if (res && res.ok === false) {
+            hubImportFailed(res.message || res.code || '');
+            return;
+          }
+          setToast('Imported ' + patchWord);
+          emit();
+        }, function (err) {
+          hubImportFailed(err && err.message ? String(err.message) : '');
+        });
+      } else {
+        setToast('Imported ' + patchWord);
+      }
       emit();
       return {
         ok: true,
         imported_patches: importedPatches,
         imported_settings: importedSettings,
         imported_views: importedViews,
-        imported_configs: importedConfigs
+        imported_configs: importedConfigs,
+        hub_sync: Boolean(hubReq),
+        request: hubReq
       };
     };
 

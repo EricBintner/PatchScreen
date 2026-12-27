@@ -1224,6 +1224,7 @@ dependencies = [
  "clap-wrapper",
  "nih_plug",
  "patchscreen-core",
+ "rand",
  "rtrb",
  "serde",
  "serde_json",

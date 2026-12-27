@@ -184,10 +184,58 @@
     return { isScreenRoute: false, isFollowRoute: false, instId: '' };
   }
 
+  /* Lower-cased hostname of a ws(s):// or http(s):// URL, without port, brackets or userinfo. */
+  function hostnameOfUrl(url) {
+    /* Prefer the platform parser: it is the one the WebSocket constructor will use. */
+    if (typeof URL === 'function') {
+      try {
+        return String(new URL(String(url || '')).hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+      } catch (err) {
+        return '';
+      }
+    }
+    var rest = String(url || '').replace(/^[a-z][a-z0-9+.\-]*:\/\//i, '');
+    /* A backslash ends the authority in ws:/http: URLs, exactly like a slash. */
+    var authority = rest.split(/[\/\\?#]/)[0];
+    var at = authority.lastIndexOf('@');
+    if (at !== -1) authority = authority.slice(at + 1);
+    if (authority.charAt(0) === '[') {
+      var end = authority.indexOf(']');
+      return end === -1 ? '' : authority.slice(1, end).toLowerCase();
+    }
+    return authority.split(':')[0].toLowerCase();
+  }
+
+  function isLoopbackHostname(name) {
+    return name === 'localhost' || name === '::1' || /^127(\.\d{1,3}){3}$/.test(name);
+  }
+
+  /**
+   * A ?ws= / ?hub= override arrives in a link, so anyone can author one. The connection
+   * that follows sends the saved pairing token in `hello`, so the override is honoured only
+   * when it cannot move that token to another machine: the target is this page's own host,
+   * or both the page and the target are loopback (local dev server -> local Hub).
+   */
+  function isTrustedExplicitHubUrl(wsUrl) {
+    var target = hostnameOfUrl(wsUrl);
+    if (!target) return false;
+    var pageHost = '';
+    try {
+      if (typeof window !== 'undefined' && window.location) {
+        pageHost = String(window.location.hostname || '').replace(/^\[|\]$/g, '').toLowerCase();
+      }
+    } catch (err) {
+      pageHost = '';
+    }
+    if (pageHost && target === pageHost) return true;
+    return isLoopbackHostname(target) && (!pageHost || isLoopbackHostname(pageHost));
+  }
+
   /**
    * Smart WS URL resolution:
    *  1) ?demo=1 forces offline Demo mode (returns null).
-   *  2) ?ws=... or ?hub=... always wins.
+   *  2) ?ws=... or ?hub=... wins when it targets this page's host or loopback-to-loopback;
+   *     any other target is ignored (connect to another Hub from Settings instead).
    *  3) On http:/https:, if served from /screen/* OR a pairing token exists,
    *     connect to ws(s)://<window.location.host>/v1/ws.
    *  4) Otherwise return null (stay cleanly in offline Demo mode).
@@ -198,7 +246,10 @@
     }
     var explicitWs = getQueryParam('ws') || getQueryParam('hub');
     if (explicitWs) {
-      return deriveUrls(explicitWs).wsUrl;
+      var explicitUrl = deriveUrls(explicitWs).wsUrl;
+      if (isTrustedExplicitHubUrl(explicitUrl)) {
+        return explicitUrl;
+      }
     }
     try {
       if (typeof window !== 'undefined' && window.location) {

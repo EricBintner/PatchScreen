@@ -186,7 +186,11 @@
       );
     }
 
-    function renderHeader() {
+    /* `keepSelect`: the synth <select> has focus (its native picker may be open, or the user just
+     * picked from it and focus stayed there). Replacing that node would close the picker and drop
+     * focus, so leave it in place and rebuild everything around it — status pill, view tabs,
+     * follow switch, gear — so the header never shows the previous synth's controls. */
+    function renderHeader(keepSelect) {
       var synth = store.getSynth();
       var screen = store.getScreen();
       var layout = store.getLayout();
@@ -278,22 +282,44 @@
           '</button>';
       }
 
+      var pillHtml = renderStatusPill(synth, diag);
+      var rightHtml = hubControlsHtml + viewGroupHtml;
+
+      var liveSel = keepSelect && typeof headerEl.querySelector === 'function'
+        ? headerEl.querySelector('[data-sm-synth-select]')
+        : null;
+      var liveRight = liveSel ? headerEl.querySelector('.sm-header-right') : null;
+      if (liveSel && liveRight && liveSel.parentNode && typeof liveSel.insertAdjacentHTML === 'function') {
+        var leftGroup = liveSel.parentNode;
+        while (liveSel.nextSibling) {
+          leftGroup.removeChild(liveSel.nextSibling);
+        }
+        liveSel.insertAdjacentHTML('afterend', pillHtml);
+        /* Another screen or Auto-Follow may have changed the synth while the select was focused. */
+        if (liveSel.value !== synth.id && liveSel.value !== '__manage__') {
+          liveSel.value = synth.id;
+        }
+        liveRight.innerHTML = rightHtml;
+        bindHeaderControls();
+        return;
+      }
+
       headerEl.innerHTML =
         '<div class="sm-header-group sm-header-left">' +
           '<select class="sm-header-select sm-synth-select" data-sm-synth-select aria-label="Active Synth">' +
             synthOptsHtml +
           '</select>' +
-          renderStatusPill(synth, diag) +
+          pillHtml +
         '</div>' +
         '<div class="sm-header-group sm-header-right">' +
-          hubControlsHtml +
-          viewGroupHtml +
+          rightHtml +
         '</div>';
 
-      bindHeader();
+      bindSynthSelect();
+      bindHeaderControls();
     }
 
-    function bindHeader() {
+    function bindSynthSelect() {
       var synthSel = headerEl.querySelector('[data-sm-synth-select]');
       if (synthSel) {
         synthSel.addEventListener('change', function () {
@@ -308,7 +334,11 @@
           }
         });
       }
+    }
 
+    /* Binds every header control except the synth <select>; safe to call after a partial
+     * re-render because those nodes are always freshly created. */
+    function bindHeaderControls() {
       var statusSettingsBtn = headerEl.querySelector('[data-sm-open-settings]');
       if (statusSettingsBtn) {
         statusSettingsBtn.addEventListener('click', function () {
@@ -551,8 +581,8 @@
         headerEl.contains(activeEl)
       );
       applyTheme();
-      if (!headerSelectFocused && !isDragging) {
-        renderHeader();
+      if (!isDragging) {
+        renderHeader(headerSelectFocused);
       }
       if (screen === 'utility') {
         var insideStage = activeEl && stageRoot.contains && stageRoot.contains(activeEl);

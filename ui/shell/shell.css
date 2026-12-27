@@ -106,9 +106,9 @@ select:focus,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  /* When both groups do not fit on one line (iPad portrait, phones), the right-hand group moves
+   * to a second row instead of being scrolled off-screen where nothing hints that it exists. */
+  flex-wrap: wrap;
 }
 
 [data-theme="metal"] .sm-header {
@@ -153,6 +153,16 @@ select:focus,
 
 .sm-header-left {
   margin-right: 12px;
+}
+
+/* Stays right-aligned when it wraps to its own row, and wraps its own controls if even that
+ * row is too narrow. */
+.sm-header-right {
+  margin-left: auto;
+  flex-shrink: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .sm-header-mid {
@@ -291,15 +301,10 @@ select:focus,
   align-items: center;
   min-height: 28px;
   height: 28px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid var(--sm-line-strong);
-  background: var(--sm-well);
   color: var(--sm-muted);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
-  box-shadow: var(--sm-well-shadow);
 }
 
 button.sm-status-pill {
@@ -307,7 +312,6 @@ button.sm-status-pill {
 }
 
 button.sm-status-pill:hover {
-  border-color: var(--sm-accent);
   color: var(--sm-ink);
 }
 
@@ -321,8 +325,6 @@ button.sm-status-pill:hover {
 }
 
 .sm-status-pill.is-live {
-  border-color: var(--sm-sync);
-  background: var(--sm-sync-soft);
   color: var(--sm-ink);
 }
 
@@ -331,8 +333,6 @@ button.sm-status-pill:hover {
 }
 
 .sm-status-pill.is-oneway {
-  border-color: var(--sm-accent);
-  background: var(--sm-accent-soft);
   color: var(--sm-ink);
 }
 
@@ -341,8 +341,6 @@ button.sm-status-pill:hover {
 }
 
 .sm-status-pill.is-warn {
-  border-color: var(--sm-ghost, var(--sm-accent));
-  background: var(--sm-accent-soft);
   color: var(--sm-ink);
 }
 
@@ -363,16 +361,10 @@ button.sm-status-pill:hover {
 }
 
 [data-theme="vector"] .sm-status-pill {
-  border-radius: 1px;
-  background: #050806;
-  border-color: #1C6B3A;
   color: #39E575;
-  box-shadow: none;
 }
 
 [data-theme="vector"] .sm-status-pill.is-live {
-  border-color: #39E575;
-  background: #0D2416;
   color: #8AFFB0;
 }
 
@@ -385,7 +377,6 @@ button.sm-status-pill:hover {
 }
 
 .sm-hdr-badge-btn:hover {
-  border-color: var(--sm-accent);
   color: var(--sm-ink);
 }
 
@@ -480,10 +471,6 @@ button.sm-status-pill:hover {
   display: inline-flex;
   align-items: center;
   height: 28px;
-  padding: 0 9px;
-  border-radius: var(--sm-radius);
-  border: 1px solid var(--sm-sync);
-  background: var(--sm-sync-soft);
   color: var(--sm-sync);
   font-size: 12px;
   font-weight: 700;
@@ -579,10 +566,6 @@ button.sm-status-pill:hover {
   display: inline-flex;
   align-items: center;
   min-height: 32px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--sm-accent);
-  background: var(--sm-accent-soft);
   color: var(--sm-ink);
   font-size: 12px;
   font-weight: 700;
@@ -590,14 +573,10 @@ button.sm-status-pill:hover {
 }
 
 [data-theme="vector"] .sm-update-pill {
-  border-radius: 1px;
-  border-color: #39E575;
-  background: #0D2416;
   color: #8AFFB0;
 }
 
 .sm-update-pill:hover {
-  background: var(--sm-accent);
   color: var(--sm-accent-ink);
 }
 
@@ -769,24 +748,14 @@ button.sm-status-pill:hover {
   display: inline-flex;
   align-items: center;
   min-height: 36px;
-  padding: 0 11px;
-  border: 1px solid var(--sm-line);
-  border-radius: 999px;
-  background: var(--sm-well);
   color: var(--sm-muted);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-[data-theme="vector"] .sm-chip {
-  border-radius: 1px;
-}
-
 .sm-chip.is-active,
 .sm-chip:hover {
-  border-color: var(--sm-accent);
-  background: var(--sm-accent-soft);
   color: var(--sm-ink);
 }
 
@@ -809,11 +778,7 @@ button.sm-status-pill:hover {
 .sm-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
   min-height: 22px;
-  border-radius: var(--sm-radius);
-  background: var(--sm-well);
-  border: 1px solid var(--sm-line);
   color: var(--sm-muted);
   font-size: 12px;
   font-weight: 600;
@@ -821,14 +786,10 @@ button.sm-status-pill:hover {
 }
 
 .sm-badge-sync {
-  background: var(--sm-sync-soft);
-  border-color: var(--sm-sync);
   color: var(--sm-sync);
 }
 
 .sm-badge-accent {
-  background: var(--sm-accent-soft);
-  border-color: var(--sm-accent);
   color: var(--sm-ink);
 }
 
@@ -956,18 +917,12 @@ button.sm-status-pill:hover {
   align-items: center;
   font-size: 12px;
   font-weight: 600;
-  padding: 4px 8px;
-  border-radius: var(--sm-radius);
-  border: 1px solid var(--sm-line);
   color: var(--sm-sync);
-  background: var(--sm-sync-soft);
   white-space: nowrap;
 }
 
 .sm-dirty-pill.is-dirty {
   color: var(--sm-accent);
-  background: var(--sm-accent-soft);
-  border-color: var(--sm-accent);
 }
 
 .sm-save-panel {
@@ -1796,24 +1751,14 @@ button.sm-status-pill:hover {
   display: inline-flex;
   align-items: center;
   min-height: 36px;
-  padding: 0 11px;
-  border: 1px solid var(--sm-line);
-  border-radius: 999px;
-  background: var(--sm-well);
   color: var(--sm-muted);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
 }
 
-[data-theme="vector"] .sm-tag-chip {
-  border-radius: 1px;
-}
-
 .sm-tag-chip.is-active,
 .sm-tag-chip:hover {
-  border-color: var(--sm-accent);
-  background: var(--sm-accent-soft);
   color: var(--sm-ink);
 }
 
@@ -1874,18 +1819,9 @@ button.sm-status-pill:hover {
 .sm-broadcast-chip {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
   min-height: 24px;
-  background: var(--sm-well);
-  border: 1px solid var(--sm-line);
-  border-radius: var(--sm-radius);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-
-.sm-broadcast-chip.is-name {
-  border-color: var(--sm-accent);
-  background: var(--sm-accent-soft);
 }
 
 .sm-bc-k {
@@ -1984,28 +1920,20 @@ button.sm-status-pill:hover {
   font-size: 12px;
   font-family: var(--sm-font-mono);
   font-variant-numeric: tabular-nums;
-  padding: 1px 5px;
-  border-radius: 3px;
   line-height: 1.3;
 }
 
 .sm-cc-badge {
-  background: var(--sm-sync-soft);
   color: var(--sm-sync);
-  border: 1px solid var(--sm-sync);
 }
 
 .sm-learn-badge {
-  background: var(--sm-accent-soft);
   color: var(--sm-accent);
-  border: 1px solid var(--sm-accent);
   font-weight: 700;
 }
 
 .sm-ghost-badge {
   color: var(--sm-ghost);
-  border: 1px solid var(--sm-ghost);
-  background: transparent;
 }
 
 .sm-ghost-badge[hidden] {
@@ -2119,10 +2047,6 @@ button.sm-status-pill:hover {
 .sm-active-pill {
   font-size: 12px;
   font-weight: 700;
-  padding: 2px 8px;
-  border-radius: var(--sm-radius);
-  background: var(--sm-sync-soft);
-  border: 1px solid var(--sm-sync);
   color: var(--sm-sync);
   white-space: nowrap;
   margin-left: 8px;
@@ -2139,10 +2063,6 @@ button.sm-status-pill:hover {
   display: inline-flex;
   align-items: center;
   font-size: 12px;
-  padding: 2px 7px;
-  border-radius: var(--sm-radius);
-  background: var(--sm-well);
-  border: 1px solid var(--sm-line);
   color: var(--sm-muted);
   margin-right: 6px;
   margin-bottom: 4px;
@@ -2315,22 +2235,16 @@ button.sm-status-pill:hover {
 .sm-codec-status {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
-  border-radius: var(--sm-radius);
   font-size: 12px;
   font-weight: 700;
 }
 
 .sm-codec-status.is-ok {
-  background: var(--sm-sync-soft);
   color: var(--sm-sync);
-  border: 1px solid var(--sm-sync);
 }
 
 .sm-codec-status.is-err {
-  background: var(--sm-accent-soft);
   color: var(--sm-accent);
-  border: 1px solid var(--sm-accent);
 }
 
 .sm-codec-hex {
@@ -2529,5 +2443,92 @@ button.sm-status-pill:hover {
   .sm-patch-drawer {
     width: 100%;
     max-width: 100%;
+  }
+}
+
+/* ==========================================================================
+ * Header on narrow screens
+ * <= 900px: rows get a little breathing room once the header wraps.
+ * <= 600px (phones): row 1 = synth select · status · Setup gear,
+ *                    row 2 = follow switch · view tabs.
+ * Every control stays on screen at every width; the header never scrolls sideways.
+ * ========================================================================== */
+
+@media (max-width: 900px) {
+  .sm-header .sm-header-group,
+  .sm-header .sm-header-right > * {
+    margin-top: 1px;
+    margin-bottom: 1px;
+  }
+}
+
+@media (max-width: 600px) {
+  .sm-header {
+    justify-content: flex-start;
+    padding: 4px 10px;
+  }
+
+  /* Let the header lay out the groups' children directly, so the gear can sit on row 1.
+   * Where `display: contents` is unavailable the groups simply wrap as two rows. */
+  .sm-header .sm-header-group {
+    display: contents;
+  }
+
+  .sm-header .sm-synth-select {
+    order: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .sm-header .sm-status-pill {
+    order: 2;
+    flex-shrink: 0;
+    margin-right: 8px;
+  }
+
+  .sm-header .sm-gear-btn {
+    order: 3;
+    flex-shrink: 0;
+  }
+
+  /* Forced line break between the two rows. */
+  .sm-header::after {
+    content: "";
+    order: 4;
+    flex: 0 0 100%;
+    height: 0;
+  }
+
+  .sm-header .sm-hdr-badge-btn,
+  .sm-header .sm-follow-seg,
+  .sm-header .sm-update-pill {
+    order: 5;
+    margin-top: 4px;
+  }
+
+  .sm-header .sm-console-tabs {
+    order: 6;
+    margin-top: 4px;
+    margin-right: 0;
+    margin-left: auto;
+  }
+
+  /* Row 2 holds the follow switch and up to three view tabs; at 375px that only fits with
+   * slightly tighter type and padding. Narrower screens wrap the tabs onto a third row. */
+  .sm-header .sm-console-tab {
+    font-size: 12px;
+    padding: 0 4px;
+    margin-right: 2px;
+  }
+
+  .sm-header .sm-console-tab:last-child {
+    margin-right: 0;
+  }
+
+  .sm-header .sm-follow-seg .sm-seg-btn {
+    font-size: 11px;
+    letter-spacing: 0.01em;
+    padding: 0 6px;
   }
 }
