@@ -101,9 +101,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     badAdapterVisible: false,
     knobSyncActive: false,
     synth2KnobSyncActive: false,
-    keys1Active: false,
     keys2Active: false,
-    orbiting: false,
     isOverhead: false,
     dawActive: false,
     wifiLink: { active: false, fromActor: 'computer', toActor: 'tablet', tone: 'accent' },
@@ -136,11 +134,10 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
 
   function applyCamera() {
     const aspect = width / Math.max(height, 1);
-    const azDeg = camState.azimuthDeg + (miscState.orbiting ? orbitState.yawDeg : 0);
-    const elDeg = Math.max(
-      4,
-      Math.min(89.6, camState.elevationDeg + (miscState.orbiting ? orbitState.pitchDeg : 0))
-    );
+    // The orbit offset is always applied, so it can ease back to zero after orbit ends rather
+    // than vanish in one frame. SetupCanvas drives it to zero whenever the pose is not orbiting.
+    const azDeg = camState.azimuthDeg + orbitState.yawDeg;
+    const elDeg = Math.max(4, Math.min(89.6, camState.elevationDeg + orbitState.pitchDeg));
 
     const az = azDeg * DEG2RAD;
     const el = elDeg * DEG2RAD;
@@ -253,7 +250,6 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       badAdapterVisible: miscState.badAdapterVisible,
       knobSyncActive: miscState.knobSyncActive,
       synth2KnobSyncActive: miscState.synth2KnobSyncActive,
-      keys1Active: miscState.keys1Active,
       keys2Active: miscState.keys2Active,
       usbActive: cableTweens.usb.opacity > 0.25 && cableTweens.usb.progress > 0.2,
       dinOutToInActive:
@@ -266,10 +262,6 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       synth2DinInToOutActive:
         (cableTweens.din2InToOut.opacity > 0.25 && cableTweens.din2InToOut.progress > 0.2) ||
         (cableTweens.midi2Direct.opacity > 0.25 && cableTweens.midi2Direct.progress > 0.2),
-      audioActive:
-        cableTweens.audioDirect.opacity > 0.55 && cableTweens.audioDirect.progress > 0.2,
-      synth2AudioActive: false,
-      wifiActive: miscState.wifiOpacity > 0.15,
       dawActive: miscState.dawActive && !reducedMotion,
     };
 
@@ -298,7 +290,6 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     if (
       miscState.knobSyncActive ||
       miscState.synth2KnobSyncActive ||
-      miscState.keys1Active ||
       miscState.keys2Active ||
       miscState.wifiOpacity > 0.01 ||
       miscState.dawActive
@@ -349,13 +340,11 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     const dur = snap ? 0 : MIN_TWEEN_DURATION;
 
     callouts = Array.isArray(pose.callouts) ? pose.callouts : [];
-    miscState.orbiting = Boolean(pose.orbiting);
     miscState.isOverhead = Boolean(pose.isOverhead);
     miscState.screenActive = Boolean(pose.screenActive);
     miscState.badAdapterVisible = Boolean(pose.badAdapterVisible);
     miscState.knobSyncActive = Boolean(pose.knobSyncActive);
     miscState.synth2KnobSyncActive = Boolean(pose.synth2KnobSyncActive);
-    miscState.keys1Active = Boolean(pose.keys1Active);
     miscState.keys2Active = Boolean(pose.keys2Active);
     miscState.dawActive = Boolean(
       pose.actors?.workstation?.visible && pose.actors.workstation.opacity > 0.1
@@ -414,9 +403,6 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       }
       if (id === 'synth2' && actors.synth2?.setVariant) {
         actors.synth2.setVariant(target.variant || 'rack');
-      }
-      if (id === 'largeKeys2' && actors.largeKeys2?.setVariant) {
-        actors.largeKeys2.setVariant(target.variant || 'keyboard');
       }
       if (id === 'interface' && actors.interface?.setVariant) {
         actors.interface.setVariant(target.variant || 'single');

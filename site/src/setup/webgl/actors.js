@@ -737,8 +737,8 @@ function buildSynthRearPanel(
     font: '700 42px ui-monospace, SFMono-Regular, Menlo, monospace',
   });
 
-  // Twin 1/4" TRS analog audio output jacks
-  const audioRings = [];
+  // Twin 1/4" TRS analog audio output jacks. They never light: the speakers and their cable are
+  // ghosts, and ghosts never take a pair colour.
   for (const ax of [audioX - audioHalf, audioX + audioHalf]) {
     addCylPart(parent, sharedUniforms, {
       radiusTop: 0.068 * dinScale,
@@ -761,19 +761,6 @@ function buildSynthRearPanel(
     hole.rotation.y = Math.PI;
     hole.renderOrder = 4;
     parent.add(hole);
-
-    const ringMat = createFlatFillMaterial(PALETTE.accent, {
-      opacity: 0,
-      depthWrite: false,
-      side: DoubleSide,
-    });
-    ringMat.userData.hiddenByState = true;
-    const ring = new Mesh(new RingGeometry(0.076 * dinScale, 0.098 * dinScale, 20), ringMat);
-    ring.position.set(ax, yCenter, rearZ - 0.033);
-    ring.rotation.y = Math.PI;
-    ring.renderOrder = 5;
-    parent.add(ring);
-    audioRings.push(ringMat);
   }
   addLabelPlate(parent, 'AUDIO', {
     w: 0.34 * Math.max(0.88, dinScale),
@@ -819,7 +806,6 @@ function buildSynthRearPanel(
   return {
     midiInRing: midiInSock.activeRingMat,
     midiOutRing: midiOutSock.activeRingMat,
-    audioRings,
     socketPositions: {
       midiIn: new Vector3(midiInX, yCenter, rearZ - 0.042 * dinScale),
       midiOut: new Vector3(midiOutX, yCenter, rearZ - 0.042 * dinScale),
@@ -1599,16 +1585,11 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
       const dinOutActive = Boolean(
         isSecondary ? state.synth2DinInToOutActive : state.dinInToOutActive
       );
-      const audioActive = Boolean(isSecondary ? state.synth2AudioActive : state.audioActive);
 
       ctrl.rear.midiInRing.userData.hiddenByState = !dinInActive;
       ctrl.rear.midiInRing.opacity = dinInActive ? currentOpacity : 0;
       ctrl.rear.midiOutRing.userData.hiddenByState = !dinOutActive;
       ctrl.rear.midiOutRing.opacity = dinOutActive ? currentOpacity : 0;
-      for (const rm of ctrl.rear.audioRings) {
-        rm.userData.hiddenByState = !audioActive;
-        rm.opacity = audioActive ? currentOpacity : 0;
-      }
     },
   };
 }
@@ -2539,11 +2520,10 @@ function buildWorkstationActor(sharedUniforms) {
 /* -------------------------------------------------------------------------- */
 /*              7. FRONT MIDI CONTROLLER (61-KEY / 4x4 DRUM PAD)              */
 /* -------------------------------------------------------------------------- */
-function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1 } = {}) {
+function buildMasterKeyboardActor(sharedUniforms, id) {
   const root = new Group();
   root.name = `actor:${id}`;
-  const isRight = side > 0;
-  const rearUsbX = side < 0 ? -0.55 : -0.45;
+  const rearUsbX = -0.45;
   const footH = 0.024;
 
   // ---- Variant A: 61-Key MIDI Controller Keyboard ----
@@ -2740,7 +2720,7 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
     getOpacity: () => currentOpacity,
     update(time, state) {
       // A ghost: graphite only, never a pair colour.
-      const active = Boolean(isRight ? state.keys2Active : state.keys1Active);
+      const active = Boolean(state.keys2Active);
       const col = active ? PALETTE.ink : PALETTE.inkSecondary;
       kbActiveLedMat.color.set(col);
       kbWheelDotMat.color.set(col);
@@ -2752,7 +2732,7 @@ export function createActors(sharedUniforms) {
   return {
     synth: buildSynthActor(sharedUniforms, { id: 'synth', phaseOffset: 0 }),
     synth2: buildSynthActor(sharedUniforms, { id: 'synth2', phaseOffset: 1.65 }),
-    largeKeys2: buildMasterKeyboardActor(sharedUniforms, { id: 'largeKeys2', side: 1 }),
+    largeKeys2: buildMasterKeyboardActor(sharedUniforms, 'largeKeys2'),
     interface: buildInterfaceActor(sharedUniforms),
     computer: buildComputerActor(sharedUniforms),
     tablet: buildTabletActor(sharedUniforms),

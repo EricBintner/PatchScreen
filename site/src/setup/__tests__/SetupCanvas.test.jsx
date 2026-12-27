@@ -226,17 +226,41 @@ describe('SetupCanvas orbit drag', () => {
     expect(container.className).toContain('cursor-grabbing');
   });
 
-  it('stops waiting for the orbiting pose once the drag is over', async () => {
+  // The engine applies the offset in every pose, so none may be left behind outside orbit.
+  it('squares the view up when a drag ends before the orbiting pose ever arrived', async () => {
     await mount(makePose());
     pointer('pointerdown', { clientX: 100, clientY: 100 });
     pointer('pointermove', { clientX: 110, clientY: 100 });
     pointer('pointermove', { clientX: 150, clientY: 100 });
+    expect(lastOffset().yawDeg).toBeCloseTo(-40 * 0.28);
+
+    pointer('pointerup', { clientX: 150, clientY: 100 });
+    expect(lastOffset()).toEqual({ yawDeg: 0, pitchDeg: 0 });
+
+    // Nothing is left for a later flat pose to undo, and the next drag starts from square.
+    engine.setOrbitOffset.mockClear();
+    setPose(makePose({ spread: 0.2 }));
+    expect(engine.setOrbitOffset).not.toHaveBeenCalled();
+    pointer('pointerdown', { clientX: 100, clientY: 100 });
+    pointer('pointermove', { clientX: 110, clientY: 100 });
+    pointer('pointermove', { clientX: 120, clientY: 100 });
+    expect(lastOffset().yawDeg).toBeCloseTo(-10 * 0.28);
+  });
+
+  it('keeps the rotation when a drag ends while the pose is orbiting', async () => {
+    await mount(makePose());
+    pointer('pointerdown', { clientX: 100, clientY: 100 });
+    pointer('pointermove', { clientX: 110, clientY: 100 });
+    setPose(makePose({ orbiting: true }));
+    pointer('pointermove', { clientX: 150, clientY: 100 });
     pointer('pointerup', { clientX: 150, clientY: 100 });
     expect(lastOffset().yawDeg).toBeCloseTo(-40 * 0.28);
 
-    // The orbit request was never honoured: the next flat pose squares the view up again.
-    setPose(makePose({ spread: 0.2 }));
-    expect(lastOffset()).toEqual({ yawDeg: 0, pitchDeg: 0 });
+    // The next drag carries on from where the last one left the view.
+    pointer('pointerdown', { clientX: 200, clientY: 100 });
+    pointer('pointermove', { clientX: 210, clientY: 100 });
+    pointer('pointermove', { clientX: 220, clientY: 100 });
+    expect(lastOffset().yawDeg).toBeCloseTo(-50 * 0.28);
   });
 
   it('drops an armed drag if a hovering pen comes back without contact', async () => {

@@ -110,6 +110,14 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
     setIsDragging(false);
   }, []);
 
+  // The engine adds the orbit offset in every pose, so it has to be back at zero whenever the
+  // scene is not orbiting. The engine eases it there.
+  const squareUpView = useCallback(() => {
+    if (orbitRef.current.yawDeg === 0 && orbitRef.current.pitchDeg === 0) return;
+    orbitRef.current = { yawDeg: 0, pitchDeg: 0 };
+    engineRef.current?.setOrbitOffset({ yawDeg: 0, pitchDeg: 0 });
+  }, []);
+
   useEffect(() => {
     poseRef.current = pose;
   }, [pose]);
@@ -297,11 +305,8 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
       prevPoseKeyRef.current = poseKey;
       engine.setPose(pose);
     }
-    if (orbitOff && (orbitRef.current.yawDeg !== 0 || orbitRef.current.pitchDeg !== 0)) {
-      orbitRef.current = { yawDeg: 0, pitchDeg: 0 };
-      engine.setOrbitOffset({ yawDeg: 0, pitchDeg: 0 });
-    }
-  }, [pose, orbiting, endDrag]);
+    if (orbitOff) squareUpView();
+  }, [pose, orbiting, endDrag, squareUpView]);
 
   // Pressing only arms a drag: a click or tap must not tip the scene into perspective.
   const handlePointerDown = (event) => {
@@ -368,6 +373,8 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
     const state = dragStateRef.current;
     if (state.phase === 'idle' || state.pointerId !== event.pointerId) return;
     endDrag();
+    // A drag that ended before its orbiting pose arrived must not leave the flat view turned.
+    if (!poseRef.current?.orbiting) squareUpView();
   };
 
   const diagramName = orbiting ? 'Interactive 3D setup diagram' : 'Interactive technical setup diagram';
