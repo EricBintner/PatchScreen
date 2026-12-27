@@ -26,7 +26,7 @@ import { CABLE_IDS } from '../sections.js';
 
 export { CABLE_IDS };
 
-export const CABLE_SPECS = {
+export const CABLE_SPECS = Object.freeze({
   // "The idea": one cable per synth, straight to the computer. Stands for a USB-MIDI cable.
   midiDirect: {
     from: { actor: 'synth', socket: 'midiOut' },
@@ -108,7 +108,7 @@ export const CABLE_SPECS = {
     routeKind: 'daw',
     hasPlug: false,
   },
-};
+});
 
 function getToneColors(tone) {
   switch (tone) {
@@ -212,18 +212,44 @@ function getWorldSocket(actor, socketName, outPos, outNormal, tmpQuat) {
   outNormal.copy(sock.normal).applyQuaternion(tmpQuat).normalize();
 }
 
-function buildRoutePoints(kind, pA, nA, pB, nB) {
+/** Every route shape buildRoutePoints can draw. A spec's `routeKind` must be one of these. */
+export const ROUTE_KINDS = Object.freeze([
+  'direct',
+  'dinOuter',
+  'dinInner',
+  'din2Inner',
+  'din2Outer',
+  'keysRight',
+  'usb',
+  'audio',
+  'daw',
+]);
+
+/** Closest the direct route lets its last low point sit to the point where it turns into the port. */
+const MIN_DIRECT_STEP = 0.2;
+
+/**
+ * Control points for one cable, from socket A (position pA, outward normal nA) to socket B.
+ * Returns fresh vectors; the arguments are left untouched. Throws on a kind not in ROUTE_KINDS.
+ */
+export function buildRoutePoints(kind, pA, nA, pB, nB) {
   const pts = [];
 
   if (kind === 'direct') {
     // Leaves the synth's rear, runs low across the desk, and arrives square-on to the port.
     const leave = pA.clone().addScaledVector(nA, 0.26);
     const approach = pB.clone().addScaledVector(nB, 0.3);
+    const gapZ = approach.z - leave.z;
+    // The last low point steps back from the port toward the synth by 30% of the z gap. If the
+    // gap is small that would land it almost on `approach` and crease the tube, so the step has
+    // a floor. Every current layout steps at least 0.27, so the floor changes none of them.
+    const back = leave.z >= approach.z ? 1 : -1;
+    const stepZ = Math.max(MIN_DIRECT_STEP, Math.abs(gapZ) * 0.3);
     pts.push(
       pA.clone(),
       leave,
-      new Vector3((leave.x + approach.x) * 0.5, 0.06, leave.z + (approach.z - leave.z) * 0.35),
-      new Vector3(approach.x, 0.06, approach.z + (leave.z - approach.z) * 0.3),
+      new Vector3((leave.x + approach.x) * 0.5, 0.06, leave.z + gapZ * 0.35),
+      new Vector3(approach.x, 0.06, approach.z + back * stepZ),
       approach,
       pB.clone()
     );
@@ -338,7 +364,7 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
       pB.clone().addScaledVector(nB, 0.24),
       pB.clone()
     );
-  } else {
+  } else if (kind === 'daw') {
     // dawVirtual: adapts cleanly whether DAW sits to the left or right of the Hub computer
     if (pB.x < pA.x - 1.0) {
       const backZ = Math.min(pA.z, pB.z) - 0.48;
@@ -362,9 +388,33 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
         pB.clone()
       );
     }
+  } else {
+    throw new Error(`Unknown cable route kind: ${kind}`);
   }
 
   return pts;
+}
+
+/**
+ * The curve a cable's tube follows through its control points.
+ * A direct route has short stubs at each end of one long run. A uniform Catmull-Rom overshoots
+ * on such uneven spacing (an S-wiggle tighter than the tube itself where the cable meets the
+ * port), so direct routes are centripetal, which cannot overshoot. The rest are as they were.
+ */
+export function createRouteCurve(routeKind, pts) {
+  return routeKind === 'direct'
+    ? new CatmullRomCurve3(pts, false, 'centripetal')
+    : new CatmullRomCurve3(pts, false, 'catmullrom', 0.42);
+}
+
+const FINE_ROUTE_KINDS = new Set(['dinOuter', 'dinInner', 'din2Outer', 'din2Inner', 'keysRight']);
+
+/** Tube segments along a cable. Direct routes vary a lot in length, so theirs follow it. */
+export function tubularSegmentsFor(routeKind, curve) {
+  if (routeKind === 'direct') {
+    return Math.min(160, Math.max(56, Math.ceil(curve.getLength() / 0.05)));
+  }
+  return FINE_ROUTE_KINDS.has(routeKind) ? 56 : 40;
 }
 
 const WIFI_ARC_VERT = /* glsl */ `
@@ -649,16 +699,8 @@ export function createCables(actors, sharedUniforms) {
     entry.lastSig = sig;
 
     const pts = buildRoutePoints(entry.spec.routeKind, tmpPosA, tmpNormA, tmpPosB, tmpNormB);
-    const curve = new CatmullRomCurve3(pts, false, 'catmullrom', 0.42);
-    const tubularSegs =
-      entry.spec.routeKind === 'direct' ||
-      entry.spec.routeKind === 'dinOuter' ||
-      entry.spec.routeKind === 'dinInner' ||
-      entry.spec.routeKind === 'din2Outer' ||
-      entry.spec.routeKind === 'din2Inner' ||
-      entry.spec.routeKind === 'keysRight'
-        ? 56
-        : 40;
+    const curve = createRouteCurve(entry.spec.routeKind, pts);
+    const tubularSegs = tubularSegmentsFor(entry.spec.routeKind, curve);
     const newGeo = new TubeGeometry(curve, tubularSegs, entry.spec.radius, 8, false);
 
     entry.coreMesh.geometry.dispose();
