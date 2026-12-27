@@ -1,76 +1,68 @@
-export const ACTOR_IDS = [
+export const ACTOR_IDS = Object.freeze([
   'synth',
   'synth2',
-  'largeKeys1',
   'largeKeys2',
   'interface',
   'computer',
   'tablet',
   'audio',
   'workstation',
-];
+]);
 
-export const CABLE_IDS = [
+export const CABLE_IDS = Object.freeze([
+  'midiDirect',
+  'midi2Direct',
   'usb',
   'dinOutToIn',
   'dinInToOut',
   'din2OutToIn',
   'din2InToOut',
-  'keys1Hub',
   'keys2Hub',
   'audioDirect',
-  'audio2Direct',
   'dawVirtual',
+]);
+
+/** How much of the studio is drawn. Independent of the scenario. */
+export const DETAIL_LEVELS = [
+  { id: 'idea', label: 'The idea' },
+  { id: 'connect', label: 'How it connects' },
+  { id: 'studio', label: 'In your studio' },
 ];
 
+export const DEFAULT_DETAIL_LEVEL = 'idea';
+
+/** Callout chip text, shared by the WebGL scene and the static SVG fallback. */
+export const LABELS = Object.freeze({
+  screenA: 'Keyboard synth’s screen',
+  screenB: 'Rack synth’s screen',
+  lcd: 'Built-in display',
+  daw: 'Your DAW · optional',
+  iface: 'MIDI interface',
+  audio: 'Direct audio',
+});
+
+/** Which rig is on stage. `shortLabel` is both the switcher label and the card eyebrow. */
 export const SECTIONS = [
   {
-    id: 'classic-synth',
-    shortLabel: 'Classic Synth',
-    eyebrow: 'Scenario · Main Synth',
-    title: 'A complete UI for your classic synth.',
+    id: 'one-synth',
+    shortLabel: 'One synth',
+    title: 'A full screen for your classic synth.',
     description:
-      'Connect your main synth to your computer’s MIDI hub once. A dedicated 1:1 editor opens right behind the hardware—while analog audio goes straight to your speakers.',
-    detailView: {
-      id: 'classic-3d',
-      label: '3D',
-      trigger: 'clickable',
-    },
-    subsections: [],
+      'Everything behind the two-line display, laid out on one screen. One MIDI cable to your computer.',
   },
   {
-    id: 'local-devices',
-    shortLabel: 'Local Devices',
-    eyebrow: 'Scenario · Aux & Wireless',
-    title: 'Add linked MIDI instruments on other local devices.',
+    id: 'two-synths',
+    shortLabel: 'Two synths',
+    title: 'Every synth gets its own screen.',
     description:
-      'Your aux synth plugs into the same computer MIDI hub—never into the tablet. Open its dedicated 1:1 UI on a wireless iPad or any local screen over Wi-Fi with zero cables attached.',
-    detailView: {
-      id: 'local-3d',
-      label: '3D',
-      trigger: 'clickable',
-    },
-    subsections: [
-      { id: 'rack-keys', label: 'MIDI Keys' },
-      { id: 'rack-pad', label: 'Drum Pad' },
-    ],
+      'Plug a second synth into the same computer and open its screen on an iPad over Wi-Fi. Nothing plugs into the tablet.',
   },
   {
-    id: 'daw-workflow',
-    shortLabel: 'DAW & Studio',
-    eyebrow: 'Scenario · DAW Workflow',
-    title: 'Connect to your DAW just like always—with modern synth UIs at your fingertips.',
+    id: 'with-daw',
+    shortLabel: 'With a DAW',
+    title: 'Works alongside your DAW—or without one.',
     description:
-      'Your computer stays the central MIDI hub for your DAW, controllers, and synths—sequencing tracks without port conflicts while main and wireless aux UIs stay live beside you.',
-    detailView: {
-      id: 'daw-3d',
-      label: '3D',
-      trigger: 'clickable',
-    },
-    subsections: [
-      { id: 'daw-desk', label: 'Studio' },
-      { id: 'rear-ports-3d', label: 'Rear Ports', isDetail: true },
-    ],
+      'PatchScreen is only the synth’s screen. Your DAW stays exactly as it is; an optional plugin saves patches with your song.',
   },
 ];
 
@@ -78,7 +70,8 @@ export function getSectionById(sectionId) {
   return SECTIONS.find((section) => section.id === sectionId) ?? SECTIONS[0];
 }
 
-export function getDefaultSubsection(sectionId) {
-  const section = getSectionById(sectionId);
-  return section.subsections[0]?.id ?? null;
+export function normalizeDetailLevel(detailLevel) {
+  return DETAIL_LEVELS.some((level) => level.id === detailLevel)
+    ? detailLevel
+    : DEFAULT_DETAIL_LEVEL;
 }

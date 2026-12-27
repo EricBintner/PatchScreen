@@ -1,169 +1,13 @@
 import {
   ACTOR_IDS,
   CABLE_IDS,
-  getDefaultSubsection,
+  LABELS,
   getSectionById,
+  normalizeDetailLevel,
 } from './sections.js';
 
-function createBaseActors() {
-  return {
-    synth: {
-      visible: false,
-      opacity: 0,
-      position: [-0.85, 0, 0.85],
-      rotationYDeg: 0,
-      emphasis: 'normal',
-      variant: 'keyboard',
-    },
-    synth2: {
-      visible: false,
-      opacity: 0,
-      position: [2.35, 0, 0.55],
-      rotationYDeg: 0,
-      emphasis: 'normal',
-      variant: 'rack',
-    },
-    largeKeys1: {
-      visible: false,
-      opacity: 0,
-      position: [-0.85, 0, 2.2],
-      rotationYDeg: 0,
-      emphasis: 'normal',
-      variant: 'keyboard',
-    },
-    largeKeys2: {
-      visible: false,
-      opacity: 0,
-      position: [2.35, 0, 2.25],
-      rotationYDeg: 0,
-      emphasis: 'normal',
-      variant: 'keyboard',
-    },
-    interface: {
-      visible: false,
-      opacity: 0,
-      position: [1.05, 0, -0.35],
-      rotationYDeg: 0,
-      emphasis: 'normal',
-      variant: 'single',
-    },
-    computer: {
-      visible: false,
-      opacity: 0,
-      position: [-0.85, 0, -1.35],
-      rotationYDeg: 0,
-      emphasis: 'normal',
-      variant: 'laptop',
-    },
-    tablet: {
-      visible: false,
-      opacity: 0,
-      position: [2.35, 0, -1.25],
-      rotationYDeg: -4,
-      emphasis: 'normal',
-      variant: 'default',
-    },
-    audio: {
-      visible: false,
-      opacity: 0,
-      position: [-2.75, 0, -2.35],
-      rotationYDeg: 0,
-      emphasis: 'ghost',
-      variant: 'default',
-    },
-    workstation: {
-      visible: false,
-      opacity: 0,
-      position: [-4.55, 0, -0.65],
-      rotationYDeg: 0,
-      emphasis: 'ghost',
-      variant: 'default',
-    },
-  };
-}
-
-function createBaseCables() {
-  return {
-    usb: {
-      progress: 0,
-      opacity: 0,
-      tone: 'ink',
-      pulse: 'none',
-      dashed: false,
-    },
-    dinOutToIn: {
-      progress: 0,
-      opacity: 0,
-      tone: 'ink',
-      pulse: 'none',
-      dashed: false,
-    },
-    dinInToOut: {
-      progress: 0,
-      opacity: 0,
-      tone: 'ink',
-      pulse: 'none',
-      dashed: false,
-    },
-    din2OutToIn: {
-      progress: 0,
-      opacity: 0,
-      tone: 'ink',
-      pulse: 'none',
-      dashed: false,
-    },
-    din2InToOut: {
-      progress: 0,
-      opacity: 0,
-      tone: 'ink',
-      pulse: 'none',
-      dashed: false,
-    },
-    keys1Hub: {
-      progress: 0,
-      opacity: 0,
-      tone: 'cyan',
-      pulse: 'none',
-      dashed: false,
-    },
-    keys2Hub: {
-      progress: 0,
-      opacity: 0,
-      tone: 'cyan',
-      pulse: 'none',
-      dashed: false,
-    },
-    audioDirect: {
-      progress: 0,
-      opacity: 0,
-      tone: 'ghost',
-      pulse: 'none',
-      dashed: false,
-    },
-    audio2Direct: {
-      progress: 0,
-      opacity: 0,
-      tone: 'ghost',
-      pulse: 'none',
-      dashed: false,
-    },
-    dawVirtual: {
-      progress: 0,
-      opacity: 0,
-      tone: 'cyan',
-      pulse: 'none',
-      dashed: true,
-    },
-  };
-}
-
-function setActor(actors, id, patch) {
-  actors[id] = { ...actors[id], ...patch };
-}
-
-function setCable(cables, id, patch) {
-  cables[id] = { ...cables[id], ...patch };
-}
+const HERO_CABLE_OPACITY = 0.95;
+const GHOST_OPACITY = 0.5;
 
 function clamp01(value) {
   if (value <= 0) return 0;
@@ -185,108 +29,37 @@ export function computeStageSpread(stageWidthPx) {
   return Math.min(1.25, 1 + ((stageWidthPx - 1160) / 560) * 0.25);
 }
 
-function normalizeSubsection(section, subsectionId) {
-  if (!section.subsections.length) return null;
-  const match = section.subsections.find((sub) => sub.id === subsectionId);
-  return match ? match.id : getDefaultSubsection(section.id);
+/**
+ * World positions for every actor in a scenario. Hidden actors get positions too, so they
+ * fade in where they belong instead of sliding in. `two-synths` and `with-daw` share one
+ * layout on purpose: nothing moves when the DAW appears.
+ */
+function layoutFor(sectionId, s) {
+  const colX = lerp(2.35, 3.4, s);
+  const multi = {
+    synth: [-colX, 0, lerp(0.55, 0.98, s)],
+    computer: [-colX, 0, lerp(-1.45, -2.2, s)],
+    synth2: [colX, 0, lerp(0.55, 0.98, s)],
+    tablet: [colX + lerp(0.18, 0.28, s), 0, lerp(-1.62, -2.38, s)],
+    interface: [0, 0, lerp(-0.3, -0.15, s)],
+    largeKeys2: [colX, 0, lerp(2.25, 3.15, s)],
+    audio: [-colX - lerp(2.95, 3.5, s), 0, lerp(-5.0, -6.0, s)],
+    workstation: [lerp(-4.55, -6.2, s), 0, lerp(-0.65, -0.85, s)],
+  };
+  if (sectionId !== 'one-synth') return multi;
+  return {
+    ...multi,
+    synth: [lerp(-0.85, -1.3, s), 0, lerp(0.85, 1.42, s)],
+    computer: [lerp(-0.85, -1.3, s), 0, lerp(-1.35, -2.1, s)],
+    interface: [lerp(1.05, 1.9, s), 0, lerp(-0.35, -0.2, s)],
+    audio: [lerp(-2.75, -3.75, s), 0, lerp(-2.35, -3.15, s)],
+  };
 }
 
-export function resolveScenePose({
-  sectionId,
-  subsectionId,
-  detailActive = false,
-  controllerVariant = 'keyboard',
-  spread = 0,
-} = {}) {
-  const s = clampSpread(spread);
-  const section = getSectionById(sectionId);
-  const resolvedSectionId = section.id;
-  const resolvedSubsectionId = normalizeSubsection(section, subsectionId);
-
-  const activeSub = section.subsections.find(
-    (sub) => sub.id === resolvedSubsectionId,
-  );
-  const hasClickableDetail = Boolean(section.detailView);
-  const resolvedDetailActive =
-    (hasClickableDetail && Boolean(detailActive)) ||
-    Boolean(activeSub?.isDetail);
-
-  const actors = createBaseActors();
-  const cables = createBaseCables();
-
-  let camera;
-  const gridOpacity = 0;
-  const screenActive = true;
-  let knobSyncActive = true;
-  let synth2KnobSyncActive = false;
-  let keys2Active = false;
-  let resolvedCtrl = controllerVariant === 'drumpad' ? 'drumpad' : 'keyboard';
-  let wifiLink = {
-    active: false,
-    fromActor: 'computer',
-    toActor: 'tablet',
-    tone: 'cyan',
-  };
-  let callouts;
-
-  if (resolvedSectionId === 'classic-synth') {
-    setActor(actors, 'synth', {
-      visible: true,
-      opacity: 1,
-      position: [lerp(-0.85, -1.3, s), 0, lerp(0.85, 1.42, s)],
-      rotationYDeg: 0,
-      emphasis: 'active',
-    });
-    setActor(actors, 'computer', {
-      visible: true,
-      opacity: 1,
-      position: [lerp(-0.85, -1.3, s), 0, lerp(-1.35, -2.1, s)],
-      rotationYDeg: 0,
-      emphasis: 'active',
-      variant: 'laptop',
-    });
-    setActor(actors, 'interface', {
-      visible: true,
-      opacity: 0.92,
-      position: [lerp(1.05, 1.9, s), 0, lerp(-0.35, -0.2, s)],
-      rotationYDeg: 0,
-      emphasis: 'normal',
-      variant: 'single',
-    });
-    setActor(actors, 'audio', {
-      visible: true,
-      opacity: 0.5,
-      position: [lerp(-2.75, -3.75, s), 0, lerp(-2.35, -3.15, s)],
-      rotationYDeg: 0,
-      emphasis: 'ghost',
-    });
-
-    setCable(cables, 'usb', {
-      progress: 1,
-      opacity: 0.95,
-      tone: 'ink',
-      pulse: 'none',
-    });
-    setCable(cables, 'dinOutToIn', {
-      progress: 1,
-      opacity: 0.96,
-      tone: 'accent',
-      pulse: 'forward',
-    });
-    setCable(cables, 'dinInToOut', {
-      progress: 1,
-      opacity: 0.88,
-      tone: 'ink',
-      pulse: 'none',
-    });
-    setCable(cables, 'audioDirect', {
-      progress: 1,
-      opacity: 0.45,
-      tone: 'ghost',
-      pulse: 'none',
-    });
-
-    camera = resolvedDetailActive
+/** Flat resting camera and the perspective camera used while orbiting, per scenario. */
+function cameraFor(sectionId, s, orbiting) {
+  if (sectionId === 'one-synth') {
+    return orbiting
       ? {
           target: [lerp(-0.45, -0.6, s), 0.34, -0.15],
           azimuthDeg: 24,
@@ -303,127 +76,9 @@ export function resolveScenePose({
           frustumHeight: lerp(5.3, 6.25, s),
           perspFactor: 0,
         };
-
-    callouts = [
-      {
-        id: 'cs-screen',
-        label: 'Main Synth · MIDI Hub',
-        sublabel: '',
-        actor: 'computer',
-        socket: 'screen',
-        offset: [0.45, 0.72, -0.1],
-        tone: 'accent',
-      },
-      {
-        id: 'cs-audio',
-        label: 'Direct Audio',
-        sublabel: '',
-        actor: 'audio',
-        socket: 'top',
-        offset: [-0.58, 0.14, 0],
-        tone: 'ink',
-      },
-    ];
-  } else if (resolvedSectionId === 'local-devices') {
-    resolvedCtrl = resolvedSubsectionId === 'rack-pad' ? 'drumpad' : 'keyboard';
-
-    const colX = lerp(2.35, 3.45, s);
-    const synthZ = lerp(0.55, 0.98, s);
-    const keysZ = lerp(2.25, 3.15, s);
-
-    setActor(actors, 'synth', {
-      visible: true,
-      opacity: 1,
-      position: [-colX, 0, synthZ],
-      rotationYDeg: 0,
-      emphasis: 'active',
-    });
-    setActor(actors, 'computer', {
-      visible: true,
-      opacity: 1,
-      position: [-colX, 0, lerp(-1.45, -2.2, s)],
-      rotationYDeg: 4,
-      emphasis: 'active',
-      variant: 'laptop',
-    });
-    setActor(actors, 'interface', {
-      visible: true,
-      opacity: 0.92,
-      position: [0, 0, lerp(-0.3, -0.15, s)],
-      rotationYDeg: 0,
-      emphasis: 'normal',
-      variant: 'dual',
-    });
-    setActor(actors, 'synth2', {
-      visible: true,
-      opacity: 1,
-      position: [colX, 0, synthZ],
-      rotationYDeg: 0,
-      emphasis: 'active',
-    });
-    setActor(actors, 'tablet', {
-      visible: true,
-      opacity: 1,
-      position: [colX + lerp(0.18, 0.28, s), 0, lerp(-1.62, -2.38, s)],
-      rotationYDeg: -4,
-      emphasis: 'active',
-    });
-    setActor(actors, 'largeKeys2', {
-      visible: true,
-      opacity: 0.5,
-      position: [colX, 0, keysZ],
-      rotationYDeg: 0,
-      emphasis: 'ghost',
-      variant: resolvedCtrl,
-    });
-
-    setCable(cables, 'usb', {
-      progress: 1,
-      opacity: 0.95,
-      tone: 'ink',
-      pulse: 'none',
-    });
-    setCable(cables, 'dinOutToIn', {
-      progress: 1,
-      opacity: 0.95,
-      tone: 'accent',
-      pulse: 'none',
-    });
-    setCable(cables, 'dinInToOut', {
-      progress: 1,
-      opacity: 0.88,
-      tone: 'ink',
-      pulse: 'none',
-    });
-    setCable(cables, 'din2OutToIn', {
-      progress: 1,
-      opacity: 0.95,
-      tone: 'accent',
-      pulse: 'forward',
-    });
-    setCable(cables, 'din2InToOut', {
-      progress: 1,
-      opacity: 0.88,
-      tone: 'ink',
-      pulse: 'none',
-    });
-    setCable(cables, 'keys2Hub', {
-      progress: 1,
-      opacity: 0.5,
-      tone: 'cyan',
-      pulse: 'none',
-    });
-
-    synth2KnobSyncActive = true;
-    keys2Active = true;
-    wifiLink = {
-      active: true,
-      fromActor: 'computer',
-      toActor: 'tablet',
-      tone: 'cyan',
-    };
-
-    camera = resolvedDetailActive
+  }
+  if (sectionId === 'two-synths') {
+    return orbiting
       ? {
           target: [0, 0.32, 0.25],
           azimuthDeg: 18,
@@ -440,248 +95,207 @@ export function resolveScenePose({
           frustumHeight: lerp(6.9, 8.2, s),
           perspFactor: 0,
         };
-
-    callouts = [
-      {
-        id: 'ld-s1',
-        label: 'Main Synth · MIDI Hub',
-        sublabel: '',
-        actor: 'computer',
-        socket: 'screen',
-        offset: [0, 0.56, -0.1],
-        tone: 'accent',
-      },
-      {
-        id: 'ld-s2',
-        label: 'Aux Synth · Wireless',
-        sublabel: '',
-        actor: 'tablet',
-        socket: 'top',
-        offset: [0, 0.58, -0.15],
-        tone: 'cyan',
-      },
-    ];
-  } else {
-    // daw-workflow
-    const isRearDetail = resolvedSubsectionId === 'rear-ports-3d';
-
-    const colX = lerp(2.35, 3.35, s);
-    const synthZ = lerp(0.55, 0.98, s);
-    const keysZ = lerp(2.25, 3.15, s);
-
-    setActor(actors, 'synth', {
-      visible: true,
-      opacity: 1,
-      position: [-colX, 0, synthZ],
-      rotationYDeg: 0,
-      emphasis: 'active',
-    });
-    setActor(actors, 'computer', {
-      visible: true,
-      opacity: isRearDetail ? 0.24 : 1,
-      position: [-colX, 0, lerp(-1.45, -2.2, s)],
-      rotationYDeg: 4,
-      emphasis: 'active',
-      variant: 'laptop',
-    });
-    setActor(actors, 'interface', {
-      visible: true,
-      opacity: 1,
-      position: [0, 0, lerp(-0.3, -0.15, s)],
-      rotationYDeg: 0,
-      emphasis: 'active',
-      variant: 'dual',
-    });
-    setActor(actors, 'synth2', {
-      visible: true,
-      opacity: 1,
-      position: [colX, 0, synthZ],
-      rotationYDeg: 0,
-      emphasis: 'active',
-    });
-    setActor(actors, 'tablet', {
-      visible: true,
-      opacity: isRearDetail ? 0.24 : 1,
-      position: [colX + lerp(0.18, 0.28, s), 0, lerp(-1.62, -2.38, s)],
-      rotationYDeg: -4,
-      emphasis: 'active',
-    });
-    setActor(actors, 'workstation', {
-      visible: true,
-      opacity: isRearDetail ? 0.24 : 0.5,
-      position: [lerp(-4.55, -6.2, s), 0, lerp(-0.65, -0.85, s)],
-      rotationYDeg: 0,
-      emphasis: 'ghost',
-    });
-    setActor(actors, 'largeKeys2', {
-      visible: true,
-      opacity: isRearDetail ? 0.24 : 0.5,
-      position: [colX, 0, keysZ],
-      rotationYDeg: 0,
-      emphasis: 'ghost',
-      variant: resolvedCtrl,
-    });
-
-    setCable(cables, 'usb', {
-      progress: 1,
-      opacity: 0.95,
-      tone: 'ink',
-      pulse: 'none',
-    });
-    setCable(cables, 'dinOutToIn', {
-      progress: 1,
-      opacity: 0.96,
-      tone: 'accent',
-      pulse: 'forward',
-    });
-    setCable(cables, 'dinInToOut', {
-      progress: 1,
-      opacity: 0.88,
-      tone: 'ink',
-      pulse: 'none',
-    });
-    setCable(cables, 'din2OutToIn', {
-      progress: 1,
-      opacity: 0.96,
-      tone: 'accent',
-      pulse: 'forward',
-    });
-    setCable(cables, 'din2InToOut', {
-      progress: 1,
-      opacity: 0.88,
-      tone: 'ink',
-      pulse: 'none',
-    });
-    setCable(cables, 'dawVirtual', {
-      progress: 1,
-      opacity: isRearDetail ? 0.25 : 0.5,
-      tone: 'cyan',
-      pulse: 'none',
-      dashed: true,
-    });
-    setCable(cables, 'keys2Hub', {
-      progress: 1,
-      opacity: isRearDetail ? 0.22 : 0.5,
-      tone: 'cyan',
-      pulse: 'none',
-    });
-
-    knobSyncActive = !isRearDetail;
-    synth2KnobSyncActive = !isRearDetail;
-    keys2Active = !isRearDetail;
-    wifiLink = {
-      active: !isRearDetail,
-      fromActor: 'computer',
-      toActor: 'tablet',
-      tone: 'cyan',
-    };
-
-    camera = isRearDetail
-      ? {
-          target: [0, 0.28, lerp(-0.25, -0.1, s)],
-          azimuthDeg: 176,
-          elevationDeg: 30,
-          distance: lerp(7.9, 9.7, s),
-          frustumHeight: lerp(5.2, 6.45, s),
-          perspFactor: 0.9,
-        }
-      : resolvedDetailActive
-        ? {
-            target: [lerp(-0.85, -1.15, s), 0.32, 0.15],
-            azimuthDeg: 20,
-            elevationDeg: 17,
-            distance: lerp(10.4, 12.4, s),
-            frustumHeight: lerp(5.95, 7.15, s),
-            perspFactor: 0.88,
-          }
-        : {
-            target: [lerp(-0.85, -1.15, s), 0.34, 0.15],
-            azimuthDeg: 16,
-            elevationDeg: 28,
-            distance: lerp(14.8, 16.8, s),
-            frustumHeight: lerp(7.45, 8.9, s),
-            perspFactor: 0,
-          };
-
-    callouts = isRearDetail
-      ? [
-          {
-            id: 'dw-p1',
-            label: 'Main Synth',
-            sublabel: '',
-            actor: 'synth',
-            socket: 'midiOut',
-            offset: [0.15, 0.65, -0.2],
-            tone: 'accent',
-          },
-          {
-            id: 'dw-p2',
-            label: 'Aux Synth',
-            sublabel: '',
-            actor: 'synth2',
-            socket: 'midiOut',
-            offset: [-0.15, 0.65, -0.2],
-            tone: 'accent',
-          },
-        ]
-      : [
-          {
-            id: 'dw-daw',
-            label: 'DAW',
-            sublabel: '',
-            actor: 'workstation',
-            socket: 'top',
-            offset: [-0.28, 0.34, 0],
-            tone: 'ink',
-          },
-          {
-            id: 'dw-hub',
-            label: 'Main Synth · MIDI Hub',
-            sublabel: '',
-            actor: 'computer',
-            socket: 'top',
-            offset: [0.42, 0.68, -0.15],
-            tone: 'accent',
-          },
-          {
-            id: 'dw-ipad',
-            label: 'Aux Synth · Wireless',
-            sublabel: '',
-            actor: 'tablet',
-            socket: 'top',
-            offset: [-0.35, 0.58, -0.15],
-            tone: 'cyan',
-          },
-        ];
   }
+  return orbiting
+    ? {
+        target: [lerp(-0.85, -1.15, s), 0.32, 0.15],
+        azimuthDeg: 20,
+        elevationDeg: 17,
+        distance: lerp(10.4, 12.4, s),
+        frustumHeight: lerp(5.95, 7.15, s),
+        perspFactor: 0.88,
+      }
+    : {
+        target: [lerp(-0.85, -1.15, s), 0.34, 0.15],
+        azimuthDeg: 16,
+        elevationDeg: 28,
+        distance: lerp(14.8, 16.8, s),
+        frustumHeight: lerp(7.45, 8.9, s),
+        perspFactor: 0,
+      };
+}
 
-  // Fixed curated progressive cast
-  actors.synth.variant = 'keyboard';
-  actors.synth2.variant = 'rack';
+function hiddenCable(id) {
+  return {
+    progress: 0,
+    opacity: 0,
+    tone: id === 'keys2Hub' || id === 'audioDirect' || id === 'dawVirtual' ? 'ghost' : 'ink',
+    pulse: 'none',
+    dashed: id === 'dawVirtual',
+  };
+}
 
+/**
+ * Pure scene pose for one cell of the scenario × detail grid.
+ *  - sectionId:   'one-synth' | 'two-synths' | 'with-daw'
+ *  - detailLevel: 'idea' | 'connect' | 'studio'
+ *  - orbitActive: the visitor is dragging the stage (only honoured at 'connect')
+ *  - spread:      0..1.25 desk spacing from stage width
+ */
+export function resolveScenePose({
+  sectionId,
+  detailLevel,
+  orbitActive = false,
+  spread = 0,
+} = {}) {
+  const s = clampSpread(spread);
+  const section = getSectionById(sectionId);
+  const level = normalizeDetailLevel(detailLevel);
+
+  const multi = section.id !== 'one-synth';
+  const withDaw = section.id === 'with-daw';
+  const showWiring = level !== 'idea';
+  const showStudio = level === 'studio';
+  const detailActive = level === 'connect' && Boolean(orbitActive);
+
+  const positions = layoutFor(section.id, s);
+
+  const show = {
+    synth: 1,
+    computer: 1,
+    synth2: multi ? 1 : 0,
+    tablet: multi ? 1 : 0,
+    interface: showWiring ? 1 : 0,
+    audio: showStudio ? GHOST_OPACITY : 0,
+    largeKeys2: multi && showStudio ? GHOST_OPACITY : 0,
+    workstation: withDaw ? GHOST_OPACITY : 0,
+  };
+  const variants = {
+    synth: 'keyboard',
+    synth2: 'rack',
+    largeKeys2: 'keyboard',
+    interface: multi ? 'dual' : 'single',
+    computer: 'laptop',
+    tablet: 'default',
+    audio: 'default',
+    workstation: 'default',
+  };
+  const rotations = { computer: multi ? 4 : 0, tablet: -4 };
+
+  const actors = {};
   for (const id of ACTOR_IDS) {
-    actors[id].opacity = clamp01(actors[id].opacity);
+    const opacity = clamp01(show[id]);
+    actors[id] = {
+      visible: opacity > 0,
+      opacity,
+      position: positions[id],
+      rotationYDeg: rotations[id] ?? 0,
+      emphasis: opacity === 1 ? 'active' : 'ghost',
+      variant: variants[id],
+    };
   }
-  for (const id of CABLE_IDS) {
-    cables[id].progress = clamp01(cables[id].progress);
-    cables[id].opacity = clamp01(cables[id].opacity);
+
+  const cables = {};
+  for (const id of CABLE_IDS) cables[id] = hiddenCable(id);
+
+  const on = (id, patch) => {
+    cables[id] = { ...cables[id], progress: 1, opacity: HERO_CABLE_OPACITY, ...patch };
+  };
+
+  if (!showWiring) {
+    on('midiDirect', { tone: 'ink' });
+    if (multi) on('midi2Direct', { tone: 'inkCyan' });
+  } else {
+    on('usb', { tone: 'ink' });
+    on('dinOutToIn', { tone: 'ink' });
+    on('dinInToOut', { tone: 'ink', pulse: 'forward' });
+    if (multi) {
+      on('din2OutToIn', { tone: 'inkCyan' });
+      on('din2InToOut', { tone: 'inkCyan', pulse: 'forward' });
+    }
+    if (withDaw) on('dawVirtual', { tone: 'ghost', opacity: GHOST_OPACITY, dashed: true });
+  }
+  if (showStudio) {
+    on('audioDirect', { tone: 'ghost', opacity: GHOST_OPACITY });
+    if (multi) on('keys2Hub', { tone: 'ghost', opacity: GHOST_OPACITY });
+  }
+
+  const callouts = [
+    {
+      id: 'screen-a',
+      label: LABELS.screenA,
+      sublabel: '',
+      actor: 'computer',
+      socket: 'screen',
+      offset: multi ? [0, 0.56, -0.1] : [0.45, 0.72, -0.1],
+      tone: 'accent',
+    },
+  ];
+  if (!multi) {
+    callouts.push({
+      id: 'lcd-a',
+      label: LABELS.lcd,
+      sublabel: '',
+      actor: 'synth',
+      socket: 'top',
+      offset: [-0.95, 0.02, 0],
+      tone: 'ink',
+    });
+  }
+  if (multi) {
+    callouts.push({
+      id: 'screen-b',
+      label: LABELS.screenB,
+      sublabel: '',
+      actor: 'tablet',
+      socket: 'top',
+      offset: [0, 0.58, -0.15],
+      tone: 'cyan',
+    });
+  }
+  if (withDaw) {
+    callouts.push({
+      id: 'daw',
+      label: LABELS.daw,
+      sublabel: '',
+      actor: 'workstation',
+      socket: 'top',
+      offset: [-0.28, 0.34, 0],
+      tone: 'ink',
+    });
+  }
+  if (showWiring) {
+    callouts.push({
+      id: 'iface',
+      label: LABELS.iface,
+      sublabel: '',
+      actor: 'interface',
+      socket: 'top',
+      offset: [0, 0.2, 0],
+      tone: 'ink',
+      muted: true,
+    });
+  }
+  if (showStudio) {
+    callouts.push({
+      id: 'audio',
+      label: LABELS.audio,
+      sublabel: '',
+      actor: 'audio',
+      socket: 'top',
+      offset: [-0.58, 0.14, 0],
+      tone: 'ink',
+    });
   }
 
   return {
-    sectionId: resolvedSectionId,
-    subsectionId: resolvedSubsectionId,
-    detailActive: resolvedDetailActive,
+    sectionId: section.id,
+    detailLevel: level,
+    detailActive,
     isOverhead: false,
     spread: s,
-    controllerVariant: resolvedCtrl,
-    synth2KnobSyncActive,
-    keys1Active: false,
-    keys2Active,
-    camera,
-    gridOpacity,
-    screenActive,
-    knobSyncActive,
-    wifiLink,
+    camera: cameraFor(section.id, s, detailActive),
+    gridOpacity: 0,
+    screenActive: true,
+    knobSyncActive: true,
+    synth2KnobSyncActive: multi,
+    keys2Active: multi && showStudio,
+    wifiLink: {
+      active: multi && showWiring,
+      fromActor: 'computer',
+      toActor: 'tablet',
+      tone: 'cyan',
+    },
     actors,
     cables,
     callouts,
