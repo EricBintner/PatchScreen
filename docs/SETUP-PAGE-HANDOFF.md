@@ -1,10 +1,28 @@
 # PatchScreen — `/setup/` Page Handoff & Review Brief
 
-> **Status:** Live Interactive 3-Scenario Showcase (Phase 7 implemented & verified across `390×844`, `1440×900`, and `2200×1240`)  
+> **Status:** Brief for the Phase 7 showcase, which was verified across `390×844`, `1440×900`, and `2200×1240` and has since been replaced on `/setup/` (see "Superseded in part" below). Kept for its intentions, its history and the product truths in section 5.  
 > **Date:** December 2026  
 > **Live Route:** `/setup/` ([`site/setup/index.html`](../site/setup/index.html) · dev preview `http://127.0.0.1:48173/setup/`)  
 > **Companion Docs:** [SETUP-AND-HOWTO-WEBGL-PLAN.md](SETUP-AND-HOWTO-WEBGL-PLAN.md) · [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md) · [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md) · [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md) · [../site/README.md](../site/README.md)  
-> **Superseded in part (2026-12-26):** Rules 3, 4 and 5 and the scenario table in section 3 describe the previous scene. The current scenarios, detail control, labels and pairing colour are in [SETUP-SCENE-CLARITY-DESIGN.md](SETUP-SCENE-CLARITY-DESIGN.md). Rules 1, 2 and 6 and the four product truths in section 5 still hold.
+> **Superseded in part (2026-12-26):** `/setup/` was redesigned, and [SETUP-SCENE-CLARITY-DESIGN.md](SETUP-SCENE-CLARITY-DESIGN.md) is the current description of the scenarios, the detail control, the labels and the pairing colour. The body below is left as written for the Phase 7 scene, so read it with this guide:
+>
+> **History — no longer on the page**
+> - **Rule 1, second bullet only:** the `2D` / `3D` switch, `Rear Ports`, and the variation pills (`Direct`, `MIDI Keys`, `Drum Pad`). The scene still rests flat; drag-to-orbit is now offered only at the "How it connects" detail level, with a **Reset view** button.
+> - **Rule 3, all of it:** the `Main Synth · MIDI Hub` / `Aux Synth · Wireless` role labels and the "hub" framing. What it says about the tablet (the rack synth plugs into the computer, nothing touches the iPad) is still true and is restated as truth 1 in section 5.
+> - **Rule 4:** the `MIDI Keys` / `Drum Pad` choice, its carry-over into the third scenario, and the controller being "always" in front of the rack synth. There is one fixed controller keyboard, drawn only at "In your studio".
+> - **Rule 5, "Restrained Signal Color" and the `2-PORT MIDI` hub wording:** colour no longer encodes transport. It now says which screen belongs to which synth; every cable is graphite, and the DAW, speakers, controller keys and their cables never take a colour.
+> - **Rule 6:** the signal legend (`MIDI` · `Wireless UI & Controllers`) is removed.
+> - **Section 3, all of it:** the scenario table (`Classic Synth` / `Local Devices` / `DAW & Studio`, their headlines and pills) and the list of controls (`2D | 3D`, the old switcher labels).
+> - **Section 4:** accurate as history up to Phase 7; "Phase 7 (Live on `/setup/`)" is no longer the live page.
+> - **Sections 1 and 6:** wherever they name the old labels (`1:1`, "MIDI hub", `MIDI Keys` / `Drum Pad`).
+>
+> **Still holds**
+> - **Rule 1, first bullet:** the flat, matte, two-colour World B look in one continuous WebGL scene.
+> - **Rule 2, all of it:** non-linear finished scenarios; step-by-step wiring stays parked for `/how-to/`.
+> - **Rule 4:** one fixed, progressive cast (keyboard synth → adds rack synth and iPad → adds the DAW), with no form-factor pickers.
+> - **Rule 5, the opacity hierarchy:** synths and their screens at 100%; supporting gear (DAW, speakers, controller keys) and its chips at 50% / 58%.
+> - **Rule 6, apart from the legend:** say less (no colour names, camera jargon or `Synth 1` / `Synth 2` in UI copy; wordless hardware; single-line chips; unlabelled controller keys), and scale space rather than hardware on large screens.
+> - **Section 5:** all four product truths.
 
 ---
 

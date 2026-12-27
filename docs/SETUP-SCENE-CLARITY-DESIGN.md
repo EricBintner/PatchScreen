@@ -3,7 +3,7 @@
 > **Status:** Implemented on `/setup/` per [SETUP-SCENE-CLARITY-PLAN.md](SETUP-SCENE-CLARITY-PLAN.md).
 > **Date:** 2026-12-26
 > **Route:** `/setup/` (`site/src/setup/`)
-> **Supersedes:** Rules 3, 4 and 5 and the scenario table in [SETUP-PAGE-HANDOFF.md](SETUP-PAGE-HANDOFF.md). Rules 1, 2 and 6 and the four product truths in its section 5 still hold.
+> **Supersedes:** Rule 3, section 3 (the scenario table and control list) and parts of Rules 1, 4, 5 and 6 in [SETUP-PAGE-HANDOFF.md](SETUP-PAGE-HANDOFF.md); the banner at the top of that document lists exactly which parts are history. Its Rule 2 and the four product truths in its section 5 still hold in full.
 > **Companion docs:** [SETUP-AND-HOWTO-WEBGL-PLAN.md](SETUP-AND-HOWTO-WEBGL-PLAN.md) · [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md) · [marketing-site-plan.md](marketing-site-plan.md)
 
 ---
@@ -98,6 +98,8 @@ The laptop and tablet readouts become a small panel instead of a single curve:
 |---|---|---|
 | Keyboard synth + laptop screen | Vermilion `#D94E28` | Screen header bar, synth LCD backlight, the synced knob on both, the screen's callout chip |
 | Rack synth + iPad screen | Cyan `#1496B8` | The same four places, plus the Wi-Fi link at `connect` |
+
+On the dark screens the rack pair's header bar and synced knob use the brighter cyan `#29B6D8` for legibility; `#1496B8` is too dim against the near-black glass.
 
 All physical cables are graphite and thinner than today. At `idea` cables do not pulse. At `connect` and `studio` one small pulse in the pair colour travels along each synth's DIN cable toward the interface; the cable itself stays graphite. The controller-keys cable is no longer cyan and never pulses.
 

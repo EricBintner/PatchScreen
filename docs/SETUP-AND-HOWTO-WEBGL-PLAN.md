@@ -1,11 +1,24 @@
 # PatchScreen — IKEA-Style WebGL Setup Guide, Evolution & Future "How To" Plan
 
-> **Status:** Complete 7-Phase Evolution Documented — Phases 1–6 committed locally (`c5c95f1`, `1df01b5`, `d2d47af`, `84c3af6`); **Phase 7** (Focused Progressive 3-Scenario Showcase, Fixed Cast, Rack Completeness, 50% Contextual Opacity, Role-Based Labels & Minimal Chrome) verified and live on `/setup/`.  
+> **Status:** Complete 7-Phase Evolution Documented — Phases 1–6 committed locally (`c5c95f1`, `1df01b5`, `d2d47af`, `84c3af6`); **Phase 7** (Focused Progressive 3-Scenario Showcase, Fixed Cast, Rack Completeness, 50% Contextual Opacity, Role-Based Labels & Minimal Chrome) was verified and live on `/setup/` until the scene-clarity redesign replaced it (see "Superseded in part" below).  
 > **Date:** December 2026  
 > **Live Route:** `/setup/` (`site/setup/index.html`)  
 > **Git Template Snapshot:** Commit `1df01b5` preserves the earlier 2-guide wiring-manual state (`01 · Single Synth` + `02 · Two Synths + iPad`, `$5` cable check, rear `OUT → IN` crossover plumbing) as a parked starting template for future `/how-to/` recipes.  
 > **Companion Docs:** [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md) · [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md) · [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md) · [marketing-site-plan.md](marketing-site-plan.md) · [01-linguistics-and-terminology-audit.md](ux-review/01-linguistics-and-terminology-audit.md) · [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [../site/README.md](../site/README.md) · [../SYNTHS.md](../SYNTHS.md) · [../TODO.md](../TODO.md)  
-> **Superseded in part (2026-12-26):** The Phase 7 scenario, pill and legend descriptions below are history. The live `/setup/` scene follows [SETUP-SCENE-CLARITY-DESIGN.md](SETUP-SCENE-CLARITY-DESIGN.md). The rendering style, camera maths and `/how-to/` roadmap in this document are unchanged.
+> **Superseded in part (2026-12-26):** `/setup/` was redesigned after Phase 7, and the live scene follows [SETUP-SCENE-CLARITY-DESIGN.md](SETUP-SCENE-CLARITY-DESIGN.md). The body below is left as written, so read it with this guide:
+>
+> **History — describes the Phase 7 page, not the live one**
+> - Wherever "live", "current state" or "Phase 7" is used of `/setup/`: section 1 and 1.1 (including the list of automated assertions), section 4 (the file tree and its line counts, the 9-actor and 10-cable inventories, the 4.3 scenario table and the 4.4 invariants), and the line-number links into `site/src/setup/` throughout.
+> - Scenario ids and labels (`classic-synth` / `local-devices` / `daw-workflow`, `Main Synth · MIDI Hub`, `Aux Synth · Wireless`), the per-scenario pills (`MIDI Keys` / `Drum Pad`, `Studio` / `Rear Ports`), `controllerVariant`, the drum-pad controller and the `largeKeys1` / `keys1Hub` / `audio2Direct` parts.
+> - The `2D | 3D` toggle (2.4, 7.3, 7.4), the `detailActive` orbit gate (3) and the `Rear Ports` view. Orbit is now offered only at the "How it connects" detail level.
+> - The dot-only signal legend, and the usage rules for the two accents in 2.2: colour no longer encodes transport (hardware MIDI versus wireless, controllers and the DAW link). It marks which screen belongs to which synth; cables are graphite. The hex values and `PALETTE` keys in that table are unchanged.
+> - In section 5, the role chips and variation pills named in law 5 and the "hub" wording in laws 2 and 4. The truths themselves still hold.
+>
+> **Still holds**
+> - The rendering style and recipe (2.1, 2.3) and the pre-allocated chip pool (2.4).
+> - The camera maths (section 3: orthographic rest, the depth-matched perspective blend, bounded orbit, aspect auto-fit) and the responsive spread curve (3.1).
+> - The hardware and product laws in section 5: nothing touches the tablet, audio goes straight from the synth, one computer owns a synth's MIDI port, and UI copy never names colours, numbers or camera modes.
+> - The `/how-to/` roadmap and parked work (section 6), and the build, SSR and lint rules (7.1, 7.2).
 
 ---
 
