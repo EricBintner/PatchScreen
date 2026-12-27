@@ -22,25 +22,32 @@ import {
   createFlatFillMaterial,
   createOutlineMaterial,
 } from './materials.js';
+import { CABLE_IDS } from '../sections.js';
 
-export const CABLE_IDS = Object.freeze([
-  'usb',
-  'dinOutToIn',
-  'dinInToOut',
-  'din2OutToIn',
-  'din2InToOut',
-  'keys1Hub',
-  'keys2Hub',
-  'audioDirect',
-  'audio2Direct',
-  'dawVirtual',
-]);
+export { CABLE_IDS };
 
-const CABLE_SPECS = {
+export const CABLE_SPECS = {
+  // "The idea": one cable per synth, straight to the computer. Stands for a USB-MIDI cable.
+  midiDirect: {
+    from: { actor: 'synth', socket: 'midiOut' },
+    to: { actor: 'computer', socket: 'usb' },
+    radius: 0.022,
+    plugKind: 'usb',
+    routeKind: 'direct',
+    hasPlug: true,
+  },
+  midi2Direct: {
+    from: { actor: 'synth2', socket: 'midiOut' },
+    to: { actor: 'computer', socket: 'ctrlIn2' },
+    radius: 0.022,
+    plugKind: 'usb',
+    routeKind: 'direct',
+    hasPlug: true,
+  },
   usb: {
     from: { actor: 'interface', socket: 'usb' },
     to: { actor: 'computer', socket: 'usb' },
-    radius: 0.028,
+    radius: 0.02,
     plugKind: 'usb',
     routeKind: 'usb',
     hasPlug: true,
@@ -48,7 +55,7 @@ const CABLE_SPECS = {
   dinOutToIn: {
     from: { actor: 'interface', socket: 'dinOut' },
     to: { actor: 'synth', socket: 'midiIn' },
-    radius: 0.032,
+    radius: 0.022,
     plugKind: 'din',
     routeKind: 'dinOuter',
     hasPlug: true,
@@ -56,7 +63,7 @@ const CABLE_SPECS = {
   dinInToOut: {
     from: { actor: 'synth', socket: 'midiOut' },
     to: { actor: 'interface', socket: 'dinIn' },
-    radius: 0.032,
+    radius: 0.022,
     plugKind: 'din',
     routeKind: 'dinInner',
     hasPlug: true,
@@ -64,7 +71,7 @@ const CABLE_SPECS = {
   din2OutToIn: {
     from: { actor: 'interface', socket: 'din2Out' },
     to: { actor: 'synth2', socket: 'midiIn' },
-    radius: 0.03,
+    radius: 0.022,
     plugKind: 'din',
     routeKind: 'din2Inner',
     hasPlug: true,
@@ -72,23 +79,15 @@ const CABLE_SPECS = {
   din2InToOut: {
     from: { actor: 'synth2', socket: 'midiOut' },
     to: { actor: 'interface', socket: 'din2In' },
-    radius: 0.03,
+    radius: 0.022,
     plugKind: 'din',
     routeKind: 'din2Outer',
-    hasPlug: true,
-  },
-  keys1Hub: {
-    from: { actor: 'largeKeys1', socket: 'midiOut' },
-    to: { actor: 'computer', socket: 'ctrlIn1' },
-    radius: 0.028,
-    plugKind: 'usb',
-    routeKind: 'keysLeft',
     hasPlug: true,
   },
   keys2Hub: {
     from: { actor: 'largeKeys2', socket: 'midiOut' },
     to: { actor: 'computer', socket: 'ctrlIn2' },
-    radius: 0.028,
+    radius: 0.018,
     plugKind: 'usb',
     routeKind: 'keysRight',
     hasPlug: true,
@@ -96,23 +95,15 @@ const CABLE_SPECS = {
   audioDirect: {
     from: { actor: 'synth', socket: 'audioOut' },
     to: { actor: 'audio', socket: 'audioIn' },
-    radius: 0.026,
+    radius: 0.018,
     plugKind: 'trs',
     routeKind: 'audio',
-    hasPlug: true,
-  },
-  audio2Direct: {
-    from: { actor: 'synth2', socket: 'audioOut' },
-    to: { actor: 'audio', socket: 'audioIn2' },
-    radius: 0.025,
-    plugKind: 'trs',
-    routeKind: 'audio2',
     hasPlug: true,
   },
   dawVirtual: {
     from: { actor: 'computer', socket: 'virtualPort' },
     to: { actor: 'workstation', socket: 'audioLink' },
-    radius: 0.024,
+    radius: 0.016,
     plugKind: 'none',
     routeKind: 'daw',
     hasPlug: false,
@@ -224,7 +215,19 @@ function getWorldSocket(actor, socketName, outPos, outNormal, tmpQuat) {
 function buildRoutePoints(kind, pA, nA, pB, nB) {
   const pts = [];
 
-  if (kind === 'dinOuter') {
+  if (kind === 'direct') {
+    // Leaves the synth's rear, runs low across the desk, and arrives square-on to the port.
+    const leave = pA.clone().addScaledVector(nA, 0.26);
+    const approach = pB.clone().addScaledVector(nB, 0.3);
+    pts.push(
+      pA.clone(),
+      leave,
+      new Vector3((leave.x + approach.x) * 0.5, 0.06, leave.z + (approach.z - leave.z) * 0.35),
+      new Vector3(approach.x, 0.06, approach.z + (leave.z - approach.z) * 0.3),
+      approach,
+      pB.clone()
+    );
+  } else if (kind === 'dinOuter') {
     const backZ = Math.min(pA.z, pB.z) - 0.54;
     const midX = (pA.x + pB.x) * 0.5;
     const sgn = pB.x < pA.x ? -1 : 1;
@@ -274,18 +277,6 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
       new Vector3(midX, 0.12, backZ),
       new Vector3(pB.x - sgn * 0.08, 0.13, backZ + 0.1),
       pB.clone().addScaledVector(nB, 0.28),
-      pB.clone()
-    );
-  } else if (kind === 'keysLeft') {
-    // Exits rear of largeKeys1, sweeps left past synth's outer-left cheek into computer.ctrlIn1
-    const outerX = Math.min(pA.x - 1.35, pB.x - 0.48);
-    pts.push(
-      pA.clone(),
-      new Vector3(pA.x, 0.065, pA.z - 0.22),
-      new Vector3(outerX, 0.065, pA.z - 0.36),
-      new Vector3(outerX, 0.065, pB.z + 0.32),
-      new Vector3(outerX + 0.28, 0.065, pB.z),
-      pB.clone().addScaledVector(nB, 0.24),
       pB.clone()
     );
   } else if (kind === 'keysRight') {
@@ -345,16 +336,6 @@ function buildRoutePoints(kind, pA, nA, pB, nB) {
       pA.clone().addScaledVector(nA, 0.24),
       new Vector3(midX, 0.06, midZ),
       pB.clone().addScaledVector(nB, 0.24),
-      pB.clone()
-    );
-  } else if (kind === 'audio2') {
-    const midX = (pA.x + pB.x) * 0.5;
-    const midZ = (pA.z + pB.z) * 0.5;
-    pts.push(
-      pA.clone(),
-      pA.clone().addScaledVector(nA, 0.26),
-      new Vector3(midX - 0.12, 0.05, midZ - 0.18),
-      pB.clone().addScaledVector(nB, 0.32),
       pB.clone()
     );
   } else {
@@ -670,11 +651,11 @@ export function createCables(actors, sharedUniforms) {
     const pts = buildRoutePoints(entry.spec.routeKind, tmpPosA, tmpNormA, tmpPosB, tmpNormB);
     const curve = new CatmullRomCurve3(pts, false, 'catmullrom', 0.42);
     const tubularSegs =
+      entry.spec.routeKind === 'direct' ||
       entry.spec.routeKind === 'dinOuter' ||
       entry.spec.routeKind === 'dinInner' ||
       entry.spec.routeKind === 'din2Outer' ||
       entry.spec.routeKind === 'din2Inner' ||
-      entry.spec.routeKind === 'keysLeft' ||
       entry.spec.routeKind === 'keysRight'
         ? 56
         : 40;

@@ -259,15 +259,16 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       dinOutToInActive:
         cableTweens.dinOutToIn.opacity > 0.25 && cableTweens.dinOutToIn.progress > 0.2,
       dinInToOutActive:
-        cableTweens.dinInToOut.opacity > 0.25 && cableTweens.dinInToOut.progress > 0.2,
+        (cableTweens.dinInToOut.opacity > 0.25 && cableTweens.dinInToOut.progress > 0.2) ||
+        (cableTweens.midiDirect.opacity > 0.25 && cableTweens.midiDirect.progress > 0.2),
       synth2DinOutToInActive:
         cableTweens.din2OutToIn.opacity > 0.25 && cableTweens.din2OutToIn.progress > 0.2,
       synth2DinInToOutActive:
-        cableTweens.din2InToOut.opacity > 0.25 && cableTweens.din2InToOut.progress > 0.2,
+        (cableTweens.din2InToOut.opacity > 0.25 && cableTweens.din2InToOut.progress > 0.2) ||
+        (cableTweens.midi2Direct.opacity > 0.25 && cableTweens.midi2Direct.progress > 0.2),
       audioActive:
         cableTweens.audioDirect.opacity > 0.55 && cableTweens.audioDirect.progress > 0.2,
-      synth2AudioActive:
-        cableTweens.audio2Direct.opacity > 0.55 && cableTweens.audio2Direct.progress > 0.2,
+      synth2AudioActive: false,
       wifiActive: miscState.wifiOpacity > 0.15,
       dawActive: miscState.dawActive && !reducedMotion,
     };
