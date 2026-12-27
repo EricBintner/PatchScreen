@@ -12,6 +12,11 @@ const GHOST_OPACITY = 0.5;
 const ORBIT_PERSP_FACTOR = 0.88;
 /** Widest desk spacing; `computeStageSpread` tops out here on very wide stages. */
 const MAX_SPREAD = 1.25;
+/** Spreads of a tablet-width stage (about 740px to 860px): wide, but no taller than a phone's. */
+const TABLET_SPREAD_MIN = 0.3;
+const TABLET_SPREAD_MAX = 0.5;
+/** From this spread up (about 1010px) the stage is a desktop one: wide and tall. */
+const DESKTOP_SPREAD = 0.75;
 
 function clamp01(value) {
   if (value <= 0) return 0;
@@ -21,6 +26,19 @@ function clamp01(value) {
 
 function lerp(a, b, t) {
   return a + (b - a) * t;
+}
+
+/**
+ * A value keyed to the three stage shapes. The phone stage (spread 0) is narrow but roughly
+ * square, the tablet stage is wide but short, and the desktop stage is wide and tall. Chips stay
+ * the same size on all three, so the ghosts and their chips cannot stand in the same place on
+ * each. The value eases from `phone` to `tablet`, holds across the tablet spreads, then eases
+ * to `desktop`, which applies as given from DESKTOP_SPREAD up.
+ */
+function byStage(s, phone, tablet, desktop) {
+  const compact = lerp(phone, tablet, clamp01(s / TABLET_SPREAD_MIN));
+  const roomy = clamp01((s - TABLET_SPREAD_MAX) / (DESKTOP_SPREAD - TABLET_SPREAD_MAX));
+  return lerp(compact, desktop, roomy);
 }
 
 function clampSpread(v) {
@@ -34,9 +52,36 @@ export function computeStageSpread(stageWidthPx) {
 }
 
 /**
+ * Where the two left-margin ghosts stand beside the two-synth desk. Their chips need room too,
+ * and how much the margin offers depends on the stage:
+ *  - desktop: the speakers stand well behind the heroes, the DAW monitor beside the laptop;
+ *  - tablet: there is no headroom, so the speakers come forward into the top-left corner and
+ *    the monitor moves down beside the keyboard synth, clear of the speakers' cable;
+ *  - phone: there is no width, so the monitor stays tucked against the laptop and the
+ *    speakers stand above it, clear of the laptop's chip. With a DAW on stage the camera
+ *    looks further left, so there they step left with it.
+ * The x of each is given as its distance left of the keyboard synth's column.
+ */
+function ghostLayoutFor(sectionId, s, colX) {
+  const withDaw = sectionId === 'with-daw';
+  return {
+    audio: [
+      -colX - byStage(s, withDaw ? 4.6 : 3.3, withDaw ? 4.6 : 3.05, lerp(2.95, 3.5, s)),
+      0,
+      byStage(s, withDaw ? -4.7 : -6.2, withDaw ? -2.25 : -2.6, lerp(-5.0, -6.0, s)),
+    ],
+    workstation: [
+      -colX - byStage(s, 2.85, 2.3, lerp(4.55, 6.2, s) - colX),
+      0,
+      byStage(s, -0.3, 4.2, lerp(-0.65, -0.85, s)),
+    ],
+  };
+}
+
+/**
  * World positions for every actor in a scenario. Hidden actors get positions too, so they
  * fade in where they belong instead of sliding in. `two-synths` and `with-daw` share one
- * layout on purpose: nothing moves when the DAW appears.
+ * hero layout on purpose: no hero moves when the DAW appears.
  */
 function layoutFor(sectionId, s) {
   const colX = lerp(2.35, 3.4, s);
@@ -47,8 +92,7 @@ function layoutFor(sectionId, s) {
     tablet: [colX + lerp(0.18, 0.28, s), 0, lerp(-1.62, -2.38, s)],
     interface: [0, 0, lerp(-0.3, -0.15, s)],
     largeKeys2: [colX, 0, lerp(2.25, 3.15, s)],
-    audio: [-colX - lerp(2.95, 3.5, s), 0, lerp(-5.0, -6.0, s)],
-    workstation: [lerp(-4.55, -6.2, s), 0, lerp(-0.65, -0.85, s)],
+    ...ghostLayoutFor(sectionId, s, colX),
   };
   if (sectionId !== 'one-synth') return multi;
   return {
@@ -56,7 +100,8 @@ function layoutFor(sectionId, s) {
     synth: [lerp(-0.85, -1.3, s), 0, lerp(0.85, 1.42, s)],
     computer: [lerp(-0.85, -1.3, s), 0, lerp(-1.35, -2.1, s)],
     interface: [lerp(1.05, 1.9, s), 0, lerp(-0.35, -0.2, s)],
-    audio: [lerp(-2.75, -3.75, s), 0, lerp(-2.35, -3.15, s)],
+    // On a phone the speakers stand a little further from the laptop, so their chip clears its.
+    audio: [byStage(s, -3.0, -3.1, lerp(-2.75, -3.75, s)), 0, lerp(-2.35, -3.15, s)],
   };
 }
 
@@ -73,7 +118,9 @@ function cameraFor(sectionId, s, orbiting) {
           perspFactor: ORBIT_PERSP_FACTOR,
         }
       : {
-          target: [lerp(-0.55, -0.75, s), 0.34, -0.25],
+          // A tablet stage is short: aim higher there, so the scene sits lower and the
+          // speakers' chip clears the Detail pills.
+          target: [lerp(-0.55, -0.75, s), byStage(s, 0.34, 0.7, 0.34), -0.25],
           azimuthDeg: 22,
           elevationDeg: 27,
           distance: lerp(12.5, 14.5, s),
@@ -92,7 +139,10 @@ function cameraFor(sectionId, s, orbiting) {
           perspFactor: ORBIT_PERSP_FACTOR,
         }
       : {
-          target: [0, 0.32, 0.25],
+          // Aimed above the desk, so the scene sits low enough for the speakers and their chip
+          // to stand between it and the Detail pills. Chips are largest against a phone's
+          // scene, so that is where it aims highest.
+          target: [0, lerp(1.22, 0.62, s), 0.25],
           azimuthDeg: 14,
           elevationDeg: 27,
           distance: lerp(14.2, 16.2, s),
@@ -231,7 +281,8 @@ export function resolveScenePose({
       sublabel: '',
       actor: 'synth',
       socket: 'top',
-      offset: [-0.95, 0.02, 0],
+      // Nudged left on a phone, where the chip would otherwise run over the laptop's corner.
+      offset: [byStage(s, -1.2, -0.95, -0.95), 0.02, 0],
       tone: 'ink',
     });
   }
@@ -253,7 +304,7 @@ export function resolveScenePose({
       sublabel: '',
       actor: 'workstation',
       socket: 'top',
-      offset: [-0.28, 0.34, 0],
+      offset: [byStage(s, 0.15, 0, -0.28), byStage(s, -0.53, 0.34, 0.34), 0],
       tone: 'ink',
       muted: true,
     });
@@ -265,7 +316,8 @@ export function resolveScenePose({
       sublabel: '',
       actor: 'interface',
       socket: 'top',
-      offset: [0, 0.2, 0],
+      // Nudged right on a phone, where the chip would otherwise run over the laptop's corner.
+      offset: [byStage(s, 0.7, 0, 0), 0.2, 0],
       tone: 'ink',
       muted: true,
     });
@@ -277,7 +329,7 @@ export function resolveScenePose({
       sublabel: '',
       actor: 'audio',
       socket: 'top',
-      offset: [-0.58, 0.14, 0],
+      offset: [multi ? byStage(s, 0, 0, -0.58) : -0.58, 0.14, 0],
       tone: 'ink',
       muted: true,
     });
