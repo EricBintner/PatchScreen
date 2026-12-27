@@ -75,7 +75,10 @@ static void redirect_logs_if_gui_launch(void) {
     }
 }
 
-/* Spawns `patchscreen token --url --port 48100` directly via posix_spawn (ZERO /bin/sh). */
+/* Spawns `patchscreen token --url --verify-hub --port 48100` directly via posix_spawn (ZERO
+ * /bin/sh). `--verify-hub` makes the CLI challenge the listener on :48100 to prove it holds the
+ * Hub token; it prints no URL and exits non-zero when the listener cannot, so this returns 0
+ * whenever something other than our Hub (or nothing) is on the port. */
 static int capture_pairing_url(const char *patchscreen_bin, char *out_url, size_t out_cap) {
     if (!out_url || out_cap == 0) {
         return 0;
@@ -101,6 +104,7 @@ static int capture_pairing_url(const char *patchscreen_bin, char *out_url, size_
         (char *)patchscreen_bin,
         "token",
         "--url",
+        "--verify-hub",
         "--port",
         "48100",
         NULL
@@ -156,13 +160,44 @@ static void open_browser_url(const char *url) {
     }
 }
 
-static void open_authenticated_hub_in_browser(const char *patchscreen_bin) {
+/* Tells the user why no browser page opened. Anything may bind 127.0.0.1:48100, and a page
+ * served from that origin can read the pairing token (from the URL fragment, or from what an
+ * earlier pairing left in the browser's storage), so the launcher never sends the browser to a
+ * listener that has not proved it is the Hub. */
+static void warn_hub_not_verified(void) {
+    fprintf(stderr,
+            "[PatchScreen] the listener on 127.0.0.1:48100 did not prove it is this PatchScreen Hub; "
+            "not opening the browser\n");
+    const char *no_gui = getenv("PATCHSCREEN_LAUNCHER_NO_GUI");
+    if (isatty(STDERR_FILENO) || (no_gui && no_gui[0] == '1')) {
+        return;
+    }
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp activateIgnoringOtherApps:YES];
+        NSAlert *alert = [[NSAlert alloc] init];
+        alert.alertStyle = NSAlertStyleWarning;
+        alert.messageText = @"PatchScreen couldn't confirm its Hub on port 48100";
+        alert.informativeText =
+            @"The Hub may still be starting, or another program is using port 48100. "
+            @"PatchScreen did not open the browser, so your pairing token stays private.\n\n"
+            @"Wait a few seconds and choose Open PatchScreen again. If this keeps happening, quit "
+            @"the other program using port 48100 and relaunch PatchScreen.";
+        [alert addButtonWithTitle:@"OK"];
+        [alert runModal];
+    }
+}
+
+/* Opens the pairing URL only when the listener on :48100 proves it is our Hub. Returns 1 if a
+ * page was opened. */
+static int open_authenticated_hub_in_browser(const char *patchscreen_bin) {
     char url[1024];
     if (capture_pairing_url(patchscreen_bin, url, sizeof(url))) {
         open_browser_url(url);
-    } else {
-        open_browser_url("http://127.0.0.1:48100/shell/");
+        return 1;
     }
+    warn_hub_not_verified();
+    return 0;
 }
 
 /* Gracefully stops the supervised `patchscreen hub` child via SIGINT -> SIGTERM -> SIGKILL. */
@@ -547,10 +582,11 @@ int main(int argc, char **argv) {
     redirect_logs_if_gui_launch();
     (void)chdir(resources_dir);
 
-    /* If Hub is already listening on 127.0.0.1:48100, open the authenticated pairing URL and exit. */
+    /* If something already listens on 127.0.0.1:48100, open the pairing URL only once it has
+     * proved it is our Hub, then exit. A listener that cannot prove it gets no browser visit and
+     * no token; starting a second Hub would fail to bind anyway, so report and exit. */
     if (hub_port_is_listening(48100)) {
-        open_authenticated_hub_in_browser(g_patchscreen_bin);
-        return 0;
+        return open_authenticated_hub_in_browser(g_patchscreen_bin) ? 0 : 1;
     }
 
     char *hub_argv[] = {

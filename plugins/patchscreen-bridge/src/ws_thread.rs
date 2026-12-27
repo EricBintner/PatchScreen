@@ -115,6 +115,53 @@ pub fn default_hub_token_path() -> Option<PathBuf> {
     .map(|home| home.join(".patchscreen").join("hub.token"))
 }
 
+/// Returns `true` when `host` (as parsed by [`parse_ws_host_port`]) names this machine.
+pub fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('[').trim_end_matches(']');
+    h.eq_ignore_ascii_case("localhost") || h.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Token file holding the pairing token for a *remote* Hub: `hubs/<host>.token` next to the
+/// local `hub.token` (e.g. `~/.patchscreen/hubs/192.168.1.50.token`). The host is reduced to
+/// `[a-z0-9.-]` (anything else becomes `_`) so it can never name another directory.
+pub fn remote_hub_token_path(local_token_path: &Path, host: &str) -> Option<PathBuf> {
+    let safe: String = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .chars()
+        .map(|c| match c.to_ascii_lowercase() {
+            c @ ('a'..='z' | '0'..='9' | '.' | '-') => c,
+            _ => '_',
+        })
+        .collect();
+    if safe.is_empty() || safe.chars().all(|c| c == '.') {
+        return None;
+    }
+    Some(
+        local_token_path
+            .parent()?
+            .join("hubs")
+            .join(format!("{safe}.token")),
+    )
+}
+
+/// Picks the token file whose secret may be sent to `ws_url`.
+///
+/// `ws_url` can come from the plugin state saved inside a DAW project (`chunk.hub_url`), i.e.
+/// from a file somebody else may have authored. The local Hub's token (`hub.token`) is therefore
+/// only ever sent to a loopback Hub. A Hub on another machine gets the token the user stored for
+/// that host under `hubs/<host>.token`; without that file the bridge stays disconnected rather
+/// than hand this machine's token to an address named by a project file.
+pub fn token_path_for_hub_url(local_token_path: &Path, ws_url: &str) -> Option<PathBuf> {
+    let (host, _port) = parse_ws_host_port(ws_url).ok()?;
+    if is_loopback_host(&host) {
+        Some(local_token_path.to_path_buf())
+    } else {
+        remote_hub_token_path(local_token_path, &host)
+    }
+}
+
 /// Reads and trims the hub token file if present and readable.
 pub fn read_hub_token(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
@@ -268,6 +315,53 @@ fn connect_ws_sync(
         io::Error::other(e.to_string())
     })?;
     Ok(ws)
+}
+
+/// Challenges the listener behind `ws_url` to prove it holds `token` before the bridge sends that
+/// token in `hello` (see `patchscreen_core::hub_proof`). Any program can bind the Hub port while
+/// the Hub is not running; one that cannot answer the challenge never sees the token. `false`
+/// on any failure: closed port, timeout, missing endpoint (older Hub) or wrong proof.
+pub fn verify_hub_proof_sync(ws_url: &str, token: &str, shutdown: &AtomicBool) -> bool {
+    use patchscreen_core::hub_proof::{
+        extract_proof_from_json, proof_nonce_from_bytes, verify_hub_proof, HUB_PROOF_PATH,
+    };
+    if shutdown.load(Ordering::Acquire) {
+        return false;
+    }
+    let Ok((host, port)) = parse_ws_host_port(ws_url) else {
+        return false;
+    };
+    let Ok(addr) = resolve_socket_addr_fast(&host, port, shutdown) else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let host_hdr = if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    };
+    let nonce = proof_nonce_from_bytes(&rand::random::<[u8; 16]>());
+    let req = format!(
+        "GET {HUB_PROOF_PATH}?nonce={nonce} HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    // The genuine answer is a few hundred bytes; never buffer more from an unknown listener.
+    let mut buf = Vec::new();
+    let _ = stream.take(16 * 1024).read_to_end(&mut buf);
+    let raw = String::from_utf8_lossy(&buf);
+    let Some((head, body)) = raw.split_once("\r\n\r\n") else {
+        return false;
+    };
+    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+        return false;
+    }
+    extract_proof_from_json(body).is_some_and(|proof| verify_hub_proof(token, &nonce, proof))
 }
 
 fn fetch_compiled_schema_sync(
@@ -636,10 +730,17 @@ fn run_ws_loop(
     let mut schema_cache: BTreeMap<String, CompiledSchema> = config.preloaded_schemas.clone();
 
     while !shutdown.load(Ordering::Acquire) {
-        let token = config
-            .explicit_token
-            .clone()
-            .or_else(|| config.token_path.as_deref().and_then(read_hub_token));
+        // Resolve the target first: which token may be sent depends on where it is going.
+        let active_ws_url = resolve_ws_url(&config, &chunk.snapshot());
+        let token_from_file = config.explicit_token.is_none();
+        let token = config.explicit_token.clone().or_else(|| {
+            config
+                .token_path
+                .as_deref()
+                .and_then(|local| token_path_for_hub_url(local, &active_ws_url))
+                .as_deref()
+                .and_then(read_hub_token)
+        });
 
         let Some(token) = token else {
             mappings.set_connected(false);
@@ -649,7 +750,17 @@ fn run_ws_loop(
             continue;
         };
 
-        let active_ws_url = resolve_ws_url(&config, &chunk.snapshot());
+        // A token read from disk is the user's real Hub secret: only present it to a listener
+        // that has just proved it already knows it. (`explicit_token` is the in-process test
+        // hook and is never a real secret.)
+        if token_from_file && !verify_hub_proof_sync(&active_ws_url, &token, &shutdown) {
+            mappings.set_connected(false);
+            let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: false });
+            sleep_interruptible(backoff, &shutdown);
+            backoff = (backoff * 2).min(config.reconnect_max);
+            continue;
+        }
+
         let mut ws = match connect_ws_sync(
             &active_ws_url,
             config.io_poll_timeout,

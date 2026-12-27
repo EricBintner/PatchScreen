@@ -3528,5 +3528,37 @@ assert(showcaseHtml.indexOf('controls-display.js') !== -1, 'ui/showcase/index.ht
 assert(showcaseHtml.indexOf('panel-editor.js') !== -1, 'ui/showcase/index.html loads panel-editor.js');
 assert(showcaseHtml.indexOf('panel-renderer.js') !== -1, 'ui/showcase/index.html loads panel-renderer.js');
 
+/* ---------- ?ws= / ?hub= overrides never carry the pairing token off-host ---------- */
+(function () {
+  var savedLoc = window.location;
+  function autoWs(protocol, host, hostname, search) {
+    window.location = { protocol: protocol, host: host, hostname: hostname, pathname: '/shell/', search: search, hash: '' };
+    try {
+      return SM.Transport.resolveAutoWsUrl(true);
+    } finally {
+      window.location = savedLoc;
+    }
+  }
+  var own = 'ws://127.0.0.1:48100/v1/ws';
+  assertEq(autoWs('http:', '127.0.0.1:48100', '127.0.0.1', '?ws=wss://attacker.example/x'), own,
+    'foreign ?ws= target is ignored in favour of the page host');
+  assertEq(autoWs('http:', '127.0.0.1:48100', '127.0.0.1', '?hub=http://attacker.example'), own,
+    'foreign ?hub= target is ignored in favour of the page host');
+  assertEq(autoWs('http:', '127.0.0.1:48100', '127.0.0.1', '?ws=ws://attacker.example%5C@127.0.0.1/x'), own,
+    'backslash/userinfo host confusion does not pass as loopback');
+  assertEq(autoWs('http:', '127.0.0.1:48100', '127.0.0.1', '?ws=ws://127.0.0.1@attacker.example/x'), own,
+    'userinfo host confusion does not pass as loopback');
+  assertEq(autoWs('http:', '192.168.1.20:48100', '192.168.1.20', '?ws=ws://127.0.0.1:9/v1/ws'), 'ws://192.168.1.20:48100/v1/ws',
+    'LAN page ignores a loopback ?ws= target');
+  assertEq(autoWs('http:', 'localhost:8080', 'localhost', '?ws=ws://127.0.0.1:48100/v1/ws'), own,
+    'local dev server may target the local Hub');
+  assertEq(autoWs('http:', '192.168.1.20:8080', '192.168.1.20', '?hub=http://192.168.1.20:48100'), 'ws://192.168.1.20:48100/v1/ws',
+    'same-host ?hub= on another port is honoured');
+  assertEq(autoWs('file:', '', '', '?ws=wss://attacker.example/x'), null,
+    'file: page ignores a foreign ?ws= target and stays offline');
+  assertEq(autoWs('file:', '', '', '?ws=ws://localhost:48100/v1/ws'), 'ws://localhost:48100/v1/ws',
+    'file: page may target the local Hub');
+})();
+
 Date.now = origDateNow;
 print('PASS: ' + passed + ' assertions passed, ' + failed + ' failed.');

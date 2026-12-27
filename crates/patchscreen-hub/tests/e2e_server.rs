@@ -355,6 +355,9 @@ async fn security_rejects_bad_host_query_token_origin_and_unauth_ws() {
     let h_lower = headers.to_ascii_lowercase();
     assert!(h_lower.contains("referrer-policy: no-referrer"));
     assert!(h_lower.contains("x-content-type-options: nosniff"));
+    assert!(h_lower.contains("x-frame-options: deny"));
+    assert!(h_lower.contains("content-security-policy: default-src 'self'; script-src 'self';"));
+    assert!(h_lower.contains("frame-ancestors 'none'"));
     assert!(!h_lower.contains("access-control-allow-origin: *"));
     assert!(body.contains("\"wire_version\":\"0.1\""));
 
@@ -2422,6 +2425,70 @@ async fn tier2b_recall_populates_sqlite_dump_blobs_and_recall_cancel_stops_q3_e2
 
     let (mut bridge, _) =
         connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::DawBridge, "Bridge").await;
+
+    // 0. `allow_flash_writes: true` in the message is only a request. Until the owner enables
+    //    Tier 2B for this instrument on the Hub, a cold Tier 2B recall is refused outright.
+    let recall_not_opted_in = WireEnvelope::new(
+        Some(76),
+        WireMessage::RecallSnapshot {
+            inst_id: "xl7".into(),
+            project_key: "proj-tier2b".into(),
+            tier: RecallTier::Tier2bScratchSlots,
+            parts: vec![RecallPartState {
+                part: 1,
+                bank_cc0: None,
+                bank_cc32: None,
+                program: None,
+                values: BTreeMap::new(),
+                deep_blob_sha256: Some(blob_sha.clone()),
+            }],
+            focused_edit_part: None,
+            allow_flash_writes: true,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(
+            serde_json::to_string(&recall_not_opted_in).unwrap().into(),
+        ))
+        .await
+        .unwrap();
+    let denied_txt = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .expect("flash-write denial timeout")
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let denied_env: WireEnvelope = serde_json::from_str(&denied_txt).unwrap();
+    assert_eq!(denied_env.seq, Some(76));
+    assert!(
+        matches!(
+            denied_env.message,
+            WireMessage::Error {
+                code: ErrorCode::FlashWriteDenied,
+                ..
+            }
+        ),
+        "client-supplied allow_flash_writes must not override the Hub setting, got {:?}",
+        denied_env.message
+    );
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        assert!(
+            guard.instruments.get("xl7").unwrap().mux.q3_packets_remaining() == 0,
+            "denied recall must not queue any Flash dump packets"
+        );
+        // The owner opts in on this Hub (what Settings / bridge-config `allow_flash_writes` does).
+        let mut settings = guard
+            .db
+            .get_settings("xl7", "emu.xl7_command_station", "E-MU XL-7", 0, 4)
+            .expect("read xl7 settings");
+        settings.tier2b_enabled = true;
+        guard
+            .db
+            .put_settings("emu.xl7_command_station", &settings)
+            .expect("enable tier2b for xl7");
+    }
 
     // 1. Cold Tier 2B RecallSnapshot referencing SQLite preset SHA-256:
     //    - Hydrates `dump_blobs` from DB

@@ -6,6 +6,7 @@ pub mod controller;
 pub mod csv_table;
 pub mod golden;
 pub mod hooks;
+pub mod hub_proof;
 pub mod overlay;
 pub mod panel;
 pub mod profile;

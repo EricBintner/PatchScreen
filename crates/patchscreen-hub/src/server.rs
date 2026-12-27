@@ -2275,6 +2275,7 @@ pub fn build_router(state: HubState) -> Router {
         .route("/screen/follow", get(serve_screen_index))
         .route("/screen/{name}", get(serve_screen_or_shell_asset))
         .route("/v1/hub", get(get_hub_info))
+        .route(patchscreen_core::hub_proof::HUB_PROOF_PATH, get(get_hub_proof))
         .route("/v1/hub/pairing", get(get_hub_pairing_handler))
         .route("/v1/midi/ports", get(get_midi_ports_handler))
         .route("/v1/panels", get(get_all_panels_handler))
@@ -2414,8 +2415,25 @@ fn attach_security_headers(headers: &mut HeaderMap) {
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    // The UI is same-origin scripts and stylesheets only (no inline <script>, no eval), so a
+    // strict script policy costs nothing and turns any future HTML-injection bug into a
+    // non-executing one. Inline `style=""` attributes are used throughout the rendered markup.
+    // `connect-src` stays open to ws/http because Settings can point the UI at another Hub.
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY_VALUE),
+    );
+    // Never render inside another site's frame (clickjacking of destructive controls).
+    // `frame-ancestors` covers current browsers; X-Frame-Options covers the Safari 12 target.
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
 }
+
+/// Content-Security-Policy sent with every Hub response. See [`attach_security_headers`].
+pub const CONTENT_SECURITY_POLICY_VALUE: &str = "default-src 'self'; script-src 'self'; \
+style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
+connect-src 'self' ws: wss: http: https:; object-src 'none'; base-uri 'none'; \
+form-action 'none'; frame-ancestors 'none'";
 
 fn json_error_response(status: StatusCode, code: ErrorCode, message: impl Into<String>) -> Response {
     let env = WireEnvelope::new(
@@ -2661,6 +2679,26 @@ async fn get_hub_info(State(state): State<HubState>) -> Json<HubInfoResponse> {
             "two_tier_recall".to_string(),
         ],
     })
+}
+
+#[derive(Debug, Deserialize)]
+struct HubProofQuery {
+    #[serde(default)]
+    nonce: String,
+}
+
+/// `GET /v1/hub/proof?nonce=<32..128 hex>`: proves this listener holds the Hub token without
+/// revealing it (see `patchscreen_core::hub_proof`). Public on purpose: the launcher and the DAW
+/// bridge call it *before* they are willing to present the token to this port.
+async fn get_hub_proof(State(state): State<HubState>, Query(query): Query<HubProofQuery>) -> Response {
+    match patchscreen_core::hub_proof::hub_proof_hex(&state.token, &query.nonce) {
+        Some(proof) => Json(serde_json::json!({ "alg": "hmac-sha256", "proof": proof })).into_response(),
+        None => json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "nonce must be 32..=128 hex characters",
+        ),
+    }
 }
 
 async fn get_midi_ports_handler(State(state): State<HubState>, headers: HeaderMap) -> Response {
@@ -8418,6 +8456,22 @@ fn handle_recall_snapshot(
                 return;
             };
             let effective_pkt_delay_ms = inst.mux.q2_packet_delay_ms();
+            // `allow_flash_writes` in the message is only a request: bridges copy it from plugin
+            // state saved inside a DAW project, which may have been authored on another machine.
+            // Writing to the synth's Flash needs the owner's own opt-in for this instrument on
+            // this Hub (Settings -> Tier 2B / bridge config `allow_flash_writes`). A failed
+            // settings read denies.
+            let flash_writes_enabled_here = db
+                .get_settings(
+                    &inst_id,
+                    &inst.profile.meta.id,
+                    &inst.display_name,
+                    inst.device_id,
+                    inst.profile.capabilities.packet_delay_ms.default,
+                )
+                .map(|s| s.tier2b_enabled)
+                .unwrap_or(false);
+            let allow_flash_writes = allow_flash_writes && flash_writes_enabled_here;
             let dump_blobs = load_recall_dump_blobs(db, inst, &parts);
             let req = RecallRequest {
                 seq,
