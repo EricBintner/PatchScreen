@@ -14,12 +14,12 @@
 
 ## A modern UI for your classic synth.
 
-Connect your 5-pin DIN MIDI hardware synth to your computer and control the entire instrument on screen—no more paging through a two-line LCD. Edit visually from your desk or wirelessly on an iPad, back up hardware banks safely, and recall patches automatically with your DAW projects.
+Classic hardware synths pack deep engines behind a tiny two-line LCD—turning patch browsing and sound design into endless menu diving. PatchScreen gives your 5-pin DIN MIDI synth a **full control surface and patch browser** built specifically for that instrument: browse and search every bank at a glance, shape filters, envelopes, and modulation visually from your computer or wirelessly on an iPad, back up hardware banks safely, and recall patches automatically with your DAW projects.
 
 **Status:** Early alpha (`v0.1.0`) — desktop hub, AUv2/VST3/CLAP DAW bridge, declarative faceplates, hardware expansion overlays, MIDI controller mode, and macOS installer pipeline are built; physical hardware and DAW host sign-off (`H1`/`H2`) is underway ahead of the first prebuilt public release. Track progress in **[TODO.md](TODO.md)**.
 
 <p align="center">
-  <img src="docs/assets/setup-overview.jpg" alt="PatchScreen studio setup — 5-pin DIN MIDI synth wired through a MIDI interface to the PatchScreen Hub with direct audio to studio monitors" width="760" />
+  <img src="docs/assets/setup-overview.jpg" alt="PatchScreen studio setup — DAW, MIDI Hub, 2-port MIDI interface, main synth, rack synth, and wireless tablet control surface" width="820" />
 </p>
 
 ## Built for Hardware Studios
