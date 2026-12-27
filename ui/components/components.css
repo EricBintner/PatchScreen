@@ -116,10 +116,6 @@
 .sm-ps-badge {
   display: inline-flex;
   align-items: center;
-  padding: 4px 10px;
-  border-radius: var(--sm-radius);
-  border: 1px solid var(--sm-line);
-  background: var(--sm-well);
   color: var(--sm-ink);
   font-size: 12px;
   font-weight: 600;
@@ -695,10 +691,6 @@
   display: inline-flex;
   align-items: center;
   min-height: 24px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--sm-line-strong);
-  background: var(--sm-well);
   color: var(--sm-muted);
   font-size: 12px;
   font-weight: 600;
@@ -706,13 +698,9 @@
   font-variant-numeric: tabular-nums;
 }
 .sm-hw-sync-pill.is-synced {
-  border-color: var(--sm-sync);
-  background: var(--sm-sync-soft);
   color: var(--sm-sync);
 }
 .sm-hw-sync-pill.is-ahead {
-  border-color: var(--sm-accent);
-  background: var(--sm-accent-soft);
   color: var(--sm-accent);
 }
 .sm-save-hw-box {
@@ -759,19 +747,12 @@
 .sm-hw-slot-hint {
   font-size: 12px;
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: var(--sm-radius);
-  border: 1px solid var(--sm-line);
 }
 .sm-hw-slot-hint.is-writable {
   color: var(--sm-sync);
-  border-color: var(--sm-sync);
-  background: var(--sm-sync-soft);
 }
 .sm-hw-slot-hint.is-blocked {
   color: var(--sm-accent);
-  border-color: var(--sm-accent);
-  background: var(--sm-accent-soft);
 }
 .sm-hw-gate-note {
   display: flex;
@@ -864,8 +845,6 @@
   margin-right: 0;
 }
 .sm-mini-tag-sync {
-  border-color: var(--sm-sync);
-  background: var(--sm-sync-soft);
   color: var(--sm-sync);
 }
 .sm-import-textarea {
@@ -1015,17 +994,13 @@
   color: var(--sm-lcd-ink, #F5F3EE);
 }
 .sm-patch-oled-window .sm-dirty-pill {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: var(--sm-lcd-border, #2C2A26);
   color: var(--sm-lcd-muted, #9A958B);
 }
 .sm-patch-oled-window .sm-dirty-pill.is-dirty {
   color: #F5B84B;
-  border-color: rgba(245, 184, 75, 0.45);
 }
 .sm-patch-oled-window .sm-dirty-pill.is-saved {
   color: #52C48A;
-  border-color: rgba(82, 196, 138, 0.4);
 }
 .sm-patch-oled-window .sm-dirty-pill.is-saved .sm-dirty-dot {
   background: #52C48A;
@@ -1034,8 +1009,6 @@
   background: #F5B84B;
 }
 .sm-patch-oled-window .sm-hw-sync-pill {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: var(--sm-lcd-border, #2C2A26);
   color: var(--sm-lcd-muted, #9A958B);
 }
 .sm-hw-switch {
@@ -1323,8 +1296,6 @@
   text-transform: uppercase;
 }
 .sm-broadcast-chip {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--sm-lcd-border, var(--sm-line));
   color: var(--sm-lcd-ink, var(--sm-ink));
 }
 .sm-bc-k {
@@ -1706,8 +1677,6 @@
 }
 [data-theme="vector"] .sm-patch-oled-window .sm-dirty-pill.is-saved,
 [data-theme="vector"] .sm-patch-oled-window .sm-dirty-pill.is-dirty {
-  background: #0D2416;
-  border-color: #39E575;
   color: #8AFFB0;
 }
 [data-theme="vector"] .sm-patch-oled-window .sm-dirty-pill.is-saved .sm-dirty-dot,
@@ -1878,10 +1847,6 @@
 .sm-fine-pill {
   display: inline-block;
   margin-top: 2px;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: var(--sm-accent-soft);
-  border: 1px solid var(--sm-accent);
   color: var(--sm-ink);
   font-size: 10px;
   font-weight: 700;
@@ -3307,10 +3272,6 @@
   display: inline-flex;
   align-items: center;
   margin: 0 4px 4px 0;
-  padding: 3px 7px;
-  border: 1px solid var(--sm-line-strong);
-  border-radius: 99px;
-  background: var(--sm-panel, var(--sm-deck));
   font-family: var(--sm-font-mono);
   font-size: 10px;
   color: var(--sm-ink);
@@ -3549,9 +3510,6 @@
 .sm-pe-badge-ok {
   display: inline-flex;
   align-items: center;
-  padding: 4px 8px;
-  border-radius: 99px;
-  border: 1px solid var(--sm-led-green);
   color: var(--sm-led-green);
   font-size: 11px;
   font-weight: 700;
@@ -3559,9 +3517,6 @@
 .sm-pe-badge-err {
   display: inline-flex;
   align-items: center;
-  padding: 4px 8px;
-  border-radius: 99px;
-  border: 1px solid var(--sm-led-red);
   color: var(--sm-led-red);
   font-size: 11px;
   font-weight: 700;
@@ -4050,19 +4005,14 @@
 .sm-mixer-port-pill {
   display: inline-block;
   margin-left: 6px;
-  padding: 1px 5px;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  border-radius: 3px;
-  border: 1px solid var(--sm-line-strong, var(--sm-line));
-  background: var(--sm-well);
   color: var(--sm-muted);
   vertical-align: middle;
 }
 .sm-mixer-port-pill[data-sm-mixer-port="B"] {
-  border-color: var(--sm-accent);
   color: var(--sm-accent);
 }
 .sm-overlays-box {
@@ -4155,4 +4105,199 @@
   margin-top: 8px;
   font-family: var(--sm-font-mono);
   font-size: 12px;
+}
+
+/* ==========================================================================
+   Panel legends
+   Status and metadata are printed on the panel the way a hardware synth
+   prints a legend beside an LED: no outline, no fill, no capsule. The LED
+   and the ink colour carry state. Class names keep their historic "-pill",
+   "-badge" and "-chip" suffixes; none of them draws a container any more.
+   ========================================================================== */
+.sm-status-pill,
+.sm-hdr-badge,
+.sm-update-pill,
+.sm-dirty-pill,
+.sm-hw-sync-pill,
+.sm-badge,
+.sm-active-pill,
+.sm-pe-badge-ok,
+.sm-pe-badge-err,
+.sm-ps-badge,
+.sm-codec-status,
+.sm-hw-slot-hint {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* LED for legends whose markup carries no dot element. */
+.sm-hdr-badge::before,
+.sm-update-pill::before,
+.sm-hw-sync-pill::before,
+.sm-badge::before,
+.sm-active-pill::before,
+.sm-pe-badge-ok::before,
+.sm-pe-badge-err::before,
+.sm-codec-status::before,
+.sm-hw-slot-hint::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+.sm-badge::before {
+  background: var(--sm-led-off, var(--sm-muted));
+}
+.sm-badge-sync::before {
+  background: var(--sm-sync);
+}
+.sm-badge-accent::before,
+.sm-update-pill::before {
+  background: var(--sm-accent);
+}
+/* Numeric readouts (counts, percentages) are plain figures, no LED. */
+.sm-badge.sm-td-mono {
+  letter-spacing: 0;
+}
+.sm-badge.sm-td-mono::before {
+  display: none;
+}
+
+/* A slot hint is a full sentence: sentence case, free to wrap. */
+.sm-hw-slot-hint {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+}
+
+/* Legends that act as buttons read as links: underlined, ink on hover. */
+button.sm-status-pill,
+.sm-update-pill,
+.sm-hdr-badge-btn {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+button.sm-status-pill:hover,
+.sm-update-pill:hover,
+.sm-hdr-badge-btn:hover {
+  color: var(--sm-ink);
+}
+
+/* Small printed labels beside controls. */
+.sm-fine-pill {
+  color: var(--sm-accent);
+}
+.sm-hw-cord-pill {
+  margin: 0 14px 4px 0;
+}
+.sm-broadcast-chip {
+  margin-right: 16px;
+}
+
+/* Patch tags: one line of metadata, separated by a centred dot. */
+.sm-mini-tag {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sm-muted);
+}
+.sm-mini-tag:not(:last-child)::after {
+  content: "\00B7";
+  margin: 0 6px;
+  color: var(--sm-line-strong);
+}
+
+/* Filters and tag toggles: text tabs, the active one underlined in accent. */
+.sm-tag-chip-row > * {
+  margin-right: 14px;
+}
+.sm-tag-chip,
+.sm-chip {
+  min-height: 32px;
+  border: 0;
+  border-radius: 0;
+  padding: 0 1px;
+  background: none;
+  font-family: inherit;
+  cursor: pointer;
+}
+.sm-tag-chip:hover,
+.sm-chip:hover {
+  color: var(--sm-ink);
+}
+.sm-tag-chip.is-active,
+.sm-chip.is-active {
+  color: var(--sm-ink);
+  background: linear-gradient(var(--sm-accent), var(--sm-accent)) no-repeat;
+  background-size: 100% 2px;
+  background-position: left 0 bottom 4px;
+}
+
+/* --------------------------------------------------------------------------
+   Patch cards: columns never drop below a width that fits the footer buttons,
+   and the footer wraps (note above, actions below) instead of clipping.
+   -------------------------------------------------------------------------- */
+.sm-patch-grid {
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+.sm-util-patch-card {
+  justify-content: flex-start;
+}
+/* Row one: name with the Loaded legend beside it. Row two: bank, full width. */
+.sm-util-patch-head {
+  flex-wrap: wrap;
+}
+.sm-util-patch-head > div:first-child {
+  display: contents;
+}
+.sm-util-patch-name {
+  flex: 1 1 0;
+  min-width: 50%;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+.sm-util-patch-head .sm-active-pill {
+  order: 2;
+  flex-shrink: 0;
+  margin-left: 10px;
+  line-height: 20px;
+}
+.sm-util-patch-bank {
+  order: 3;
+  flex-basis: 100%;
+}
+.sm-util-patch-foot {
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+.sm-util-patch-meta {
+  margin: 2px auto 2px 0;
+  padding-right: 10px;
+}
+.sm-util-patch-foot .sm-util-patch-btns {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.sm-util-patch-foot .sm-util-patch-btns > * {
+  margin-top: 2px;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
