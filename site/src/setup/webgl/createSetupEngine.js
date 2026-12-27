@@ -415,9 +415,6 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       if (id === 'synth2' && actors.synth2?.setVariant) {
         actors.synth2.setVariant(target.variant || 'rack');
       }
-      if (id === 'largeKeys1' && actors.largeKeys1?.setVariant) {
-        actors.largeKeys1.setVariant(target.variant || 'keyboard');
-      }
       if (id === 'largeKeys2' && actors.largeKeys2?.setVariant) {
         actors.largeKeys2.setVariant(target.variant || 'keyboard');
       }

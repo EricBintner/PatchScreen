@@ -26,18 +26,9 @@ import {
   createOutlineMaterial,
   createThickEdges,
 } from './materials.js';
+import { ACTOR_IDS } from '../sections.js';
 
-export const ACTOR_IDS = Object.freeze([
-  'synth',
-  'synth2',
-  'largeKeys1',
-  'largeKeys2',
-  'interface',
-  'computer',
-  'tablet',
-  'audio',
-  'workstation',
-]);
+export { ACTOR_IDS };
 
 function addBoxPart(
   parent,
@@ -529,6 +520,144 @@ function createEnvelopeModReadout(width, height, { zOffset = 0.004 } = {}) {
   return { group, update };
 }
 
+/**
+ * Flat fill for marks drawn on a screen face. Ordinary flat fills are pushed away from the
+ * camera (positive polygon offset), which hides them on a tilted surface such as the tablet.
+ * These are pulled toward the camera instead, the same way the screen glass itself is.
+ */
+function createScreenMarkMaterial(hex, options = {}) {
+  return createFlatFillMaterial(hex, {
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+    ...options,
+  });
+}
+
+/**
+ * The synth's own built-in display: a backlit two-row character LCD. Row 0 is a fixed
+ * parameter name, row 1 is a value that changes while the knob turns. At this scale the
+ * characters are blocks, which is the point: it is the "before" the big screen replaces.
+ */
+export function createCharLcdReadout(
+  width,
+  height,
+  { zOffset = 0.004, tone = 'accent', cols = 12 } = {}
+) {
+  const group = new Group();
+  const lit = tone === 'cyan' ? PALETTE.cyan : PALETTE.accent;
+
+  const backMat = createScreenMarkMaterial(lit);
+  const back = new Mesh(new PlaneGeometry(width, height), backMat);
+  back.position.z = zOffset;
+  back.renderOrder = 4;
+  group.add(back);
+
+  const cellPitch = (width * 0.9) / cols;
+  const cellGeo = new PlaneGeometry(cellPitch * 0.72, height * 0.3);
+  const rows = [[], []];
+  for (let row = 0; row < 2; row++) {
+    for (let col = 0; col < cols; col++) {
+      const cell = new Mesh(cellGeo, createScreenMarkMaterial(PALETTE.oled));
+      cell.position.set(
+        -width * 0.45 + cellPitch * (col + 0.5),
+        (row === 0 ? 1 : -1) * height * 0.2,
+        zOffset + 0.002
+      );
+      cell.renderOrder = 5;
+      cell.userData.lcdRow = row;
+      group.add(cell);
+      rows[row].push(cell);
+    }
+  }
+
+  // Fixed "name" pattern for row 0: two words with a gap, like "CUTOFF FRQ".
+  const NAME = [1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 0, 0];
+
+  const update = (time, { active = true, syncing = false } = {}) => {
+    backMat.color.set(active ? lit : PALETTE.oledBorder);
+    const level = syncing ? 0.56 + Math.sin(time * 2.1) * 0.19 : 0.62;
+    const valueCells = Math.max(1, Math.min(cols, Math.round(level * (cols - 2))));
+    for (let col = 0; col < cols; col++) {
+      rows[0][col].visible = Boolean(NAME[col % NAME.length]);
+      rows[1][col].visible = col < valueCells;
+    }
+  };
+
+  update(0, { active: false, syncing: false });
+  return { group, update };
+}
+
+/**
+ * The big screen's view of one synth: a header bar in the pair colour, the live curve, and
+ * a row of knobs. Knob 0 mirrors the hardware knob that is being turned.
+ */
+export function createPanelReadout(
+  width,
+  height,
+  { zOffset = 0.006, tone = 'accent', knobs = 6 } = {}
+) {
+  const group = new Group();
+  const lit = tone === 'cyan' ? PALETTE.oledCyan : PALETTE.accent;
+
+  const headerMat = createScreenMarkMaterial(lit);
+  const header = new Mesh(new PlaneGeometry(width, height * 0.09), headerMat);
+  header.position.set(0, height * 0.455, zOffset);
+  header.renderOrder = 5;
+  header.userData.panelHeader = true;
+  group.add(header);
+
+  const curve =
+    tone === 'cyan'
+      ? createEnvelopeModReadout(width * 0.92, height * 0.5, { zOffset })
+      : createFilterCurveReadout(width * 0.92, height * 0.5, { zOffset });
+  curve.group.position.y = height * 0.1;
+  group.add(curve.group);
+
+  const radius = Math.min(height * 0.085, (width / knobs) * 0.3);
+  const knobParts = [];
+  for (let i = 0; i < knobs; i++) {
+    const ringMat = createScreenMarkMaterial(PALETTE.oledMuted, { side: DoubleSide });
+    const tickMat = createScreenMarkMaterial(PALETTE.oledMuted);
+
+    const knob = new Group();
+    knob.position.set(
+      -width * 0.42 + (width * 0.84 * (i + 0.5)) / knobs,
+      -height * 0.36,
+      zOffset + 0.001
+    );
+    knob.userData.panelKnob = true;
+
+    const ring = new Mesh(new RingGeometry(radius * 0.72, radius, 20), ringMat);
+    ring.renderOrder = 5;
+    knob.add(ring);
+
+    const tick = new Mesh(new PlaneGeometry(radius * 0.18, radius * 0.7), tickMat);
+    tick.position.set(0, radius * 0.35, 0.001);
+    tick.renderOrder = 6;
+    knob.add(tick);
+
+    group.add(knob);
+    knobParts.push({ knob, ringMat, tickMat });
+  }
+
+  const update = (time, { active = true, syncing = false } = {}) => {
+    curve.update(time, { active, syncing });
+    headerMat.color.set(active ? lit : PALETTE.oledBorder);
+    for (let i = 0; i < knobParts.length; i++) {
+      const turning = i === 0 && syncing;
+      const color = turning ? lit : active ? PALETTE.oledInk : PALETTE.oledMuted;
+      knobParts[i].ringMat.color.set(color);
+      knobParts[i].tickMat.color.set(color);
+      knobParts[i].knob.rotation.z = turning ? -Math.sin(time * 2.1) * 0.95 : 0.35;
+    }
+  };
+
+  update(0, { active: false, syncing: false });
+  return { group, update };
+}
+
 /* -------------------------------------------------------------------------- */
 /*                                1. SYNTH                                    */
 /* -------------------------------------------------------------------------- */
@@ -816,9 +945,10 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
     oledGlass.renderOrder = 4;
     deckGroup.add(oledGlass);
 
-    const oledReadout = isSecondary
-      ? createEnvelopeModReadout(0.82, 0.28, { zOffset: 0.005 })
-      : createFilterCurveReadout(0.82, 0.28, { zOffset: 0.005 });
+    const oledReadout = createCharLcdReadout(0.82, 0.28, {
+      zOffset: 0.005,
+      tone: isSecondary ? 'cyan' : 'accent',
+    });
     oledReadout.group.rotation.x = -Math.PI / 2;
     oledReadout.group.position.set(-0.62, 0.023, -0.34);
     deckGroup.add(oledReadout.group);
@@ -1030,9 +1160,10 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
     rackGlass.renderOrder = 4;
     group.add(rackGlass);
 
-    const oledReadout = isSecondary
-      ? createEnvelopeModReadout(0.74, 0.18, { zOffset: 0.004 })
-      : createFilterCurveReadout(0.74, 0.18, { zOffset: 0.004 });
+    const oledReadout = createCharLcdReadout(0.74, 0.18, {
+      zOffset: 0.004,
+      tone: isSecondary ? 'cyan' : 'accent',
+    });
     oledReadout.group.position.set(-0.58, footH + H / 2, frontZ + 0.024);
     group.add(oledReadout.group);
 
@@ -1294,9 +1425,10 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
     keysGlass.renderOrder = 4;
     group.add(keysGlass);
 
-    const oledReadout = isSecondary
-      ? createEnvelopeModReadout(0.74, 0.22, { zOffset: 0.005 })
-      : createFilterCurveReadout(0.74, 0.22, { zOffset: 0.005 });
+    const oledReadout = createCharLcdReadout(0.74, 0.22, {
+      zOffset: 0.005,
+      tone: isSecondary ? 'cyan' : 'accent',
+    });
     oledReadout.group.rotation.x = -Math.PI / 2;
     oledReadout.group.position.set(-0.78, footH + upperH + 0.019, -0.35);
     group.add(oledReadout.group);
@@ -1947,17 +2079,13 @@ function buildComputerActor(sharedUniforms) {
   scr.renderOrder = 3;
   lidPivot.add(scr);
 
-  // Minimal PatchScreen UI header bar + readout curve
-  const headerBar = new Mesh(
-    new PlaneGeometry(1.36, 0.07),
-    createFlatFillMaterial(PALETTE.oledBorder, { depthWrite: false })
-  );
-  headerBar.position.set(0, lidH - 0.16, 0.006);
-  headerBar.renderOrder = 4;
-  lidPivot.add(headerBar);
-
-  const laptopReadout = createFilterCurveReadout(1.26, 0.56, { zOffset: 0.009 });
-  laptopReadout.group.position.set(0, lidH / 2 - 0.06, 0.002);
+  // The keyboard synth's panel: header in its pair colour, live curve, six knobs like the hardware
+  const laptopReadout = createPanelReadout(1.34, 0.76, {
+    zOffset: 0.009,
+    tone: 'accent',
+    knobs: 6,
+  });
+  laptopReadout.group.position.set(0, lidH / 2 + 0.01, 0.002);
   lidPivot.add(laptopReadout.group);
 
   // Small side USB port marks (-X: usb & ctrlIn1, +X: virtualPort & ctrlIn2)
@@ -2155,9 +2283,14 @@ function buildTabletActor(sharedUniforms) {
   scr.renderOrder = 4;
   slabPivot.add(scr);
 
-  const tabletReadout = createEnvelopeModReadout(W - 0.24, D - 0.3, { zOffset: 0.006 });
+  // The rack synth's panel: header in its pair colour, live envelope, four knobs
+  const tabletReadout = createPanelReadout(W - 0.24, D - 0.24, {
+    zOffset: 0.006,
+    tone: 'cyan',
+    knobs: 4,
+  });
   tabletReadout.group.rotation.x = -Math.PI / 2;
-  tabletReadout.group.position.set(0, T / 2 + 0.005, 0.04);
+  tabletReadout.group.position.set(0, T / 2 + 0.005, 0);
   slabPivot.add(tabletReadout.group);
 
   // Only open-air spatial sockets — NO port sockets on tablet!
@@ -2177,8 +2310,8 @@ function buildTabletActor(sharedUniforms) {
     },
     getOpacity: () => currentOpacity,
     update(time, state) {
-      const active = Boolean(state.screenActive || state.wifiActive);
-      const syncing = Boolean(state.synth2KnobSyncActive || state.wifiActive);
+      const active = Boolean(state.screenActive);
+      const syncing = Boolean(state.synth2KnobSyncActive);
       tabletReadout.update(time + 1.65, { active, syncing });
       scrMat.color.set(active ? PALETTE.oled : '#2A3039');
     },
@@ -2588,170 +2721,29 @@ function buildMasterKeyboardActor(sharedUniforms, { id = 'largeKeys1', side = -1
   });
   root.add(keyboardGroup);
 
-  // ---- Variant B: 4x4 MIDI Drum Pad Controller ----
-  const drumpadGroup = new Group();
-  drumpadGroup.name = `${id}:drumpad`;
-
-  const pW = 2.04;
-  const pD = 1.24;
-  const pH = 0.21;
-
-  for (const sx of [-0.82, 0.82]) {
-    for (const sz of [-0.46, 0.46]) {
-      addCylPart(drumpadGroup, sharedUniforms, {
-        radiusTop: 0.075,
-        radiusBottom: 0.085,
-        height: footH,
-        radialSegments: 12,
-        x: sx,
-        y: footH / 2,
-        z: sz,
-        color: PALETTE.raised,
-        hull: false,
-        edges: false,
-        renderOrder: 3,
-      });
-    }
-  }
-
-  addBoxPart(drumpadGroup, sharedUniforms, {
-    w: pW,
-    h: pH,
-    d: pD,
-    y: footH + pH / 2,
-    color: PALETTE.canvas,
-    lineWidth: 1.95,
-    renderOrder: 3,
-  });
-
-  for (const s of [-1, 1]) {
-    addBoxPart(drumpadGroup, sharedUniforms, {
-      w: 0.055,
-      h: pH + 0.018,
-      d: pD + 0.01,
-      x: s * (pW / 2 + 0.0275),
-      y: footH + pH / 2 + 0.009,
-      color: PALETTE.raised,
-      lineWidth: 1.6,
-      renderOrder: 3,
-    });
-  }
-
-  // Left control rail with 4 minimal rotary encoders + active status dot
-  addBoxPart(drumpadGroup, sharedUniforms, {
-    w: 0.42,
-    h: 0.016,
-    d: pD - 0.16,
-    x: -0.71,
-    y: footH + pH + 0.007,
-    color: PALETTE.raised,
-    lineWidth: 1.15,
-    renderOrder: 3,
-  });
-
-  const padLedMat = createFlatFillMaterial(PALETTE.inkSecondary, { depthWrite: false });
-  const padLed = new Mesh(new CircleGeometry(0.032, 16), padLedMat);
-  padLed.rotation.x = -Math.PI / 2;
-  padLed.position.set(-0.71, footH + pH + 0.02, -0.44);
-  padLed.renderOrder = 5;
-  drumpadGroup.add(padLed);
-
-  for (let i = 0; i < 4; i++) {
-    addCylPart(drumpadGroup, sharedUniforms, {
-      radiusTop: 0.052,
-      radiusBottom: 0.058,
-      height: 0.052,
-      radialSegments: 14,
-      x: -0.71,
-      y: footH + pH + 0.032,
-      z: -0.22 + i * 0.22,
-      color: PALETTE.canvas,
-      lineWidth: 1.15,
-      outlinePx: 1.05,
-    });
-  }
-
-  // 4x4 grid of 16 square velocity pads
-  const padW = 0.22;
-  const padH = 0.032;
-  const padD = 0.17;
-  const gapX = 0.285;
-  const gapZ = 0.235;
-  const startX = -0.18;
-  const startZ = -0.35;
-
-  for (let row = 0; row < 4; row++) {
-    for (let col = 0; col < 4; col++) {
-      const isAccentPad = row === 0 && col === 0;
-      addBoxPart(drumpadGroup, sharedUniforms, {
-        w: padW,
-        h: padH,
-        d: padD,
-        x: startX + col * gapX,
-        y: footH + pH + padH / 2,
-        z: startZ + row * gapZ,
-        color: isAccentPad ? PALETTE.oledInk : PALETTE.well,
-        lineWidth: 1.35,
-        renderOrder: 4,
-      });
-    }
-  }
-
-  // Rear USB MIDI port recess
-  addBoxPart(drumpadGroup, sharedUniforms, {
-    w: 0.14,
-    h: 0.065,
-    d: 0.032,
-    x: rearUsbX,
-    y: 0.11,
-    z: -pD / 2 - 0.012,
-    color: PALETTE.oled,
-    edges: false,
-  });
-
-  drumpadGroup.visible = false;
-  root.add(drumpadGroup);
-
-  // Rear-panel midiOut socket shared cleanly by both keyboard and drumpad variants
+  // Rear-panel midiOut socket
   const sockets = {
     midiOut: { pos: new Vector3(rearUsbX, 0.11, -0.63), normal: new Vector3(0, 0, -1) },
     top: { pos: new Vector3(0, 0.34, 0.1), normal: new Vector3(0, 1, 0) },
   };
 
-  let variant = 'keyboard';
   let currentOpacity = 1;
-
-  function applyVariantVisibility() {
-    keyboardGroup.visible = variant === 'keyboard';
-    drumpadGroup.visible = variant === 'drumpad';
-  }
-
-  function setVariant(nextVariant) {
-    const resolved = nextVariant === 'drumpad' ? 'drumpad' : 'keyboard';
-    if (resolved === variant) return;
-    variant = resolved;
-    applyActorOpacity(root, currentOpacity);
-    applyVariantVisibility();
-  }
 
   return {
     id,
     root,
     sockets,
-    setVariant,
-    getVariant: () => variant,
     setOpacity(op) {
       currentOpacity = op;
       applyActorOpacity(root, op);
-      applyVariantVisibility();
     },
     getOpacity: () => currentOpacity,
     update(time, state) {
+      // A ghost: graphite only, never a pair colour.
       const active = Boolean(isRight ? state.keys2Active : state.keys1Active);
-      const col = active ? PALETTE.cyan : PALETTE.inkSecondary;
+      const col = active ? PALETTE.ink : PALETTE.inkSecondary;
       kbActiveLedMat.color.set(col);
       kbWheelDotMat.color.set(col);
-      padLedMat.color.set(col);
     },
   };
 }
@@ -2760,7 +2752,6 @@ export function createActors(sharedUniforms) {
   return {
     synth: buildSynthActor(sharedUniforms, { id: 'synth', phaseOffset: 0 }),
     synth2: buildSynthActor(sharedUniforms, { id: 'synth2', phaseOffset: 1.65 }),
-    largeKeys1: buildMasterKeyboardActor(sharedUniforms, { id: 'largeKeys1', side: -1 }),
     largeKeys2: buildMasterKeyboardActor(sharedUniforms, { id: 'largeKeys2', side: 1 }),
     interface: buildInterfaceActor(sharedUniforms),
     computer: buildComputerActor(sharedUniforms),
