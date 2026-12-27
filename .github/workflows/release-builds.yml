@@ -184,10 +184,22 @@ jobs:
         run: |
           security delete-keychain "${SIGN_KEYCHAIN_PATH}" || true
 
-      - name: Upload macOS Universal 2 artifacts (zip + dmg + optional pkg)
+      - name: Upload notarized macOS Universal 2 release artifacts
+        if: env.NOTARIZE == '1'
         uses: actions/upload-artifact@v4
         with:
           name: PatchScreen-macos-universal2
+          path: |
+            target/release-dist/PatchScreen-macos-universal2.zip
+            target/release-dist/PatchScreen_v*.dmg
+            target/release-dist/PatchScreen_v*.pkg
+          if-no-files-found: error
+
+      - name: Upload ad-hoc macOS preview artifacts (never published to Releases)
+        if: env.NOTARIZE != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-macos-adhoc-preview
           path: |
             target/release-dist/PatchScreen-macos-universal2.zip
             target/release-dist/PatchScreen_v*.dmg
@@ -357,6 +369,7 @@ jobs:
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: PatchScreen-*
           path: release-assets
           merge-multiple: true
 
