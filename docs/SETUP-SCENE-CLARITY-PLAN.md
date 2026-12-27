@@ -1,6 +1,8 @@
 # `/setup/` Scene Clarity Redesign — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+>
+> **Status (2026-12-27):** Executed on branch `site/setup-scene-clarity`. The code listings below are the plan as written; review fixes made afterwards changed some details (the pose field `detailActive` is now `orbiting`, orbit starts on drag rather than on press, readouts return handles instead of `userData` tags, and narrow-stage label positions were tuned). The source and tests are the reference for current behaviour.
 
 **Goal:** Make the `/setup/` WebGL scene say "a dedicated screen for your synth" by replacing its scenarios, controls, labels and readouts with the model in [SETUP-SCENE-CLARITY-DESIGN.md](SETUP-SCENE-CLARITY-DESIGN.md).
 

@@ -1,6 +1,6 @@
 # PatchScreen — `/setup/` Scene Clarity Redesign (Design Spec)
 
-> **Status:** Design approved in conversation (option A storyboard), awaiting written-spec review. No code changed yet.
+> **Status:** Implemented on `/setup/` per [SETUP-SCENE-CLARITY-PLAN.md](SETUP-SCENE-CLARITY-PLAN.md).
 > **Date:** 2026-12-26
 > **Route:** `/setup/` (`site/src/setup/`)
 > **Supersedes:** Rules 3, 4 and 5 and the scenario table in [SETUP-PAGE-HANDOFF.md](SETUP-PAGE-HANDOFF.md). Rules 1, 2 and 6 and the four product truths in its section 5 still hold.

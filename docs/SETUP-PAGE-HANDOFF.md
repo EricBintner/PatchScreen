@@ -3,7 +3,8 @@
 > **Status:** Live Interactive 3-Scenario Showcase (Phase 7 implemented & verified across `390×844`, `1440×900`, and `2200×1240`)  
 > **Date:** December 2026  
 > **Live Route:** `/setup/` ([`site/setup/index.html`](../site/setup/index.html) · dev preview `http://127.0.0.1:48173/setup/`)  
-> **Companion Docs:** [SETUP-AND-HOWTO-WEBGL-PLAN.md](SETUP-AND-HOWTO-WEBGL-PLAN.md) · [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md) · [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md) · [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md) · [../site/README.md](../site/README.md)
+> **Companion Docs:** [SETUP-AND-HOWTO-WEBGL-PLAN.md](SETUP-AND-HOWTO-WEBGL-PLAN.md) · [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md) · [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md) · [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md) · [../site/README.md](../site/README.md)  
+> **Superseded in part (2026-12-26):** Rules 3, 4 and 5 and the scenario table in section 3 describe the previous scene. The current scenarios, detail control, labels and pairing colour are in [SETUP-SCENE-CLARITY-DESIGN.md](SETUP-SCENE-CLARITY-DESIGN.md). Rules 1, 2 and 6 and the four product truths in section 5 still hold.
 
 ---
 

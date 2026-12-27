@@ -4,7 +4,8 @@
 > **Date:** December 2026  
 > **Live Route:** `/setup/` (`site/setup/index.html`)  
 > **Git Template Snapshot:** Commit `1df01b5` preserves the earlier 2-guide wiring-manual state (`01 · Single Synth` + `02 · Two Synths + iPad`, `$5` cable check, rear `OUT → IN` crossover plumbing) as a parked starting template for future `/how-to/` recipes.  
-> **Companion Docs:** [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md) · [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md) · [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md) · [marketing-site-plan.md](marketing-site-plan.md) · [01-linguistics-and-terminology-audit.md](ux-review/01-linguistics-and-terminology-audit.md) · [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [../site/README.md](../site/README.md) · [../SYNTHS.md](../SYNTHS.md) · [../TODO.md](../TODO.md)
+> **Companion Docs:** [BRAND-AND-LOGO-HANDOFF.md](BRAND-AND-LOGO-HANDOFF.md) · [CUSTOMER-ENTRY-AND-SETUP.md](CUSTOMER-ENTRY-AND-SETUP.md) · [CASE-STUDY-PAGE-HANDOFF.md](CASE-STUDY-PAGE-HANDOFF.md) · [marketing-site-plan.md](marketing-site-plan.md) · [01-linguistics-and-terminology-audit.md](ux-review/01-linguistics-and-terminology-audit.md) · [PLAN.md](PLAN.md) · [SPEC.md](SPEC.md) · [../site/README.md](../site/README.md) · [../SYNTHS.md](../SYNTHS.md) · [../TODO.md](../TODO.md)  
+> **Superseded in part (2026-12-26):** The Phase 7 scenario, pill and legend descriptions below are history. The live `/setup/` scene follows [SETUP-SCENE-CLARITY-DESIGN.md](SETUP-SCENE-CLARITY-DESIGN.md). The rendering style, camera maths and `/how-to/` roadmap in this document are unchanged.
 
 ---
 
