@@ -144,11 +144,19 @@ jobs:
 
       - name: Assemble Universal 2 PatchScreen.app (with Sparkle 2.9.6)
         env:
-          PATCHSCREEN_SPARKLE_PUBLIC_KEY: ${{ vars.PATCHSCREEN_SPARKLE_PUBLIC_KEY || 'REPLACE_WITH_YOUR_EDDSA_PUBLIC_KEY' }}
+          PATCHSCREEN_SPARKLE_PUBLIC_KEY: ${{ vars.PATCHSCREEN_SPARKLE_PUBLIC_KEY }}
+          PATCHSCREEN_HUB_BIN: target/universal/patchscreen
         run: ./scripts/build-macos-app.sh --universal --with-sparkle
 
-      - name: Build macOS .dmg and .pkg installers
-        run: ./scripts/build-macos-installers.sh --universal --skip-build
+      - name: Build macOS .dmg installer (and optional .pkg if installer cert configured)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${INSTALLER_SIGN_IDENTITY}" != "-" ]]; then
+            ./scripts/build-macos-installers.sh --universal --skip-build --with-pkg
+          else
+            ./scripts/build-macos-installers.sh --universal --skip-build
+          fi
 
       - name: Stage and zip macOS Universal 2 release archive
         shell: bash
@@ -165,8 +173,10 @@ jobs:
           cp README.md SYNTHS.md "${STAGE}/"
           ditto -c -k --sequesterRsrc --keepParent "${STAGE}" target/release-dist/PatchScreen-macos-universal2.zip
           cp target/macos-installers/PatchScreen_v*.dmg target/release-dist/
-          cp target/macos-installers/PatchScreen_v*.pkg target/release-dist/
-          ls -lh target/release-dist/PatchScreen-macos-universal2.zip target/release-dist/PatchScreen_v*.dmg target/release-dist/PatchScreen_v*.pkg
+          if compgen -G "target/macos-installers/PatchScreen_v*.pkg" >/dev/null; then
+            cp target/macos-installers/PatchScreen_v*.pkg target/release-dist/
+          fi
+          ls -lh target/release-dist/PatchScreen-macos-universal2.zip target/release-dist/PatchScreen_v*
 
       - name: Clean up temporary signing keychain
         if: always() && env.SIGN_KEYCHAIN_PATH != ''
@@ -174,7 +184,7 @@ jobs:
         run: |
           security delete-keychain "${SIGN_KEYCHAIN_PATH}" || true
 
-      - name: Upload macOS Universal 2 artifacts (zip + dmg + pkg)
+      - name: Upload macOS Universal 2 artifacts (zip + dmg + optional pkg)
         uses: actions/upload-artifact@v4
         with:
           name: PatchScreen-macos-universal2

@@ -43,7 +43,8 @@ ICON_SRC="${REPO_ROOT}/packaging/macos/AppIcon.icns"
 FETCH_SPARKLE="${REPO_ROOT}/scripts/fetch-sparkle.sh"
 
 SPARKLE_FEED_URL="${PATCHSCREEN_SPARKLE_FEED_URL:-https://ericbintner.github.io/PatchScreen/appcast.xml}"
-SPARKLE_PUBLIC_KEY="${PATCHSCREEN_SPARKLE_PUBLIC_KEY:-REPLACE_WITH_YOUR_EDDSA_PUBLIC_KEY}"
+SPARKLE_PUBLIC_KEY="${PATCHSCREEN_SPARKLE_PUBLIC_KEY:-}"
+PREBUILT_HUB_BIN="${PATCHSCREEN_HUB_BIN:-}"
 
 MODE="native"
 SPARKLE_MODE="auto" # auto | on | off
@@ -80,7 +81,8 @@ Environment:
   PATCHSCREEN_APP_VERSION        CFBundleShortVersionString (default: Cargo.toml version)
   PATCHSCREEN_APP_BUILD          CFBundleVersion (default: YYYYMMDDHHMM)
   PATCHSCREEN_SPARKLE_FEED_URL   SUFeedURL (default: https://ericbintner.github.io/PatchScreen/appcast.xml)
-  PATCHSCREEN_SPARKLE_PUBLIC_KEY SUPublicEDKey (default: REPLACE_WITH_YOUR_EDDSA_PUBLIC_KEY)
+  PATCHSCREEN_SPARKLE_PUBLIC_KEY Optional override for SUPublicEDKey (default: value in Info.plist.template)
+  PATCHSCREEN_HUB_BIN            Optional prebuilt patchscreen-hub binary to reuse (skips cargo build)
   SIGN_IDENTITY                  Signing identity (default: "-" for ad-hoc)
 EOF
       exit 0
@@ -218,7 +220,19 @@ if [[ "${USE_SPARKLE}" -eq 1 ]]; then
   )
 fi
 
-if [[ "${MODE}" == "native" ]]; then
+if [[ -n "${PREBUILT_HUB_BIN}" ]]; then
+  if [[ ! -f "${PREBUILT_HUB_BIN}" || ! -x "${PREBUILT_HUB_BIN}" ]]; then
+    echo "[build-macos-app] ERROR: PATCHSCREEN_HUB_BIN is not an executable file: ${PREBUILT_HUB_BIN}" >&2
+    exit 1
+  fi
+  echo "[build-macos-app] Reusing prebuilt patchscreen-hub: ${PREBUILT_HUB_BIN}"
+  cp "${PREBUILT_HUB_BIN}" "${BUNDLED_HUB}"
+  if [[ "${MODE}" == "native" ]]; then
+    "${CLANG_BIN}" "${CLANG_FLAGS[@]}" "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
+  else
+    "${CLANG_BIN}" -arch arm64 -arch x86_64 "${CLANG_FLAGS[@]}" "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
+  fi
+elif [[ "${MODE}" == "native" ]]; then
   build_hub_slice "${HOST_TRIPLE}"
   cp "${TARGET_DIR}/${HOST_TRIPLE}/${PROFILE_DIR}/patchscreen" "${BUNDLED_HUB}"
   "${CLANG_BIN}" "${CLANG_FLAGS[@]}" "${LAUNCHER_SRC}" -o "${BUNDLED_LAUNCHER}"
@@ -325,12 +339,17 @@ replacements = {
     "__APP_BUILD__": escape(build),
     "__MIN_MACOS__": escape(min_os),
     "__SU_FEED_URL__": escape(feed_url),
-    "__SU_PUBLIC_ED_KEY__": escape(pub_key),
 }
+if pub_key:
+    replacements["__SU_PUBLIC_ED_KEY__"] = escape(pub_key)
 for token, value in replacements.items():
     text = text.replace(token, value)
 Path(dst).write_text(text, encoding="utf-8")
 PYEOF
+
+if [[ -n "${SPARKLE_PUBLIC_KEY}" ]]; then
+  "${PLUTIL_BIN}" -replace SUPublicEDKey -string "${SPARKLE_PUBLIC_KEY}" "${APP_DIR}/Contents/Info.plist"
+fi
 
 if [[ -f "${APP_DIR}/Contents/Resources/AppIcon.icns" ]]; then
   "${PLUTIL_BIN}" -insert CFBundleIconFile -string "AppIcon" "${APP_DIR}/Contents/Info.plist"

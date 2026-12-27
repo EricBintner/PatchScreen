@@ -33,8 +33,14 @@
     <key>SUFeedURL</key>
     <string>__SU_FEED_URL__</string>
     <key>SUPublicEDKey</key>
-    <string>__SU_PUBLIC_ED_KEY__</string>
+    <string>2I96eJpHOwI6Q/z6EQZc+joG3S/5Cw5x6tQxzoG5BEk=</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>PatchScreen uses your local network to advertise the PatchScreen Hub via Bonjour so tablets and browsers on your Wi-Fi can connect.</string>
+    <key>NSBonjourServices</key>
+    <array>
+      <string>_patchscreen._tcp</string>
+    </array>
   </dict>
 </plist>

@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# PatchScreen — macOS Installer Builder (.dmg + .pkg) & Sparkle EdDSA Signing
+# PatchScreen — macOS Installer Builder (.dmg primary, optional .pkg) & Sparkle EdDSA Signing
 #
 # Follows the PowerMateReborn release & notarization safeguards:
 #   - Stale-bundle version guard (Info.plist CFBundleShortVersionString == APP_VERSION)
+#   - Release-mode SUPublicEDKey guard (rejects missing/placeholder Ed25519 keys)
 #   - Strict codesign + Sparkle @executable_path load-command verification
-#   - Non-relocatable .pkg components (BundleIsRelocatable=false) + AUv2 registrar refresh
+#   - Optional non-relocatable .pkg components (BundleIsRelocatable=false) + AUv2 registrar refresh
 #   - Notarytool preflight check printing Apple's exact response (catches pending agreements)
-#   - Post-notarization Sparkle EdDSA signing with ready-to-paste appcast.xml <item>
+#   - Post-notarization Gatekeeper check on mounted .dmg + Sparkle EdDSA signing with appcast <item>
 #
 # Outputs (default: target/macos-installers/):
-#   PatchScreen_v<VERSION>.dmg   (PatchScreen.app + /Applications symlink + DAW-Plugins/)
-#   PatchScreen_v<VERSION>.pkg   (Selectable PatchScreen.app + AUv2 / VST3 / CLAP)
+#   PatchScreen_v<VERSION>.dmg   (default: PatchScreen.app + /Applications symlink + DAW-Plugins/)
+#   PatchScreen_v<VERSION>.pkg   (opt-in via --with-pkg or --pkg-only)
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,7 +33,7 @@ FETCH_SPARKLE="${REPO_ROOT}/scripts/fetch-sparkle.sh"
 MODE=""
 RELEASE_MODE=0
 BUILD_DMG=1
-BUILD_PKG=1
+BUILD_PKG=0
 SKIP_BUILD=0
 CHECK_ONLY=0
 
@@ -54,6 +55,10 @@ for arg in "$@"; do
       BUILD_DMG=1
       BUILD_PKG=0
       ;;
+    --with-pkg)
+      BUILD_DMG=1
+      BUILD_PKG=1
+      ;;
     --pkg-only)
       BUILD_DMG=0
       BUILD_PKG=1
@@ -71,7 +76,8 @@ Options:
   --universal   Build Universal 2 (arm64 + x86_64) binaries (default with --release)
   --release     Enable release defaults (Universal 2, Developer ID App & Installer signing,
                 notarization enabled, Sparkle required, fails if signing/notarization missing)
-  --dmg-only    Build only PatchScreen_v<VERSION>.dmg
+  --dmg-only    Build only PatchScreen_v<VERSION>.dmg (default)
+  --with-pkg    Also build PatchScreen_v<VERSION>.pkg (requires Developer ID Installer cert in --release)
   --pkg-only    Build only PatchScreen_v<VERSION>.pkg
   --skip-build  Reuse already-built target/macos-app/PatchScreen.app and target/universal/*
 
@@ -81,7 +87,8 @@ Environment:
   SIGN_IDENTITY                  Developer ID Application identity (default "-" in dev mode)
   INSTALLER_SIGN_IDENTITY        Developer ID Installer identity (default "-" in dev mode)
   NOTARIZE                       1 to notarize & staple via notarytool, 0 to skip
-  NOTARY_PROFILE                 Keychain profile name (default: PatchScreen-Notarization)
+  NOTARY_PROFILE                 Keychain profile name (default: PowerMate-Notarization2)
+  SPARKLE_ACCOUNT                Sparkle Keychain account for sign_update (default: patchscreen)
   SKIP_SPARKLE_SIGN              1 to skip failing if Sparkle private key is missing in --release
 EOF
       exit 0
@@ -110,7 +117,8 @@ else
   INSTALLER_SIGN_IDENTITY="${INSTALLER_SIGN_IDENTITY:--}"
   NOTARIZE="${NOTARIZE:-0}"
 fi
-NOTARY_PROFILE="${NOTARY_PROFILE:-PatchScreen-Notarization}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-PowerMate-Notarization2}"
+SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-patchscreen}"
 
 resolve_tool() {
   local name="$1"
@@ -129,6 +137,7 @@ PKGUTIL_BIN="$(resolve_tool pkgutil)"
 CODESIGN_BIN="$(resolve_tool codesign)"
 OTOOL_BIN="$(resolve_tool otool)"
 PLUTIL_BIN="$(resolve_tool plutil)"
+SPCTL_BIN="$(resolve_tool spctl)"
 XCRUN_BIN="$(resolve_tool xcrun)"
 
 for req_path in "${DIST_TEMPLATE}" "${PKG_RESOURCES}/welcome.html" "${PKG_RESOURCES}/conclusion.html" "${AUV2_SCRIPTS}/postinstall" "${FETCH_SPARKLE}"; do
@@ -145,8 +154,9 @@ echo "  build_dmg / pkg   : ${BUILD_DMG} / ${BUILD_PKG}"
 echo "  app_sign_identity : ${SIGN_IDENTITY}"
 echo "  pkg_sign_identity : ${INSTALLER_SIGN_IDENTITY}"
 echo "  notarize          : ${NOTARIZE} (profile: ${NOTARY_PROFILE})"
+echo "  sparkle_account   : ${SPARKLE_ACCOUNT}"
 echo "  out_dir           : ${OUT_DIR}"
-echo "  tools             : hdiutil, pkgbuild, productbuild, productsign, pkgutil, codesign, otool, plutil, xcrun OK"
+echo "  tools             : hdiutil, pkgbuild, productbuild, productsign, pkgutil, codesign, otool, plutil, spctl, xcrun OK"
 
 if [[ "${CHECK_ONLY}" -eq 1 ]]; then
   if "${FETCH_SPARKLE}" --check >/dev/null 2>&1; then
@@ -185,6 +195,7 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
   echo "==> Building PatchScreen.app (${MODE}, Sparkle enabled) ..."
   PATCHSCREEN_APP_VERSION="${APP_VERSION}" \
   PATCHSCREEN_APP_BUILD="${APP_BUILD}" \
+  PATCHSCREEN_HUB_BIN="${PLUGINS_DIR}/patchscreen" \
   SIGN_IDENTITY="${SIGN_IDENTITY}" \
     "${REPO_ROOT}/scripts/build-macos-app.sh" "--${MODE}" --with-sparkle
 fi
@@ -212,6 +223,16 @@ if [[ "${PACKAGED_VERSION}" != "${APP_VERSION}" ]]; then
 fi
 echo "  Info.plist version: ${PACKAGED_VERSION} (${PACKAGED_BUILD})"
 
+PACKAGED_ED_KEY="$("${PLUTIL_BIN}" -extract SUPublicEDKey raw "${APP_BUNDLE}/Contents/Info.plist" 2>/dev/null || true)"
+if [[ "${RELEASE_MODE}" -eq 1 ]]; then
+  UPPER_ED_KEY="$(printf '%s' "${PACKAGED_ED_KEY}" | tr '[:lower:]' '[:upper:]')"
+  if [[ "${#PACKAGED_ED_KEY}" -ne 44 || "${PACKAGED_ED_KEY}" != *= || "${UPPER_ED_KEY}" == *"REPLACE_WITH"* ]]; then
+    echo "[build-macos-installers] ERROR: invalid or placeholder SUPublicEDKey in Info.plist ('${PACKAGED_ED_KEY}')" >&2
+    exit 1
+  fi
+  echo "  SUPublicEDKey     : valid (44 chars)"
+fi
+
 if ! "${OTOOL_BIN}" -L "${APP_BUNDLE}/Contents/MacOS/PatchScreen" | grep -q '@executable_path/../Frameworks/Sparkle.framework/'; then
   echo "[build-macos-installers] ERROR: PatchScreen launcher does not load Sparkle from @executable_path/../Frameworks/" >&2
   exit 1
@@ -228,7 +249,12 @@ echo "  codesign verify   : OK (app + AUv2 + VST3 + CLAP)"
 # ---------------------------------------------------------------------------
 mkdir -p "${OUT_DIR}"
 STAGE_ROOT="$(mktemp -d "${OUT_DIR}/.installer-stage.XXXXXX")"
+DMG_VERIFY_MOUNT=""
 cleanup() {
+  if [[ -n "${DMG_VERIFY_MOUNT}" && -d "${DMG_VERIFY_MOUNT}" ]]; then
+    "${HDIUTIL_BIN}" detach "${DMG_VERIFY_MOUNT}" -quiet >/dev/null 2>&1 || true
+    rmdir "${DMG_VERIFY_MOUNT}" >/dev/null 2>&1 || true
+  fi
   rm -rf "${STAGE_ROOT}"
 }
 trap cleanup EXIT
@@ -249,14 +275,11 @@ if [[ "${BUILD_DMG}" -eq 1 ]]; then
   cp -R "${VST3_BUNDLE}" "${DMG_STAGE}/DAW-Plugins/PatchScreenBridge.vst3"
   cp -R "${CLAP_BUNDLE}" "${DMG_STAGE}/DAW-Plugins/PatchScreenBridge.clap"
 
-  cat > "${DMG_STAGE}/DAW-Plugins/README.txt" <<'TXT'
-PatchScreen Bridge DAW Plug-ins (optional)
-==========================================
+  cat > "${DMG_STAGE}/DAW-Plugins/README.txt" <<TXT
+PatchScreen Bridge DAW Plug-ins (v${APP_VERSION}, optional)
+===========================================================
 
-For an automatic one-click install of PatchScreen and selectable plug-in
-formats, use PatchScreen_v<VERSION>.pkg instead.
-
-To install manually from this folder, copy the bundles you need into:
+To install the DAW Bridge plug-in formats you use, copy the bundles into:
 
   AUv2 (Logic Pro, GarageBand):
     PatchScreenBridge.component -> /Library/Audio/Plug-Ins/Components/
@@ -389,6 +412,15 @@ if [[ "${NOTARIZE}" != "0" ]]; then
         echo "==> Stapling notarization ticket to $(basename "${artifact}") ..."
         "${XCRUN_BIN}" stapler staple "${artifact}"
         "${XCRUN_BIN}" stapler validate "${artifact}"
+        if [[ "${artifact}" == *.dmg ]]; then
+          echo "==> Verifying Gatekeeper assessment on mounted $(basename "${artifact}") ..."
+          DMG_VERIFY_MOUNT="$(mktemp -d "${TMPDIR:-/tmp}/patchscreen-dmg-verify.XXXXXX")"
+          "${HDIUTIL_BIN}" attach "${artifact}" -nobrowse -readonly -mountpoint "${DMG_VERIFY_MOUNT}" -quiet
+          "${SPCTL_BIN}" -a -vv "${DMG_VERIFY_MOUNT}/PatchScreen.app"
+          "${HDIUTIL_BIN}" detach "${DMG_VERIFY_MOUNT}" -quiet
+          rmdir "${DMG_VERIFY_MOUNT}" >/dev/null 2>&1 || true
+          DMG_VERIFY_MOUNT=""
+        fi
       else
         echo "[build-macos-installers] ERROR: notarization failed for ${artifact} — do not publish." >&2
         echo "  Inspect: xcrun notarytool log <id> --keychain-profile \"${NOTARY_PROFILE}\"" >&2
@@ -421,8 +453,12 @@ if [[ "${BUILD_DMG}" -eq 1 ]]; then
   PUB_DATE="$(date -R)"
 
   echo ""
-  echo "==> Sparkle EdDSA signature (post-notarization) for $(basename "${DMG_PATH}") ..."
-  if EDDSA_OUTPUT="$("${SIGN_UPDATE}" "${DMG_PATH}" 2>&1)"; then
+  echo "==> Sparkle EdDSA signature (post-notarization, account: ${SPARKLE_ACCOUNT}) for $(basename "${DMG_PATH}") ..."
+  SIGN_UPDATE_ARGS=()
+  if [[ -n "${SPARKLE_ACCOUNT}" ]]; then
+    SIGN_UPDATE_ARGS+=(--account "${SPARKLE_ACCOUNT}")
+  fi
+  if EDDSA_OUTPUT="$("${SIGN_UPDATE}" "${SIGN_UPDATE_ARGS[@]}" "${DMG_PATH}" 2>&1)"; then
     echo "    ${EDDSA_OUTPUT}"
     echo ""
     echo "==> Ready-to-paste docs/appcast.xml <item>:"
@@ -448,7 +484,7 @@ if [[ "${BUILD_DMG}" -eq 1 ]]; then
 APPCAST_ITEM
   else
     echo "    [warn] sign_update did not complete: ${EDDSA_OUTPUT}"
-    echo "    Generate a Sparkle Ed25519 key pair once with: ${SPARKLE_DIR}/bin/generate_keys"
+    echo "    Generate a Sparkle Ed25519 key pair once with: ${SPARKLE_DIR}/bin/generate_keys --account ${SPARKLE_ACCOUNT}"
     if [[ "${RELEASE_MODE}" -eq 1 && "${SKIP_SPARKLE_SIGN:-0}" != "1" ]]; then
       echo "[build-macos-installers] ERROR: Sparkle EdDSA signing failed in --release mode." >&2
       exit 1

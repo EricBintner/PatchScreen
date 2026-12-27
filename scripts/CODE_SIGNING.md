@@ -1,9 +1,9 @@
 # macOS Code Signing & Notarization Guide (PatchScreen)
 
-PatchScreen ships two macOS Universal 2 (`arm64` + `x86_64`, `MACOSX_DEPLOYMENT_TARGET=10.15`) installers:
+PatchScreen ships a signed, notarized macOS Universal 2 (`arm64` + `x86_64`, `MACOSX_DEPLOYMENT_TARGET=10.15`) `.dmg` installer by default (matching `PowerMateReborn`):
 
-- **`PatchScreen_vX.Y.Z.dmg`** — drag-install `PatchScreen.app`, `/Applications` symlink, and optional `DAW-Plugins/` folder. Also used as the **Sparkle 2** auto-update archive.
-- **`PatchScreen_vX.Y.Z.pkg`** — one-click installer with selectable components:
+- **`PatchScreen_vX.Y.Z.dmg`** *(default)* — drag-install `PatchScreen.app`, `/Applications` symlink, and optional `DAW-Plugins/` folder. Also used as the **Sparkle 2** auto-update archive.
+- **`PatchScreen_vX.Y.Z.pkg`** *(optional, `--with-pkg`)* — one-click installer with selectable components (requires a **Developer ID Installer** certificate in Keychain):
   - `PatchScreen.app` → `/Applications` (required)
   - `PatchScreenBridge.component` (AUv2) → `/Library/Audio/Plug-Ins/Components` (refreshes `AudioComponentRegistrar`)
   - `PatchScreenBridge.vst3` (VST3) → `/Library/Audio/Plug-Ins/VST3`
@@ -30,9 +30,9 @@ security find-identity -v -p basic | grep "Developer ID Installer"
 
 ---
 
-## Step 1: Store `notarytool` Credentials
+## Step 1: Verify `notarytool` Credentials
 
-Create an **App-Specific Password** at https://account.apple.com (Sign-In and Security → App-Specific Passwords), then store it in your Keychain (omitting `--password` so it prompts securely):
+`build-macos-installers.sh` defaults to `NOTARY_PROFILE="PowerMate-Notarization2"` (already configured for team `FU96NT58N5` on the release Mac). To store a separate profile instead, create an **App-Specific Password** at https://account.apple.com (Sign-In and Security → App-Specific Passwords), then run:
 
 ```zsh
 xcrun notarytool store-credentials "PatchScreen-Notarization" \
@@ -43,7 +43,7 @@ xcrun notarytool store-credentials "PatchScreen-Notarization" \
 Test readiness without building:
 
 ```zsh
-xcrun notarytool history --keychain-profile "PatchScreen-Notarization"
+xcrun notarytool history --keychain-profile "PowerMate-Notarization2"
 ```
 
 > If Apple responds with `403. A required agreement is missing or has expired`, sign in at https://developer.apple.com/account as the account holder and accept the pending agreement before retrying.
@@ -58,12 +58,14 @@ Ensure your Sparkle Ed25519 key pair is set up first (see [`scripts/SPARKLE_SETU
 git fetch --tags
 git checkout vX.Y.Z
 
-# Optional overrides if using a different identity or notary profile:
+# Optional overrides if using a different identity, notary profile, or Sparkle account:
 # export SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)"
 # export INSTALLER_SIGN_IDENTITY="Developer ID Installer: Your Name (TEAMID)"
-# export NOTARY_PROFILE="PatchScreen-Notarization"
+# export NOTARY_PROFILE="PowerMate-Notarization2"
+# export SPARKLE_ACCOUNT="patchscreen"
 
 PATCHSCREEN_APP_VERSION=X.Y.Z ./scripts/build-macos-installers.sh --release
+# Add --with-pkg only if a Developer ID Installer cert is installed in Keychain.
 ```
 
 For local testing without Developer ID certs or notarization:
@@ -88,18 +90,17 @@ plutil -p target/macos-app/PatchScreen.app/Contents/Info.plist \
 # 2. Sparkle load path points inside the bundle
 otool -L target/macos-app/PatchScreen.app/Contents/MacOS/PatchScreen | grep Sparkle
 
-# 3. Strict signatures on app, plugins, and .pkg
+# 3. Strict signatures on app and DAW plug-ins (plus .pkg if built with --with-pkg)
 codesign --verify --deep --strict target/macos-app/PatchScreen.app
 codesign --verify --deep --strict target/universal/PatchScreenBridge.component
 codesign --verify --deep --strict target/universal/PatchScreenBridge.vst3
 codesign --verify --deep --strict target/universal/PatchScreenBridge.clap
-pkgutil --check-signature target/macos-installers/PatchScreen_vX.Y.Z.pkg
+# pkgutil --check-signature target/macos-installers/PatchScreen_vX.Y.Z.pkg
 
-# 4. Notarization tickets & Gatekeeper assessment
+# 4. Notarization ticket & Gatekeeper assessment (build-macos-installers.sh also checks mounted .dmg)
 xcrun stapler validate target/macos-installers/PatchScreen_vX.Y.Z.dmg
-xcrun stapler validate target/macos-installers/PatchScreen_vX.Y.Z.pkg
-spctl -a -vv target/macos-app/PatchScreen.app
-spctl -a -vv -t install target/macos-installers/PatchScreen_vX.Y.Z.pkg
+# xcrun stapler validate target/macos-installers/PatchScreen_vX.Y.Z.pkg
+# spctl -a -vv /Volumes/PatchScreen/PatchScreen.app  # after mounting the notarized .dmg
 ```
 
 ---
