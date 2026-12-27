@@ -304,9 +304,25 @@ function addDinSocket(parent, sharedUniforms, { x, y, z, ry = 0, activeColor = P
 }
 
 /**
- * Builds a minimalist crisp OLED filter curve + level bar used on synth, laptop, and tablet.
+ * Angle of a knob that follows the synced value, shared by the hardware knob and its on-screen
+ * twin so the two cannot drift apart. The value rises with sin(time * 2.1), exactly as the LCD
+ * value and the panel curve do, and the knob turns clockwise as it rises: for a viewer facing
+ * the knob's rotation axis a negative angle is clockwise. Idle knobs rest just left of centre.
  */
-function createFilterCurveReadout(width, height, { zOffset = 0.004 } = {}) {
+export function syncedKnobAngle(time, syncing) {
+  return syncing ? -Math.sin(time * 2.1) * 0.95 : 0.35;
+}
+
+/**
+ * Builds a minimalist crisp filter curve with a cutoff dot and a level bar. Drawn inside the
+ * keyboard synth's panel on the laptop screen (see createPanelReadout).
+ * `fill` makes every flat-fill material here; pass a screen-mark factory on tilted screens.
+ */
+export function createFilterCurveReadout(
+  width,
+  height,
+  { zOffset = 0.004, fill = createFlatFillMaterial } = {}
+) {
   const group = new Group();
   const segments = 24;
   const positions = new Float32Array((segments + 1) * 3);
@@ -329,7 +345,7 @@ function createFilterCurveReadout(width, height, { zOffset = 0.004 } = {}) {
 
   // Subtle horizontal baseline
   const baseGeo = new PlaneGeometry(width * 0.92, height * 0.035);
-  const baseMat = createFlatFillMaterial(PALETTE.oledMuted, {
+  const baseMat = fill(PALETTE.oledMuted, {
     opacity: 0.65,
     depthWrite: false,
   });
@@ -340,7 +356,7 @@ function createFilterCurveReadout(width, height, { zOffset = 0.004 } = {}) {
 
   // Active filter cutoff dot riding the curve
   const dotGeo = new CircleGeometry(Math.min(width, height) * 0.085, 16);
-  const dotMat = createFlatFillMaterial(PALETTE.accent, {
+  const dotMat = fill(PALETTE.accent, {
     depthWrite: false,
   });
   const dot = new Mesh(dotGeo, dotMat);
@@ -351,7 +367,7 @@ function createFilterCurveReadout(width, height, { zOffset = 0.004 } = {}) {
   // Sync progress bar underneath
   const barTrack = new Mesh(
     new PlaneGeometry(width * 0.86, height * 0.08),
-    createFlatFillMaterial(PALETTE.oledBorder, { depthWrite: false })
+    fill(PALETTE.oledBorder, { depthWrite: false })
   );
   barTrack.position.set(0, -height * 0.36, zOffset - 0.001);
   barTrack.renderOrder = 4;
@@ -359,7 +375,7 @@ function createFilterCurveReadout(width, height, { zOffset = 0.004 } = {}) {
 
   const barFill = new Mesh(
     new PlaneGeometry(width * 0.86, height * 0.08),
-    createFlatFillMaterial(PALETTE.accent, { depthWrite: false })
+    fill(PALETTE.accent, { depthWrite: false })
   );
   barFill.position.set(0, -height * 0.36, zOffset + 0.001);
   barFill.renderOrder = 5;
@@ -396,14 +412,20 @@ function createFilterCurveReadout(width, height, { zOffset = 0.004 } = {}) {
   };
 
   update(0, { active: false, syncing: false });
-  return { group, update };
+  return { kind: 'filter', group, update };
 }
 
 /**
- * Builds a minimalist crisp OLED 4-stage ADSR Envelope + 3 mini mod bars
- * used for Synth 2 and Screen 2 (wireless iPad) to give unmistakable 1:1 visual identity.
+ * Builds a minimalist crisp 4-stage ADSR envelope with node dots and three mini mod bars.
+ * Drawn inside the rack synth's panel on the tablet screen (see createPanelReadout), so the
+ * two panels are told apart by shape as well as by colour.
+ * `fill` makes every flat-fill material here; pass a screen-mark factory on tilted screens.
  */
-function createEnvelopeModReadout(width, height, { zOffset = 0.004 } = {}) {
+export function createEnvelopeModReadout(
+  width,
+  height,
+  { zOffset = 0.004, fill = createFlatFillMaterial } = {}
+) {
   const group = new Group();
   const envPts = 5;
   const positions = new Float32Array(envPts * 3);
@@ -427,7 +449,7 @@ function createEnvelopeModReadout(width, height, { zOffset = 0.004 } = {}) {
   // Subtle horizontal baseline under envelope
   const base = new Mesh(
     new PlaneGeometry(width * 0.92, height * 0.032),
-    createFlatFillMaterial(PALETTE.oledMuted, { opacity: 0.65, depthWrite: false })
+    fill(PALETTE.oledMuted, { opacity: 0.65, depthWrite: false })
   );
   base.position.set(0, -height * 0.14, zOffset - 0.001);
   base.renderOrder = 4;
@@ -439,7 +461,7 @@ function createEnvelopeModReadout(width, height, { zOffset = 0.004 } = {}) {
   const nodeMats = [];
   const nodes = [];
   for (let i = 0; i < 4; i++) {
-    const m = createFlatFillMaterial(PALETTE.oledCyan, { depthWrite: false });
+    const m = fill(PALETTE.oledCyan, { depthWrite: false });
     const mesh = new Mesh(nodeGeo, m);
     mesh.position.z = zOffset + 0.002;
     mesh.renderOrder = 6;
@@ -457,18 +479,18 @@ function createEnvelopeModReadout(width, height, { zOffset = 0.004 } = {}) {
     const by = -height * 0.34;
     const track = new Mesh(
       new PlaneGeometry(barW, barH),
-      createFlatFillMaterial(PALETTE.oledBorder, { depthWrite: false })
+      fill(PALETTE.oledBorder, { depthWrite: false })
     );
     track.position.set(bx, by, zOffset - 0.001);
     track.renderOrder = 4;
     group.add(track);
 
-    const fillMat = createFlatFillMaterial(PALETTE.oledCyan, { depthWrite: false });
-    const fill = new Mesh(new PlaneGeometry(barW, barH), fillMat);
-    fill.position.set(bx, by, zOffset + 0.001);
-    fill.renderOrder = 5;
-    group.add(fill);
-    barFills.push({ mesh: fill, mat: fillMat, baseX: bx });
+    const fillMat = fill(PALETTE.oledCyan, { depthWrite: false });
+    const barFill = new Mesh(new PlaneGeometry(barW, barH), fillMat);
+    barFill.position.set(bx, by, zOffset + 0.001);
+    barFill.renderOrder = 5;
+    group.add(barFill);
+    barFills.push({ mesh: barFill, mat: fillMat, baseX: bx });
   }
 
   const update = (time, { active = true, syncing = false } = {}) => {
@@ -517,13 +539,17 @@ function createEnvelopeModReadout(width, height, { zOffset = 0.004 } = {}) {
   };
 
   update(0, { active: false, syncing: false });
-  return { group, update };
+  return { kind: 'envelope', group, update };
 }
 
 /**
  * Flat fill for marks drawn on a screen face. Ordinary flat fills are pushed away from the
  * camera (positive polygon offset), which hides them on a tilted surface such as the tablet.
  * These are pulled toward the camera instead, the same way the screen glass itself is.
+ *
+ * Marks share this one negative offset, so what puts one mark in front of another is its
+ * renderOrder and its small z step, not depthWrite: `depthWrite: false` is only the starting
+ * value, and applyActorOpacity turns depthWrite back on for every flat fill above 0.12 opacity.
  */
 function createScreenMarkMaterial(hex, options = {}) {
   return createFlatFillMaterial(hex, {
@@ -556,17 +582,18 @@ export function createCharLcdReadout(
 
   const cellPitch = (width * 0.9) / cols;
   const cellGeo = new PlaneGeometry(cellPitch * 0.72, height * 0.3);
+  // Cells are switched on and off by visibility and never recoloured, so they share one material.
+  const cellMat = createScreenMarkMaterial(PALETTE.oled);
   const rows = [[], []];
   for (let row = 0; row < 2; row++) {
     for (let col = 0; col < cols; col++) {
-      const cell = new Mesh(cellGeo, createScreenMarkMaterial(PALETTE.oled));
+      const cell = new Mesh(cellGeo, cellMat);
       cell.position.set(
         -width * 0.45 + cellPitch * (col + 0.5),
         (row === 0 ? 1 : -1) * height * 0.2,
         zOffset + 0.002
       );
       cell.renderOrder = 5;
-      cell.userData.lcdRow = row;
       group.add(cell);
       rows[row].push(cell);
     }
@@ -586,12 +613,13 @@ export function createCharLcdReadout(
   };
 
   update(0, { active: false, syncing: false });
-  return { group, update };
+  return { group, update, rows };
 }
 
 /**
- * The big screen's view of one synth: a header bar in the pair colour, the live curve, and
- * a row of knobs. Knob 0 mirrors the hardware knob that is being turned.
+ * The big screen's view of one synth: a header bar in the pair colour, the live curve (filter
+ * curve for the accent pair, envelope for the cyan pair), and a row of knobs. Knob 0 mirrors
+ * the hardware knob that is being turned.
  */
 export function createPanelReadout(
   width,
@@ -599,63 +627,75 @@ export function createPanelReadout(
   { zOffset = 0.006, tone = 'accent', knobs = 6 } = {}
 ) {
   const group = new Group();
+  // The brighter cyan keeps the rack pair legible on the dark screen; it still reads as cyan.
   const lit = tone === 'cyan' ? PALETTE.oledCyan : PALETTE.accent;
 
   const headerMat = createScreenMarkMaterial(lit);
   const header = new Mesh(new PlaneGeometry(width, height * 0.09), headerMat);
   header.position.set(0, height * 0.455, zOffset);
   header.renderOrder = 5;
-  header.userData.panelHeader = true;
   group.add(header);
 
+  // The curve's own fills are screen marks too, or the tilted tablet's glass would cover them.
+  const curveOptions = { zOffset, fill: createScreenMarkMaterial };
   const curve =
     tone === 'cyan'
-      ? createEnvelopeModReadout(width * 0.92, height * 0.5, { zOffset })
-      : createFilterCurveReadout(width * 0.92, height * 0.5, { zOffset });
+      ? createEnvelopeModReadout(width * 0.92, height * 0.5, curveOptions)
+      : createFilterCurveReadout(width * 0.92, height * 0.5, curveOptions);
   curve.group.position.y = height * 0.1;
   group.add(curve.group);
 
   const radius = Math.min(height * 0.085, (width / knobs) * 0.3);
-  const knobParts = [];
-  for (let i = 0; i < knobs; i++) {
-    const ringMat = createScreenMarkMaterial(PALETTE.oledMuted, { side: DoubleSide });
-    const tickMat = createScreenMarkMaterial(PALETTE.oledMuted);
+  const ringGeo = new RingGeometry(radius * 0.72, radius, 20);
+  const tickGeo = new PlaneGeometry(radius * 0.18, radius * 0.7);
+  // Knob 0 lights up on its own while it turns; the others always share one colour.
+  const makeRingMat = () => createScreenMarkMaterial(PALETTE.oledMuted, { side: DoubleSide });
+  const makeTickMat = () => createScreenMarkMaterial(PALETTE.oledMuted);
+  const heroRingMat = makeRingMat();
+  const heroTickMat = makeTickMat();
+  const idleRingMat = makeRingMat();
+  const idleTickMat = makeTickMat();
 
+  const knobHandles = [];
+  for (let i = 0; i < knobs; i++) {
     const knob = new Group();
+    knob.name = `panelKnob:${i}`;
     knob.position.set(
       -width * 0.42 + (width * 0.84 * (i + 0.5)) / knobs,
       -height * 0.36,
       zOffset + 0.001
     );
-    knob.userData.panelKnob = true;
 
-    const ring = new Mesh(new RingGeometry(radius * 0.72, radius, 20), ringMat);
+    const ring = new Mesh(ringGeo, i === 0 ? heroRingMat : idleRingMat);
     ring.renderOrder = 5;
     knob.add(ring);
 
-    const tick = new Mesh(new PlaneGeometry(radius * 0.18, radius * 0.7), tickMat);
+    const tick = new Mesh(tickGeo, i === 0 ? heroTickMat : idleTickMat);
+    tick.name = `panelKnobTick:${i}`;
     tick.position.set(0, radius * 0.35, 0.001);
     tick.renderOrder = 6;
     knob.add(tick);
 
     group.add(knob);
-    knobParts.push({ knob, ringMat, tickMat });
+    knobHandles.push({ group: knob, ring, tick });
   }
 
   const update = (time, { active = true, syncing = false } = {}) => {
     curve.update(time, { active, syncing });
     headerMat.color.set(active ? lit : PALETTE.oledBorder);
-    for (let i = 0; i < knobParts.length; i++) {
-      const turning = i === 0 && syncing;
-      const color = turning ? lit : active ? PALETTE.oledInk : PALETTE.oledMuted;
-      knobParts[i].ringMat.color.set(color);
-      knobParts[i].tickMat.color.set(color);
-      knobParts[i].knob.rotation.z = turning ? -Math.sin(time * 2.1) * 0.95 : 0.35;
+    const idleColor = active ? PALETTE.oledInk : PALETTE.oledMuted;
+    const heroColor = syncing ? lit : idleColor;
+    heroRingMat.color.set(heroColor);
+    heroTickMat.color.set(heroColor);
+    idleRingMat.color.set(idleColor);
+    idleTickMat.color.set(idleColor);
+    for (let i = 0; i < knobHandles.length; i++) {
+      knobHandles[i].group.rotation.z = syncedKnobAngle(time, i === 0 && syncing);
     }
   };
 
   update(0, { active: false, syncing: false });
-  return { group, update };
+  return { group, update, header, curve, knobs: knobHandles };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -940,6 +980,7 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
     deckGroup.add(oledReadout.group);
 
     const heroKnobGroup = new Group();
+    heroKnobGroup.name = 'heroKnob';
     let heroKnobRingMat = null;
     let heroTickMat = null;
 
@@ -981,6 +1022,7 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
         });
         if (isHero) heroTickMat = tickMat;
         const tick = new Mesh(new BoxGeometry(0.018, 0.008, 0.046), tickMat);
+        if (isHero) tick.name = 'heroKnobTick';
         tick.position.set(0, 0.088, -0.028);
         spinner.add(tick);
 
@@ -1168,6 +1210,7 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
     wheelHolder.add(wheelRing);
 
     const wheelSpinner = new Group();
+    wheelSpinner.name = 'heroKnob';
     addCylPart(wheelSpinner, sharedUniforms, {
       radiusTop: 0.108,
       radiusBottom: 0.115,
@@ -1181,6 +1224,7 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
     });
     const wheelTickMat = createFlatFillMaterial(PALETTE.accent, { depthWrite: false });
     const wheelTick = new Mesh(new BoxGeometry(0.022, 0.056, 0.012), wheelTickMat);
+    wheelTick.name = 'heroKnobTick';
     wheelTick.position.set(0, 0.058, 0.076);
     wheelSpinner.add(wheelTick);
     wheelHolder.add(wheelSpinner);
@@ -1421,6 +1465,7 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
 
     // Upper parameter knobs (index 0 is animated hero filter knob)
     const keysHeroSpinner = new Group();
+    keysHeroSpinner.name = 'heroKnob';
     let keysHeroRingMat = null;
     let keysHeroTickMat = null;
     for (let i = 0; i < 6; i++) {
@@ -1458,6 +1503,7 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
       });
       if (isHero) keysHeroTickMat = tickMat;
       const tick = new Mesh(new BoxGeometry(0.018, 0.008, 0.042), tickMat);
+      if (isHero) tick.name = 'heroKnobTick';
       tick.position.set(0, 0.081, -0.025);
       spinner.add(tick);
       if (isHero) kh.add(keysHeroSpinner);
@@ -1563,7 +1609,10 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
       const phasedTime = time + phaseOffset;
       ctrl.oledReadout.update(phasedTime, { active, syncing });
 
-      const spinAngle = syncing ? Math.sin(phasedTime * 2.1) * 0.95 : -0.35;
+      // Same helper as the on-screen knob. All three variants take it unchanged: the keyboard and
+      // groovebox knobs turn about +y on a top face seen from above, the rack wheel about +z on a
+      // front face seen from the front, so the viewer faces the axis each time, as on the screens.
+      const spinAngle = syncedKnobAngle(phasedTime, syncing);
       if (ctrl.spinAxis === 'z') {
         ctrl.knobSpinner.rotation.z = spinAngle;
       } else {
@@ -2518,7 +2567,7 @@ function buildWorkstationActor(sharedUniforms) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*              7. FRONT MIDI CONTROLLER (61-KEY / 4x4 DRUM PAD)              */
+/*         7. CONTROLLER KEYS (61-key MIDI keyboard, always a ghost)          */
 /* -------------------------------------------------------------------------- */
 function buildMasterKeyboardActor(sharedUniforms, id) {
   const root = new Group();
@@ -2526,7 +2575,7 @@ function buildMasterKeyboardActor(sharedUniforms, id) {
   const rearUsbX = -0.45;
   const footH = 0.024;
 
-  // ---- Variant A: 61-Key MIDI Controller Keyboard ----
+  // The whole 61-key controller, in one group under the actor root. It has no variants.
   const keyboardGroup = new Group();
   keyboardGroup.name = `${id}:keyboard`;
 
