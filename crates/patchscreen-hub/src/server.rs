@@ -3085,6 +3085,24 @@ async fn get_instrument_panels(
     .into_response()
 }
 
+/// Whether an official `panels/*.panel.yaml` exists for this panel id and profile. Reads the
+/// panels directory and parses each file, so callers must not hold the Hub lock.
+fn official_panel_file_exists(ui_dir: &Path, panel_id: &str, profile_id: &str) -> bool {
+    resolve_panels_dir(ui_dir)
+        .and_then(|dir| std::fs::read_dir(dir).ok())
+        .is_some_and(|entries| {
+            entries.flatten().any(|e| {
+                let p = e.path();
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.ends_with(".panel.yaml"))
+                    && PanelSpec::load_from_path(&p)
+                        .is_ok_and(|s| s.id == panel_id && s.profile_id == profile_id)
+            })
+        })
+}
+
 async fn put_instrument_panel(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -3125,15 +3143,22 @@ async fn put_instrument_panel(
         }
     };
 
-    let guard = lock_unpoisoned(&state.inner);
-    let Some(inst) = guard.instruments.get(&inst_id) else {
-        return json_error_response(
-            StatusCode::NOT_FOUND,
-            ErrorCode::UnknownInstrument,
-            format!("unknown instrument '{inst_id}'"),
-        );
+    // The Hub-wide lock is shared with the 2 ms MUX pump, MIDI input and every WebSocket frame,
+    // so it is held only for the two short in-memory/SQLite steps below. Validation, JSON
+    // serialization and the panels-directory scan (disk I/O plus one YAML parse per file) all run
+    // without it.
+    let (profile, display_name, device_id) = {
+        let guard = lock_unpoisoned(&state.inner);
+        let Some(inst) = guard.instruments.get(&inst_id) else {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+        (inst.profile.clone(), inst.display_name.clone(), inst.device_id)
     };
-    let profile_id = inst.profile.meta.id.clone();
+    let profile_id = profile.meta.id.clone();
 
     if spec.id.starts_with("__meta.") {
         return json_error_response(
@@ -3164,7 +3189,7 @@ async fn put_instrument_panel(
             .into_response();
     }
 
-    let report = validate_panel(&spec, Some(&inst.profile));
+    let report = validate_panel(&spec, Some(&profile));
     if !report.ok {
         return (
             StatusCode::BAD_REQUEST,
@@ -3192,35 +3217,50 @@ async fn put_instrument_panel(
         is_builtin: false,
         updated_at: now_epoch_ms() as i64,
     };
-    if let Err(e) = guard.db.upsert_ui_view(&rec) {
-        return engine_err_response(e);
-    }
 
-    if set_default
-        && let Ok(mut settings) = guard.db.get_settings(
-            &inst_id,
-            &profile_id,
-            &inst.display_name,
-            inst.device_id,
-            inst.profile.capabilities.packet_delay_ms.default,
-        )
+    // Disk scan off the async workers and outside the lock.
+    let has_official_base = {
+        let ui_dir = state.ui_dir.clone();
+        let scan_panel_id = panel_id.clone();
+        let scan_profile_id = profile_id.clone();
+        tokio::task::spawn_blocking(move || {
+            official_panel_file_exists(&ui_dir, &scan_panel_id, &scan_profile_id)
+        })
+        .await
+        .unwrap_or(false)
+    };
+
     {
-        settings.default_view_id = Some(panel_id.clone());
-        let _ = guard.db.put_settings(&profile_id, &settings);
-    }
+        let guard = lock_unpoisoned(&state.inner);
+        // The instrument may have been removed or re-profiled while the lock was released.
+        if !guard
+            .instruments
+            .get(&inst_id)
+            .is_some_and(|inst| inst.profile.meta.id == profile_id)
+        {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        }
+        if let Err(e) = guard.db.upsert_ui_view(&rec) {
+            return engine_err_response(e);
+        }
 
-    let has_official_base = resolve_panels_dir(&state.ui_dir)
-        .and_then(|dir| std::fs::read_dir(dir).ok())
-        .is_some_and(|entries| {
-            entries.flatten().any(|e| {
-                let p = e.path();
-                p.is_file()
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.ends_with(".panel.yaml"))
-                    && PanelSpec::load_from_path(&p).is_ok_and(|s| s.id == panel_id && s.profile_id == profile_id)
-            })
-        });
+        if set_default
+            && let Ok(mut settings) = guard.db.get_settings(
+                &inst_id,
+                &profile_id,
+                &display_name,
+                device_id,
+                profile.capabilities.packet_delay_ms.default,
+            )
+        {
+            settings.default_view_id = Some(panel_id.clone());
+            let _ = guard.db.put_settings(&profile_id, &settings);
+        }
+    }
 
     let mut panel_val = serde_json::to_value(&spec).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(obj) = panel_val.as_object_mut() {
