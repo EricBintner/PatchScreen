@@ -8,6 +8,10 @@ import {
 
 const HERO_CABLE_OPACITY = 0.95;
 const GHOST_OPACITY = 0.5;
+/** How far the camera leans into perspective while the visitor orbits. */
+const ORBIT_PERSP_FACTOR = 0.88;
+/** Widest desk spacing; `computeStageSpread` tops out here on very wide stages. */
+const MAX_SPREAD = 1.25;
 
 function clamp01(value) {
   if (value <= 0) return 0;
@@ -20,13 +24,13 @@ function lerp(a, b, t) {
 }
 
 function clampSpread(v) {
-  return !Number.isFinite(v) ? 0 : Math.max(0, Math.min(1.25, v));
+  return !Number.isFinite(v) ? 0 : Math.max(0, Math.min(MAX_SPREAD, v));
 }
 
 export function computeStageSpread(stageWidthPx) {
   if (!Number.isFinite(stageWidthPx) || stageWidthPx <= 560) return 0;
   if (stageWidthPx <= 1160) return (stageWidthPx - 560) / 600;
-  return Math.min(1.25, 1 + ((stageWidthPx - 1160) / 560) * 0.25);
+  return Math.min(MAX_SPREAD, 1 + ((stageWidthPx - 1160) / 560) * (MAX_SPREAD - 1));
 }
 
 /**
@@ -66,7 +70,7 @@ function cameraFor(sectionId, s, orbiting) {
           elevationDeg: 17,
           distance: lerp(6.8, 8.2, s),
           frustumHeight: lerp(3.85, 4.75, s),
-          perspFactor: 0.88,
+          perspFactor: ORBIT_PERSP_FACTOR,
         }
       : {
           target: [lerp(-0.55, -0.75, s), 0.34, -0.25],
@@ -85,7 +89,7 @@ function cameraFor(sectionId, s, orbiting) {
           elevationDeg: 17,
           distance: lerp(9.6, 11.4, s),
           frustumHeight: lerp(5.45, 6.55, s),
-          perspFactor: 0.88,
+          perspFactor: ORBIT_PERSP_FACTOR,
         }
       : {
           target: [0, 0.32, 0.25],
@@ -103,7 +107,7 @@ function cameraFor(sectionId, s, orbiting) {
         elevationDeg: 17,
         distance: lerp(10.4, 12.4, s),
         frustumHeight: lerp(5.95, 7.15, s),
-        perspFactor: 0.88,
+        perspFactor: ORBIT_PERSP_FACTOR,
       }
     : {
         target: [lerp(-0.85, -1.15, s), 0.34, 0.15],
@@ -130,7 +134,7 @@ function hiddenCable(id) {
  *  - sectionId:   'one-synth' | 'two-synths' | 'with-daw'
  *  - detailLevel: 'idea' | 'connect' | 'studio'
  *  - orbitActive: the visitor is dragging the stage (only honoured at 'connect')
- *  - spread:      0..1.25 desk spacing from stage width
+ *  - spread:      0..MAX_SPREAD desk spacing from stage width
  */
 export function resolveScenePose({
   sectionId,
@@ -146,7 +150,7 @@ export function resolveScenePose({
   const withDaw = section.id === 'with-daw';
   const showWiring = level !== 'idea';
   const showStudio = level === 'studio';
-  const detailActive = level === 'connect' && Boolean(orbitActive);
+  const orbiting = level === 'connect' && Boolean(orbitActive);
 
   const positions = layoutFor(section.id, s);
 
@@ -174,13 +178,12 @@ export function resolveScenePose({
 
   const actors = {};
   for (const id of ACTOR_IDS) {
-    const opacity = clamp01(show[id]);
+    const opacity = show[id] ?? 0;
     actors[id] = {
       visible: opacity > 0,
       opacity,
       position: positions[id],
       rotationYDeg: rotations[id] ?? 0,
-      emphasis: opacity === 1 ? 'active' : 'ghost',
       variant: variants[id],
     };
   }
@@ -252,6 +255,7 @@ export function resolveScenePose({
       socket: 'top',
       offset: [-0.28, 0.34, 0],
       tone: 'ink',
+      muted: true,
     });
   }
   if (showWiring) {
@@ -275,16 +279,17 @@ export function resolveScenePose({
       socket: 'top',
       offset: [-0.58, 0.14, 0],
       tone: 'ink',
+      muted: true,
     });
   }
 
   return {
     sectionId: section.id,
     detailLevel: level,
-    detailActive,
+    orbiting,
     isOverhead: false,
     spread: s,
-    camera: cameraFor(section.id, s, detailActive),
+    camera: cameraFor(section.id, s, orbiting),
     gridOpacity: 0,
     screenActive: true,
     knobSyncActive: true,

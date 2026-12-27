@@ -1,4 +1,4 @@
-import { LABELS, normalizeDetailLevel } from './sections';
+import { LABELS, getDetailAriaClause, normalizeDetailLevel } from './sections';
 
 const INK = '#1E2228';
 const HAIR = '#737B87';
@@ -15,13 +15,6 @@ const ARIA = {
   'one-synth': 'A classic keyboard synth with its own full screen on a laptop',
   'two-synths': 'Two synths, each with its own screen: one on a laptop, one on a cable-free iPad',
   'with-daw': 'Two synths with their own screens, beside an optional DAW',
-};
-
-/** Appended to the scenario so the label says how much of the studio is drawn. */
-const DETAIL_ARIA = {
-  idea: 'showing the idea',
-  connect: 'showing how it connects',
-  studio: 'shown in your studio',
 };
 
 function Label({ x, y, color = INK, anchor = 'middle', children }) {
@@ -375,7 +368,7 @@ export function SetupStaticFallback({ sectionId = 'one-synth', detailLevel = 'id
           viewBox="0 0 640 420"
           className="w-full h-full"
           role="img"
-          aria-label={`${ARIA[scenario]}, ${DETAIL_ARIA[level]}`}
+          aria-label={`${ARIA[scenario]}, ${getDetailAriaClause(level)}`}
           data-cell={`${scenario}:${level}`}
         >
           {scenario === 'one-synth' ? (

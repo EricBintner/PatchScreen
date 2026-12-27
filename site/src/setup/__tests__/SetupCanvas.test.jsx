@@ -1,7 +1,8 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SetupCanvas, classifyDragStart } from '../SetupCanvas.jsx';
+import { SetupCanvas } from '../SetupCanvas.jsx';
+import { DRAG_START_PX, classifyDragStart } from '../orbitGesture.js';
 
 // The real engine needs WebGL; these tests only watch what the wrapper asks of it.
 const engine = vi.hoisted(() => ({
@@ -15,11 +16,12 @@ vi.mock('../webgl/createSetupEngine.js', () => ({ createSetupEngine: () => engin
 const LENIS_ATTR = 'data-lenis-prevent-touch';
 
 function makePose(overrides = {}) {
-  return { sectionId: 'one-synth', detailLevel: 'connect', detailActive: false, ...overrides };
+  return { sectionId: 'one-synth', detailLevel: 'connect', orbiting: false, ...overrides };
 }
 
 describe('classifyDragStart', () => {
   it('waits until the pointer has moved 6px', () => {
+    expect(DRAG_START_PX).toBe(6);
     expect(classifyDragStart({ dx: 0, dy: 0, pointerType: 'mouse' })).toBe('wait');
     expect(classifyDragStart({ dx: 5, dy: 0, pointerType: 'mouse' })).toBe('wait');
     expect(classifyDragStart({ dx: 3, dy: -4, pointerType: 'touch' })).toBe('wait');
@@ -141,7 +143,7 @@ describe('SetupCanvas orbit drag', () => {
   });
 
   it('does not ask to start orbit again when the pose is already orbiting', async () => {
-    await mount(makePose({ detailActive: true }));
+    await mount(makePose({ orbiting: true }));
     pointer('pointerdown', { clientX: 100, clientY: 100 });
     pointer('pointermove', { clientX: 120, clientY: 100 });
     pointer('pointermove', { clientX: 130, clientY: 100 });
@@ -218,7 +220,7 @@ describe('SetupCanvas orbit drag', () => {
     expect(lastOffset().yawDeg).toBeCloseTo(-20 * 0.28);
     expect(container.hasAttribute(LENIS_ATTR)).toBe(true);
 
-    setPose(makePose({ detailActive: true }));
+    setPose(makePose({ orbiting: true }));
     pointer('pointermove', { clientX: 140, clientY: 100 });
     expect(lastOffset().yawDeg).toBeCloseTo(-30 * 0.28);
     expect(container.className).toContain('cursor-grabbing');
@@ -250,11 +252,11 @@ describe('SetupCanvas orbit drag', () => {
     await mount(makePose());
     pointer('pointerdown', { clientX: 100, clientY: 100 });
     pointer('pointermove', { clientX: 110, clientY: 100 });
-    setPose(makePose({ detailActive: true }));
+    setPose(makePose({ orbiting: true }));
     pointer('pointermove', { clientX: 150, clientY: 100 });
     expect(lastOffset().yawDeg).toBeCloseTo(-40 * 0.28);
 
-    setPose(makePose({ detailActive: false }));
+    setPose(makePose({ orbiting: false }));
     expect(lastOffset()).toEqual({ yawDeg: 0, pitchDeg: 0 });
     expect(container.releasePointerCapture).toHaveBeenCalledWith(1);
     expect(container.hasAttribute(LENIS_ATTR)).toBe(false);
@@ -297,7 +299,7 @@ describe('SetupCanvas orbit drag', () => {
   });
 
   it('does not arm a drag from the Reset view button', async () => {
-    await mount(makePose({ detailActive: true }));
+    await mount(makePose({ orbiting: true }));
     const reset = container.querySelector('button');
     expect(reset.textContent).toBe('Reset view');
 
@@ -318,7 +320,9 @@ describe('SetupCanvas orbit drag', () => {
     setPose(makePose({ detailLevel: 'studio' }));
     const studio = label();
 
+    expect(idea).toBe('Interactive technical setup diagram, showing the idea');
     expect(connect).toMatch(/how it connects/);
+    expect(studio).toMatch(/shown in your studio$/);
     expect(new Set([idea, connect, studio]).size).toBe(3);
     for (const text of [idea, connect, studio]) {
       expect(text).not.toMatch(/\b(hub|aux|main synth|1:1|local devices)\b/i);

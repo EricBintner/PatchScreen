@@ -22,11 +22,14 @@ export const CABLE_IDS = Object.freeze([
   'dawVirtual',
 ]);
 
-/** How much of the studio is drawn. Independent of the scenario. */
+/**
+ * How much of the studio is drawn. Independent of the scenario.
+ * `ariaClause` is appended to the diagram's accessible name (WebGL canvas and static fallback).
+ */
 export const DETAIL_LEVELS = [
-  { id: 'idea', label: 'The idea' },
-  { id: 'connect', label: 'How it connects' },
-  { id: 'studio', label: 'In your studio' },
+  { id: 'idea', label: 'The idea', ariaClause: 'showing the idea' },
+  { id: 'connect', label: 'How it connects', ariaClause: 'showing how it connects' },
+  { id: 'studio', label: 'In your studio', ariaClause: 'shown in your studio' },
 ];
 
 export const DEFAULT_DETAIL_LEVEL = 'idea';
@@ -74,4 +77,10 @@ export function normalizeDetailLevel(detailLevel) {
   return DETAIL_LEVELS.some((level) => level.id === detailLevel)
     ? detailLevel
     : DEFAULT_DETAIL_LEVEL;
+}
+
+/** The screen-reader clause for a detail level; unknown levels read as the default one. */
+export function getDetailAriaClause(detailLevel) {
+  const id = normalizeDetailLevel(detailLevel);
+  return DETAIL_LEVELS.find((level) => level.id === id).ariaClause;
 }

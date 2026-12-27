@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { classifyDragStart } from './orbitGesture.js';
+import { getDetailAriaClause } from './sections.js';
 
 const MAX_CHIPS = 10;
 const YAW_LIMIT = 38;
 const PITCH_LIMIT = 22;
 const DRAG_SENSITIVITY_YAW = 0.28;
 const DRAG_SENSITIVITY_PITCH = 0.22;
-const DRAG_START_PX = 6;
 // Lenis leaves touches alone while their target sits inside an element carrying this.
 const LENIS_PREVENT_TOUCH = 'data-lenis-prevent-touch';
 
@@ -17,13 +18,6 @@ const IDLE_DRAG = Object.freeze({
   startYaw: 0,
   startPitch: 0,
 });
-
-/** Appended to the canvas label so it says how much of the studio is drawn. */
-const DETAIL_CLAUSE = {
-  idea: 'showing the idea',
-  connect: 'showing how it connects',
-  studio: 'shown in your studio',
-};
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -69,18 +63,7 @@ function getSceneKey(pose) {
 }
 
 function getPoseKey(pose) {
-  return pose ? `${getSceneKey(pose)}|${Boolean(pose.detailActive)}` : '';
-}
-
-/**
- * What a pressed pointer that has moved by (dx, dy) is doing:
- * 'wait' (not far enough to tell), 'scroll' (a touch panning the page), or 'orbit'.
- */
-// eslint-disable-next-line react-refresh/only-export-components -- pure helper, exported for its unit test
-export function classifyDragStart({ dx, dy, pointerType }) {
-  if (Math.hypot(dx, dy) < DRAG_START_PX) return 'wait';
-  if (pointerType === 'touch' && Math.abs(dy) > Math.abs(dx)) return 'scroll';
-  return 'orbit';
+  return pose ? `${getSceneKey(pose)}|${Boolean(pose.orbiting)}` : '';
 }
 
 /**
@@ -113,7 +96,7 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
 
   // Orbit is offered only while the wiring is on show; it begins on the first drag.
   const canOrbit = pose?.detailLevel === 'connect';
-  const detailActive = Boolean(pose?.detailActive);
+  const orbiting = Boolean(pose?.orbiting);
 
   const endDrag = useCallback(() => {
     const { phase, pointerId } = dragStateRef.current;
@@ -300,7 +283,6 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
     const sceneKey = getSceneKey(pose);
     const sceneChanged = prevSceneKeyRef.current !== sceneKey;
     prevSceneKeyRef.current = sceneKey;
-    const orbiting = Boolean(pose?.detailActive);
     if (orbiting || sceneChanged) orbitRequestedRef.current = false;
     // A drag that has just asked for orbit is still waiting for its pose: leave it be.
     const orbitOff = !orbiting && !orbitRequestedRef.current;
@@ -319,7 +301,7 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
       orbitRef.current = { yawDeg: 0, pitchDeg: 0 };
       engine.setOrbitOffset({ yawDeg: 0, pitchDeg: 0 });
     }
-  }, [pose, endDrag]);
+  }, [pose, orbiting, endDrag]);
 
   // Pressing only arms a drag: a click or tap must not tip the scene into perspective.
   const handlePointerDown = (event) => {
@@ -365,7 +347,7 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
       };
       event.currentTarget.setPointerCapture?.(event.pointerId);
       event.currentTarget.setAttribute(LENIS_PREVENT_TOUCH, '');
-      if (!poseRef.current?.detailActive) {
+      if (!poseRef.current?.orbiting) {
         orbitRequestedRef.current = true;
         onOrbitStart?.();
       }
@@ -388,9 +370,9 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
     endDrag();
   };
 
-  const detailClause = DETAIL_CLAUSE[pose?.detailLevel];
-  const diagramName = detailActive ? 'Interactive 3D setup diagram' : 'Interactive technical setup diagram';
-  const canvasLabel = detailClause ? `${diagramName}, ${detailClause}` : diagramName;
+  const diagramName = orbiting ? 'Interactive 3D setup diagram' : 'Interactive technical setup diagram';
+  // Appended so the label says how much of the studio is drawn.
+  const canvasLabel = pose ? `${diagramName}, ${getDetailAriaClause(pose.detailLevel)}` : diagramName;
 
   const cursorClass = canOrbit
     ? isDragging
@@ -478,7 +460,7 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
       {/* Orbit hint / reset, only while the wiring is on show */}
       {canOrbit && (
         <div className="absolute top-12 right-4 sm:top-4 lg:top-5 lg:right-5 z-30">
-          {detailActive ? (
+          {orbiting ? (
             <button
               type="button"
               onPointerDown={(e) => e.stopPropagation()}

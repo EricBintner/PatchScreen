@@ -103,7 +103,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     synth2KnobSyncActive: false,
     keys1Active: false,
     keys2Active: false,
-    detailActive: false,
+    orbiting: false,
     isOverhead: false,
     dawActive: false,
     wifiLink: { active: false, fromActor: 'computer', toActor: 'tablet', tone: 'accent' },
@@ -136,10 +136,10 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
 
   function applyCamera() {
     const aspect = width / Math.max(height, 1);
-    const azDeg = camState.azimuthDeg + (miscState.detailActive ? orbitState.yawDeg : 0);
+    const azDeg = camState.azimuthDeg + (miscState.orbiting ? orbitState.yawDeg : 0);
     const elDeg = Math.max(
       4,
-      Math.min(89.6, camState.elevationDeg + (miscState.detailActive ? orbitState.pitchDeg : 0))
+      Math.min(89.6, camState.elevationDeg + (miscState.orbiting ? orbitState.pitchDeg : 0))
     );
 
     const az = azDeg * DEG2RAD;
@@ -349,7 +349,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     const dur = snap ? 0 : MIN_TWEEN_DURATION;
 
     callouts = Array.isArray(pose.callouts) ? pose.callouts : [];
-    miscState.detailActive = Boolean(pose.detailActive);
+    miscState.orbiting = Boolean(pose.orbiting);
     miscState.isOverhead = Boolean(pose.isOverhead);
     miscState.screenActive = Boolean(pose.screenActive);
     miscState.badAdapterVisible = Boolean(pose.badAdapterVisible);

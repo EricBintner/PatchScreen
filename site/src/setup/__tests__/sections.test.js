@@ -6,6 +6,7 @@ import {
   DETAIL_LEVELS,
   LABELS,
   SECTIONS,
+  getDetailAriaClause,
   getSectionById,
   normalizeDetailLevel,
 } from '../sections.js';
@@ -48,6 +49,26 @@ const HERO_IDS = ['synth', 'computer', 'synth2', 'tablet'];
 const GHOST_ACTOR_IDS = ['workstation', 'audio', 'largeKeys2'];
 const GHOST_CABLE_IDS = ['keys2Hub', 'audioDirect', 'dawVirtual'];
 const TABLET_ALLOWED_SOCKETS = new Set(['top', 'center']);
+
+// Every chip the model can place: which actor it points at, its colour, and whether it is a ghost.
+const EXPECTED_CALLOUTS = {
+  'screen-a': { tone: 'accent', actor: 'computer', muted: false },
+  'screen-b': { tone: 'cyan', actor: 'tablet', muted: false },
+  'lcd-a': { tone: 'ink', actor: 'synth', muted: false },
+  daw: { tone: 'ink', actor: 'workstation', muted: true },
+  iface: { tone: 'ink', actor: 'interface', muted: true },
+  audio: { tone: 'ink', actor: 'audio', muted: true },
+};
+
+// Each synth's cables carry its pair colour: the keyboard synth's read as accent, the rack's as cyan.
+const PAIR_CABLE_TONES = {
+  midiDirect: 'ink',
+  dinOutToIn: 'ink',
+  dinInToOut: 'ink',
+  midi2Direct: 'inkCyan',
+  din2OutToIn: 'inkCyan',
+  din2InToOut: 'inkCyan',
+};
 
 const DIN = ['dinOutToIn', 'dinInToOut'];
 const DIN2 = ['din2OutToIn', 'din2InToOut'];
@@ -177,6 +198,13 @@ describe('scenario × detail scene model', () => {
       expect(visibleCables(pose), cellKey(cfg)).toEqual(expected.cables);
       expect(pose.wifiLink.active, cellKey(cfg)).toBe(expected.wifi);
       expect(pose.callouts.map((c) => c.label), cellKey(cfg)).toEqual(expected.labels);
+      for (const callout of pose.callouts) {
+        const want = EXPECTED_CALLOUTS[callout.id];
+        expect(want, `unexpected callout ${callout.id}`).toBeDefined();
+        expect(callout.tone, callout.id).toBe(want.tone);
+        expect(callout.actor, callout.id).toBe(want.actor);
+        expect(Boolean(callout.muted), callout.id).toBe(want.muted);
+      }
       expect(pose.actors.synth.variant).toBe('keyboard');
       expect(pose.actors.synth2.variant).toBe('rack');
       expect(pose.actors.interface.variant).toBe(
@@ -186,6 +214,24 @@ describe('scenario × detail scene model', () => {
       expect(pose.isOverhead).toBe(false);
       expect(pose.screenActive).toBe(true);
       expect(pose.knobSyncActive).toBe(true);
+      expect(pose.synth2KnobSyncActive, cellKey(cfg)).toBe(cfg.sectionId !== 'one-synth');
+      expect(pose.keys2Active, cellKey(cfg)).toBe(expected.actors.includes('largeKeys2'));
+    }
+  });
+
+  it('gives every actor a finite position in every cell, on stage or not', () => {
+    for (const cfg of CELLS) {
+      for (const spread of [0, 1, 1.25]) {
+        const pose = resolveScenePose({ ...cfg, spread });
+        for (const id of ACTOR_IDS) {
+          const actor = pose.actors[id];
+          expect(actor.position, `${cellKey(cfg)} ${id}`).toHaveLength(3);
+          for (const n of actor.position) expect(Number.isFinite(n), `${cellKey(cfg)} ${id}`).toBe(true);
+          expect(Number.isFinite(actor.opacity), `${cellKey(cfg)} ${id}`).toBe(true);
+          expect(actor.visible).toBe(actor.opacity > 0);
+          expect(actor.emphasis).toBeUndefined();
+        }
+      }
     }
   });
 
@@ -236,6 +282,7 @@ describe('scenario × detail scene model', () => {
       for (const id of GHOST_ACTOR_IDS) {
         if (pose.actors[id].visible) expect(pose.actors[id].opacity).toBe(0.5);
       }
+      if (pose.actors.interface.visible) expect(pose.actors.interface.opacity).toBe(1);
       for (const id of visibleCables(pose)) {
         const cable = pose.cables[id];
         if (GHOST_CABLE_IDS.includes(id)) {
@@ -243,7 +290,8 @@ describe('scenario × detail scene model', () => {
           expect(cable.opacity, id).toBe(0.5);
           expect(cable.pulse, id).toBe('none');
         } else {
-          expect(['ink', 'inkCyan'], id).toContain(cable.tone);
+          expect(cable.tone, id).toBe(PAIR_CABLE_TONES[id] ?? 'ink');
+          expect(cable.opacity, id).toBe(0.95);
         }
       }
     }
@@ -266,13 +314,16 @@ describe('scenario × detail scene model', () => {
       } else {
         expect(pulsing, cellKey(cfg)).toEqual(['dinInToOut', 'din2InToOut']);
       }
+      // A pulse is drawn in its cable's pair colour: accent on the keyboard synth, cyan on the rack.
+      if (pulsing.includes('dinInToOut')) expect(pose.cables.dinInToOut.tone).toBe('ink');
+      if (pulsing.includes('din2InToOut')) expect(pose.cables.din2InToOut.tone).toBe('inkCyan');
     }
   });
 
   it('allows orbit only at the connect level', () => {
     for (const section of SECTIONS) {
       const flat = resolveScenePose({ sectionId: section.id, detailLevel: 'connect' });
-      expect(flat.detailActive).toBe(false);
+      expect(flat.orbiting).toBe(false);
       expect(flat.camera.perspFactor).toBe(0);
 
       const orbit = resolveScenePose({
@@ -280,7 +331,7 @@ describe('scenario × detail scene model', () => {
         detailLevel: 'connect',
         orbitActive: true,
       });
-      expect(orbit.detailActive).toBe(true);
+      expect(orbit.orbiting).toBe(true);
       expect(orbit.camera.perspFactor).toBe(0.88);
 
       for (const level of ['idea', 'studio']) {
@@ -289,10 +340,38 @@ describe('scenario × detail scene model', () => {
           detailLevel: level,
           orbitActive: true,
         });
-        expect(pose.detailActive).toBe(false);
+        expect(pose.orbiting).toBe(false);
         expect(pose.camera.perspFactor).toBe(0);
       }
     }
+    expect(resolveScenePose({ sectionId: 'one-synth', detailLevel: 'connect' })).not.toHaveProperty(
+      'detailActive',
+    );
+  });
+
+  it('treats a non-finite or negative spread as 0 and caps it at 1.25', () => {
+    for (const cfg of CELLS) {
+      const zero = resolveScenePose({ ...cfg, spread: 0 });
+      for (const bad of [NaN, Infinity, -Infinity, -1]) {
+        expect(resolveScenePose({ ...cfg, spread: bad }), `${cellKey(cfg)} ${bad}`).toEqual(zero);
+      }
+      const capped = resolveScenePose({ ...cfg, spread: 9 });
+      expect(capped.spread).toBe(1.25);
+      expect(capped).toEqual(resolveScenePose({ ...cfg, spread: 1.25 }));
+    }
+  });
+
+  it('gives each detail level one screen-reader clause, shared by the canvas and the fallback', () => {
+    expect(DETAIL_LEVELS.map((l) => l.ariaClause)).toEqual([
+      'showing the idea',
+      'showing how it connects',
+      'shown in your studio',
+    ]);
+    for (const level of DETAIL_LEVELS) {
+      expect(getDetailAriaClause(level.id)).toBe(level.ariaClause);
+    }
+    expect(getDetailAriaClause('nope')).toBe('showing the idea');
+    expect(getDetailAriaClause(undefined)).toBe('showing the idea');
   });
 
   it('computes responsive stage spread and scales desk spacing monotonically', () => {
@@ -390,9 +469,12 @@ describe('scenario × detail scene model', () => {
     }
   });
 
-  it('keeps the tablet wireless and bans plumbing words from all copy', () => {
+  // Cable endpoints (no cable may end at the tablet) are checked in webgl/__tests__/cables.test.js.
+  it('aims the Wi-Fi link from computer to tablet and bans plumbing words from all copy', () => {
     const strings = collectStrings(SECTIONS);
+    // DETAIL_LEVELS carries both the button labels and the aria clauses.
     strings.push(...collectStrings(DETAIL_LEVELS), ...Object.values(LABELS));
+    expect(strings).toContain('showing how it connects');
 
     for (const cfg of CELLS) {
       const pose = resolveScenePose(cfg);
