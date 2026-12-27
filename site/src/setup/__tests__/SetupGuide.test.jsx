@@ -1,12 +1,16 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DETAIL_LEVELS, SECTIONS } from '../sections.js';
 import { SetupGuide } from '../SetupGuide.jsx';
 
-const html = renderToStaticMarkup(<SetupGuide />);
-
 describe('SetupGuide (server render)', () => {
+  let html = '';
+
+  beforeAll(() => {
+    html = renderToStaticMarkup(<SetupGuide />);
+  });
+
   it('leads with the dedicated-screen message', () => {
     expect(html).toContain('A dedicated screen');
     expect(html).toContain('for your classic synth.');
@@ -39,7 +43,7 @@ describe('SetupGuide (server render)', () => {
 
   it('never uses the retired plumbing words', () => {
     for (const term of ['Hub', 'Aux', 'Main Synth', '1:1', 'Local Devices', 'Wireless UI']) {
-      expect(new RegExp(`\\b${term}\\b`).test(html), term).toBe(false);
+      expect(new RegExp(`\\b${term}\\b`, 'i').test(html), term).toBe(false);
     }
   });
 });

@@ -17,6 +17,13 @@ const ARIA = {
   'with-daw': 'Two synths with their own screens, beside an optional DAW',
 };
 
+/** Appended to the scenario so the label says how much of the studio is drawn. */
+const DETAIL_ARIA = {
+  idea: 'showing the idea',
+  connect: 'showing how it connects',
+  studio: 'shown in your studio',
+};
+
 function Label({ x, y, color = INK, anchor = 'middle', children }) {
   return (
     <text
@@ -167,7 +174,7 @@ function WirelessTablet({ x, y, w = 136, h = 84 }) {
   const sw = w - 14;
   const sh = h - 14;
   return (
-    <g transform={`translate(${x}, ${y})`}>
+    <g data-part="tablet" transform={`translate(${x}, ${y})`}>
       <rect x="0" y="0" width={w} height={h} rx="7" fill={RAISE} stroke={INK} strokeWidth="1.9" />
       <rect x="7" y="7" width={sw} height={sh} rx="3" fill={OLED} stroke={INK} strokeWidth="1" />
       <rect x="7" y="7" width={sw} height="6" fill={OLED_CYAN} />
@@ -289,7 +296,7 @@ function OneSynth({ wiring, studio }) {
       {wiring && (
         <>
           <InterfaceBox x={446} y={166} w={112} h={54} />
-          <path d="M 384 126 L 446 192" stroke={INK} strokeWidth="2" />
+          <path d="M 376 126 L 446 192" stroke={INK} strokeWidth="2" />
           <path d="M 390 258 C 446 258, 496 258, 496 220" fill="none" stroke={INK} strokeWidth="2" />
         </>
       )}
@@ -308,7 +315,8 @@ function TwoSynths({ withDaw, wiring, studio }) {
   return (
     <g transform={withDaw ? undefined : 'translate(-40 0)'}>
       {withDaw && <Daw linked={wiring} />}
-      {studio && <Speakers x={40} y={312} fromX={150} fromY={282} />}
+      {/* Without the DAW the group is shifted left, so the speakers move right to stay on the sheet. */}
+      {studio && <Speakers x={withDaw ? 40 : 80} y={312} fromX={150} fromY={282} />}
 
       <LaptopScreen x={148} y={54} w={156} h={94} />
       <Label x={226} y={40} color={ACCENT}>
@@ -327,9 +335,9 @@ function TwoSynths({ withDaw, wiring, studio }) {
       )}
       {wiring && (
         <>
-          <WifiLink x1={308} y1={98} x2={436} y2={90} />
+          <WifiLink x1={308} y1={98} x2={424} y2={90} />
           <InterfaceBox x={296} y={174} w={96} h={44} />
-          <path d="M 330 174 L 300 148" stroke={INK} strokeWidth="2" />
+          <path d="M 296 188 L 280 188 L 280 148" fill="none" stroke={INK} strokeWidth="2" />
           <path d="M 268 238 L 296 202" stroke={INK} strokeWidth="2" />
           <path d="M 416 238 L 392 202" stroke={INK} strokeWidth="2" />
         </>
@@ -367,7 +375,7 @@ export function SetupStaticFallback({ sectionId = 'one-synth', detailLevel = 'id
           viewBox="0 0 640 420"
           className="w-full h-full"
           role="img"
-          aria-label={ARIA[scenario]}
+          aria-label={`${ARIA[scenario]}, ${DETAIL_ARIA[level]}`}
           data-cell={`${scenario}:${level}`}
         >
           {scenario === 'one-synth' ? (
