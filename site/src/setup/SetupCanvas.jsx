@@ -46,9 +46,7 @@ function chipToneClasses(tone) {
 }
 
 function getPoseKey(pose) {
-  return pose
-    ? `${pose.sectionId}|${pose.subsectionId || ''}|${Boolean(pose.detailActive)}|${pose.actors?.largeKeys2?.variant || ''}`
-    : '';
+  return pose ? `${pose.sectionId}|${pose.detailLevel}|${Boolean(pose.detailActive)}` : '';
 }
 
 /**
@@ -56,7 +54,7 @@ function getPoseKey(pose) {
  * Dynamic-imports `./webgl/createSetupEngine.js` strictly inside `useEffect`
  * so SSR prerendering and the landing page never load Three.js.
  */
-export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
+export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, className = '' }) {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const chipRefs = useRef([]);
@@ -82,6 +80,8 @@ export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
 
   const [isDragging, setIsDragging] = useState(false);
 
+  // Orbit is offered only while the wiring is on show; it begins on the first drag.
+  const canOrbit = pose?.detailLevel === 'connect';
   const detailActive = Boolean(pose?.detailActive);
 
   useEffect(() => {
@@ -269,8 +269,9 @@ export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
   }, [pose]);
 
   const handlePointerDown = (event) => {
-    if (!poseRef.current?.detailActive) return;
+    if (poseRef.current?.detailLevel !== 'connect') return;
     if (event.button !== undefined && event.button !== 0 && event.pointerType === 'mouse') return;
+    if (!poseRef.current.detailActive) onOrbitStart?.();
     dragStateRef.current = {
       active: true,
       pointerId: event.pointerId,
@@ -309,7 +310,7 @@ export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
     setIsDragging(false);
   };
 
-  const cursorClass = detailActive
+  const cursorClass = canOrbit
     ? isDragging
       ? 'cursor-grabbing'
       : 'cursor-grab'
@@ -323,7 +324,7 @@ export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerEnd}
       onPointerCancel={handlePointerEnd}
-      style={{ touchAction: detailActive ? 'none' : 'pan-y' }}
+      style={{ touchAction: canOrbit ? 'none' : 'pan-y' }}
     >
       {/* Subtle machined drafting corner ticks */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-3 z-10">
@@ -392,47 +393,27 @@ export function SetupCanvas({ pose, onError, onToggleDetail, className = '' }) {
         ))}
       </div>
 
-      {/* Compact 2D | 3D toggle + subtle orbit hint */}
-      <div
-        className="absolute top-4 left-4 lg:top-5 lg:left-5 z-30 flex items-center gap-2"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
+      {/* Orbit hint / reset, only while the wiring is on show */}
+      {canOrbit && (
         <div
-          role="group"
-          aria-label="View mode"
-          className="inline-flex items-center rounded-[4px] border border-hairline-strong/80 bg-canvas/92 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)]"
+          className="absolute top-12 right-4 sm:top-4 lg:top-5 lg:right-5 z-30"
+          onPointerDown={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            onClick={() => onToggleDetail?.(false)}
-            aria-pressed={!detailActive}
-            className={`px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase transition-colors ${
-              !detailActive
-                ? 'bg-ink text-canvas font-semibold'
-                : 'text-ink-secondary hover:text-ink'
-            }`}
-          >
-            2D
-          </button>
-          <button
-            type="button"
-            onClick={() => onToggleDetail?.(true)}
-            aria-pressed={detailActive}
-            className={`px-2 py-0.5 rounded-[3px] font-mono text-[9.5px] sm:text-[10px] tracking-[0.06em] uppercase transition-colors ${
-              detailActive
-                ? 'bg-ink text-canvas font-semibold'
-                : 'text-ink-secondary hover:text-ink'
-            }`}
-          >
-            3D
-          </button>
+          {detailActive ? (
+            <button
+              type="button"
+              onClick={() => onOrbitReset?.()}
+              className="inline-flex items-center px-2 py-0.5 rounded-[3px] border border-hairline-strong/80 bg-canvas/92 font-mono text-[10px] tracking-[0.05em] text-ink hover:border-ink"
+            >
+              Reset view
+            </button>
+          ) : (
+            <span className="pointer-events-none hidden sm:inline-flex items-center px-2 py-0.5 rounded-[3px] border border-hairline bg-canvas/90 font-mono text-[10px] tracking-[0.05em] text-ink-secondary">
+              Drag to rotate
+            </span>
+          )}
         </div>
-        {detailActive && (
-          <span className="pointer-events-none hidden sm:inline-flex items-center px-2 py-0.5 rounded-[3px] border border-hairline bg-canvas/90 font-mono text-[10px] tracking-[0.05em] text-ink-secondary">
-            Drag to orbit
-          </span>
-        )}
-      </div>
+      )}
     </div>
   );
 }
