@@ -1363,6 +1363,18 @@ fetch = undefined;
   assert(typeof C.updateDisplaysLive === 'function', 'updateDisplaysLive loaded');
   assert(typeof C.updateBasicControlLive === 'function', 'updateBasicControlLive loaded');
 
+  /* Narrow-screen rack reflow: frames wider than half the rack are marked so
+     they keep a full row, and each body carries its column count for CSS. */
+  var fullSec = C.renderSectionFrameHtml({ id: 'full', colSpan: 12, grid: { cols: 9 } }, '');
+  var halfSec = C.renderSectionFrameHtml({ id: 'half', colSpan: 6, grid: { cols: 4 } }, '');
+  assert(fullSec.indexOf('sm-hw-section sm-hw-sec-accent-neutral sm-hw-wide') !== -1, '12-of-12 section is marked wide');
+  assert(halfSec.indexOf('sm-hw-wide') === -1, '6-of-12 section is not marked wide');
+  assert(fullSec.indexOf('--sm-sec-cols:9;') !== -1, 'section body exposes its column count');
+  assert(C.renderSectionFrameHtml({ id: 'half24', colSpan: 12 }, '', { parentCols: 24 }).indexOf('sm-hw-wide') === -1, '12-of-24 section is not marked wide');
+  var oneTab = [{ id: 't1', label: 'One' }];
+  assert(C.renderTabGroupHtml({ id: 'tgFull', colSpan: 12, tabs: oneTab }, 't1', {}).indexOf('class="sm-hw-tab-group sm-hw-wide"') !== -1, '12-of-12 tab group is marked wide');
+  assert(C.renderTabGroupHtml({ id: 'tgHalf', colSpan: 6, tabs: oneTab }, 't1', {}).indexOf('class="sm-hw-tab-group"') !== -1, '6-of-12 tab group is not marked wide');
+
   var kStyles = ['skirted', 'pointer', 'miniknob', 'encoder'];
   var kModes = ['unipolar', 'bipolar', 'stepped'];
   for (var ki = 0; ki < kStyles.length; ki++) {

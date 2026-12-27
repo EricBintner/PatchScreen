@@ -502,6 +502,14 @@
   /* ==========================================================================
    * 5. Section Frame & Tab Group Framing Containers (CSS Grid Level 1)
    * ========================================================================== */
+  /* A frame that takes more than half of its parent rack keeps a full row when
+     the rack reflows to two columns on narrow screens (see "Responsive
+     Rack-Grid Reflow" in components.css). */
+  function isWideSpan(colSpan, parentCols) {
+    var total = Number(parentCols) > 0 ? Number(parentCols) : 12;
+    return colSpan * 2 > total;
+  }
+
   function renderSectionFrameHtml(sectionSpec, innerHtml, opts) {
     var s = sectionSpec || {};
     var o = opts || {};
@@ -525,9 +533,13 @@
       outerStyle += 'grid-row:span ' + rowSpan + ';';
     }
 
-    var bodyStyle = 'display:grid;grid-template-columns:repeat(' + cols + ', minmax(0, 1fr));grid-gap:' + (o.gridGap || '8px') + ';';
+    /* --sm-sec-cols lets the phone reflow rule size a dense section from its column count. */
+    var bodyStyle = 'display:grid;grid-template-columns:repeat(' + cols + ', minmax(0, 1fr));grid-gap:' + (o.gridGap || '8px') + ';--sm-sec-cols:' + cols + ';';
 
     var cls = 'sm-hw-section sm-hw-sec-accent-' + accent;
+    if (isWideSpan(colSpan, o.parentCols)) {
+      cls += ' sm-hw-wide';
+    }
     if (o.extraClass) {
       cls += ' ' + o.extraClass;
     }
@@ -548,6 +560,7 @@
     var bodies = tabBodiesMap || {};
     var active = activeTabId || (tabs[0] && tabs[0].id) || '';
     var colSpan = Math.max(1, Math.min(24, Number(tg.colSpan || 12)));
+    var groupCls = 'sm-hw-tab-group' + (isWideSpan(colSpan, (opts || {}).parentCols) ? ' sm-hw-wide' : '');
     var rowSpan = Math.max(1, Number(tg.rowSpan || 1));
 
     var outerStyle = '';
@@ -582,7 +595,7 @@
     stripHtml += '</div>';
 
     return '' +
-      '<section class="sm-hw-tab-group" data-sm-tab-group="' + esc(groupId) + '" style="' + outerStyle + '">' +
+      '<section class="' + groupCls + '" data-sm-tab-group="' + esc(groupId) + '" style="' + outerStyle + '">' +
       '<header class="sm-hw-tab-head">' +
       (tg.title ? '<span class="sm-hw-section-title">' + esc(tg.title) + '</span>' : '') +
       stripHtml +

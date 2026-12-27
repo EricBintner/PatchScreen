@@ -2978,9 +2978,16 @@
   }
 }
 
-/* Responsive Rack-Grid Reflow */
+/* Responsive Rack-Grid Reflow
+   The panel renderer draws the rack as .sm-pr-chassis, and each tab's sections
+   as .sm-pr-tab-sections, both with an inline 12-column grid. They have to
+   reflow together with the sections inside them: a section reset to "span 1"
+   on a grid that is still 12 columns wide ends up one twelfth of the rack.
+   Up to 1100px: two columns. Up to 900px (tablet portrait, phone): one. */
 @media (max-width: 1100px) {
-  .sm-hw-chassis {
+  .sm-hw-chassis,
+  .sm-pr-chassis,
+  .sm-pr-tab-sections {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
   .sm-hw-section,
@@ -2988,17 +2995,42 @@
     grid-column: auto / span 1 !important;
     grid-row: auto !important;
   }
-  .sm-hw-tab-group {
+  /* Frames authored wider than half the rack keep a full row. */
+  .sm-hw-section.sm-hw-wide,
+  .sm-hw-tab-group.sm-hw-wide {
     grid-column: 1 / -1 !important;
   }
+  /* A knob shrinks with its cell instead of spilling into the next one. */
+  .sm-hw-section .sm-knob-svg {
+    max-width: 100%;
+    height: auto;
+  }
 }
-@media (max-width: 720px) {
-  .sm-hw-chassis {
-    grid-template-columns: 1fr !important;
+@media (max-width: 900px) {
+  .sm-hw-chassis,
+  .sm-pr-chassis,
+  .sm-pr-tab-sections {
+    grid-template-columns: minmax(0, 1fr) !important;
   }
   .sm-hw-section,
   .sm-hw-tab-group {
     grid-column: 1 / -1 !important;
+  }
+  /* A section with more control columns than the screen can hold at a
+     touchable size scrolls sideways; its title stays put. */
+  .sm-hw-section {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .sm-hw-section-head {
+    position: -webkit-sticky;
+    position: sticky;
+    left: 0;
+  }
+  /* 44px touch cell + 8px gap per column, 10px body padding each side. */
+  .sm-hw-section-body {
+    box-sizing: border-box;
+    min-width: calc(var(--sm-sec-cols, 4) * 52px + 12px);
   }
 }
 
