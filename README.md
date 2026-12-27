@@ -18,6 +18,10 @@ Connect your 5-pin DIN MIDI hardware synth to your computer and control the enti
 
 **Status:** Early alpha (`v0.1.0`) — desktop hub, AUv2/VST3/CLAP DAW bridge, declarative faceplates, hardware expansion overlays, MIDI controller mode, and macOS installer pipeline are built; physical hardware and DAW host sign-off (`H1`/`H2`) is underway ahead of the first prebuilt public release. Track progress in **[TODO.md](TODO.md)**.
 
+<p align="center">
+  <img src="docs/assets/setup-overview.jpg" alt="PatchScreen studio setup — 5-pin DIN MIDI synth wired through a MIDI interface to the PatchScreen Hub with direct audio to studio monitors" width="760" />
+</p>
+
 ## Built for Hardware Studios
 
 - **See the whole sound at once** — Tactile knobs, faders, live filter and envelope curves, and instant patch search. Turn a knob on the hardware or drag on screen; both stay in sync.
