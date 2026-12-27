@@ -106,9 +106,9 @@ select:focus,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  /* When both groups do not fit on one line (iPad portrait, phones), the right-hand group moves
+   * to a second row instead of being scrolled off-screen where nothing hints that it exists. */
+  flex-wrap: wrap;
 }
 
 [data-theme="metal"] .sm-header {
@@ -153,6 +153,16 @@ select:focus,
 
 .sm-header-left {
   margin-right: 12px;
+}
+
+/* Stays right-aligned when it wraps to its own row, and wraps its own controls if even that
+ * row is too narrow. */
+.sm-header-right {
+  margin-left: auto;
+  flex-shrink: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .sm-header-mid {
@@ -2529,5 +2539,92 @@ button.sm-status-pill:hover {
   .sm-patch-drawer {
     width: 100%;
     max-width: 100%;
+  }
+}
+
+/* ==========================================================================
+ * Header on narrow screens
+ * <= 900px: rows get a little breathing room once the header wraps.
+ * <= 600px (phones): row 1 = synth select · status · Setup gear,
+ *                    row 2 = follow switch · view tabs.
+ * Every control stays on screen at every width; the header never scrolls sideways.
+ * ========================================================================== */
+
+@media (max-width: 900px) {
+  .sm-header .sm-header-group,
+  .sm-header .sm-header-right > * {
+    margin-top: 1px;
+    margin-bottom: 1px;
+  }
+}
+
+@media (max-width: 600px) {
+  .sm-header {
+    justify-content: flex-start;
+    padding: 4px 10px;
+  }
+
+  /* Let the header lay out the groups' children directly, so the gear can sit on row 1.
+   * Where `display: contents` is unavailable the groups simply wrap as two rows. */
+  .sm-header .sm-header-group {
+    display: contents;
+  }
+
+  .sm-header .sm-synth-select {
+    order: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .sm-header .sm-status-pill {
+    order: 2;
+    flex-shrink: 0;
+    margin-right: 8px;
+  }
+
+  .sm-header .sm-gear-btn {
+    order: 3;
+    flex-shrink: 0;
+  }
+
+  /* Forced line break between the two rows. */
+  .sm-header::after {
+    content: "";
+    order: 4;
+    flex: 0 0 100%;
+    height: 0;
+  }
+
+  .sm-header .sm-hdr-badge-btn,
+  .sm-header .sm-follow-seg,
+  .sm-header .sm-update-pill {
+    order: 5;
+    margin-top: 4px;
+  }
+
+  .sm-header .sm-console-tabs {
+    order: 6;
+    margin-top: 4px;
+    margin-right: 0;
+    margin-left: auto;
+  }
+
+  /* Row 2 holds the follow switch and up to three view tabs; at 375px that only fits with
+   * slightly tighter type and padding. Narrower screens wrap the tabs onto a third row. */
+  .sm-header .sm-console-tab {
+    font-size: 12px;
+    padding: 0 4px;
+    margin-right: 2px;
+  }
+
+  .sm-header .sm-console-tab:last-child {
+    margin-right: 0;
+  }
+
+  .sm-header .sm-follow-seg .sm-seg-btn {
+    font-size: 11px;
+    letter-spacing: 0.01em;
+    padding: 0 6px;
   }
 }

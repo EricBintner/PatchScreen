@@ -768,6 +768,10 @@ demoStore.setUtilityTab('patches');
 var impHtml = SM.Components.renderUtilityHtml(demoStore, {});
 assert(impHtml.indexOf('<img src=x>') === -1, 'XSS escaped in imported patch name');
 assert(impHtml.indexOf('&lt;img src=x&gt;') !== -1, 'HTML entities escaped in imported patch name');
+var impErrHtml = SM.Components.renderUtilityHtml(demoStore, { importOpen: true, importDraft: '{bad', importError: 'Invalid <b>JSON</b> backup file.' });
+assert(impErrHtml.indexOf('class="sm-import-error" role="alert"') !== -1, 'import dialog renders the error as an alert');
+assert(impErrHtml.indexOf('Invalid &lt;b&gt;JSON&lt;/b&gt; backup file.') !== -1, 'import error text is escaped');
+assert(SM.Components.renderUtilityHtml(demoStore, { importOpen: true }).indexOf('sm-import-error') === -1, 'no error block without an error');
 assert(impHtml.indexOf('data-sm-util-delete=') !== -1, 'Delete button shown on user copy');
 assert(impHtml.indexOf('data-sm-export-json=') !== -1, 'Export JSON button shown');
 assert(impHtml.indexOf('data-sm-import-toggle=') !== -1, 'Import JSON button shown');
@@ -2970,6 +2974,35 @@ fetch = undefined;
   assertEq(impDriftRes.imported_views, 1, 'P1-8 jv-1080 view restored into userPanelsBySynth.jv1080');
   assertEq(remStore.getSynthSettings('jv1080').sysex_device_id, 21, 'P1-8 jv1080 device_id=21 hydrated from jv-1080');
   assertEq(remStore.getPanel('jv1080').id, 'custom.jv1080.view', 'P1-8 jv1080 custom view active');
+  assertEq(impDriftRes.hub_sync, true, 'importBackup reports that the Hub was asked to import');
+  assertEq(remStore.getToast().message, 'Imported 1 patch', 'success toast only after the Hub accepted the bundle');
+  assert(remStore.getToast().kind !== 'warn', 'accepted import is not a warning');
+
+  /* A Hub that rejects POST /v1/import must not be reported as a successful import. */
+  (function () {
+    var okFetch = fetch;
+    fetch = function (url, init) {
+      if (String(url).indexOf('/v1/import') !== -1) {
+        var errBody = { type: 'error', code: 'INVALID_SCHEMA', message: 'bundle rejected' };
+        return syncProm({
+          ok: false,
+          status: 400,
+          json: function () { return syncProm(errBody); },
+          text: function () { return syncProm(JSON.stringify(errBody)); }
+        });
+      }
+      return okFetch(url, init);
+    };
+    window.fetch = fetch;
+    var rejectedRes = remStore.importBackup(hubJsonBackupOut.json);
+    assertEq(rejectedRes.ok, true, 'local import still succeeds when the Hub rejects the bundle');
+    var rejToast = remStore.getToast();
+    assertEq(rejToast.kind, 'warn', 'Hub rejection surfaces as a warning toast');
+    assert(rejToast.message.indexOf('on this screen only') !== -1, 'toast says the import is local only');
+    assert(rejToast.message.indexOf('bundle rejected') !== -1, 'toast carries the Hub error message');
+    fetch = okFetch;
+    window.fetch = okFetch;
+  })();
 
   /* P1-3: Controller page POST /v1/controllers/event & PUT /controller-maps/{map_id} */
   capturedHttp = [];

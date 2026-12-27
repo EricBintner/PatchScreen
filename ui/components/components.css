@@ -876,6 +876,16 @@
   padding: 8px 10px;
   margin: 8px 0;
 }
+.sm-import-error {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--sm-accent);
+  border-radius: var(--sm-radius);
+  background: var(--sm-accent-soft);
+  color: var(--sm-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
 .sm-hw-toolbar {
   display: flex;
   flex-wrap: wrap;
