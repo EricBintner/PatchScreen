@@ -173,6 +173,60 @@ describe('SetupStaticFallback', () => {
     expect(checked).toBeGreaterThan(100);
   });
 
+  it('plugs the controller keys into the laptop, not the MIDI interface', () => {
+    for (const sectionId of ['two-synths', 'with-daw']) {
+      const host = document.createElement('div');
+      host.innerHTML = render(sectionId, 'studio');
+      const absolute = (el) => {
+        const o = originOf(el);
+        return shapePoints(el).map(({ x, y }) => ({ x: o.x + x, y: o.y + y }));
+      };
+      const inside = (point, box, slack = 0) =>
+        point.x >= box.left - slack &&
+        point.x <= box.right + slack &&
+        point.y >= box.top - slack &&
+        point.y <= box.bottom + slack;
+
+      const controller = host.querySelector('[data-part="controller"]');
+      const cable = absolute(controller.querySelector('path'));
+      const keys = controller.querySelector('rect');
+      const keysOrigin = originOf(keys);
+      const keysBox = {
+        left: keysOrigin.x + num(keys, 'x'),
+        top: keysOrigin.y + num(keys, 'y'),
+        right: keysOrigin.x + num(keys, 'x') + num(keys, 'width'),
+        bottom: keysOrigin.y + num(keys, 'y') + num(keys, 'height'),
+      };
+
+      const base = absolute(host.querySelector('[data-part="laptop-base"]'));
+      const baseBox = {
+        left: Math.min(...base.map((p) => p.x)),
+        right: Math.max(...base.map((p) => p.x)),
+        top: Math.min(...base.map((p) => p.y)),
+        bottom: Math.max(...base.map((p) => p.y)),
+      };
+
+      const box = host.querySelector('[data-part="interface"] rect');
+      const boxOrigin = originOf(box);
+      const interfaceBox = {
+        left: boxOrigin.x + num(box, 'x'),
+        top: boxOrigin.y + num(box, 'y'),
+        right: boxOrigin.x + num(box, 'x') + num(box, 'width'),
+        bottom: boxOrigin.y + num(box, 'y') + num(box, 'height'),
+      };
+
+      // It starts on the controller keys and ends on the laptop's base...
+      expect(inside(cable[0], keysBox), `${sectionId}: starts on the keys`).toBe(true);
+      expect(inside(cable.at(-1), baseBox), `${sectionId}: ends on the laptop`).toBe(true);
+      // ...and neither ends on the MIDI interface nor touches it on the way.
+      for (const point of trace(shapePoints(controller.querySelector('path')))) {
+        const o = originOf(controller.querySelector('path'));
+        const abs = { x: o.x + point.x, y: o.y + point.y };
+        expect(inside(abs, interfaceBox, 4), `${sectionId}: ${abs.x},${abs.y} on the interface`).toBe(false);
+      }
+    }
+  });
+
   it('keeps wires off the labels', () => {
     // Monospace advance (0.6em) plus the 0.04em tracking, at the 9-unit label size.
     const ADVANCE = 9 * 0.64;

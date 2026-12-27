@@ -102,7 +102,7 @@ export const CABLE_SPECS = Object.freeze({
   },
   dawVirtual: {
     from: { actor: 'computer', socket: 'virtualPort' },
-    to: { actor: 'workstation', socket: 'audioLink' },
+    to: { actor: 'workstation', socket: 'pluginLink' },
     radius: 0.016,
     plugKind: 'none',
     routeKind: 'daw',

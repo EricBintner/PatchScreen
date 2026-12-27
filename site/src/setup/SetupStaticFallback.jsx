@@ -157,7 +157,13 @@ function LaptopScreen({ x, y, w = 160, h = 92 }) {
         strokeWidth="2"
       />
       <KnobRow x={22} y={8 + sh - 8} w={sw - 12} count={6} color={ACCENT} />
-      <path d={`M 0 ${h - 14} L ${w} ${h - 14} L ${w - 10} ${h} L 10 ${h} Z`} fill={RAISE} stroke={INK} strokeWidth="1.8" />
+      <path
+        data-part="laptop-base"
+        d={`M 0 ${h - 14} L ${w} ${h - 14} L ${w - 10} ${h} L 10 ${h} Z`}
+        fill={RAISE}
+        stroke={INK}
+        strokeWidth="1.8"
+      />
     </g>
   );
 }
@@ -233,11 +239,21 @@ function Speakers({ x, y, fromX, fromY }) {
   );
 }
 
-/** Ghost: one fixed controller keyboard in front of the rack synth. Unlabelled. */
-function ControllerKeys({ x, y, w, h }) {
+/**
+ * Ghost: one fixed controller keyboard in front of the rack synth. Unlabelled.
+ * Like the synths it plays through, it plugs into the computer: its cable runs up between the
+ * MIDI interface and the rack synth and into the side of the laptop's base at (plugX, plugY).
+ */
+function ControllerKeys({ x, y, w, h, plugX, plugY }) {
+  const riseX = x - 16;
   return (
     <g data-part="controller" opacity="0.5">
-      <path d={`M ${x} ${y + h / 2} L ${x - 72} ${y + h / 2} L ${x - 72} ${y - 88}`} fill="none" stroke={HAIR} strokeWidth="1.5" />
+      <path
+        d={`M ${x} ${y + h / 2} L ${riseX} ${y + h / 2} L ${riseX} ${plugY} L ${plugX} ${plugY}`}
+        fill="none"
+        stroke={HAIR}
+        strokeWidth="1.5"
+      />
       <rect x={x} y={y} width={w} height={h} rx="4" fill={RAISE} stroke={INK} strokeWidth="1.8" />
       <rect x={x + 9} y={y + 7} width={w - 18} height="8" rx="1.5" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
       <SynthKeysStrip x={x + 9} y={y + 20} w={w - 18} h={h - 26} keysCount={14} />
@@ -339,7 +355,8 @@ function TwoSynths({ withDaw, wiring, studio }) {
       <SynthBox x={96} y={206} w={172} h={76} formFactor="keyboard" color={ACCENT} />
       <SynthBox x={416} y={206} w={172} h={74} formFactor="rack" color={CYAN} />
 
-      {studio && <ControllerKeys x={416} y={306} w={172} h={62} />}
+      {/* (299, 141) is half-way down the right edge of the laptop's base. */}
+      {studio && <ControllerKeys x={416} y={306} w={172} h={62} plugX={299} plugY={141} />}
     </g>
   );
 }

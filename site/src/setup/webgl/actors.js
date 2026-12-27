@@ -704,7 +704,7 @@ export function createPanelReadout(
 
 /**
  * Shared crisp rear panel (-Z) for all synth variants so 5-pin DIN semicircle
- * sockets, twin 1/4" audio jacks, and the legacy USB X stay razor-sharp in 3D Detail.
+ * sockets, twin 1/4" audio jacks, and the legacy USB X stay razor-sharp when the stage is orbited.
  */
 function buildSynthRearPanel(
   parent,
@@ -1247,7 +1247,7 @@ function buildSynthActor(sharedUniforms, { id = 'synth', phaseOffset = 0 } = {})
       }
     }
 
-    // Top deck vent slits & rack label (makes overhead view unmistakably a 19" rack unit)
+    // Top deck vent slits & rack label (make it unmistakably a 19" rack unit from above)
     for (let i = 0; i < 6; i++) {
       const vent = new Mesh(
         new PlaneGeometry(0.06, 0.56),
@@ -2078,7 +2078,7 @@ function buildComputerActor(sharedUniforms) {
     lineWidth: 1.1,
   });
 
-  // Hinged display lid angled back ~108° so screen reads cleanly from front 3/4 AND overhead
+  // Hinged display lid angled back ~108° so the screen reads cleanly from the front 3/4 view
   const lidPivot = new Group();
   lidPivot.position.set(0, baseH, -baseD / 2 + 0.02);
   lidPivot.rotation.x = -0.34; // tilted back 19.5° from vertical
@@ -2278,7 +2278,7 @@ function buildTabletActor(sharedUniforms) {
     lineWidth: 1.15,
   });
 
-  // Gently tilted slab readable from both 3/4 view and straight-down overhead
+  // Gently tilted slab, readable from the front 3/4 view
   const slabPivot = new Group();
   slabPivot.position.set(0, 0.145, 0);
   slabPivot.rotation.x = 0.36; // ~21° tilt toward front viewer
@@ -2505,14 +2505,15 @@ function buildWorkstationActor(sharedUniforms) {
   scr.renderOrder = 3;
   root.add(scr);
 
-  // Horizontal DAW timeline tracks (minimalist IKEA geometric blocks)
+  // Horizontal DAW timeline tracks (minimalist IKEA geometric blocks).
+  // The DAW is a ghost: clips and playhead are graphite only, never a pair colour.
   const tracks = [
     { y: 0.26, segments: [[-0.68, 0.38], [-0.12, 0.44], [0.46, 0.28]] },
     { y: 0.10, segments: [[-0.56, 0.62], [0.22, 0.48]] },
     { y: -0.06, segments: [[-0.72, 0.28], [-0.30, 0.32], [0.16, 0.56]] },
     { y: -0.22, segments: [[-0.44, 0.46], [0.14, 0.36], [0.58, 0.22]] },
   ];
-  tracks.forEach((tr, ti) => {
+  tracks.forEach((tr) => {
     const lane = new Mesh(
       new PlaneGeometry(monW - 0.26, 0.006),
       createFlatFillMaterial(PALETTE.oledBorder, { depthWrite: false })
@@ -2522,7 +2523,7 @@ function buildWorkstationActor(sharedUniforms) {
     root.add(lane);
 
     tr.segments.forEach(([sx, sw], si) => {
-      const col = ti === 0 && si === 1 ? PALETTE.accent : si % 2 === 0 ? PALETTE.oledInk : PALETTE.oledMuted;
+      const col = si % 2 === 0 ? PALETTE.oledInk : PALETTE.oledMuted;
       const clip = new Mesh(
         new PlaneGeometry(sw, 0.075),
         createFlatFillMaterial(col, { depthWrite: false })
@@ -2536,7 +2537,7 @@ function buildWorkstationActor(sharedUniforms) {
   // Animated playhead vertical bar
   const playhead = new Mesh(
     new PlaneGeometry(0.018, monH - 0.22),
-    createFlatFillMaterial(PALETTE.accent, { depthWrite: false })
+    createFlatFillMaterial(PALETTE.oledInk, { depthWrite: false })
   );
   playhead.position.set(-0.2, monY, -0.012);
   playhead.renderOrder = 6;
@@ -2544,7 +2545,8 @@ function buildWorkstationActor(sharedUniforms) {
 
   const sockets = {
     midiLink: { pos: new Vector3(-0.5, 0.06, 0.14), normal: new Vector3(-1, 0, 0) },
-    audioLink: { pos: new Vector3(0.5, 0.06, 0.14), normal: new Vector3(1, 0, 0) },
+    // Where the dashed, optional plugin link from the computer ends. Not an audio connection.
+    pluginLink: { pos: new Vector3(0.5, 0.06, 0.14), normal: new Vector3(1, 0, 0) },
     top: { pos: new Vector3(0, monY + monH / 2 + 0.08, -0.06), normal: new Vector3(0, 1, 0) },
   };
 
