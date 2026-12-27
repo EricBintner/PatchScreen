@@ -26,6 +26,13 @@ const RACK_TO_LAPTOP = {
   pB: v(-1.52, 0.04, -1.69),
   nB: v(1, 0, -0.07).normalize(),
 };
+// The keyboard synth's rear audio jack to the socket on the front of the speakers' interface.
+const SYNTH_TO_SPEAKERS = {
+  pA: v(-1.85, 0.145, -0.17),
+  nA: v(0, 0, -1),
+  pB: v(-5.83, 0.12, -5.9),
+  nB: v(0, 0, 1),
+};
 // The laptop port sits almost level (in z) with where the cable leaves the synth.
 const smallGap = (dz) => ({
   pA: v(-1.0, 0.145, -1.0),
@@ -170,13 +177,18 @@ describe('direct cable route', () => {
     },
   );
 
-  it('draws direct routes as a centripetal curve and leaves the others as they were', () => {
+  it('draws the long-run routes as centripetal curves and leaves the others as they were', () => {
     const direct = createRouteCurve('direct', route('direct', RACK_TO_LAPTOP));
     expect(direct.curveType).toBe('centripetal');
     expect(direct.closed).toBe(false);
     expect(direct.points).toHaveLength(6);
 
-    for (const kind of ROUTE_KINDS.filter((k) => k !== 'direct')) {
+    // The audio cable is short stubs on long runs too, so it is drawn the same way.
+    const audio = createRouteCurve('audio', route('audio', SYNTH_TO_SPEAKERS));
+    expect(audio.curveType).toBe('centripetal');
+    expect(audio.closed).toBe(false);
+
+    for (const kind of ROUTE_KINDS.filter((k) => k !== 'direct' && k !== 'audio')) {
       const curve = createRouteCurve(kind, route(kind, RACK_TO_LAPTOP));
       expect(curve.curveType, kind).toBe('catmullrom');
       expect(curve.tension, kind).toBe(0.42);
@@ -209,8 +221,116 @@ describe('direct cable route', () => {
     for (const kind of ['dinOuter', 'dinInner', 'din2Outer', 'din2Inner', 'keysRight']) {
       expect(tubularSegmentsFor(kind, lengthOf(30)), kind).toBe(56);
     }
-    for (const kind of ['usb', 'audio', 'daw']) {
+    for (const kind of ['usb', 'daw']) {
       expect(tubularSegmentsFor(kind, lengthOf(30)), kind).toBe(40);
     }
+    // The audio cable runs round the laptop, so its length varies as much as a direct cable's.
+    expect(tubularSegmentsFor('audio', lengthOf(0.5))).toBe(56);
+    expect(tubularSegmentsFor('audio', lengthOf(4.62))).toBe(93);
+    expect(tubularSegmentsFor('audio', lengthOf(30))).toBe(160);
+  });
+});
+
+describe('audio cable route', () => {
+  it('runs along the synth’s rear, turns back beside it, then crosses to the speakers', () => {
+    const { pA, nA, pB, nB } = SYNTH_TO_SPEAKERS;
+    const before = [pA.clone(), nA.clone(), pB.clone(), nB.clone()];
+    const pts = route('audio', SYNTH_TO_SPEAKERS);
+    const [start, leave, low, turnIn, turnOut, back, approach, end] = pts;
+
+    expect(pts).toHaveLength(8);
+    expect(pts.every(isFinitePoint)).toBe(true);
+    expect(start.equals(pA)).toBe(true);
+    expect(end.equals(pB)).toBe(true);
+    expect(start).not.toBe(pA);
+    expect(end).not.toBe(pB);
+
+    // Square out of the jack and square into the speakers.
+    expect(leave.distanceTo(pA.clone().addScaledVector(nA, 0.24))).toBeLessThan(1e-9);
+    expect(approach.distanceTo(pB.clone().addScaledVector(nB, 0.24))).toBeLessThan(1e-9);
+
+    // The sideways run: toward the speakers' side, low on the desk, never far behind the synth.
+    expect(low.x).toBeLessThan(pA.x);
+    expect(turnIn.x).toBeLessThan(low.x);
+    expect(turnOut.x).toBeLessThan(turnIn.x);
+    for (const p of [low, turnIn, turnOut, back]) expect(p.y).toBe(0.06);
+    for (const p of [low, turnIn, turnOut]) {
+      expect(p.z).toBeLessThan(pA.z);
+      expect(p.z).toBeGreaterThan(pA.z - 0.7);
+    }
+    // Past the laptop's side (0.9 left of the synth's centre, which is 0.5 left of the jack).
+    expect(turnOut.x).toBeLessThan(pA.x - 0.5 - 0.9 - 0.3);
+
+    // Only then back toward the speakers, drifting outward and never past them.
+    expect(back.z).toBeLessThan(turnOut.z);
+    expect(back.z).toBeGreaterThan(approach.z);
+    expect(back.x).toBeLessThan(turnOut.x);
+    expect(back.x).toBeGreaterThan(approach.x);
+
+    expect([pA, nA, pB, nB].every((p, i) => p.equals(before[i]))).toBe(true);
+  });
+
+  it('mirrors when the speakers stand on the other side', () => {
+    const { pA, nA, pB, nB } = SYNTH_TO_SPEAKERS;
+    const flip = (p) => v(2 * pA.x - p.x, p.y, p.z);
+    const mirrored = buildRoutePoints('audio', pA, nA, flip(pB), nB);
+    const pts = route('audio', SYNTH_TO_SPEAKERS);
+    expect(mirrored).toHaveLength(pts.length);
+    mirrored.forEach((p, i) => expect(p.distanceTo(flip(pts[i])), `point ${i}`).toBeLessThan(1e-9));
+  });
+
+  it('never bends tighter than its own thickness', () => {
+    const curve = createRouteCurve('audio', route('audio', SYNTH_TO_SPEAKERS));
+    expect(minBendRadius(curve)).toBeGreaterThan(CABLE_SPECS.audioDirect.radius * 1.5);
+  });
+});
+
+describe('DIN cable loops', () => {
+  // The interface's sockets stand well behind the synth's, as on a phone-width stage.
+  const RACK_TO_INTERFACE = {
+    pA: v(2.22, 0.21, -0.08),
+    nA: v(0, 0, -1),
+    pB: v(0.48, 0.12, -0.65),
+    nB: v(0, 0, -1),
+  };
+
+  it('draws both synths’ pairs with the same two loops', () => {
+    const same = (a, b) => a.every((p, i) => p.equals(b[i]));
+    expect(same(route('dinOuter', RACK_TO_INTERFACE), route('din2Outer', RACK_TO_INTERFACE))).toBe(true);
+    expect(same(route('dinInner', RACK_TO_INTERFACE), route('din2Inner', RACK_TO_INTERFACE))).toBe(true);
+  });
+
+  it.each(['dinOuter', 'dinInner'])('keeps the %s loop close behind the sockets', (kind) => {
+    const { pA, nA, pB, nB } = RACK_TO_INTERFACE;
+    const pts = route(kind, RACK_TO_INTERFACE);
+    const [start, stubA, bendA, low, bendB, stubB, end] = pts;
+    expect(pts).toHaveLength(7);
+    expect(start.equals(pA)).toBe(true);
+    expect(end.equals(pB)).toBe(true);
+
+    // Straight out of each socket, on the socket's own axis.
+    expect(stubA.clone().sub(pA).normalize().distanceTo(nA)).toBeLessThan(1e-9);
+    expect(stubB.clone().sub(pB).normalize().distanceTo(nB)).toBeLessThan(1e-9);
+
+    // The lowest point lies behind both sockets, between them.
+    expect(low.z).toBeLessThan(Math.min(pA.z, pB.z));
+    expect(low.x).toBeCloseTo((pA.x + pB.x) / 2, 9);
+
+    // Each bend lies beyond its stub, and no further than half a unit behind its own socket:
+    // the synth's end must not run all the way back to the loop's depth.
+    expect(bendA.z).toBeLessThan(stubA.z);
+    expect(bendB.z).toBeLessThan(stubB.z);
+    expect(bendA.z).toBeGreaterThanOrEqual(pA.z - 0.5);
+    expect(bendB.z).toBeGreaterThanOrEqual(pB.z - 0.5);
+    expect(bendA.z).toBeGreaterThan(low.z);
+    expect(bendB.z).toBeGreaterThan(low.z);
+    for (const gap of gaps(pts)) expect(gap).toBeGreaterThan(0.08);
+  });
+
+  it('loops the outer cable wider and lower than the inner one', () => {
+    const outer = route('dinOuter', RACK_TO_INTERFACE);
+    const inner = route('dinInner', RACK_TO_INTERFACE);
+    expect(outer[3].z).toBeLessThan(inner[3].z);
+    expect(outer[3].y).toBeLessThan(inner[3].y);
   });
 });

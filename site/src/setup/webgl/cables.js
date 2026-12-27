@@ -229,6 +229,68 @@ export const ROUTE_KINDS = Object.freeze([
 const MIN_DIRECT_STEP = 0.2;
 
 /**
+ * The two loops a synth's pair of DIN cables make behind it, on their way to the MIDI interface.
+ * Both synths' pairs use the same two shapes, so the pairs look alike.
+ *  - wing:  how far behind the deeper of its two sockets the loop's lowest point lies;
+ *  - reach: the furthest behind its own socket either end of the loop bends round. The synth's
+ *           sockets stand well in front of the interface's, so without this the synth's end
+ *           would run all the way back to the loop's depth before turning, and on a phone-width
+ *           stage the rack synth's cables would be drawn against the tablet behind it;
+ *  - stub:  the straight run out of each socket, which the plug sits on;
+ *  - step:  how far each bend steps sideways toward the other end, and how far it stops short
+ *           of the loop's depth;
+ *  - bendY, lowY: heights of the bends and of the lowest point. The inner loop rides higher,
+ *           so the pair reads as two cables from the front.
+ */
+const DIN_OUTER_LOOP = Object.freeze({
+  wing: 0.42,
+  reach: 0.5,
+  stub: 0.2,
+  step: [0.08, 0.1],
+  bendY: 0.13,
+  lowY: 0.12,
+});
+const DIN_INNER_LOOP = Object.freeze({
+  wing: 0.26,
+  reach: 0.34,
+  stub: 0.13,
+  step: [0.06, 0.08],
+  bendY: 0.18,
+  lowY: 0.19,
+});
+
+function dinLoopPoints(loop, pA, nA, pB, nB) {
+  const backZ = Math.min(pA.z, pB.z) - loop.wing;
+  const toward = pB.x < pA.x ? -1 : 1;
+  const [stepX, stepZ] = loop.step;
+  const bendZ = (socket) => Math.max(backZ + stepZ, socket.z - loop.reach);
+  return [
+    pA.clone(),
+    pA.clone().addScaledVector(nA, loop.stub),
+    new Vector3(pA.x + toward * stepX, loop.bendY, bendZ(pA)),
+    new Vector3((pA.x + pB.x) * 0.5, loop.lowY, backZ),
+    new Vector3(pB.x - toward * stepX, loop.bendY, bendZ(pB)),
+    pB.clone().addScaledVector(nB, loop.stub),
+    pB.clone(),
+  ];
+}
+
+/**
+ * The audio cable's run along the synth's rear, measured sideways from the audio jack to where
+ * the cable has turned to run back. The jack is 0.5 right of the synth's centre; the laptop
+ * reaches 0.9 left of it and its USB cable loops out to 1.4. On a desktop stage the DAW monitor's
+ * edge stands 1.7 left of it. This turns the cable between the two, clear of both.
+ */
+const AUDIO_SIDE_RUN = 1.97;
+/** How far behind the jack the cable is by the end of that turn. */
+const AUDIO_TURN_DEPTH = 0.66;
+/** Share of the way back to the speakers the cable covers before it cuts across to them. */
+const AUDIO_BACK_SHARE = 0.7;
+/** Outward drift per unit of that run back, and the least it drifts when the run is short. */
+const AUDIO_DRIFT = 0.15;
+const AUDIO_MIN_DRIFT = 0.3;
+
+/**
  * Control points for one cable, from socket A (position pA, outward normal nA) to socket B.
  * Returns fresh vectors; the arguments are left untouched. Throws on a kind not in ROUTE_KINDS.
  */
@@ -253,61 +315,14 @@ export function buildRoutePoints(kind, pA, nA, pB, nB) {
       approach,
       pB.clone()
     );
-  } else if (kind === 'dinOuter') {
-    const backZ = Math.min(pA.z, pB.z) - 0.54;
-    const midX = (pA.x + pB.x) * 0.5;
-    const sgn = pB.x < pA.x ? -1 : 1;
-    pts.push(
-      pA.clone(),
-      pA.clone().addScaledVector(nA, 0.28),
-      new Vector3(pA.x + sgn * 0.08, 0.13, backZ + 0.1),
-      new Vector3(midX, 0.12, backZ),
-      new Vector3(pB.x - sgn * 0.08, 0.13, backZ + 0.1),
-      pB.clone().addScaledVector(nB, 0.28),
-      pB.clone()
-    );
-  } else if (kind === 'dinInner') {
-    const backZ = Math.min(pA.z, pB.z) - 0.34;
-    const midX = (pA.x + pB.x) * 0.5;
-    const sgn = pB.x > pA.x ? 1 : -1;
-    pts.push(
-      pA.clone(),
-      pA.clone().addScaledVector(nA, 0.22),
-      new Vector3(pA.x + sgn * 0.06, 0.18, backZ + 0.08),
-      new Vector3(midX, 0.19, backZ),
-      new Vector3(pB.x - sgn * 0.06, 0.18, backZ + 0.08),
-      pB.clone().addScaledVector(nB, 0.22),
-      pB.clone()
-    );
-  } else if (kind === 'din2Inner') {
-    const backZ = Math.min(pA.z, pB.z) - 0.34;
-    const midX = (pA.x + pB.x) * 0.5;
-    const sgn = pB.x > pA.x ? 1 : -1;
-    pts.push(
-      pA.clone(),
-      pA.clone().addScaledVector(nA, 0.22),
-      new Vector3(pA.x + sgn * 0.06, 0.18, backZ + 0.08),
-      new Vector3(midX, 0.19, backZ),
-      new Vector3(pB.x - sgn * 0.06, 0.18, backZ + 0.08),
-      pB.clone().addScaledVector(nB, 0.22),
-      pB.clone()
-    );
-  } else if (kind === 'din2Outer') {
-    const backZ = Math.min(pA.z, pB.z) - 0.54;
-    const midX = (pA.x + pB.x) * 0.5;
-    const sgn = pB.x < pA.x ? -1 : 1;
-    pts.push(
-      pA.clone(),
-      pA.clone().addScaledVector(nA, 0.28),
-      new Vector3(pA.x + sgn * 0.08, 0.13, backZ + 0.1),
-      new Vector3(midX, 0.12, backZ),
-      new Vector3(pB.x - sgn * 0.08, 0.13, backZ + 0.1),
-      pB.clone().addScaledVector(nB, 0.28),
-      pB.clone()
-    );
+  } else if (kind === 'dinOuter' || kind === 'din2Outer') {
+    pts.push(...dinLoopPoints(DIN_OUTER_LOOP, pA, nA, pB, nB));
+  } else if (kind === 'dinInner' || kind === 'din2Inner') {
+    pts.push(...dinLoopPoints(DIN_INNER_LOOP, pA, nA, pB, nB));
   } else if (kind === 'keysRight') {
     if (pB.x < -0.8) {
-      // Tablet sits upper-right: route left through open center aisle in front of 2-PORT MIDI, never near tablet.
+      // The computer stands on the far left: cross the open aisle in front of the MIDI
+      // interface, well clear of the tablet on the right.
       pts.push(
         pA.clone(),
         new Vector3(pA.x, 0.065, pA.z - 0.22),
@@ -318,7 +333,7 @@ export function buildRoutePoints(kind, pA, nA, pB, nB) {
         pB.clone()
       );
     } else {
-      // Symmetric outer-right sweep when computer is centered.
+      // The computer stands in the middle: sweep round the outside on the right.
       const outerX = Math.max(pA.x + 1.35, pB.x + 0.48);
       pts.push(
         pA.clone(),
@@ -355,17 +370,34 @@ export function buildRoutePoints(kind, pA, nA, pB, nB) {
       );
     }
   } else if (kind === 'audio') {
-    const midX = (pA.x + pB.x) * 0.5;
-    const midZ = (pA.z + pB.z) * 0.5;
+    // Synth straight to the speakers, never by way of the computer. The laptop stands behind the
+    // synth on the same column and the speakers behind that, so the cable first runs low along
+    // the synth's rear, turns back once it is out past the laptop's side, and only then heads
+    // for the speakers.
+    const side = pB.x < pA.x ? -1 : 1;
+    const approach = pB.clone().addScaledVector(nB, 0.24);
+    const turnX = pA.x + side * AUDIO_SIDE_RUN;
+    const turnZ = pA.z - AUDIO_TURN_DEPTH;
+    // From the turn it drifts outward as it runs back, and it cuts across to the speakers only
+    // over the last stretch, so from the front it passes beside the laptop and the DAW monitor
+    // rather than behind them.
+    const backRun = (approach.z - turnZ) * AUDIO_BACK_SHARE;
+    const drift = Math.min(
+      Math.max(Math.abs(backRun) * AUDIO_DRIFT, AUDIO_MIN_DRIFT),
+      Math.abs(approach.x - turnX) * 0.6
+    );
     pts.push(
       pA.clone(),
       pA.clone().addScaledVector(nA, 0.24),
-      new Vector3(midX, 0.06, midZ),
-      pB.clone().addScaledVector(nB, 0.24),
+      new Vector3(pA.x + side * 0.36, 0.06, pA.z - 0.3),
+      new Vector3(turnX - side * 0.2, 0.06, pA.z - 0.33),
+      new Vector3(turnX, 0.06, turnZ),
+      new Vector3(turnX + side * drift, 0.06, turnZ + backRun),
+      approach,
       pB.clone()
     );
   } else if (kind === 'daw') {
-    // dawVirtual: adapts cleanly whether DAW sits to the left or right of the Hub computer
+    // dawVirtual: the dashed optional link, whichever side of the computer the DAW monitor is on
     if (pB.x < pA.x - 1.0) {
       const backZ = Math.min(pA.z, pB.z) - 0.48;
       pts.push(
@@ -395,23 +427,27 @@ export function buildRoutePoints(kind, pA, nA, pB, nB) {
   return pts;
 }
 
+/** Routes made of short stubs at each end of long runs: the direct cables and the audio cable. */
+const LONG_RUN_KINDS = new Set(['direct', 'audio']);
+
 /**
  * The curve a cable's tube follows through its control points.
- * A direct route has short stubs at each end of one long run. A uniform Catmull-Rom overshoots
+ * A long-run route has short stubs at each end of its long runs. A uniform Catmull-Rom overshoots
  * on such uneven spacing (an S-wiggle tighter than the tube itself where the cable meets the
- * port), so direct routes are centripetal, which cannot overshoot. The rest are as they were.
+ * port, and a bulge past each corner), so those routes are centripetal, which cannot overshoot.
+ * The rest are as they were.
  */
 export function createRouteCurve(routeKind, pts) {
-  return routeKind === 'direct'
+  return LONG_RUN_KINDS.has(routeKind)
     ? new CatmullRomCurve3(pts, false, 'centripetal')
     : new CatmullRomCurve3(pts, false, 'catmullrom', 0.42);
 }
 
 const FINE_ROUTE_KINDS = new Set(['dinOuter', 'dinInner', 'din2Outer', 'din2Inner', 'keysRight']);
 
-/** Tube segments along a cable. Direct routes vary a lot in length, so theirs follow it. */
+/** Tube segments along a cable. Long-run routes vary a lot in length, so theirs follow it. */
 export function tubularSegmentsFor(routeKind, curve) {
-  if (routeKind === 'direct') {
+  if (LONG_RUN_KINDS.has(routeKind)) {
     return Math.min(160, Math.max(56, Math.ceil(curve.getLength() / 0.05)));
   }
   return FINE_ROUTE_KINDS.has(routeKind) ? 56 : 40;
@@ -478,7 +514,7 @@ function createWifiLink() {
     arcs.push({ mesh, mat, index: i });
   }
 
-  // Subtle origin signal dot (sits in open air slightly clear of hub edge, never on tablet)
+  // Small origin dot, in open air a little way out from the computer and never on the tablet
   const dotMat = createFlatFillMaterial(PALETTE.accent, { opacity: 0, depthWrite: false });
   const dot = new Mesh(new RingGeometry(0.01, 0.075, 16), dotMat);
   dot.rotation.x = -Math.PI / 2;
@@ -546,7 +582,7 @@ function createWifiLink() {
 }
 
 /**
- * Architectural drafting grid on desk plane y = -0.015 (fades in smoothly for overhead finale).
+ * Architectural drafting grid on desk plane y = -0.015. Hidden until given an opacity.
  */
 export function createDraftingGrid() {
   const group = new Group();
@@ -568,7 +604,7 @@ export function createDraftingGrid() {
 
   const minorGeo = new BufferGeometry();
   minorGeo.setAttribute('position', new Float32BufferAttribute(minorVerts, 3));
-  // Smooth perimeter fade prevents hard grid cutoff edges on wide/ultrawide overhead and 3D views.
+  // Smooth perimeter fade prevents hard grid cutoff edges on wide and ultrawide stages.
   const gridLineVert = /* glsl */ `
     varying vec2 vWorldXZ;
     void main() {
