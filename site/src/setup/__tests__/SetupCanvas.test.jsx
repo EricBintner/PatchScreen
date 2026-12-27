@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SetupCanvas } from '../SetupCanvas.jsx';
 import { DRAG_START_PX, classifyDragStart } from '../orbitGesture.js';
+import { SECTIONS } from '../sections.js';
 
 // The real engine needs WebGL; these tests only watch what the wrapper asks of it.
 const engine = vi.hoisted(() => ({
@@ -335,7 +336,7 @@ describe('SetupCanvas orbit drag', () => {
     expect(onOrbitReset).toHaveBeenCalledTimes(1);
   });
 
-  it('labels the canvas with the detail level on show', async () => {
+  it('labels the canvas with the scenario and the detail level on show', async () => {
     await mount(makePose({ detailLevel: 'idea' }));
     const label = () => container.querySelector('canvas').getAttribute('aria-label');
     const idea = label();
@@ -344,11 +345,28 @@ describe('SetupCanvas orbit drag', () => {
     setPose(makePose({ detailLevel: 'studio' }));
     const studio = label();
 
-    expect(idea).toBe('Interactive technical setup diagram, showing the idea');
+    expect(idea).toBe(
+      'Interactive technical setup diagram: A classic keyboard synth with its own full screen on a laptop, showing the idea',
+    );
     expect(connect).toMatch(/how it connects/);
     expect(studio).toMatch(/shown in your studio$/);
     expect(new Set([idea, connect, studio]).size).toBe(3);
-    for (const text of [idea, connect, studio]) {
+
+    // The scenario is described in the words kept in sections.js, the same ones the fallback uses.
+    const labels = [idea, connect, studio];
+    for (const section of SECTIONS) {
+      setPose(makePose({ sectionId: section.id, detailLevel: 'connect' }));
+      expect(label()).toBe(
+        `Interactive technical setup diagram: ${section.ariaLabel}, showing how it connects`,
+      );
+      labels.push(label());
+    }
+    setPose(makePose({ sectionId: 'two-synths', detailLevel: 'connect', orbiting: true }));
+    expect(label()).toBe(
+      `Interactive 3D setup diagram: ${SECTIONS[1].ariaLabel}, showing how it connects`,
+    );
+
+    for (const text of labels) {
       expect(text).not.toMatch(/\b(hub|aux|main synth|1:1|local devices)\b/i);
     }
   });

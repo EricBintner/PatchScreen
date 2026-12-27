@@ -44,7 +44,11 @@ export const LABELS = Object.freeze({
   audio: 'Direct audio',
 });
 
-/** Which rig is on stage. `shortLabel` is both the switcher label and the card eyebrow. */
+/**
+ * Which rig is on stage. `shortLabel` is both the switcher label and the card eyebrow.
+ * `ariaLabel` describes the picture for screen readers; it opens the diagram's accessible name
+ * (WebGL canvas and static fallback), ahead of the detail level's `ariaClause`.
+ */
 export const SECTIONS = [
   {
     id: 'one-synth',
@@ -52,6 +56,7 @@ export const SECTIONS = [
     title: 'A full screen for your classic synth.',
     description:
       'Everything behind the two-line display, laid out on one screen. One MIDI cable to your computer.',
+    ariaLabel: 'A classic keyboard synth with its own full screen on a laptop',
   },
   {
     id: 'two-synths',
@@ -59,6 +64,7 @@ export const SECTIONS = [
     title: 'Every synth gets its own screen.',
     description:
       'Plug a second synth into the same computer and open its screen on an iPad over Wi-Fi. Nothing plugs into the tablet.',
+    ariaLabel: 'Two synths, each with its own screen: one on a laptop, one on a cable-free iPad',
   },
   {
     id: 'with-daw',
@@ -66,11 +72,17 @@ export const SECTIONS = [
     title: 'Works alongside your DAW—or without one.',
     description:
       'PatchScreen is only the synth’s screen. Your DAW stays exactly as it is; an optional plugin saves patches with your song.',
+    ariaLabel: 'Two synths with their own screens, beside an optional DAW',
   },
 ];
 
 export function getSectionById(sectionId) {
   return SECTIONS.find((section) => section.id === sectionId) ?? SECTIONS[0];
+}
+
+/** The screen-reader description of a scenario; unknown scenarios read as the default one. */
+export function getSectionAriaLabel(sectionId) {
+  return getSectionById(sectionId).ariaLabel;
 }
 
 export function normalizeDetailLevel(detailLevel) {

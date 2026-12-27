@@ -1,8 +1,9 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 describe('SetupGuide (scenario × detail controls)', () => {
+  let SetupGuide;
   let host;
   let root;
 
@@ -30,17 +31,26 @@ describe('SetupGuide (scenario × detail controls)', () => {
     }));
     vi.stubGlobal('scrollTo', vi.fn());
 
-    const { SetupGuide } = await import('../SetupGuide.jsx');
+    ({ SetupGuide } = await import('../SetupGuide.jsx'));
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // Every test gets a freshly mounted page, so each one stands on its own and they can run in
+  // any order.
+  beforeEach(() => {
+    window.scrollTo.mockClear();
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
     act(() => root.render(<SetupGuide />));
   });
 
-  afterAll(() => {
+  afterEach(() => {
     act(() => root.unmount());
     host.remove();
-    vi.unstubAllGlobals();
   });
 
   it('starts on one synth at the idea level', () => {
@@ -49,6 +59,11 @@ describe('SetupGuide (scenario × detail controls)', () => {
       'The idea': 'true',
       'How it connects': 'false',
       'In your studio': 'false',
+    });
+    expect(pressedIn('Studio scenarios')).toEqual({
+      'One synth': 'true',
+      'Two synths': 'false',
+      'With a DAW': 'false',
     });
   });
 
@@ -66,9 +81,12 @@ describe('SetupGuide (scenario × detail controls)', () => {
       'Two synths': 'false',
       'With a DAW': 'false',
     });
+    // Only the scenario switcher scrolls the page.
+    expect(window.scrollTo).not.toHaveBeenCalled();
   });
 
   it('keeps the detail level when the scenario changes', () => {
+    click('Detail', 'How it connects');
     click('Studio scenarios', 'Two synths');
 
     expect(cell()).toBe('two-synths:connect');
@@ -83,6 +101,8 @@ describe('SetupGuide (scenario × detail controls)', () => {
   });
 
   it('moves on to the studio level in the same scenario', () => {
+    click('Studio scenarios', 'Two synths');
+    click('Detail', 'How it connects');
     click('Detail', 'In your studio');
 
     expect(cell()).toBe('two-synths:studio');
@@ -91,5 +111,18 @@ describe('SetupGuide (scenario × detail controls)', () => {
       'How it connects': 'false',
       'In your studio': 'true',
     });
+    expect(pressedIn('Studio scenarios')['Two synths']).toBe('true');
+  });
+
+  it('reaches every cell of the grid from a fresh page', () => {
+    const scenarios = { 'One synth': 'one-synth', 'Two synths': 'two-synths', 'With a DAW': 'with-daw' };
+    const levels = { 'The idea': 'idea', 'How it connects': 'connect', 'In your studio': 'studio' };
+    for (const [scenarioLabel, scenarioId] of Object.entries(scenarios)) {
+      for (const [levelLabel, levelId] of Object.entries(levels)) {
+        click('Studio scenarios', scenarioLabel);
+        click('Detail', levelLabel);
+        expect(cell()).toBe(`${scenarioId}:${levelId}`);
+      }
+    }
   });
 });

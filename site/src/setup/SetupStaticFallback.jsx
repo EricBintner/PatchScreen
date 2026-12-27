@@ -1,4 +1,4 @@
-import { LABELS, getDetailAriaClause, normalizeDetailLevel } from './sections';
+import { LABELS, getDetailAriaClause, getSectionById, normalizeDetailLevel } from './sections';
 
 const INK = '#1E2228';
 const HAIR = '#737B87';
@@ -10,12 +10,6 @@ const OLED_CYAN = '#29B6D8';
 const OLED = '#0C0F13';
 const OLED_INK = '#EEF2F6';
 const MONO = 'ui-monospace, monospace';
-
-const ARIA = {
-  'one-synth': 'A classic keyboard synth with its own full screen on a laptop',
-  'two-synths': 'Two synths, each with its own screen: one on a laptop, one on a cable-free iPad',
-  'with-daw': 'Two synths with their own screens, beside an optional DAW',
-};
 
 function Label({ x, y, color = INK, anchor = 'middle', children }) {
   return (
@@ -367,7 +361,9 @@ function TwoSynths({ withDaw, wiring, studio }) {
  */
 export function SetupStaticFallback({ sectionId = 'one-synth', detailLevel = 'idea', className = '' }) {
   const level = normalizeDetailLevel(detailLevel);
-  const scenario = ARIA[sectionId] ? sectionId : 'one-synth';
+  // An unknown scenario is drawn, and described, as the first one.
+  const section = getSectionById(sectionId);
+  const scenario = section.id;
   const wiring = level !== 'idea';
   const studio = level === 'studio';
 
@@ -385,7 +381,7 @@ export function SetupStaticFallback({ sectionId = 'one-synth', detailLevel = 'id
           viewBox="0 0 640 420"
           className="w-full h-full"
           role="img"
-          aria-label={`${ARIA[scenario]}, ${getDetailAriaClause(level)}`}
+          aria-label={`${section.ariaLabel}, ${getDetailAriaClause(level)}`}
           data-cell={`${scenario}:${level}`}
         >
           {scenario === 'one-synth' ? (

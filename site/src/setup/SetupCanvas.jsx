@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { classifyDragStart } from './orbitGesture.js';
-import { getDetailAriaClause } from './sections.js';
+import { getDetailAriaClause, getSectionAriaLabel } from './sections.js';
 
 const MAX_CHIPS = 10;
 const YAW_LIMIT = 38;
@@ -378,8 +378,11 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
   };
 
   const diagramName = orbiting ? 'Interactive 3D setup diagram' : 'Interactive technical setup diagram';
-  // Appended so the label says how much of the studio is drawn.
-  const canvasLabel = pose ? `${diagramName}, ${getDetailAriaClause(pose.detailLevel)}` : diagramName;
+  // The label goes on to say which scenario is drawn and how much of the studio, in the same
+  // words as the static fallback.
+  const canvasLabel = pose
+    ? `${diagramName}: ${getSectionAriaLabel(pose.sectionId)}, ${getDetailAriaClause(pose.detailLevel)}`
+    : diagramName;
 
   const cursorClass = canOrbit
     ? isDragging

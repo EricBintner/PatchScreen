@@ -300,6 +300,21 @@ describe('SetupStaticFallback', () => {
     expect(labelOf('two-synths', 'studio')).toMatch(/in your studio$/);
   });
 
+  it('says in its label which scenario is drawn, in the words kept in sections.js', () => {
+    // React escapes the apostrophe-free labels as they are, so the markup can be compared directly.
+    for (const section of SECTIONS) {
+      expect(section.ariaLabel, section.id).toBeTruthy();
+      for (const level of DETAIL_LEVELS) {
+        expect(render(section.id, level.id)).toContain(
+          `aria-label="${section.ariaLabel}, ${level.ariaClause}"`,
+        );
+      }
+    }
+    // An unknown scenario is drawn, and described, as the first one.
+    expect(render('nope', 'idea')).toContain(`aria-label="${SECTIONS[0].ariaLabel}, showing the idea"`);
+    expect(render('nope', 'idea')).toContain('data-cell="one-synth:idea"');
+  });
+
   it('never uses the retired plumbing words', () => {
     for (const section of SECTIONS) {
       for (const level of DETAIL_LEVELS) {

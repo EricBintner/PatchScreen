@@ -7,6 +7,7 @@ import {
   LABELS,
   SECTIONS,
   getDetailAriaClause,
+  getSectionAriaLabel,
   getSectionById,
   normalizeDetailLevel,
 } from '../sections.js';
@@ -361,6 +362,18 @@ describe('scenario × detail scene model', () => {
     }
   });
 
+  it('describes each scenario for screen readers, once, for the canvas and the fallback', () => {
+    expect(Object.fromEntries(SECTIONS.map((s) => [s.id, s.ariaLabel]))).toEqual({
+      'one-synth': 'A classic keyboard synth with its own full screen on a laptop',
+      'two-synths': 'Two synths, each with its own screen: one on a laptop, one on a cable-free iPad',
+      'with-daw': 'Two synths with their own screens, beside an optional DAW',
+    });
+    expect(getSectionAriaLabel('with-daw')).toBe(getSectionById('with-daw').ariaLabel);
+    // Unknown scenarios read as the default one, as they are drawn.
+    expect(getSectionAriaLabel('nope')).toBe(SECTIONS[0].ariaLabel);
+    expect(getSectionAriaLabel(undefined)).toBe(SECTIONS[0].ariaLabel);
+  });
+
   it('gives each detail level one screen-reader clause, shared by the canvas and the fallback', () => {
     expect(DETAIL_LEVELS.map((l) => l.ariaClause)).toEqual([
       'showing the idea',
@@ -475,6 +488,8 @@ describe('scenario × detail scene model', () => {
     // DETAIL_LEVELS carries both the button labels and the aria clauses.
     strings.push(...collectStrings(DETAIL_LEVELS), ...Object.values(LABELS));
     expect(strings).toContain('showing how it connects');
+    // SECTIONS carries the scenario descriptions read out by screen readers.
+    expect(strings).toContain(SECTIONS[1].ariaLabel);
 
     for (const cfg of CELLS) {
       const pose = resolveScenePose(cfg);
