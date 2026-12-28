@@ -26,6 +26,7 @@ ui/dist/
 ui/.cache/
 site/dist/
 site/.prerender-*/
+.netlify/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -62,3 +63,6 @@ Desktop.ini
 *.log
 tmp/
 temp/
+
+# Local untracked research handoffs
+docs/MULTI-MIXER-UI-RESEARCH-HANDOFF.md
