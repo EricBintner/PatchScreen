@@ -1720,22 +1720,6 @@
 .sm-patch-stepper > *:last-child {
   margin-right: 0;
 }
-.sm-patch-step-btn {
-  min-width: 34px;
-  min-height: 36px;
-  padding: 0 8px;
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--sm-lcd-border, #2C2A26);
-  color: var(--sm-lcd-ink, #F5F3EE);
-}
-.sm-patch-browse-btn {
-  min-height: 36px;
-  padding: 0 10px;
-  margin-right: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--sm-lcd-border, #2C2A26);
-  color: var(--sm-lcd-ink, #F5F3EE);
-}
 .sm-ab-wrap {
   position: relative;
   display: inline-flex;
@@ -3664,7 +3648,11 @@
   padding: 12px 14px 20px 14px;
 }
 
-/* --- Multitimbral Multi Mixer Stage (.sm-multi-mixer / .sm-mixer-*) --- */
+/* --- Multitimbral Mixer Stage (.sm-multi-mixer / .sm-mixer-*) ---
+   One faceplate of vertical channel strips. Up to 16 strips share a row so
+   every fader sits on one baseline; narrower screens show a bank at a time
+   (strips outside the bank carry .is-off-bank). The fader reuses the shared
+   .sm-hw-fader-* track, fill and cap, so skins style it through tokens. */
 .sm-multi-mixer {
   display: block;
   width: 100%;
@@ -3675,122 +3663,271 @@
 .sm-multi-mixer > * + * {
   margin-top: 12px;
 }
-.sm-mixer-head {
+.sm-mixer-bankrow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  padding: 10px 12px;
-  background: var(--sm-panel, var(--sm-deck));
-  border: 1px solid var(--sm-line-strong, var(--sm-line));
-  border-radius: var(--sm-radius-lg);
+  min-height: 28px;
+  padding: 0 2px;
 }
-.sm-mixer-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-gap: 10px;
-}
-.sm-mixer-strip {
-  display: flex;
-  flex-direction: column;
-  padding: 10px;
-  background: var(--sm-panel, var(--sm-deck));
-  border: 1px solid var(--sm-line-strong, var(--sm-line));
-  border-radius: var(--sm-radius-lg);
-  min-width: 0;
-  box-shadow: inset 0 1px 0 var(--sm-bevel-hi, rgba(255, 255, 255, 0.06));
-}
-.sm-mixer-strip.is-active {
-  border-color: var(--sm-accent);
-  box-shadow: inset 0 1px 0 var(--sm-bevel-hi, rgba(255, 255, 255, 0.12)),
-              0 0 0 1px var(--sm-accent-soft);
-}
-.sm-mixer-strip.is-muted {
-  opacity: 0.58;
-}
-.sm-mixer-part-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.sm-mixer-part-label {
-  font-size: 12px;
+.sm-mixer-count {
+  margin-right: 18px;
+  font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--sm-silk, var(--sm-ink));
-  font-variant-numeric: tabular-nums;
+  color: var(--sm-muted);
+  white-space: nowrap;
 }
-.sm-mixer-edit-btn {
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--sm-line-strong, var(--sm-line));
-  border-radius: var(--sm-radius);
-  background: var(--sm-well);
-  color: var(--sm-ink);
-  font-size: 12px;
+.sm-mixer-banks {
+  display: flex;
+  margin-right: 18px;
+}
+.sm-mixer-bank-tab {
+  min-height: 44px;
+  padding: 0 12px;
+  margin-right: 4px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--sm-muted);
+  font-size: 13px;
   font-weight: 600;
   font-family: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
 }
-.sm-mixer-edit-btn:hover {
-  border-color: var(--sm-accent);
+.sm-mixer-bank-tab:hover {
+  color: var(--sm-ink);
 }
-.sm-mixer-patch-select {
-  width: 100%;
-  margin-bottom: 8px;
+.sm-mixer-bank-tab.is-active {
+  color: var(--sm-ink);
+  border-bottom-color: var(--sm-accent);
+}
+.sm-mixer-hint {
+  margin-left: auto;
   font-size: 12px;
+  color: var(--sm-muted);
 }
-.sm-mixer-ctrl-row {
+.sm-mixer-strips {
+  display: flex;
+  justify-content: center;
+  padding: 8px 8px 8px 9px;
+  background: var(--sm-panel, var(--sm-deck));
+  border: 1px solid var(--sm-line-strong, var(--sm-line));
+  border-radius: var(--sm-radius-lg);
+  box-shadow: inset 0 1px 0 var(--sm-bevel-hi, rgba(255, 255, 255, 0.06));
+}
+.sm-mixer-strip {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-sizing: border-box;
+  margin-left: -1px;
+  padding: 2px 3px 6px 3px;
+  border-left: 1px solid var(--sm-line);
+  border-right: 1px solid var(--sm-line);
+}
+.sm-mixer-strip.is-off-bank {
+  display: none;
+}
+.sm-mixer-strip.is-active {
+  background: var(--sm-accent-soft);
+}
+.sm-mixer-strip.is-silenced .sm-mixer-lcd,
+.sm-mixer-strip.is-silenced .sm-mixer-pan,
+.sm-mixer-strip.is-silenced .sm-mixer-vol {
+  opacity: 0.42;
+}
+.sm-mixer-part-btn {
   display: flex;
   align-items: center;
-  margin-bottom: 6px;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.sm-mixer-ctrl-row > label,
-.sm-mixer-ctrl-row > span:first-child {
-  min-width: 32px;
-  margin-right: 6px;
-  color: var(--sm-muted);
-  font-weight: 600;
-}
-.sm-mixer-range {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 26px;
-  cursor: pointer;
-  margin-right: 6px;
-}
-.sm-mixer-mute-btn {
+  justify-content: center;
   width: 100%;
-  min-height: 34px;
+  min-height: 44px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--sm-radius);
+  color: var(--sm-silk, var(--sm-ink));
+  font-family: var(--sm-font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.sm-mixer-part-btn:hover {
+  background: var(--sm-accent-soft);
+}
+/* Patch readout: a recessed LCD window with a transparent native select laid
+   over it, so a tap opens the system picker. */
+.sm-mixer-lcd {
+  position: relative;
+  width: 100%;
+  height: 46px;
+  box-sizing: border-box;
+  padding: 3px 3px;
+  overflow: hidden;
+  background: var(--sm-lcd-bg);
+  border: 1px solid var(--sm-lcd-border);
+  border-radius: 2px;
+  box-shadow: var(--sm-well-shadow);
+}
+.sm-mixer-lcd:focus-within {
+  outline: 2px solid var(--sm-accent);
+  outline-offset: 1px;
+}
+.sm-mixer-lcd-text {
+  display: block;
+  max-height: 39px;
+  overflow: hidden;
+  font-family: var(--sm-font-mono);
+  font-size: 10px;
+  line-height: 13px;
+  text-align: left;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  color: var(--sm-lcd-ink);
+}
+.sm-mixer-patch-select {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.sm-mixer-pan,
+.sm-mixer-vol {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+.sm-mixer-pan {
+  margin-top: 6px;
+}
+/* Keyboard and screen-reader path. Never shown; the drawn control mirrors it. */
+.sm-mixer-native {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.sm-mixer-native:focus ~ .sm-mixer-knob,
+.sm-mixer-native:focus ~ .sm-mixer-fader {
+  outline: 2px solid var(--sm-accent);
+  outline-offset: 1px;
+}
+.sm-mixer-knob {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sm-mixer-knob svg {
+  display: block;
+  pointer-events: none;
+}
+.sm-mixer-val {
+  font-family: var(--sm-font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sm-muted);
+}
+/* Fader height tracks the viewport so the whole console fits without scrolling. */
+.sm-mixer-fader {
+  width: 100%;
+  height: calc(100vh - 548px);
+  min-height: 132px;
+  max-height: 340px;
+  padding: 10px 0;
+}
+.sm-mixer-fader .sm-hw-fader-track {
+  flex: 0 0 10px;
+  min-height: 0;
+  margin: 0;
+}
+.sm-mixer-fader.is-dragging .sm-hw-fader-cap {
+  border-color: var(--sm-accent);
+}
+.sm-mixer-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 44px;
   margin-top: 4px;
-  padding: 0 10px;
+  padding: 0;
   border: 1px solid var(--sm-line-strong, var(--sm-line));
   border-radius: var(--sm-radius);
   background: linear-gradient(180deg, var(--sm-key-top, var(--sm-well)) 0%, var(--sm-key-bot, var(--sm-deck)) 100%);
-  color: var(--sm-ink);
+  color: var(--sm-muted);
   font-size: 12px;
   font-weight: 700;
   font-family: inherit;
+  letter-spacing: 0.06em;
   cursor: pointer;
 }
-.sm-mixer-mute-btn:hover {
-  border-color: var(--sm-accent);
-}
-.sm-mixer-mute-btn.is-muted,
-.sm-mixer-mute-btn[aria-pressed="true"] {
-  background: var(--sm-accent-soft);
-  border-color: var(--sm-accent);
+.sm-mixer-toggle:hover {
   color: var(--sm-ink);
+}
+.sm-mixer-led {
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--sm-led-off, var(--sm-muted));
+  flex-shrink: 0;
+}
+.sm-mixer-toggle.is-on {
+  color: var(--sm-ink);
+}
+.sm-mixer-mute-btn.is-on {
+  border-color: var(--sm-led-red);
+}
+.sm-mixer-mute-btn.is-on .sm-mixer-led {
+  background: var(--sm-led-red);
+}
+.sm-mixer-solo-btn.is-on {
+  border-color: var(--sm-led-green);
+}
+.sm-mixer-solo-btn.is-on .sm-mixer-led {
+  background: var(--sm-led-green);
+}
+.sm-mixer-empty {
+  padding: 24px 16px;
+  text-align: center;
 }
 
 /* --- Skin Overrides: Brushed Metal --- */
 [data-theme="metal"] .sm-patch-drawer-head,
-[data-theme="metal"] .sm-mixer-head,
-[data-theme="metal"] .sm-mixer-strip {
+[data-theme="metal"] .sm-mixer-strips {
   background:
     repeating-linear-gradient(
       0deg,
@@ -3808,21 +3945,17 @@
     inset 0 -1px 0 rgba(0, 0, 0, 0.25);
 }
 [data-theme="metal"] .sm-patch-drawer-title,
-[data-theme="metal"] .sm-mixer-part-label {
+[data-theme="metal"] .sm-mixer-part-btn {
   color: #1E2228;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
 }
-[data-theme="metal"] .sm-mixer-edit-btn,
-[data-theme="metal"] .sm-mixer-mute-btn {
+[data-theme="metal"] .sm-mixer-strip {
+  border-left-color: rgba(0, 0, 0, 0.22);
+  border-right-color: rgba(255, 255, 255, 0.45);
+}
+[data-theme="metal"] .sm-mixer-toggle {
   background: linear-gradient(180deg, #EAEEF3 0%, #C4CAD3 100%);
   border-color: #828B97;
-  color: #1E2228;
-}
-[data-theme="metal"] .sm-mixer-mute-btn.is-muted,
-[data-theme="metal"] .sm-mixer-mute-btn[aria-pressed="true"] {
-  background: #D94E28;
-  border-color: #B43D1D;
-  color: #FFFFFF;
 }
 [data-theme="metal"] .sm-util-tab.is-active {
   color: #1E2228;
@@ -3831,40 +3964,47 @@
 
 /* --- Skin Overrides: Retro Vector P31 --- */
 [data-theme="vector"] .sm-patch-drawer-head,
-[data-theme="vector"] .sm-mixer-head,
-[data-theme="vector"] .sm-mixer-strip,
-[data-theme="vector"] .sm-mixer-edit-btn,
-[data-theme="vector"] .sm-mixer-mute-btn {
+[data-theme="vector"] .sm-mixer-strips,
+[data-theme="vector"] .sm-mixer-toggle {
   background: #050806;
   border-color: #1C6B3A;
   border-radius: 1px;
   box-shadow: none;
   color: #39E575;
 }
+[data-theme="vector"] .sm-mixer-strip {
+  border-left-color: #1C6B3A;
+  border-right-color: #1C6B3A;
+}
 [data-theme="vector"] .sm-mixer-strip.is-active,
-[data-theme="vector"] .sm-mixer-mute-btn.is-muted,
-[data-theme="vector"] .sm-mixer-mute-btn[aria-pressed="true"] {
+[data-theme="vector"] .sm-mixer-toggle.is-on {
   background: #0D2416;
   border-color: #39E575;
   color: #8AFFB0;
 }
+[data-theme="vector"] .sm-mixer-lcd {
+  border-radius: 1px;
+  box-shadow: none;
+}
 [data-theme="vector"] .sm-patch-drawer-title,
-[data-theme="vector"] .sm-mixer-part-label,
+[data-theme="vector"] .sm-mixer-part-btn,
+[data-theme="vector"] .sm-mixer-bank-tab.is-active,
 [data-theme="vector"] .sm-util-tab.is-active {
   color: #8AFFB0;
+}
+[data-theme="vector"] .sm-mixer-bank-tab.is-active {
+  border-bottom-color: #39E575;
 }
 [data-theme="vector"] .sm-util-tab.is-active {
   border-bottom-color: #39E575;
 }
 
-@media (max-width: 980px) {
-  .sm-mixer-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+@media (max-width: 680px) {
+  .sm-mixer-hint {
+    display: none;
   }
-}
-@media (max-width: 560px) {
-  .sm-mixer-grid {
-    grid-template-columns: 1fr;
+  .sm-mixer-strips {
+    padding: 6px 4px 6px 5px;
   }
 }
 
@@ -4033,20 +4173,7 @@
   border-color: #39E575;
 }
 
-/* --- Q3 Hardware Overlays, Q5 Dual-Port Mixer Badge & Q7 Controller Map Builder --- */
-.sm-mixer-port-pill {
-  display: inline-block;
-  margin-left: 6px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--sm-muted);
-  vertical-align: middle;
-}
-.sm-mixer-port-pill[data-sm-mixer-port="B"] {
-  color: var(--sm-accent);
-}
+/* --- Q3 Hardware Overlays & Q7 Controller Map Builder --- */
 .sm-overlays-box {
   margin-top: 12px;
   margin-bottom: 10px;

@@ -1806,6 +1806,13 @@ fetch = undefined;
     assert(mmHost.innerHTML.indexOf('data-sm-mixer-vol="1"') !== -1 && mmHost.innerHTML.indexOf('data-sm-mixer-pan="1"') !== -1, 'multi_mixer renders Volume and Pan sliders');
     assert(mmHost.innerHTML.indexOf('data-sm-mixer-mute="1"') !== -1 && mmHost.innerHTML.indexOf('data-sm-mixer-patch="1"') !== -1, 'multi_mixer renders Mute and Patch controls');
     assert(mmHost.innerHTML.length > 0, 'multi_mixer renders');
+    assert(mmHost.innerHTML.indexOf('data-sm-mixer-solo="1"') !== -1 && mmHost.innerHTML.indexOf('data-sm-mixer-solo="16"') !== -1, 'multi_mixer renders Solo on every strip on ' + mixThemes[mti]);
+    assert(mmHost.innerHTML.indexOf('data-sm-mixer-fader="1"') !== -1 && mmHost.innerHTML.indexOf('data-sm-mixer-knob="1"') !== -1, 'multi_mixer renders a vertical fader and a pan knob on ' + mixThemes[mti]);
+    assert(mmHost.innerHTML.indexOf('sm-hw-fader-track') !== -1 && mmHost.innerHTML.indexOf('<svg') !== -1, 'multi_mixer draws the shared fader track and knob SVG on ' + mixThemes[mti]);
+    assert(mmHost.innerHTML.indexOf('data-sm-mixer-bank=') === -1, '16 strips fit one row when width is unknown: no bank tabs on ' + mixThemes[mti]);
+    assert(mmHost.innerHTML.indexOf('is-off-bank') === -1, 'no strip is hidden when all 16 fit on ' + mixThemes[mti]);
+    var mmStripsHtml = mmHost.innerHTML.slice(mmHost.innerHTML.indexOf('sm-mixer-bankrow'));
+    assert(mmStripsHtml.indexOf('-pill') === -1 && mmStripsHtml.indexOf('-badge') === -1 && mmStripsHtml.indexOf('-chip') === -1, 'mixer bank row and strips carry no pill, badge or chip classes on ' + mixThemes[mti]);
     mmStage.unmount();
   }
 
@@ -1841,6 +1848,45 @@ fetch = undefined;
   assertEq(dmStore.activePart, 4, 'Edit button calls setPart(4)');
   assertEq(dmStore.getLayout(), 'custom_grid', 'Edit button switches layout to custom_grid');
   editStage.unmount();
+
+  /* Narrow container: 16 parts fall back to banks of 8, every strip stays in the markup */
+  var narrowMixHost = makeEl('div');
+  narrowMixHost.clientWidth = 600;
+  var narrowMixStage = SM.Stages.get('multi_mixer')();
+  dmStore.setLayout('multi_mixer');
+  dmStore.setPart(1);
+  narrowMixStage.mount(narrowMixHost, dmStore);
+  assert(narrowMixHost.innerHTML.indexOf('data-sm-mixer-bank="0"') !== -1 && narrowMixHost.innerHTML.indexOf('data-sm-mixer-bank="1"') !== -1, 'narrow mixer renders two bank tabs for 16 parts');
+  assert(narrowMixHost.innerHTML.indexOf('data-sm-mixer-bank="2"') === -1, 'narrow 16-part mixer has exactly two banks of 8');
+  assert(narrowMixHost.innerHTML.indexOf('data-sm-mixer-strip="16"') !== -1, 'narrow mixer keeps strip 16 in the markup');
+  assert(/class="[^"]*is-off-bank[^"]*" data-sm-mixer-strip="9"/.test(narrowMixHost.innerHTML), 'narrow mixer hides strip 9 while bank 1-8 is shown');
+  assert(!/class="[^"]*is-off-bank[^"]*" data-sm-mixer-strip="8"/.test(narrowMixHost.innerHTML), 'narrow mixer shows strip 8 in bank 1-8');
+  narrowMixStage.unmount();
+  dmStore.setPart(12);
+  narrowMixStage = SM.Stages.get('multi_mixer')();
+  narrowMixStage.mount(narrowMixHost, dmStore);
+  assert(/class="[^"]*is-off-bank[^"]*" data-sm-mixer-strip="1"/.test(narrowMixHost.innerHTML), 'narrow mixer opens on the bank holding the active part (hides strip 1)');
+  assert(!/class="[^"]*is-off-bank[^"]*" data-sm-mixer-strip="12"/.test(narrowMixHost.innerHTML), 'narrow mixer shows the active part 12');
+  narrowMixStage.unmount();
+  dmStore.setPart(1);
+
+  /* Clicking Solo toggles store solo for that part */
+  var soloBtn = makeEl('button');
+  soloBtn.setAttribute('data-sm-mixer-solo', '6');
+  var soloBindHost = makeEl('div');
+  soloBindHost.querySelectorAll = function (sel) {
+    if (sel === '[data-sm-mixer-solo]') return [soloBtn];
+    return [];
+  };
+  var soloStage = SM.Stages.get('multi_mixer')();
+  dmStore.setLayout('multi_mixer');
+  soloStage.mount(soloBindHost, dmStore);
+  assertEq(typeof soloBtn.listeners.click, 'function', 'multi_mixer binds Solo click handler');
+  soloBtn.listeners.click();
+  assertEq(dmStore.isChannelSoloed(6), true, 'Solo button solos part 6');
+  soloBtn.listeners.click();
+  assertEq(dmStore.isChannelSoloed(6), false, 'Solo button releases part 6');
+  soloStage.unmount();
 
   /* Restore defaults so subsequent sections start clean */
   dmStore.setChannelVolume(2, 110);
@@ -2243,6 +2289,8 @@ fetch = undefined;
   p2kMixStage.mount(p2kMixHost, p2kStore);
   assert(p2kMixHost.innerHTML.indexOf('32 Parts') !== -1, 'Multi Mixer header shows 32 Parts on Proteus 2000');
   assert(p2kMixHost.innerHTML.indexOf('data-sm-mixer-strip="32"') !== -1, 'Multi Mixer renders strip 32');
+  assert(p2kMixHost.innerHTML.indexOf('data-sm-mixer-bank="0"') !== -1 && p2kMixHost.innerHTML.indexOf('data-sm-mixer-bank="1"') !== -1 && p2kMixHost.innerHTML.indexOf('data-sm-mixer-bank="2"') === -1, '32-part mixer banks by port: two tabs of 16');
+  assert(p2kMixHost.innerHTML.indexOf('>Port A<') !== -1 && p2kMixHost.innerHTML.indexOf('>Port B<') !== -1, '32-part mixer labels its banks Port A and Port B');
   assert(p2kMixHost.innerHTML.indexOf('data-sm-mixer-vol="32"') !== -1 && p2kMixHost.innerHTML.indexOf('data-sm-mixer-pan="32"') !== -1, 'Multi Mixer renders Part 32 Volume & Pan controls');
   mockVol32Input.listeners.input();
   mockPan32Input.listeners.input();
@@ -2507,6 +2555,82 @@ fetch = undefined;
   assertEq(capturedHttp.length, 1, 'setChannelPatch(32) emitted POST /mixer');
   assertEq(capturedHttp[0].body.part, 32, 'mixer patch emit part=32');
   assertEq(capturedHttp[0].body.program, 19, 'mixer patch emit resolved program=19 from CMPSR · 019');
+
+  /* A silenced part sends no volume; un-silencing sends the current volume (Part 5 is muted above) */
+  var vol5Before = w3Store.getChannelVolume(5);
+  capturedHttp = [];
+  w3Store.setChannelVolume(5, 61, { immediate: true });
+  assertEq(w3Store.getChannelVolume(5), 61, 'muted part still stores its new volume');
+  assertEq(capturedHttp.length, 0, 'volume change on a muted part emits nothing');
+  w3Store.setChannelMuted(5, false);
+  assertEq(capturedHttp.length, 1, 'unmute emitted one POST /mixer');
+  assertEq(capturedHttp[0].body.mute, false, 'unmute emit mute=false');
+  assertEq(capturedHttp[0].body.volume, 61, 'unmute emit carries the current volume');
+
+  /* Solo: additive, session-only, silences the rest without touching their mute settings */
+  assertEq(typeof w3Store.setChannelSoloed, 'function', 'store exposes setChannelSoloed');
+  w3Store.setChannelMuted(3, true);
+  capturedHttp = [];
+  w3Store.setChannelSoloed(2, true);
+  assertEq(w3Store.isChannelSoloed(2), true, 'part 2 is soloed');
+  assertEq(w3Store.hasSoloedChannels(), true, 'hasSoloedChannels is true while a part is soloed');
+  assertEq(capturedHttp.length, 30, 'solo silences the 30 audible other parts (not the soloed part, not the muted part)');
+  var soloEmitParts = {};
+  var soloAllMuteTrue = true;
+  for (var sei = 0; sei < capturedHttp.length; sei++) {
+    soloEmitParts[capturedHttp[sei].body.part] = true;
+    if (capturedHttp[sei].body.mute !== true) { soloAllMuteTrue = false; }
+  }
+  assert(soloAllMuteTrue, 'solo silences other parts with mute=true');
+  assert(!soloEmitParts[2] && !soloEmitParts[3], 'solo sends nothing to the soloed part or the already-muted part');
+  assertEq(w3Store.isChannelSilenced(4), true, 'non-soloed part is silenced');
+  assertEq(w3Store.isChannelSilenced(2), false, 'soloed part is not silenced');
+  assertEq(w3Store.isChannelMuted(4), false, 'solo leaves other parts mute settings alone');
+
+  var soloReload = SM.createStore();
+  soloReload.selectSynth('p2000');
+  assertEq(soloReload.isChannelSoloed(2), false, 'solo does not survive a reload');
+  assertEq(soloReload.isChannelMuted(3), true, 'mute still survives a reload');
+
+  capturedHttp = [];
+  w3Store.setChannelVolume(4, 77, { immediate: true });
+  assertEq(capturedHttp.length, 0, 'volume change on a solo-silenced part emits nothing');
+  w3Store.setChannelMuted(4, true);
+  assertEq(capturedHttp.length, 0, 'muting an already solo-silenced part emits nothing');
+  w3Store.setChannelMuted(4, false);
+  assertEq(capturedHttp.length, 0, 'unmuting a part that solo still silences emits nothing');
+
+  capturedHttp = [];
+  w3Store.setChannelSoloed(7, true);
+  assertEq(capturedHttp.length, 1, 'a second solo un-silences only that part');
+  assertEq(capturedHttp[0].body.part, 7, 'second solo emit part=7');
+  assertEq(capturedHttp[0].body.mute, false, 'second solo emit mute=false');
+  assertEq(capturedHttp[0].body.volume, w3Store.getChannelVolume(7), 'second solo emit carries part 7 volume');
+
+  capturedHttp = [];
+  w3Store.setChannelSoloed(2, false);
+  assertEq(capturedHttp.length, 1, 'releasing one of two solos silences only that part');
+  assertEq(capturedHttp[0].body.part, 2, 'released solo emit part=2');
+  assertEq(capturedHttp[0].body.mute, true, 'released solo emit mute=true');
+
+  capturedHttp = [];
+  w3Store.setChannelSoloed(7, false);
+  assertEq(w3Store.hasSoloedChannels(), false, 'no solos left');
+  assertEq(capturedHttp.length, 30, 'releasing the last solo restores the 30 parts it silenced');
+  var restoreOk = true;
+  var restoredPart4 = null;
+  for (var rei = 0; rei < capturedHttp.length; rei++) {
+    var reb = capturedHttp[rei].body;
+    if (reb.mute !== false || reb.volume !== w3Store.getChannelVolume(reb.part) || reb.part === 3 || reb.part === 7) { restoreOk = false; }
+    if (reb.part === 4) { restoredPart4 = reb.volume; }
+  }
+  assert(restoreOk, 'solo release restores each part with its own volume and skips the muted part');
+  assertEq(restoredPart4, 77, 'solo release restores the volume set while the part was silenced');
+  assertEq(w3Store.isChannelMuted(3), true, 'muted part stays muted after solo release');
+
+  w3Store.setChannelMuted(3, false);
+  w3Store.setChannelVolume(5, vol5Before, { immediate: true });
+  w3Store.setChannelMuted(5, true);
 
   /* Verify 32-part Multi Mixer renders Port A / Port B badges */
   var mix32Host = makeEl('div');

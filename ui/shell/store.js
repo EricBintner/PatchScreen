@@ -290,6 +290,32 @@
     if (!st.mixerMutes || st.mixerMutes.length < needed) {
       st.mixerMutes = buildMixerArray(st.mixerMutes, needed, DEFAULT_MIXER_MUTES, false);
     }
+    /* Solo is session-only: it lives on the in-memory synth state and is never persisted. */
+    if (!st.mixerSolos || st.mixerSolos.length < needed) {
+      st.mixerSolos = buildMixerArray(st.mixerSolos, needed, null, false);
+    }
+  }
+
+  function mixerHasSolo(st) {
+    var solos = st.mixerSolos || [];
+    for (var i = 0; i < solos.length; i++) {
+      if (solos[i]) { return true; }
+    }
+    return false;
+  }
+
+  /* A part is silenced when it is muted, or when any part is soloed and it is not one of them. */
+  function mixerIsSilenced(st, idx) {
+    if (st.mixerMutes && st.mixerMutes[idx]) { return true; }
+    return mixerHasSolo(st) && !(st.mixerSolos && st.mixerSolos[idx]);
+  }
+
+  function mixerSilencedSnapshot(st, partCount) {
+    var out = new Array(partCount);
+    for (var i = 0; i < partCount; i++) {
+      out[i] = mixerIsSilenced(st, i);
+    }
+    return out;
   }
 
   /* ---- Schema-driven dynamic UI slot (0..N-1) <-> Hub wire index/paramId/key maps ---- */
@@ -6701,6 +6727,31 @@
       return null;
     }
 
+    function cancelPendingMixerVolume(partNum) {
+      var tKey = effectiveHubInstId() + ':' + partNum + ':vol';
+      if (mixerThrottleTimers[tKey] && typeof clearTimeout === 'function') {
+        clearTimeout(mixerThrottleTimers[tKey]);
+      }
+      delete mixerThrottleTimers[tKey];
+      delete mixerThrottlePending[tKey];
+    }
+
+    /* Sends one message per part whose silenced state differs from `before`.
+       Un-silencing always carries the part's volume, so the wire level never
+       depends on what the Hub happened to cache. */
+    function emitSilenceChanges(st, before, partCount) {
+      for (var i = 0; i < partCount; i++) {
+        var nowSilenced = mixerIsSilenced(st, i);
+        if (nowSilenced === Boolean(before[i])) { continue; }
+        if (nowSilenced) {
+          cancelPendingMixerVolume(i + 1);
+          emitMixerUpdate(i + 1, { mute: true }, { immediate: true });
+        } else {
+          emitMixerUpdate(i + 1, { mute: false, volume: st.mixerVolumes[i] }, { immediate: true });
+        }
+      }
+    }
+
     store.getLastMixerEmit = function () {
       return lastMixerEmit ? deepCloneJson(lastMixerEmit) : null;
     };
@@ -6725,7 +6776,7 @@
         st.mixerVolumes[idx] = next;
         persistAll();
       }
-      if (changed || (opts && opts.immediate)) {
+      if ((changed || (opts && opts.immediate)) && !mixerIsSilenced(st, idx)) {
         emitMixerUpdate(partNum, { volume: next }, opts);
       }
       if (changed) {
@@ -6779,12 +6830,49 @@
       var idx = partNum - 1;
       var next = Boolean(muted);
       if (Boolean(st.mixerMutes[idx]) !== next) {
+        var before = mixerSilencedSnapshot(st, maxCh);
         st.mixerMutes[idx] = next;
         persistAll();
-        emitMixerUpdate(partNum, { mute: next }, { immediate: true });
+        emitSilenceChanges(st, before, maxCh);
         emit();
       }
       return next;
+    };
+
+    store.isChannelSoloed = function (ch) {
+      var st = currentState();
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
+      return Boolean(st.mixerSolos[idx]);
+    };
+
+    store.setChannelSoloed = function (ch, soloed) {
+      var st = currentState();
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
+      var next = Boolean(soloed);
+      if (Boolean(st.mixerSolos[idx]) !== next) {
+        var before = mixerSilencedSnapshot(st, maxCh);
+        st.mixerSolos[idx] = next;
+        emitSilenceChanges(st, before, maxCh);
+        emit();
+      }
+      return next;
+    };
+
+    store.hasSoloedChannels = function () {
+      var st = currentState();
+      ensureMixerCapacity(st, getMaxPartForState(st, currentSynth()));
+      return mixerHasSolo(st);
+    };
+
+    store.isChannelSilenced = function (ch) {
+      var st = currentState();
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      return mixerIsSilenced(st, clamp(ch, 1, maxCh) - 1);
     };
 
     store.getChannelPatchName = function (ch) {
