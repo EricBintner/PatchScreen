@@ -1720,6 +1720,41 @@
 .sm-patch-stepper > *:last-child {
   margin-right: 0;
 }
+/* The display takes the bar's free width, and the patch select fills the
+   display, so bank, number and name read in full. The function switches on
+   the right keep their natural size. Below the 420px basis the two groups
+   wrap onto separate rows, as before. */
+.sm-patch-bar-wrap .sm-patch-bar-left {
+  flex: 1 1 420px;
+  min-width: 0;
+  max-width: 700px;
+  margin-right: 12px;
+}
+.sm-patch-bar-wrap .sm-patch-stepper {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.sm-patch-bar-wrap .sm-patch-stepper .sm-patch-select {
+  flex: 1 1 0;
+  min-width: 140px;
+  max-width: none;
+}
+.sm-patch-step-btn {
+  min-width: 34px;
+  min-height: 36px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--sm-lcd-border, #2C2A26);
+  color: var(--sm-lcd-ink, #F5F3EE);
+}
+.sm-patch-browse-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  margin-right: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--sm-lcd-border, #2C2A26);
+  color: var(--sm-lcd-ink, #F5F3EE);
+}
 .sm-ab-wrap {
   position: relative;
   display: inline-flex;
