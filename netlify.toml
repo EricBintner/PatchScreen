@@ -4,6 +4,10 @@
   base = "site"
   command = "npm run build"
   publish = "dist"
+  # Safety net if Git Continuous Deployment is ever attached in the Netlify UI:
+  # ignore every push (exit 0) unless HEAD explicitly carries `--deploy` or `[deploy]`.
+  # Primary deploy path is `.github/workflows/deploy-site.yml` (prebuilt `site/dist`).
+  ignore = "git log -1 --pretty=%B \"${COMMIT_REF:-HEAD}\" | grep -qE '(^|[[:space:]])(--deploy|\\[deploy\\])([[:space:]]|$)' && exit 1 || exit 0"
 
 [build.environment]
   NODE_VERSION = "22"
@@ -14,6 +18,7 @@
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
     X-Frame-Options = "DENY"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
 
 [[headers]]
   for = "/assets/*"

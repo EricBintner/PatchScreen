@@ -1,0 +1,27 @@
+# PatchScreen
+
+> PatchScreen gives classic MIDI hardware synthesizers a modern visual control screen on your computer or wirelessly on a tablet.
+
+## What it does
+- Connects to classic MIDI hardware synthesizers through a standard 5-pin DIN MIDI interface on your computer.
+- Displays filters, envelopes, modulation, and multi-part mixers on one tactile screen instead of a tiny front-panel LCD.
+- Keeps physical synth knobs and on-screen controls in sync.
+- Runs directly on macOS, Windows, and Linux, and serves the same UI over local Wi-Fi to any browser—including older iPads (Safari 12+).
+- Includes an optional DAW bridge plugin (CLAP, VST3, and AUv2) so your hardware synth recalls the right patch when you reopen a song.
+- Uses open, declarative YAML synth profiles (`profiles/`) and hardware panel layouts (`panels/`) that anyone can inspect or contribute on GitHub.
+
+## Privacy
+- Runs locally in your studio with no account, no cloud relay, and no telemetry.
+
+## Price & Availability
+- Free and open source on GitHub under `MIT OR Apache-2.0` (early alpha).
+- Free prebuilt macOS, Windows, and Linux desktop installers are on the way.
+- Optional $9.99 one-time iPad and Android companion apps are coming soon, with no subscription.
+
+## Links
+- Home: https://patchscreen.app/
+- Set Up Guide: https://patchscreen.app/setup/
+- GitHub Repository: https://github.com/EricBintner/PatchScreen
+- Supported Synths: https://github.com/EricBintner/PatchScreen/blob/main/SYNTHS.md
+- Request a Synth: https://github.com/EricBintner/PatchScreen/issues/new?template=synth_request.yml
+- Technical Specification: https://github.com/EricBintner/PatchScreen/blob/main/docs/SPEC.md

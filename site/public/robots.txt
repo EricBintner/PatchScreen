@@ -1,0 +1,5 @@
+# Single group for all web and AI crawlers.
+User-agent: *
+Allow: /
+
+Sitemap: https://patchscreen.app/sitemap.xml

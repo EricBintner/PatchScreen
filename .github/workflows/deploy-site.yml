@@ -1,0 +1,71 @@
+name: Deploy Website to Netlify
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-site-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build & Deploy patchscreen.app
+    # Only deploy when the pushed HEAD commit explicitly carries `--deploy` or `[deploy]`,
+    # or when triggered manually via workflow_dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '--deploy') ||
+      contains(github.event.head_commit.message, '[deploy]')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Netlify secrets are configured
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        run: |
+          missing=()
+          [ -z "${NETLIFY_AUTH_TOKEN:-}" ] && missing+=("NETLIFY_AUTH_TOKEN")
+          [ -z "${NETLIFY_SITE_ID:-}" ] && missing+=("NETLIFY_SITE_ID")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing GitHub repository secret(s): ${missing[*]}. Follow docs/NETLIFY-CLOUDFLARE-DEPLOY.md to add them under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'site/package-lock.json'
+
+      - name: Install site dependencies
+        working-directory: site
+        run: npm ci
+
+      - name: Run site tests & lint
+        working-directory: site
+        run: |
+          npm test
+          npm run lint
+
+      - name: Build & prerender site
+        working-directory: site
+        run: npm run build
+
+      - name: Deploy prebuilt site to Netlify
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+        # Omit --dir so netlify-cli resolves publish (`site/dist`) and [[headers]] directly from /netlify.toml.
+        run: |
+          DEPLOY_MSG="${GITHUB_SHA::7} (${GITHUB_EVENT_NAME})"
+          npx --yes netlify-cli deploy --prod --no-build --message="${DEPLOY_MSG}"

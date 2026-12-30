@@ -1,0 +1,4 @@
+# Clean canonical redirect for direct .html suffix access.
+# Netlify Pretty URLs handles /setup -> /setup/ automatically, and unknown
+# routes fall through to dist/404.html with HTTP 404.
+/setup.html  /setup/  301

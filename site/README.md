@@ -41,10 +41,14 @@ src/setup/
 cd site
 npm install
 npm run dev      # Local dev server on http://127.0.0.1:48173
-npm test         # Vitest unit tests + storyboardLint + setup invariants
+npm test         # Vitest unit tests + storyboardLint + setup + metadata invariants
 npm run lint     # ESLint check
 npm run build    # Vite MPA build + SSR prerender into dist/
 ```
+
+## Production Deploy (`https://patchscreen.app`)
+
+Deploys run via [`.github/workflows/deploy-site.yml`](../.github/workflows/deploy-site.yml) to Netlify **only** when pushing `main` with `--deploy` (e.g., `./scripts/push.sh --deploy` or `git commit -m "... --deploy" && git push`) or via manual `workflow_dispatch`. Full Netlify + Cloudflare DNS instructions: **[`../docs/NETLIFY-CLOUDFLARE-DEPLOY.md`](../docs/NETLIFY-CLOUDFLARE-DEPLOY.md)**.
 
 ## Where to Swap Assets Later
 

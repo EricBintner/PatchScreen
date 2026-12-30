@@ -21,7 +21,7 @@ cmake-build-*/
 *.dSYM/
 
 # UI / Node / esbuild / Marketing Site
-node_modules/
+node_modules
 ui/dist/
 ui/.cache/
 site/dist/
