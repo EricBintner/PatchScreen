@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SetupCanvas } from '../SetupCanvas.jsx';
 import { DRAG_START_PX, classifyDragStart } from '../orbitGesture.js';
-import { SECTIONS } from '../sections.js';
+import { SECTIONS } from '../../scene/sections.js';
 
 // The real engine needs WebGL; these tests only watch what the wrapper asks of it.
 const engine = vi.hoisted(() => ({
@@ -12,7 +12,7 @@ const engine = vi.hoisted(() => ({
   resize: vi.fn(),
   dispose: vi.fn(),
 }));
-vi.mock('../webgl/createSetupEngine.js', () => ({ createSetupEngine: () => engine }));
+vi.mock('../../scene/webgl/createSetupEngine.js', () => ({ createSetupEngine: () => engine }));
 
 const LENIS_ATTR = 'data-lenis-prevent-touch';
 

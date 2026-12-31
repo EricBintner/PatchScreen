@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_DETAIL_LEVEL, DETAIL_LEVELS, SECTIONS } from './sections';
-import { computeStageSpread, resolveScenePose } from './sceneState';
+import { DEFAULT_DETAIL_LEVEL, DETAIL_LEVELS, SECTIONS } from '../scene/sections';
+import { computeStageSpread, resolveScenePose } from '../scene/sceneState';
 import { SetupCanvas } from './SetupCanvas';
-import { SetupStaticFallback } from './SetupStaticFallback';
+import { SceneStaticFallback } from '../scene/SceneStaticFallback';
 import { getLenis } from '../lib/useSmoothScroll';
 import { GITHUB_URL, SYNTHS_URL, REQUEST_URL } from '../components/links';
 
@@ -26,7 +26,7 @@ export function SetupGuide() {
   const [orbitActive, setOrbitActive] = useState(false);
   const [stageSpread, setStageSpread] = useState(0);
 
-  // SSR-safe: false in Node so prerendered HTML emits SetupStaticFallback cleanly.
+  // SSR-safe: false in Node so prerendered HTML emits SceneStaticFallback cleanly.
   const [motionOk, setMotionOk] = useState(
     () =>
       typeof window !== 'undefined' &&
@@ -195,7 +195,7 @@ export function SetupGuide() {
               onOrbitReset={handleOrbitReset}
             />
           ) : (
-            <SetupStaticFallback sectionId={activeSectionId} detailLevel={detailLevel} />
+            <SceneStaticFallback sectionId={activeSectionId} detailLevel={detailLevel} />
           )}
 
           {/* Detail: how much of the studio is drawn */}

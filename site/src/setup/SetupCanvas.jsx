@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { classifyDragStart } from './orbitGesture.js';
-import { getDetailAriaClause, getSectionAriaLabel } from './sections.js';
+import { getDetailAriaClause, getSectionAriaLabel } from '../scene/sections.js';
 
 const MAX_CHIPS = 10;
 const YAW_LIMIT = 38;
@@ -232,7 +232,7 @@ export function SetupCanvas({ pose, onError, onOrbitStart, onOrbitReset, classNa
 
     (async () => {
       try {
-        const mod = await import('./webgl/createSetupEngine.js');
+        const mod = await import('../scene/webgl/createSetupEngine.js');
         if (cancelled) return;
 
         const reducedMotion =

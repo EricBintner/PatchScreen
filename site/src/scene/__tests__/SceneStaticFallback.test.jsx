@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DETAIL_LEVELS, LABELS, SECTIONS } from '../sections.js';
-import { SetupStaticFallback } from '../SetupStaticFallback.jsx';
+import { SceneStaticFallback } from '../SceneStaticFallback.jsx';
 
 const render = (sectionId, detailLevel) =>
-  renderToStaticMarkup(<SetupStaticFallback sectionId={sectionId} detailLevel={detailLevel} />);
+  renderToStaticMarkup(<SceneStaticFallback sectionId={sectionId} detailLevel={detailLevel} />);
 
 const num = (el, name) => Number(el.getAttribute(name) ?? 0);
 
@@ -75,7 +75,7 @@ function trace(points) {
   return out;
 }
 
-describe('SetupStaticFallback', () => {
+describe('SceneStaticFallback', () => {
   it('renders every scenario × detail cell and tags it', () => {
     for (const section of SECTIONS) {
       for (const level of DETAIL_LEVELS) {

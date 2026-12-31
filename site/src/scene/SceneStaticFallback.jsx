@@ -359,7 +359,7 @@ function TwoSynths({ withDaw, wiring, studio }) {
  * Inline SVG version of the scenario × detail grid. Used for SSR prerendering,
  * prefers-reduced-motion, and when WebGL is unavailable.
  */
-export function SetupStaticFallback({ sectionId = 'one-synth', detailLevel = 'idea', className = '' }) {
+export function SceneStaticFallback({ sectionId = 'one-synth', detailLevel = 'idea', className = '' }) {
   const level = normalizeDetailLevel(detailLevel);
   // An unknown scenario is drawn, and described, as the first one.
   const section = getSectionById(sectionId);
