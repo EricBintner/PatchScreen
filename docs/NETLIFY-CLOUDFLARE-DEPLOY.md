@@ -94,14 +94,14 @@ git config alias.pushd '!f() { "$(git rev-parse --show-toplevel)/scripts/push.sh
 Once the first deploy finishes and Netlify HTTPS shows active:
 
 ```zsh
-curl -sI https://patchscreen.app/ | grep -iE 'HTTP/|strict-transport|x-frame-options|server'
+curl -sI https://patchscreen.app/ | grep -iE 'HTTP/|strict-transport|content-security-policy|server'
 curl -sI https://www.patchscreen.app/ | grep -iE 'HTTP/|location'
 curl -sI https://patchscreen.app/setup/ | grep -iE 'HTTP/'
 curl -sI https://patchscreen.app/nonexistent-route | grep -iE 'HTTP/'
 ```
 
 Expected:
-- `https://patchscreen.app/` → `HTTP/2 200` (`server: Netlify`, `x-frame-options: DENY`)
+- `https://patchscreen.app/` → `HTTP/2 200` (`server: Netlify`, `content-security-policy: frame-ancestors 'self' https://ericbintner.com …`)
 - `https://www.patchscreen.app/` → `301` redirect to `https://patchscreen.app/`
 - `https://patchscreen.app/setup/` → `HTTP/2 200`
 - `https://patchscreen.app/nonexistent-route` → `HTTP/2 404` (World B 404 page)

@@ -17,7 +17,9 @@
   [headers.values]
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
-    X-Frame-Options = "DENY"
+    # Only the author's portfolio (and a local preview of it) may show this site in a frame.
+    # This replaces X-Frame-Options, which can only say all or nothing.
+    Content-Security-Policy = "frame-ancestors 'self' https://ericbintner.com https://www.ericbintner.com http://ericbintner.com http://www.ericbintner.com http://localhost:* http://127.0.0.1:*"
     Permissions-Policy = "camera=(), microphone=(), geolocation=()"
 
 [[headers]]
