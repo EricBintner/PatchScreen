@@ -314,7 +314,7 @@ function OneSynth({ wiring, studio }) {
 }
 
 /** Shared by `two-synths` and `with-daw`: the two pairs sit in the same place in both. */
-function TwoSynths({ withDaw, wiring, studio }) {
+function TwoSynths({ withDaw, wiring, studio, wifi }) {
   return (
     <g transform={withDaw ? undefined : 'translate(-40 0)'}>
       {withDaw && <Daw linked={wiring} />}
@@ -330,6 +330,7 @@ function TwoSynths({ withDaw, wiring, studio }) {
         {LABELS.screenB}
       </Label>
 
+      {(wiring || wifi) && <WifiLink x1={308} y1={98} x2={424} y2={90} />}
       {!wiring && (
         <g data-part="direct-cable">
           <path d="M 200 206 L 200 148" stroke={INK} strokeWidth="2" />
@@ -338,7 +339,6 @@ function TwoSynths({ withDaw, wiring, studio }) {
       )}
       {wiring && (
         <>
-          <WifiLink x1={308} y1={98} x2={424} y2={90} />
           <InterfaceBox x={296} y={174} w={96} h={44} />
           <path d="M 296 188 L 280 188 L 280 148" fill="none" stroke={INK} strokeWidth="2" />
           <path d="M 268 238 L 296 202" stroke={INK} strokeWidth="2" />
@@ -358,8 +358,16 @@ function TwoSynths({ withDaw, wiring, studio }) {
 /**
  * Inline SVG version of the scenario × detail grid. Used for SSR prerendering,
  * prefers-reduced-motion, and when WebGL is unavailable.
+ *  - `bare`: no sheet colour, padding or corner ticks (the landing page lays it on its own stage).
+ *  - `wifi`: draw the Wi-Fi link even at the `idea` level, where `/setup/` leaves it out.
  */
-export function SceneStaticFallback({ sectionId = 'one-synth', detailLevel = 'idea', className = '' }) {
+export function SceneStaticFallback({
+  sectionId = 'one-synth',
+  detailLevel = 'idea',
+  bare = false,
+  wifi = false,
+  className = '',
+}) {
   const level = normalizeDetailLevel(detailLevel);
   // An unknown scenario is drawn, and described, as the first one.
   const section = getSectionById(sectionId);
@@ -368,13 +376,17 @@ export function SceneStaticFallback({ sectionId = 'one-synth', detailLevel = 'id
   const studio = level === 'studio';
 
   return (
-    <div className={`relative w-full h-full flex items-center justify-center bg-canvas p-4 sm:p-6 overflow-hidden ${className}`}>
-      <div aria-hidden="true" className="pointer-events-none absolute inset-3">
-        <span className="absolute top-0 left-0 w-3 h-3 border-t border-l border-hairline-strong/60" />
-        <span className="absolute top-0 right-0 w-3 h-3 border-t border-r border-hairline-strong/60" />
-        <span className="absolute bottom-0 left-0 w-3 h-3 border-b border-l border-hairline-strong/60" />
-        <span className="absolute bottom-0 right-0 w-3 h-3 border-b border-r border-hairline-strong/60" />
-      </div>
+    <div
+      className={`relative w-full h-full flex items-center justify-center overflow-hidden ${bare ? '' : 'bg-canvas p-4 sm:p-6'} ${className}`}
+    >
+      {!bare && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-3">
+          <span className="absolute top-0 left-0 w-3 h-3 border-t border-l border-hairline-strong/60" />
+          <span className="absolute top-0 right-0 w-3 h-3 border-t border-r border-hairline-strong/60" />
+          <span className="absolute bottom-0 left-0 w-3 h-3 border-b border-l border-hairline-strong/60" />
+          <span className="absolute bottom-0 right-0 w-3 h-3 border-b border-r border-hairline-strong/60" />
+        </div>
+      )}
 
       <div className="w-full h-full max-w-[680px] max-h-[460px] flex items-center justify-center">
         <svg
@@ -387,7 +399,7 @@ export function SceneStaticFallback({ sectionId = 'one-synth', detailLevel = 'id
           {scenario === 'one-synth' ? (
             <OneSynth wiring={wiring} studio={studio} />
           ) : (
-            <TwoSynths withDaw={scenario === 'with-daw'} wiring={wiring} studio={studio} />
+            <TwoSynths withDaw={scenario === 'with-daw'} wiring={wiring} studio={studio} wifi={wifi} />
           )}
         </svg>
       </div>

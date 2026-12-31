@@ -329,3 +329,26 @@ describe('SceneStaticFallback', () => {
     }
   });
 });
+
+describe('SceneStaticFallback options for the landing page', () => {
+  it('bare drops the sheet colour and the corner ticks, and keeps the drawing', () => {
+    const framed = render('one-synth', 'idea');
+    expect(framed).toContain('bg-canvas');
+    expect(framed).toContain('border-hairline-strong');
+
+    const bare = renderToStaticMarkup(<SceneStaticFallback sectionId="one-synth" detailLevel="idea" bare />);
+    expect(bare).not.toContain('bg-canvas');
+    expect(bare).not.toContain('border-hairline-strong');
+    expect(bare).toContain('data-cell="one-synth:idea"');
+  });
+
+  it('wifi draws the link at the idea level, without the interface', () => {
+    expect(render('two-synths', 'idea')).not.toContain('data-part="wifi"');
+    expect(render('two-synths', 'connect')).toContain('data-part="wifi"');
+
+    const html = renderToStaticMarkup(<SceneStaticFallback sectionId="two-synths" detailLevel="idea" wifi />);
+    expect(html).toContain('data-part="wifi"');
+    expect(html).not.toContain('data-part="interface"');
+    expect(html).toContain('data-part="direct-cable"');
+  });
+});
