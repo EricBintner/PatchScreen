@@ -1,5 +1,7 @@
 # Landing Page WebGL Scene — Implementation Plan
 
+<!-- GitHub Pages builds docs/ with Jekyll, whose Liquid reads the JSX double braces below as its own tags. The raw markers switch it off for this file. {% raw %} -->
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 >
 > **Status:** Executed on branch `site/landing-scene`. The code listings below are the plan as written; the framing constants tuned in Task 12 and the differences listed at the top of the design are in the source.
@@ -2511,3 +2513,5 @@ Run the final whole-branch review, then use superpowers:finishing-a-development-
 - The still shown before WebGL draws is composed differently from the 3D scene, so the 300 ms cross-fade between them is a visible change of drawing, not a seamless one.
 - "A screen for every synth" (stop 4) follows the two-synth scenario `/setup/` already shows. It has not been checked against what the app supports today.
 - The app picture is a committed capture and will go stale as the app changes.
+
+<!-- {% endraw %} -->
