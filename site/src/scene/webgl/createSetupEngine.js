@@ -122,6 +122,9 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
   let lastAnchorSig = '';
   let active = true;
   let appScreenRequested = false;
+  // 0 until the app picture has arrived, then eased to 1, so it fades in over the drawn panel
+  // instead of appearing in one frame. Kept apart from miscState, whose tweens each pose restarts.
+  const appScreenLoad = { value: 0 };
 
   const tmpVec = new Vector3();
   const tmpTarget = new Vector3();
@@ -255,7 +258,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       knobSyncActive: miscState.knobSyncActive,
       synth2KnobSyncActive: miscState.synth2KnobSyncActive,
       keys2Active: miscState.keys2Active,
-      appScreen: miscState.appScreen,
+      appScreen: miscState.appScreen * appScreenLoad.value,
       usbActive: cableTweens.usb.opacity > 0.25 && cableTweens.usb.progress > 0.2,
       dinOutToInActive:
         cableTweens.dinOutToIn.opacity > 0.25 && cableTweens.dinOutToIn.progress > 0.2,
@@ -544,6 +547,18 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       texture.colorSpace = SRGBColorSpace;
       texture.anisotropy = renderer.capabilities?.getMaxAnisotropy?.() ?? 1;
       actors.computer.setAppScreenTexture(texture);
+      if (reducedMotion) {
+        appScreenLoad.value = 1;
+      } else {
+        gsap.to(appScreenLoad, {
+          value: 1,
+          duration: 0.4,
+          ease: 'power2.out',
+          onUpdate: () => {
+            needsRender = true;
+          },
+        });
+      }
       needsRender = true;
     });
   }
@@ -582,6 +597,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     gsap.killTweensOf(camState);
     gsap.killTweensOf(orbitState);
     gsap.killTweensOf(miscState);
+    gsap.killTweensOf(appScreenLoad);
     for (const id of ACTOR_IDS) gsap.killTweensOf(actorTweens[id]);
     for (const id of CABLE_IDS) gsap.killTweensOf(cableTweens[id]);
 

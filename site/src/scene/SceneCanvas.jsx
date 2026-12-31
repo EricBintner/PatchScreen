@@ -50,6 +50,7 @@ function chipToneClasses(tone) {
  *  - `containerProps`: handlers and style for the root element.
  *  - `onReady`: called once, after the engine has drawn its first pose.
  *  - `appScreenUrl`: the picture the laptop shows when a pose sets `screens.computer` to `'app'`.
+ *    Read once, when the engine starts.
  *  - `pauseOffscreen`: stop the engine's frame loop while the stage is out of the viewport.
  *  - `framed`: paint the sheet colour and corner ticks (`/setup/`); off, the stage is transparent.
  */
@@ -289,7 +290,11 @@ export function SceneCanvas({
       engineRef.current?.setActive(entry.isIntersecting);
     });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      onScreenRef.current = true;
+      engineRef.current?.setActive(true);
+    };
   }, [pauseOffscreen, containerRef]);
 
   return (
@@ -308,7 +313,7 @@ export function SceneCanvas({
       )}
 
       {/* Single continuous WebGL canvas */}
-      <canvas ref={canvasRef} className="block w-full h-full" aria-label={ariaLabel} />
+      <canvas ref={canvasRef} className="block w-full h-full" aria-label={ariaLabel} aria-hidden={ariaLabel ? undefined : 'true'} />
 
       {/* Pre-allocated DOM callout chip overlay (updated via refs, zero React re-renders/frame) */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden">

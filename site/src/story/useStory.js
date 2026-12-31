@@ -93,18 +93,25 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
 
       // The current stop, written to the DOM — never React state.
       let current = -1;
-      const markStop = (progress) => {
+      let notified = null;
+      // `report` is false for the build's own first call: a rebuild (a resize) starts at stop 0
+      // before ScrollTrigger says where the page really is, and the backdrop must not be sent
+      // back to the first stop and forward again. It is told only what ScrollTrigger reports.
+      const markStop = (progress, report = true) => {
         const idx = stopAt(progress, timeline);
+        if (report && notified !== stops[idx].id) {
+          notified = stops[idx].id;
+          stopListenerRef?.current?.(notified);
+        }
         if (idx === current) return;
         current = idx;
         root.setAttribute('data-stop', stops[idx].id);
-        stopListenerRef?.current?.(stops[idx].id);
         copies.forEach((el, i) => {
           el.setAttribute('aria-hidden', i === idx ? 'false' : 'true');
           el.style.pointerEvents = i === idx ? 'auto' : 'none';
         });
       };
-      markStop(0);
+      markStop(0, false);
 
       const tl = gsap.timeline({
         defaults: { ease: easeMove },
@@ -121,6 +128,7 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
           // negative priority would sort a pin after every default-priority trigger below it.
           refreshPriority: 0,
           onUpdate: (self) => markStop(self.progress),
+          onRefresh: (self) => markStop(self.progress),
         },
       });
 
