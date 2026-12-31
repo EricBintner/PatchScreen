@@ -48,6 +48,9 @@ function chipToneClasses(tone) {
  *    orbit gesture). `onEngine` is called with the engine once it is running and with `null`
  *    when it is disposed; `containerRef` is a ref the parent owns, set to the root element.
  *  - `containerProps`: handlers and style for the root element.
+ *  - `onReady`: called once, after the engine has drawn its first pose.
+ *  - `appScreenUrl`: the picture the laptop shows when a pose sets `screens.computer` to `'app'`.
+ *  - `pauseOffscreen`: stop the engine's frame loop while the stage is out of the viewport.
  *  - `framed`: paint the sheet colour and corner ticks (`/setup/`); off, the stage is transparent.
  */
 export function SceneCanvas({
@@ -58,6 +61,9 @@ export function SceneCanvas({
   containerRef: containerOut,
   containerProps,
   onError,
+  onReady,
+  appScreenUrl,
+  pauseOffscreen = false,
   framed = true,
   className = '',
   children,
@@ -79,6 +85,9 @@ export function SceneCanvas({
   const prevKeyRef = useRef('');
   const onErrorRef = useRef(onError);
   const onEngineRef = useRef(onEngine);
+  const onReadyRef = useRef(onReady);
+  const appScreenUrlRef = useRef(appScreenUrl);
+  const onScreenRef = useRef(true);
 
   useEffect(() => {
     poseRef.current = pose;
@@ -88,7 +97,9 @@ export function SceneCanvas({
   useEffect(() => {
     onErrorRef.current = onError;
     onEngineRef.current = onEngine;
-  }, [onError, onEngine]);
+    onReadyRef.current = onReady;
+    appScreenUrlRef.current = appScreenUrl;
+  }, [onError, onEngine, onReady, appScreenUrl]);
 
   // Mount the Three.js engine asynchronously, once, on the client
   useEffect(() => {
@@ -217,6 +228,9 @@ export function SceneCanvas({
         engine.resize(Math.max(1, rect.width), Math.max(1, rect.height), dpr);
         prevKeyRef.current = poseKeyRef.current;
         engine.setPose(poseRef.current, { immediate: true });
+        if (!onScreenRef.current) engine.setActive(false);
+        if (appScreenUrlRef.current) engine.loadAppScreen(appScreenUrlRef.current);
+        onReadyRef.current?.();
 
         if (typeof ResizeObserver !== 'undefined') {
           resizeObserver = new ResizeObserver((entries) => {
@@ -262,6 +276,21 @@ export function SceneCanvas({
       engine.setPose(pose);
     }
   }, [pose, poseKey]);
+
+  // Off screen (the story has scrolled away) the engine stops drawing.
+  useEffect(() => {
+    if (!pauseOffscreen || typeof IntersectionObserver === 'undefined') return undefined;
+    const container = containerRef.current;
+    if (!container) return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      onScreenRef.current = entry.isIntersecting;
+      engineRef.current?.setActive(entry.isIntersecting);
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [pauseOffscreen, containerRef]);
 
   return (
     <div

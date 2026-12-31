@@ -87,4 +87,54 @@ describe('SceneCanvas', () => {
     expect(host.firstElementChild.className).not.toContain('bg-canvas');
     expect(host.querySelectorAll('span.border-t').length).toBe(0);
   });
+
+  it('reports its first frame once and asks for the app image when given one', async () => {
+    const onReady = vi.fn();
+    await render({ pose: poseA, poseKey: 'a', onReady, appScreenUrl: '/app-screen.webp' });
+    await mounted();
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(engine.loadAppScreen).toHaveBeenCalledWith('/app-screen.webp');
+
+    await render({ pose: poseB, poseKey: 'b', onReady, appScreenUrl: '/app-screen.webp' });
+    expect(onReady).toHaveBeenCalledTimes(1);
+    expect(engine.loadAppScreen).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks for no image when none is given', async () => {
+    await render({ pose: poseA, poseKey: 'a' });
+    await mounted();
+    expect(engine.loadAppScreen).not.toHaveBeenCalled();
+  });
+
+  it('pauses the engine while the stage is off screen, when asked to', async () => {
+    const io = { callback: null, observed: null, disconnected: false };
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback) {
+          io.callback = callback;
+        }
+        observe(el) {
+          io.observed = el;
+        }
+        disconnect() {
+          io.disconnected = true;
+        }
+      },
+    );
+
+    await render({ pose: poseA, poseKey: 'a', pauseOffscreen: true });
+    await mounted();
+    expect(io.observed).toBe(host.firstElementChild);
+
+    io.callback([{ isIntersecting: false }]);
+    expect(engine.setActive).toHaveBeenLastCalledWith(false);
+    io.callback([{ isIntersecting: true }]);
+    expect(engine.setActive).toHaveBeenLastCalledWith(true);
+
+    act(() => root.unmount());
+    expect(io.disconnected).toBe(true);
+    root = createRoot(host);
+    vi.unstubAllGlobals();
+  });
 });
