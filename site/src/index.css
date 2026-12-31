@@ -108,9 +108,19 @@
 .landing-copy {
   --story-gutter: max(calc(max(0px, (100cqw - 80rem) / 2) + 1.5rem), 3.75rem);
   left: var(--story-gutter);
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
   width: min(calc(40% - var(--story-gutter) - 1rem), 30rem);
+  /* Centred in the field (which starts under the header) while the copy fits. In a window too
+     short for it the auto margins collapse, so the copy starts at the top of the field and runs
+     off the bottom instead of losing its headline. */
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.landing-copy > * {
+  margin-block: auto;
+  pointer-events: auto;
 }
 .landing-scene {
   position: absolute;
@@ -123,8 +133,11 @@
   .landing-copy {
     right: var(--story-gutter);
     top: 21%;
+    bottom: auto;
     width: auto;
     max-width: 36rem;
+    display: block;
+    transform: translateY(-50%);
   }
   .landing-scene {
     top: 42%;
