@@ -112,17 +112,14 @@ Check every grid coordinate so `col + colSpan - 1 <= grid.cols`, `row + rowSpan 
 
 ---
 
-## Step 3 — Submit Your Synth (Pick Either Easy Option)
+## Step 3 — Submit Your Synth
 
-### Option A — Zero-Git Submission (Recommended for Non-Developers)
-1. Open the **[Panel Submission Issue Form](../.github/ISSUE_TEMPLATE/panel_submission.yml)** on GitHub (`Issues → New issue → Submit AI-Drafted Synth Profile & Panel`).
-2. Paste your validated `.synth.yaml` and `.panel.yaml` contents into their labeled boxes.
-3. Cite your public MIDI Implementation Chart source (link or document title + revision).
-4. Check whether you own the physical synth and can help test it.
-5. Submit! A maintainer will run CI validation and open the PR on your behalf.
+### Option A — Paste into a form (easiest)
+1. Open the **[synth submission form](https://github.com/EricBintner/PatchScreen/issues/new?template=panel_submission.yml)**.
+2. Paste your `.synth.yaml` and `.panel.yaml`, and name the MIDI chart you used.
+3. Submit. A maintainer checks the files and adds them for you.
 
-### Option B — GitHub Web Upload (No Terminal Required)
-1. Fork this repository on GitHub in your browser.
-2. Open `profiles/` → **Add file → Upload files** (or **Create new file**) and save `<manufacturer>_<model>.synth.yaml`.
-3. Open `panels/` → **Add file → Upload files** (or **Create new file**) and save `<manufacturer>_<model>.panel.yaml`.
-4. Click **Contribute → Open pull request**. Our automated GitHub Actions check ([`validate-synth-pr.yml`](../.github/workflows/validate-synth-pr.yml)) will automatically validate your profile, panel, grid collisions, and clean-room rules!
+### Option B — Upload on GitHub (no terminal)
+1. Fork this repository on GitHub.
+2. Use **Add file → Upload files** to add `<manufacturer>_<model>.synth.yaml` to `profiles/` and `<manufacturer>_<model>.panel.yaml` to `panels/`.
+3. Click **Contribute → Open pull request**. Your files are checked automatically.

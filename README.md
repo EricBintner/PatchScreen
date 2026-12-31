@@ -42,7 +42,7 @@ See **[SYNTHS.md](SYNTHS.md)** for full parameter counts, expansion overlays, an
 
 1. **Grab the prompt** — Browser-only (zero Terminal/Git): **[docs/BUILD-MY-SYNTH-PROMPT.md](docs/BUILD-MY-SYNTH-PROMPT.md)**. Coding agents (Claude Code, Codex, Cursor, Gemini CLI, Antigravity): **[AGENTS.md](AGENTS.md)** ([`CLAUDE.md`](CLAUDE.md)).
 2. **Provide a public MIDI chart** — The AI generates declarative `.synth.yaml` and `.panel.yaml` files using PatchScreen's built-in hardware controls (knobs, faders, switches, LED selectors, live displays, wheels/XY pads, and patch bays—zero custom JS/CSS).
-3. **Preview, tweak & share** — Preview live in the Browser Panel Sandbox ([`ui/showcase/index.html`](ui/showcase/index.html)), refine visually with inline **`Edit Layout`**, validate with `patchscreen panel test`, and open a PR or **[Panel Submission Issue](.github/ISSUE_TEMPLATE/panel_submission.yml)**. Just want to vote? **[Request a synth](.github/ISSUE_TEMPLATE/synth_request.yml)**.
+3. **Preview, tweak & share** — Preview live in the Browser Panel Sandbox ([`ui/showcase/index.html`](ui/showcase/index.html)), refine visually with inline **`Edit Layout`**, validate with `patchscreen panel test`, and open a PR or **[submit your files](https://github.com/EricBintner/PatchScreen/issues/new?template=panel_submission.yml)**. Just want it supported? **[Request a synth](https://github.com/EricBintner/PatchScreen/issues/new?template=synth_request.yml)**.
 
 ## Platforms & Pricing
 

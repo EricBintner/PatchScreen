@@ -1038,6 +1038,23 @@
       return yaml;
     }
 
+    /** Copy the panel YAML and say where it goes. The app stays offline, so it never opens GitHub itself. */
+    function shareToGithub() {
+      var copied = false;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(exportYaml());
+          copied = true;
+        }
+      } catch (err) { copied = false; }
+      setStatus(
+        (copied ? 'Panel YAML copied. ' : 'Export .panel.yaml first. ') +
+          'On GitHub: New issue \u2192 Submit a synth you built, then paste.',
+        copied ? 'ok' : 'info'
+      );
+      render();
+    }
+
     function renderTraceOverlayHtml() {
       if (!traceState.dataUrl) return '';
       var style =
@@ -1421,8 +1438,7 @@
               render();
             }
           } else if (act === 'share_github') {
-            setStatus('Export .panel.yaml or Copy YAML, then paste it into the Panel Submission Issue Form in GitHub.', 'info');
-            render();
+            shareToGithub();
           } else if (act === 'reset') resetToOfficial();
           else if (act === 'cancel') {
             if (typeof o.onExit === 'function') o.onExit();
