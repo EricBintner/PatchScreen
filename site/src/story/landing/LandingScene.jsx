@@ -13,22 +13,26 @@ import { StopStill } from './StopStill';
 export function LandingScene({ stopId }) {
   const regionRef = useRef(null);
   const [spread, setSpread] = useState(0);
+  const [aspect, setAspect] = useState(undefined);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
-  // Desk spacing follows the region's width, as the stage's does on /setup/.
+  // Desk spacing follows the region's width, as the stage's does on /setup/; the laptop close-up
+  // follows its shape.
   useEffect(() => {
     const el = regionRef.current;
     if (!el || typeof window === 'undefined') return undefined;
 
-    const applyWidth = (width) => {
+    const applySize = (width, height) => {
       if (!(width > 0)) return;
       const next = Math.round(computeStageSpread(width) * 50) / 50;
       setSpread((prev) => (Math.abs(prev - next) >= 0.015 ? next : prev));
+      if (height > 0) setAspect(Math.round((width / height) * 20) / 20);
     };
 
     const rafId = window.requestAnimationFrame(() => {
-      applyWidth(el.getBoundingClientRect().width);
+      const rect = el.getBoundingClientRect();
+      applySize(rect.width, rect.height);
     });
 
     if (typeof ResizeObserver === 'undefined') {
@@ -38,7 +42,7 @@ export function LandingScene({ stopId }) {
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
-      applyWidth(entry.contentRect.width);
+      applySize(entry.contentRect.width, entry.contentRect.height);
     });
     observer.observe(el);
 
@@ -48,7 +52,7 @@ export function LandingScene({ stopId }) {
     };
   }, []);
 
-  const pose = useMemo(() => resolveLandingPose({ stopId, spread }), [stopId, spread]);
+  const pose = useMemo(() => resolveLandingPose({ stopId, spread, aspect }), [stopId, spread, aspect]);
   const handleReady = useCallback(() => setReady(true), []);
   const handleError = useCallback(() => setFailed(true), []);
 

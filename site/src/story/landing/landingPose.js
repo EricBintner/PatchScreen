@@ -21,12 +21,37 @@ const SCENARIO = Object.freeze({
  * not turned in the one-synth scenario, so adding its position gives the world position.
  */
 const LAPTOP_SCREEN = Object.freeze([0, 0.62, -0.66]);
-/** How far the `sync` stop pushes in: its view is this fraction of the resting view's height. */
-const SYNC_ZOOM = 0.62;
+/**
+ * The resting view is framed for a wide stage; the landing's scene region is nearly square, so
+ * one synth and its laptop sit small in it. The `hero` and `close` stops show this fraction of
+ * the resting view's height.
+ */
+const HERO_ZOOM = 0.74;
+/** How far the `sync` stop pushes in, as a fraction of the resting view's height. */
+const SYNC_ZOOM = 0.54;
 /** Height the `sync` camera aims at, between the synth's panel and the laptop screen. */
 const SYNC_TARGET_Y = 0.45;
 /** Square on the laptop lid, which leans back 19.5°, with the 1.62 × 1.04 lid filling the view. */
 const EDIT_CAMERA = Object.freeze({ azimuthDeg: 4, elevationDeg: 19, frustumHeight: 1.2 });
+/**
+ * The engine keeps a view's width on a stage narrower than this (width / height) by showing more
+ * height (createSetupEngine getEffectiveFrustumHeight).
+ */
+const WIDEN_BELOW_ASPECT = 1.65;
+/** In the `edit` view, how far below the screen's centre the synth in front of the laptop begins. */
+const EDIT_CLEAR_BELOW = 0.95;
+const EDIT_MAX_LIFT = 0.3;
+
+/**
+ * How far above the screen's centre the `edit` camera aims. A tall scene region shows more
+ * height; lifting the aim keeps the synth in front of the laptop below the bottom of the view.
+ */
+function editTargetLift(aspect) {
+  if (!(aspect > 0) || aspect >= WIDEN_BELOW_ASPECT) return 0;
+  const halfHeight = (EDIT_CAMERA.frustumHeight * (WIDEN_BELOW_ASPECT / Math.max(aspect, 0.55))) / 2;
+  const lift = Math.max(0, halfHeight - EDIT_CLEAR_BELOW) / Math.cos((EDIT_CAMERA.elevationDeg * Math.PI) / 180);
+  return Math.min(EDIT_MAX_LIFT, lift);
+}
 
 export function landingScenario(stopId) {
   return SCENARIO[stopId] ?? SCENARIO.hero;
@@ -38,8 +63,9 @@ export function landingScenario(stopId) {
  * stops that share a scenario except the camera.
  *  - stopId: one of LANDING_STOP_IDS (anything else is the hero)
  *  - spread: 0..1.25 desk spacing from the stage width (computeStageSpread)
+ *  - aspect: the scene region's width / height; only the `edit` view depends on it
  */
-export function resolveLandingPose({ stopId, spread = 0 } = {}) {
+export function resolveLandingPose({ stopId, spread = 0, aspect = WIDEN_BELOW_ASPECT } = {}) {
   const id = Object.hasOwn(SCENARIO, stopId) ? stopId : 'hero';
   const base = resolveScenePose({ sectionId: SCENARIO[id], detailLevel: 'idea', spread });
   const pose = { ...base, stopId: id, screens: { computer: 'panel' } };
@@ -55,12 +81,19 @@ export function resolveLandingPose({ stopId, spread = 0 } = {}) {
         frustumHeight: base.camera.frustumHeight * SYNC_ZOOM,
       };
     } else {
-      pose.camera = { ...base.camera, target: screen, ...EDIT_CAMERA };
+      pose.camera = {
+        ...base.camera,
+        target: [screen[0], screen[1] + editTargetLift(aspect), screen[2]],
+        ...EDIT_CAMERA,
+      };
       pose.callouts = [];
       pose.screens = { computer: 'app' };
     }
   }
 
+  if (id === 'hero' || id === 'close') {
+    pose.camera = { ...base.camera, frustumHeight: base.camera.frustumHeight * HERO_ZOOM };
+  }
   if (id === 'second') pose.wifiLink = { ...base.wifiLink, active: true };
   if (id === 'close') pose.callouts = [];
 

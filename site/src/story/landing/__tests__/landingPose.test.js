@@ -94,6 +94,15 @@ describe('resolveLandingPose', () => {
       expect(edit.camera.target[2]).toBeCloseTo(cz - 0.66, 6);
       expect(edit.camera.perspFactor).toBe(0);
     }
+    // A tall region shows more height, so the aim rises to keep the synth below the view:
+    // never on a wide region, more the taller it gets, and never above the lid's top edge.
+    const editY = (aspect) => resolveLandingPose({ stopId: 'edit', spread: 0.75, aspect }).camera.target[1];
+    expect(editY(1.8)).toBeCloseTo(0.62, 6);
+    expect(editY(1.3)).toBeCloseTo(0.62, 6);
+    expect(editY(0.85)).toBeGreaterThan(0.7);
+    expect(editY(0.7)).toBeGreaterThan(editY(0.85));
+    expect(editY(0.3)).toBeLessThan(1);
+    expect(resolveLandingPose({ stopId: 'hero', aspect: 0.85 })).toEqual(resolveLandingPose({ stopId: 'hero' }));
     const ids = (stopId) => at(stopId, 0.75).callouts.map((c) => c.id);
     expect(ids('hero')).toEqual(['screen-a', 'lcd-a']);
     expect(ids('sync')).toEqual(['screen-a', 'lcd-a']);
