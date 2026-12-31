@@ -1,4 +1,4 @@
-import { GITHUB_URL, REQUEST_URL, SETUP_URL } from '../../components/links';
+import { DOWNLOAD_URL, SETUP_URL, SYNTHS_URL } from '../../components/links';
 import { COPY } from './copy';
 
 /**
@@ -22,14 +22,14 @@ export function HeroColumn({ stop }) {
           {c.body}
         </p>
         <div className="flex flex-wrap items-center justify-start gap-3 mt-1">
-          <a href={GITHUB_URL} className="btn-primary h-11 px-6 text-sm sm:text-base">
-            View on GitHub
+          <a href={DOWNLOAD_URL} className="btn-primary h-11 px-6 text-sm sm:text-base">
+            Download
           </a>
           <a href={SETUP_URL} className="btn-secondary h-11 px-6 text-sm sm:text-base">
             How it connects
           </a>
-          <a href={REQUEST_URL} className="btn-secondary h-11 px-6 text-sm sm:text-base">
-            Request a Synth
+          <a href={SYNTHS_URL} className="btn-secondary h-11 px-6 text-sm sm:text-base">
+            Synth List
           </a>
         </div>
         <p className="text-xs sm:text-[13px] text-ink-secondary max-w-[48ch] text-pretty m-0">

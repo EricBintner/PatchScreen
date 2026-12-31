@@ -1,7 +1,7 @@
 import { BrandMark } from './BrandMark';
-import { GITHUB_URL, REQUEST_URL, SETUP_URL } from './links';
+import { DOWNLOAD_URL, GITHUB_URL, SETUP_URL, SYNTHS_URL } from './links';
 
-/** Fixed 64px top bar — logo + wordmark left; Set Up, desktop Request a Synth, and GitHub right. */
+/** Fixed 64px top bar — logo + wordmark left; Set Up, desktop Synth List and GitHub links, and the Download button right. */
 export function Header({ currentPage } = {}) {
   const isSetup = currentPage === 'setup';
 
@@ -32,16 +32,22 @@ export function Header({ currentPage } = {}) {
             Set Up
           </a>
           <a
-            href={REQUEST_URL}
+            href={SYNTHS_URL}
             className="hidden sm:inline text-sm font-medium text-ink-secondary hover:text-ink transition-colors whitespace-nowrap"
           >
-            Request a Synth
+            Synth List
           </a>
           <a
             href={GITHUB_URL}
-            className="btn-secondary h-9 px-3.5 sm:px-4 text-sm whitespace-nowrap"
+            className="hidden sm:inline text-sm font-medium text-ink-secondary hover:text-ink transition-colors whitespace-nowrap"
           >
             GitHub
+          </a>
+          <a
+            href={DOWNLOAD_URL}
+            className="btn-primary h-9 px-3.5 sm:px-4 text-sm whitespace-nowrap"
+          >
+            Download
           </a>
         </nav>
       </div>

@@ -4,7 +4,7 @@ import { computeStageSpread, resolveScenePose } from '../scene/sceneState';
 import { SetupCanvas } from './SetupCanvas';
 import { SceneStaticFallback } from '../scene/SceneStaticFallback';
 import { getLenis } from '../lib/useSmoothScroll';
-import { GITHUB_URL, SYNTHS_URL, REQUEST_URL } from '../components/links';
+import { DOWNLOAD_URL, GITHUB_URL, SYNTHS_URL } from '../components/links';
 
 const PILL_BAR =
   'pointer-events-auto inline-flex items-center rounded-[4px] border border-hairline-strong/85 bg-canvas/95 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)] shrink-0';
@@ -291,22 +291,22 @@ export function SetupGuide() {
           </ul>
 
           <section className="mt-8 rounded-[6px] border border-hairline-strong bg-raised p-6 sm:p-7">
-            <p className="eyebrow">Open Source</p>
+            <p className="eyebrow">Get PatchScreen</p>
             <h2 className="mt-2 text-2xl font-bold tracking-[var(--tracking-display)] text-ink">
-              Free on desktop. Optional tablet apps soon.
+              Free and open source.
             </h2>
             <p className="mt-2.5 text-sm leading-relaxed text-ink-secondary">
-              Build from source today—free Mac, Windows, and Linux installers are on the way. Any tablet browser works free, with optional $9.99 iPad and Android apps coming soon. No subscription, no cloud.
+              Download PatchScreen for Mac today, or build from source. Windows and Linux installers are on the way. No subscription, no cloud.
             </p>
             <div className="mt-5 flex flex-wrap gap-2.5">
-              <a href={GITHUB_URL} className="btn-primary h-10 px-4 text-sm">
-                View on GitHub
+              <a href={DOWNLOAD_URL} className="btn-primary h-10 px-4 text-sm">
+                Download
               </a>
               <a href={SYNTHS_URL} className="btn-secondary h-10 px-4 text-sm">
-                Supported Synths
+                Synth List
               </a>
-              <a href={REQUEST_URL} className="btn-secondary h-10 px-4 text-sm">
-                Request a Synth
+              <a href={GITHUB_URL} className="btn-secondary h-10 px-4 text-sm">
+                View on GitHub
               </a>
             </div>
           </section>

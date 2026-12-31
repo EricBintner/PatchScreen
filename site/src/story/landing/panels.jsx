@@ -1,5 +1,5 @@
 // JSX values, not components: data only for fast refresh.
-import { GITHUB_URL, REQUEST_URL, SETUP_URL } from '../../components/links';
+import { DOWNLOAD_URL, SETUP_URL, SYNTHS_URL } from '../../components/links';
 import { ClosingBlock } from './ClosingBlock';
 import { COPY } from './copy';
 import { StopStill } from './StopStill';
@@ -15,9 +15,9 @@ export const stackedHead = () => (
         {COPY.hero.body}
       </p>
       <div className="flex flex-wrap items-center justify-start gap-3 mt-1">
-        <a href={GITHUB_URL} className="btn-primary h-11 px-6 text-sm">View on GitHub</a>
+        <a href={DOWNLOAD_URL} className="btn-primary h-11 px-6 text-sm">Download</a>
         <a href={SETUP_URL} className="btn-secondary h-11 px-6 text-sm">How it connects</a>
-        <a href={REQUEST_URL} className="btn-secondary h-11 px-6 text-sm">Request a Synth</a>
+        <a href={SYNTHS_URL} className="btn-secondary h-11 px-6 text-sm">Synth List</a>
       </div>
       <p className="text-xs text-ink-secondary max-w-[50ch] text-pretty m-0">{COPY.hero.note}</p>
     </div>

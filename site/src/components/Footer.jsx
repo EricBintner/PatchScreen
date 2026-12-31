@@ -1,4 +1,4 @@
-import { GITHUB_URL, SYNTHS_URL, REQUEST_URL, SETUP_URL } from './links';
+import { DOWNLOAD_URL, GITHUB_URL, SYNTHS_URL, SETUP_URL } from './links';
 
 /** Compact machined hairline footer bar. */
 export function Footer() {
@@ -11,8 +11,8 @@ export function Footer() {
         </div>
         <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2" aria-label="Footer">
           <a href={SETUP_URL} className="hover:text-ink transition-colors">Set Up</a>
-          <a href={SYNTHS_URL} className="hover:text-ink transition-colors">Synth Profiles</a>
-          <a href={REQUEST_URL} className="hover:text-ink transition-colors">Request a Synth</a>
+          <a href={SYNTHS_URL} className="hover:text-ink transition-colors">Synth List</a>
+          <a href={DOWNLOAD_URL} className="hover:text-ink transition-colors">Download</a>
           <a href={GITHUB_URL} className="hover:text-ink transition-colors">GitHub</a>
         </nav>
       </div>

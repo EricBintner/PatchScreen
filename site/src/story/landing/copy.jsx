@@ -4,7 +4,7 @@ export const COPY = {
     eyebrow: '',
     title: 'A dedicated screen for your classic synth.',
     body: 'Connect your synth to your computer with a MIDI cable and control the whole instrument on screen—no more paging through a tiny display.',
-    note: 'Free and open source for Mac, Windows, and Linux. Optional $9.99 iPad and Android apps coming soon — no subscription.',
+    note: 'Free and open source. Available for Mac today; Windows and Linux installers are on the way.',
   },
   sync: {
     title: 'Two lines on the synth. The whole sound on screen.',
@@ -24,9 +24,8 @@ export const COPY = {
   },
   close: {
     eyebrow: '',
-    // The no-break space keeps "coming soon." on one line in the story's narrow copy column.
-    title: <>Free on desktop.<br />Tablet apps coming{'\u00A0'}soon.</>,
-    body: 'PatchScreen is free and open source on GitHub (early alpha). Free Mac, Windows, and Linux installers are on the way—plus optional $9.99 iPad and Android companion apps, with no subscription.',
-    meta: 'New synth profiles are being added · Request yours on GitHub',
+    title: 'Free and open source.',
+    body: 'PatchScreen is in early alpha. Download it for Mac today—Windows and Linux installers are on the way. No subscription, no cloud.',
+    meta: 'New synth profiles are being added · See the synth list for yours',
   },
 };

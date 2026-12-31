@@ -10,14 +10,15 @@
 
 ## 1. Simplified Site Architecture & Locked Positioning
 
-Keep the website simple and truthful: **free and open source on GitHub (`EricBintner/PatchScreen`, in early alpha), with free Mac, Windows, and Linux desktop installers coming soon, plus optional `$9.99` iPad and Android companion apps (no subscription, no cloud)**.
+Keep the website simple and truthful: **free and open source (early alpha), with a Mac download available today and Windows and Linux installers coming soon (no subscription, no cloud)**. The site names no price and links to no app store: the optional tablet companion apps (§4) are found in the stores, not advertised here. Browser mode on a tablet is a limited subset of the app and is not advertised either.
 
 | Route | Purpose | Notes |
 | :--- | :--- | :--- |
-| **`/`** | Single scroll-choreographed landing page | 5-stop pinned stage (`hero`, `screen`, `edit`, `recall`, `close`) showing how PatchScreen connects a classic synth over a MIDI cable, runs on a studio computer or spare laptop (or wirelessly on an iPad or tablet), edits patches visually, offers optional DAW recall, and links to GitHub with free desktop installers and optional `$9.99` tablet companion apps coming soon. |
+| **`/`** | Single scroll-choreographed landing page | 5-stop pinned stage (`hero`, `screen`, `edit`, `recall`, `close`) showing how PatchScreen connects a classic synth over a MIDI cable, runs on a studio computer or spare laptop (or wirelessly on an iPad or tablet), edits patches visually, offers optional DAW recall, and ends on three CTAs: `Download` · `How it connects` · `Synth List`. |
 
-- **Header (`64 px`):** `[B6 mark] PATCHSCREEN` left · desktop `Request a Synth` (`REQUEST_URL`) + `[GitHub]` (`https://github.com/EricBintner/PatchScreen`) right; mobile shows only `[B6 mark] PATCHSCREEN` and `[GitHub]`.
-- **Footer:** Compact single-row bar: `PatchScreen` left · `Synth Profiles` · `Request a Synth` · `GitHub` right.
+- **Header (`64 px`):** `[B6 mark] PATCHSCREEN` left · `Set Up` · desktop `Synth List` (`SYNTHS_URL`) · desktop `GitHub` · `[Download]` (`DOWNLOAD_URL`, the latest GitHub release) right; mobile shows only `[B6 mark] PATCHSCREEN`, `Set Up`, and `[Download]`.
+- **Footer:** Compact single-row bar: `PatchScreen` left · `Set Up` · `Synth List` · `Download` · `GitHub` right.
+- **CTAs:** `Download` (primary) · `How it connects` · `Synth List`. `Download` goes to the latest GitHub release until an on-site download page that detects the visitor's platform exists. `Synth List` goes to `SYNTHS.md` until an on-site page explaining how synth support works exists.
 - **Copy rule:** Plain sentences explaining how PatchScreen works, keeping `early alpha` only in the closing block and omitting spec jargon from customer copy.
 
 ---
@@ -28,11 +29,11 @@ Built later by lifting Applivation's `src/story/Story.jsx`, `Stage.jsx`, `stageE
 
 | Beat | Title / Hook Draft | What the Animated Screen *Shows* |
 | :-: | :--- | :--- |
-| **0 · `hero`** | *"A modern UI for your classic synth."*<br>Sub: *"Connect your synth to your computer with a MIDI cable and control the whole instrument on screen—no more paging through a tiny display."* | Split asymmetric layout: left-aligned headline, body, CTAs (`View on GitHub` · `Request a Synth`), and note (`Free and open source for Mac, Windows, and Linux. Optional $9.99 iPad and Android apps coming soon — no subscription.`) beside a photographic studio plate (`hero-setup.jpg`) on the right (hardware synth with **rear MIDI cables** routed off-frame + **100% cable-free iPad** on an aluminum stand). BrandMark stays in the Header. |
+| **0 · `hero`** | *"A modern UI for your classic synth."*<br>Sub: *"Connect your synth to your computer with a MIDI cable and control the whole instrument on screen—no more paging through a tiny display."* | Split asymmetric layout: left-aligned headline, body, CTAs (`Download` · `How it connects` · `Synth List`), and note (`Free and open source. Available for Mac today; Windows and Linux installers are on the way.`) beside a photographic studio plate (`hero-setup.jpg`) on the right (hardware synth with **rear MIDI cables** routed off-frame + **100% cable-free iPad** on an aluminum stand). BrandMark stays in the Header. |
 | **1 · `screen`** | *"Run it on your desk—or right on the synth."*<br>Sub: *"Use PatchScreen on your studio computer or a spare laptop. Want a hands-on display sitting on the keyboard? Open the same screen wirelessly on an iPad or tablet."* | Physical **Knob A** on the hardware synth rotates → the **optional wireless** iPad display (`#0C0F13`) responds at `60 fps`: crisp off-white/vermilion **filter curve** bends live while visual level bars track the turn. |
 | **2 · `edit`** | *"See the whole sound at once."*<br>Sub: *"Shape filters, envelopes, and modulation visually, and browse all your patches in one place. Turn a knob on the hardware or drag on screen—both stay in sync."* | Stage zooms into the control screen (`metal` skin): switches cleanly between `Controls` and `Envelope` cards with `Patch Library` / `Synced with Synth` footer. |
 | **3 · `recall`** | *"Save patches with your song."*<br>Sub: *"Drop the optional plugin onto a track in your DAW. Next time you open the project, your hardware synth jumps right back to the sound you used."* | Minimal DAW track strip (`Optional Plugin` / `PatchScreen`) docks beside the control screen; opening the project restores the patch automatically. |
-| **4 · `close`** | *"Free on desktop. Tablet apps coming soon."*<br>Sub: *"PatchScreen is free and open source on GitHub (early alpha). Free Mac, Windows, and Linux installers are on the way—plus optional $9.99 iPad and Android companion apps, with no subscription."* | Synth + wireless iPad pair settle right-of-center beside simple CTAs (`View on GitHub` · `Request a Synth`) and compact metadata (`New synth profiles are being added · Request yours on GitHub`). |
+| **4 · `close`** | *"Free and open source."*<br>Sub: *"PatchScreen is in early alpha. Download it for Mac today—Windows and Linux installers are on the way. No subscription, no cloud."* | Synth + wireless iPad pair settle right-of-center beside simple CTAs (`Download` · `How it connects` · `Synth List`) and compact metadata (`New synth profiles are being added · See the synth list for yours`). |
 
 ### Physical Cabling Rule (Applies to All Animation Beats)
 - **Synth rear panel:** Two black MIDI cables leave the rear of the synth toward the USB-MIDI interface / local computer.
