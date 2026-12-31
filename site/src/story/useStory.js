@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import gsap from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -23,8 +24,17 @@ const debugApplied = new Set();
  * `data-stop` on the root by ScrollTrigger's onUpdate, and handed to `stopListenerRef.current`
  * when the chapter has a backdrop (StoryBackdrop), which re-renders once per stop. `index` =
  * the chapter's position on the page: the bare debug params target index 0.
+ *
+ * A rebuild keeps the visitor's place. It takes the old pin away before the new one goes in, and
+ * for that moment the page is only as tall as the stage and whatever follows it, so the browser
+ * pulls the scroll back towards the top. The hook therefore remembers how far through the story
+ * the visitor is (`placeRef`) and each rebuilt trigger scrolls back to it as soon as it has
+ * measured itself, before anything is painted.
  */
 export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFit = 'line', stopListenerRef }) {
+  // The visitor's place in the story: the pin's progress (0–1) at the last real scroll. Null
+  // until the first trigger has measured itself.
+  const placeRef = useRef(null);
   useGSAP(
     () => {
       if (!stage.width || !stage.height) return;
@@ -114,12 +124,35 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
       };
       markStop(0, false);
 
+      // Until this build's trigger has measured itself and put the visitor back at their place,
+      // nothing it reports is where they are: it is not remembered and the backdrop is not told.
+      let settled = false;
+      const settle = (self) => {
+        if (settled) return;
+        // A trigger's first refresh can leave its progress at 0 until the next scroll.
+        self.update();
+        settled = true;
+        const place = placeRef.current;
+        const length = self.end - self.start;
+        if (place === null) {
+          placeRef.current = self.progress;
+        } else if (Math.abs(self.progress - place) * length >= 1) {
+          self.scroll(Math.round(self.start + place * length));
+          self.update();
+        }
+      };
+
+      // How far the story scrolls, fixed for this build. Were it read from the window at every
+      // refresh, ScrollTrigger's own refresh after a resize would stretch the story under a
+      // visitor who has not moved, and they would be at another stop until the rebuild caught up.
+      const scrollLength = Math.round(timeline.totalWeight * window.innerHeight);
+
       const tl = gsap.timeline({
         defaults: { ease: easeMove },
         scrollTrigger: {
           trigger: root,
           start: 'top top',
-          end: () => `+=${Math.round(timeline.totalWeight * window.innerHeight)}`,
+          end: `+=${scrollLength}`,
           pin: true,
           scrub: true,
           anticipatePin: 1,
@@ -128,8 +161,15 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
           // then counts for the later pins AND for the unpinned reveals between them. A per-index
           // negative priority would sort a pin after every default-priority trigger below it.
           refreshPriority: 0,
-          onUpdate: (self) => markStop(self.progress),
-          onRefresh: (self) => markStop(self.progress),
+          onUpdate: (self) => {
+            // A refresh moves the page under the visitor; only a scroll moves the visitor.
+            if (settled && !ScrollTrigger.isRefreshing) placeRef.current = self.progress;
+            markStop(self.progress, settled);
+          },
+          onRefresh: (self) => {
+            settle(self);
+            markStop(self.progress);
+          },
         },
       });
 
@@ -209,6 +249,11 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
 
       // A dummy tween at the end holds the final dwell (a timeline is as long as its last child).
       tl.to({}, { duration: 0.001 }, timeline.totalWeight - 0.001);
+
+      // A timeline's trigger measures itself a tick after it is made. A rebuild cannot wait that
+      // long: the page would be painted short and scrolled to the top first. The timeline is
+      // complete here, so measure now, which also puts the visitor back (`settle`).
+      if (placeRef.current !== null) tl.scrollTrigger.refresh();
 
       // First frame is posed — reveal the stage (it stays hidden until this
       // attribute lands so pre-JS paint never shows every stop stacked).
