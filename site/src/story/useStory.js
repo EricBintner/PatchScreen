@@ -20,10 +20,11 @@ const debugApplied = new Set();
  * choreography runs through `chapter.rest(ctx)` at the first stop, `chapter.entrance(ctx)` over
  * the leading `enter` segment when the first stop declares one, and `chapter.actions[i](ctx)`
  * per travel segment. React never re-renders on scroll — the current stop is written to
- * `data-stop` on the root by ScrollTrigger's onUpdate. `index` = the chapter's position on the
- * page: the bare debug params target index 0.
+ * `data-stop` on the root by ScrollTrigger's onUpdate, and handed to `stopListenerRef.current`
+ * when the chapter has a backdrop (StoryBackdrop), which re-renders once per stop. `index` =
+ * the chapter's position on the page: the bare debug params target index 0.
  */
-export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFit = 'line' }) {
+export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFit = 'line', stopListenerRef }) {
   useGSAP(
     () => {
       if (!stage.width || !stage.height) return;
@@ -97,6 +98,7 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
         if (idx === current) return;
         current = idx;
         root.setAttribute('data-stop', stops[idx].id);
+        stopListenerRef?.current?.(stops[idx].id);
         copies.forEach((el, i) => {
           el.setAttribute('aria-hidden', i === idx ? 'false' : 'true');
           el.style.pointerEvents = i === idx ? 'auto' : 'none';

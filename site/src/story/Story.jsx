@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import { Stage } from './Stage';
 import { StoryCopy } from './StoryCopy';
+import { StoryBackdrop } from './StoryBackdrop';
 import { useStory } from './useStory';
 import { useElementSize } from './useElementSize';
 import { useBlurCapable } from './useMediaQueries';
@@ -27,15 +28,20 @@ export function Story({ chapter, id, index = 0, headingLevel = 'h2', glow = 'def
   const fieldRef = useRef(null);
   const stage = useElementSize(fieldRef);
   const blurCapable = useBlurCapable();
-  useStory({ scope, chapter, stage, blurCapable, index, copyFit });
+  const stopListenerRef = useRef(null);
+  const orientation = orientationOf(stage);
+  useStory({ scope, chapter, stage, blurCapable, index, copyFit, stopListenerRef });
 
   return (
     <section id={id ?? chapter.id} ref={scope} data-stop={chapter.stops[0].id} data-story-stage aria-label={chapter.label} className="relative h-[100svh] overflow-hidden bg-canvas scroll-mt-[var(--header-h)]">
       <div ref={fieldRef} className="absolute inset-x-0 bottom-0 top-[var(--header-h)] mx-auto" style={{ maxWidth: STAGE_MAX_W, containerType: 'size' }}>
         {/* One grounding radial, as the hero has today. Static — never animated. */}
         <div className={GLOW[glow] ?? GLOW.default} />
+        {chapter.Backdrop && (
+          <StoryBackdrop chapter={chapter} stage={stage} orientation={orientation} listenerRef={stopListenerRef} />
+        )}
         <Stage chapter={chapter} />
-        <StoryCopy chapter={chapter} headingLevel={headingLevel} orientation={orientationOf(stage)} />
+        <StoryCopy chapter={chapter} headingLevel={headingLevel} orientation={orientation} />
       </div>
     </section>
   );

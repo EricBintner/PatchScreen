@@ -81,6 +81,9 @@
  * @property {string} [label]                 the pinned section's aria-label (default: id)
  * @property {Stop[]} stops
  * @property {Actor[]} actors
+ * @property {(props: { stopId: string, stage: { width: number, height: number }, orientation: false | 'portrait' | 'phone' }) => import('react').ReactNode} [Backdrop]
+ *   one component held on the pinned stage behind the copy for the whole chapter, re-rendered
+ *   once per stop (the landing's WebGL scene). A chapter with a backdrop may declare no actors.
  * @property {Object<string, CopyEntry>} copy  keyed by stop id
  * @property {Object<string, Slot | string>} [slots]  default: the landing's left / center / closing
  * @property {(ctx: object) => ((name: string, pose: Pose, stopIndex: number) => Pose)} [posed]
