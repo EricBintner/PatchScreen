@@ -1,20 +1,20 @@
 import { defineChapter } from '../chapter';
 import { STOPS } from './storyboard';
-import { ACTORS } from './actors';
 import { COPY_ENTRIES } from './copyEntries';
-import { posed, rest, placeholderMotion } from './actions';
+import { LandingScene } from './LandingScene';
 import { PANELS, stackedHead, stackedTail } from './panels';
 
-/** PatchScreen landing chapter: hero -> screen -> edit -> recall -> close. */
+/** PatchScreen landing chapter: hero -> sync -> edit -> second -> recall -> close, on one scene. */
 export const landing = defineChapter({
   id: 'landing',
   label: 'How PatchScreen works',
   stops: STOPS,
-  actors: ACTORS,
+  actors: [],
   copy: COPY_ENTRIES,
-  posed,
-  rest,
-  actions: [placeholderMotion],
+  slots: {
+    side: { at: 'landing-copy text-left items-start', align: 'items-start' },
+  },
+  Backdrop: LandingScene,
   panels: PANELS,
   stackedHead,
   stackedTail,

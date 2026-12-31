@@ -5,8 +5,9 @@ import { ClosingBlock } from './ClosingBlock';
 
 export const COPY_ENTRIES = {
   hero: { frame: (stop) => <HeroColumn stop={stop} /> },
-  screen: COPY.screen,
+  sync: COPY.sync,
   edit: COPY.edit,
+  second: COPY.second,
   recall: COPY.recall,
-  close: { render: () => <ClosingBlock /> },
+  close: { render: () => <ClosingBlock align="start" /> },
 };

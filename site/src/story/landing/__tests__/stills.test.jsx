@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LANDING_STOP_IDS } from '../landingPose.js';
 import { StopStill } from '../StopStill.jsx';
+import { PANELS, stackedHead } from '../panels.jsx';
+import { COPY } from '../copy.jsx';
 
 const still = (stopId) => renderToStaticMarkup(<StopStill stopId={stopId} />);
 
@@ -37,5 +39,30 @@ describe('landing stills', () => {
 
   it('draws the landing stills bare', () => {
     expect(still('hero')).not.toContain('bg-canvas');
+  });
+});
+
+describe('the stacked landing page', () => {
+  it('opens on the headline and the hero still, with no photo and no canvas', () => {
+    const html = renderToStaticMarkup(stackedHead());
+    expect(html).toContain('<h1');
+    expect(html).toContain('A dedicated screen for your classic synth.');
+    expect(html).toContain('data-cell="one-synth:idea"');
+    expect(html).toContain('How it connects');
+    expect(html).not.toContain('hero-setup.jpg');
+    expect(html).not.toContain('<canvas');
+  });
+
+  it('has one panel per middle stop, each with its copy and its still', () => {
+    expect(PANELS.map((p) => p.id)).toEqual(['sync', 'edit', 'second', 'recall']);
+    for (const panel of PANELS) {
+      expect(panel.title).toBe(COPY[panel.id].title);
+      expect(panel.body).toBe(COPY[panel.id].body);
+      expect(renderToStaticMarkup(panel.render())).toContain('<svg');
+    }
+  });
+
+  it('says the DAW is optional', () => {
+    expect(COPY.recall.body).toContain('no DAW needed');
   });
 });

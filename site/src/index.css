@@ -102,36 +102,35 @@
   line-height: 1.04;
 }
 
-/* Split hero frame: left-aligned column on landscape, top gutter-aligned stack on portrait/phone */
-.hero-frame {
+/* Landing stage: a copy column and the scene region share the pinned field (a size container).
+   Landscape: copy on the left 40%, scene on the right 60%. A portrait-shaped field below the
+   1440 cap (stageEngine isPortrait): copy on top, scene in the lower 58%. */
+.landing-copy {
   --story-gutter: max(calc(max(0px, (100cqw - 80rem) / 2) + 1.5rem), 3.75rem);
   left: var(--story-gutter);
   top: 50%;
   transform: translateY(-50%);
-  width: min(41%, 33rem);
+  width: min(calc(40% - var(--story-gutter) - 1rem), 30rem);
+}
+.landing-scene {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 60%;
 }
 @container (max-width: 1439.98px) and (not (min-aspect-ratio: 1/1)) {
-  .hero-frame {
-    left: var(--story-gutter);
+  .landing-copy {
     right: var(--story-gutter);
+    top: 21%;
     width: auto;
     max-width: 36rem;
   }
-}
-@media (max-width: 639.98px) {
-  .hero-frame {
-    --story-gutter: 1.5rem;
+  .landing-scene {
+    top: 42%;
+    left: 0;
+    width: 100%;
   }
-}
-
-/* Subtle machined aluminum plate framing the photographic hero setup */
-.hero-photo-frame {
-  border: 1px solid rgba(115, 123, 135, 0.52);
-  background-color: var(--color-raised);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    0 20px 48px -22px rgba(30, 34, 40, 0.24),
-    0 2px 8px rgba(30, 34, 40, 0.08);
 }
 
 .closing-headline {
