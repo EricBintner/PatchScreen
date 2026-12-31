@@ -19,10 +19,10 @@ import { StackedChapter as Stacked } from '../story/StackedChapter';
  *   - `[data-prerender-stacked]` — the real stacked chapter, shown everywhere else; its
  *     `.stacked-panel`s start hidden exactly as the chapter's own enter tween will hide them.
  *
- * The panels' mockups (`panel.render()`) are left out: they sit inside each panel's fixed 4:3
+ * The panels' pictures (`panel.render()`) are left out: they sit inside each panel's fixed 4:3
  * box, so the page keeps its full height without them, and they are hidden until the enter
- * tween anyway — on the features page they were 180 kB of markup the browser would parse and
- * never paint. The stacked head (the landing's hero) and tail (the pricing block) render whole.
+ * tween anyway. The stacked head (the landing's hero, with its still drawing) and tail (the
+ * closing block) render whole.
  *
  * React's `createRoot` replaces all of this on its first commit, so nothing here outlives JS.
  */

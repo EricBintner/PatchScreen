@@ -11,6 +11,7 @@ import {
   Line,
   LineBasicMaterial,
   Mesh,
+  MeshBasicMaterial,
   PlaneGeometry,
   RingGeometry,
   Shape,
@@ -2118,6 +2119,27 @@ function buildComputerActor(sharedUniforms) {
   laptopReadout.group.position.set(0, lidH / 2 + 0.01, 0.002);
   lidPivot.add(laptopReadout.group);
 
+  // The real app, shown over the drawn panel when a pose asks for it (the landing page).
+  // It is not a flat fill, so applyActorOpacity leaves its depthWrite off; update() owns its
+  // opacity. It sits in front of every screen mark (z 0.02 against their 0.013 at most).
+  const appScreenMat = new MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  appScreenMat.userData.baseOpacity = 0;
+  const appScreen = new Mesh(new PlaneGeometry(1.44, 0.86), appScreenMat);
+  appScreen.name = 'laptopAppScreen';
+  appScreen.position.set(0, lidH / 2 + 0.01, 0.02);
+  appScreen.renderOrder = 8;
+  appScreen.visible = false;
+  lidPivot.add(appScreen);
+
   // Small side USB port marks (-X: usb & ctrlIn1, +X: virtualPort & ctrlIn2)
   for (const [px, pz] of [
     [-baseW / 2 - 0.005, 0.05],
@@ -2245,12 +2267,20 @@ function buildComputerActor(sharedUniforms) {
       else laptopGroup.visible = false;
     },
     getOpacity: () => currentOpacity,
+    setAppScreenTexture(texture) {
+      appScreenMat.map = texture;
+      appScreenMat.needsUpdate = true;
+    },
     update(time, state) {
       const active = Boolean(state.screenActive);
       const syncing = Boolean(state.knobSyncActive);
       laptopReadout.update(time, { active, syncing });
       scrMat.color.set(active ? PALETTE.oled : '#2A3039');
       compactLedMat.color.set(active || syncing ? PALETTE.accent : PALETTE.inkSecondary);
+      const shown = appScreenMat.map ? Math.max(0, Math.min(1, state.appScreen ?? 0)) : 0;
+      appScreenMat.userData.baseOpacity = shown;
+      appScreenMat.opacity = shown * currentOpacity;
+      appScreen.visible = shown > 0.004;
     },
   };
 }

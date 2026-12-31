@@ -3,20 +3,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveScenePose } from '../../sceneState.js';
 import { createSetupEngine } from '../createSetupEngine.js';
 
-// jsdom has no WebGL: swap the renderer for one that only remembers the camera it was handed.
-const gl = vi.hoisted(() => ({ camera: null }));
+// jsdom has no WebGL: swap the renderer for one that only remembers what it was handed, and the
+// texture loader for one that answers at once.
+const gl = vi.hoisted(() => ({ camera: null, scene: null, loads: [] }));
 vi.mock('three', async (importOriginal) => {
   const actual = await importOriginal();
   class WebGLRenderer {
     setClearColor() {}
     setPixelRatio() {}
     setSize() {}
-    render(_scene, camera) {
+    render(scene, camera) {
+      gl.scene = scene;
       gl.camera = camera;
     }
     dispose() {}
   }
-  return { ...actual, WebGLRenderer };
+  class TextureLoader {
+    load(url, onLoad) {
+      gl.loads.push(url);
+      const texture = new actual.Texture();
+      onLoad?.(texture);
+      return texture;
+    }
+  }
+  return { ...actual, WebGLRenderer, TextureLoader };
 });
 
 const RAD2DEG = 180 / Math.PI;
@@ -124,5 +134,97 @@ describe('setup engine camera', () => {
     seekTweens(1);
     renderFrame();
     expect(cameraAngles(flat).azimuthDeg).toBeCloseTo(rest.azimuthDeg, 4);
+  });
+});
+
+describe('setup engine app screen and activity', () => {
+  let engine;
+  let getContext;
+
+  const flat = resolveScenePose({ sectionId: 'one-synth', detailLevel: 'idea' });
+  const withApp = { ...flat, screens: { computer: 'app' } };
+  const appScreen = () => gl.scene.getObjectByName('laptopAppScreen');
+
+  function mount() {
+    engine = createSetupEngine({ canvas: document.createElement('canvas'), reducedMotion: true });
+    engine.resize(800, 450, 1);
+    return engine;
+  }
+
+  beforeEach(() => {
+    gl.camera = null;
+    gl.scene = null;
+    gl.loads = [];
+    const ctx = new Proxy({}, { get: (target, key) => target[key] ?? (() => {}) });
+    getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+  });
+
+  afterEach(() => {
+    engine?.dispose();
+    engine = null;
+    getContext.mockRestore();
+  });
+
+  it('shows the app image on the laptop only while the pose asks for it', () => {
+    mount();
+    engine.loadAppScreen('/app-screen.webp');
+    engine.loadAppScreen('/app-screen.webp');
+    expect(gl.loads).toEqual(['/app-screen.webp']);
+
+    engine.setPose(flat, { immediate: true });
+    expect(appScreen().visible).toBe(false);
+    expect(appScreen().material.opacity).toBe(0);
+
+    engine.setPose(withApp, { immediate: true });
+    expect(appScreen().visible).toBe(true);
+    expect(appScreen().material.opacity).toBe(1);
+    expect(appScreen().material.map).not.toBeNull();
+
+    engine.setPose(flat, { immediate: true });
+    expect(appScreen().visible).toBe(false);
+  });
+
+  it('fades the app image in when it arrives, instead of showing it in one frame', () => {
+    engine = createSetupEngine({ canvas: document.createElement('canvas'), reducedMotion: false });
+    engine.resize(800, 450, 1);
+    engine.loadAppScreen('/app-screen.webp');
+
+    engine.setPose(withApp, { immediate: true });
+    expect(appScreen().material.opacity).toBe(0);
+
+    seekTweens(0.5);
+    engine.setPose(withApp, { immediate: true });
+    expect(appScreen().material.opacity).toBeGreaterThan(0);
+    expect(appScreen().material.opacity).toBeLessThan(1);
+
+    seekTweens(1);
+    engine.setPose(withApp, { immediate: true });
+    expect(appScreen().material.opacity).toBe(1);
+  });
+
+  it('keeps the drawn panel when no image has loaded', () => {
+    mount();
+    engine.setPose(withApp, { immediate: true });
+    expect(appScreen().visible).toBe(false);
+    expect(appScreen().material.opacity).toBe(0);
+  });
+
+  it('stops asking for frames while inactive and asks again on return', () => {
+    mount();
+    engine.setPose(flat, { immediate: true });
+    const raf = vi.spyOn(globalThis, 'requestAnimationFrame');
+    const caf = vi.spyOn(globalThis, 'cancelAnimationFrame');
+
+    engine.setActive(false);
+    engine.setActive(false);
+    expect(caf).toHaveBeenCalledTimes(1);
+    expect(raf).not.toHaveBeenCalled();
+
+    engine.setActive(true);
+    engine.setActive(true);
+    expect(raf).toHaveBeenCalledTimes(1);
+
+    raf.mockRestore();
+    caf.mockRestore();
   });
 });

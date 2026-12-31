@@ -81,8 +81,11 @@
  * @property {string} [label]                 the pinned section's aria-label (default: id)
  * @property {Stop[]} stops
  * @property {Actor[]} actors
+ * @property {(props: { stopId: string, stage: { width: number, height: number }, orientation: false | 'portrait' | 'phone' }) => import('react').ReactNode} [Backdrop]
+ *   one component held on the pinned stage behind the copy for the whole chapter, re-rendered
+ *   once per stop (the landing's WebGL scene). A chapter with a backdrop may declare no actors.
  * @property {Object<string, CopyEntry>} copy  keyed by stop id
- * @property {Object<string, Slot | string>} [slots]  default: the landing's left / center / closing
+ * @property {Object<string, Slot | string>} [slots]  default: DEFAULT_SLOTS (left / center / closing)
  * @property {(ctx: object) => ((name: string, pose: Pose, stopIndex: number) => Pose)} [posed]
  *   called once per build with `{ q, root, stage }`; returns a per-pose mapper (the landing
  *   measures its hero column here)
@@ -108,8 +111,9 @@
 // story field's own edge, so a copy column's edge lands on the wordmark's at every width (the
 // field is min(viewport, 1440) centred; the header's content box min(viewport, 1280) centred).
 // In CSS as `.story-gutter-l` / `.story-gutter-r` (index.css, via `cqw` — the field is a size
-// container); in px for the tests via `gutterPx(fieldWidth)`. The landing's DEFAULT_SLOTS keep
-// `left-[5%]` (its byte-identical gate); the features page's chapters use GUTTER.
+// container); in px for the tests via `gutterPx(fieldWidth)`. DEFAULT_SLOTS keep `left-[5%]`;
+// a chapter that wants the header's gutter uses GUTTER. (The landing declares its own slot,
+// `.landing-copy` in index.css.)
 export const HEADER_CONTENT_W = 1280;
 export const HEADER_GUTTER_PX = 24;
 // The copy never sits left of the word "Applivation": the mark (28 px) + its gap (8) inside the

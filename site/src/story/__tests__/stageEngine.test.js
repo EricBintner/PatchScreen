@@ -5,7 +5,8 @@ import {
   isPortrait, stopActors, copySlot, COPY_TRAVEL, COPY_TRAVEL_PORTRAIT, portraitLayout, portraitStopLayout, portraitStopActors, PORTRAIT_STACK,
   orientationOf, PHONE_MAX_W, STAGE_MAX_W, portraitCopyCentre,
 } from '../stageEngine';
-import { STOPS, NATIVE } from '../landing/storyboard';
+import { STOPS } from '../landing/storyboard';
+import { LANDING_STOP_IDS } from '../landing/landingPose';
 
 const stage = { width: 1000, height: 800 };
 
@@ -190,34 +191,18 @@ describe('fadeWindow / windowTimes', () => {
 });
 
 describe('STOPS (storyboard sanity)', () => {
-  const actors = Object.keys(STOPS[0].actors).sort();
-  it('every stop poses the same actor set with valid poses', () => {
-    for (const stop of STOPS) {
-      expect(Object.keys(stop.actors).sort()).toEqual(actors);
-      for (const [name, pose] of Object.entries(stop.actors)) {
-        expect(NATIVE[name]).toBeDefined();
-        expect(pose.w).toBeGreaterThan(0);
-        expect(pose.opacity).toBeGreaterThanOrEqual(0);
-        expect(pose.opacity).toBeLessThanOrEqual(1);
-      }
-    }
+  it('tells the story in order: hero -> sync -> edit -> second -> recall -> close', () => {
+    expect(STOPS.map((s) => s.id)).toEqual(['hero', 'sync', 'edit', 'second', 'recall', 'close']);
   });
-  it('screens name real layers and the first stop shows the heroPhoto only', () => {
-    const tabletLayers = ['live', 'edit', 'recall'];
-    for (const stop of STOPS) {
-      expect(tabletLayers).toContain(stop.actors.tablet.screen);
-    }
-    expect(STOPS[0].actors.tablet.opacity).toBe(0);
-    expect(STOPS[0].actors.synth.opacity).toBe(0);
-    expect(STOPS[0].actors.daw.opacity).toBe(0);
-    expect(STOPS[0].actors.heroPhoto.opacity).toBe(1);
+  it('has a scene pose for every stop', () => {
+    expect(STOPS.map((s) => s.id)).toEqual([...LANDING_STOP_IDS]);
   });
-  it('tells the story in order: screen -> edit -> recall -> close', () => {
-    const ids = STOPS.map((s) => s.id);
-    expect(ids).toEqual(['hero', 'screen', 'edit', 'recall', 'close']);
-    expect(STOPS.find((s) => s.id === 'recall').actors.daw.opacity).toBe(1);
-    expect(STOPS.find((s) => s.id === 'close').actors.tablet.opacity).toBe(1);
-    expect(STOPS.find((s) => s.id === 'close').actors.synth.opacity).toBe(1);
+  it('poses no actors and declares no orientation blocks: the scene is one backdrop', () => {
+    for (const stop of STOPS) {
+      expect(stop.actors).toEqual({});
+      expect(stop.portrait).toBeUndefined();
+      expect(stop.phone).toBeUndefined();
+    }
   });
 });
 

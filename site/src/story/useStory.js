@@ -20,10 +20,11 @@ const debugApplied = new Set();
  * choreography runs through `chapter.rest(ctx)` at the first stop, `chapter.entrance(ctx)` over
  * the leading `enter` segment when the first stop declares one, and `chapter.actions[i](ctx)`
  * per travel segment. React never re-renders on scroll — the current stop is written to
- * `data-stop` on the root by ScrollTrigger's onUpdate. `index` = the chapter's position on the
- * page: the bare debug params target index 0.
+ * `data-stop` on the root by ScrollTrigger's onUpdate, and handed to `stopListenerRef.current`
+ * when the chapter has a backdrop (StoryBackdrop), which re-renders once per stop. `index` =
+ * the chapter's position on the page: the bare debug params target index 0.
  */
-export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFit = 'line' }) {
+export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFit = 'line', stopListenerRef }) {
   useGSAP(
     () => {
       if (!stage.width || !stage.height) return;
@@ -40,7 +41,7 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
       const copyEl = (id) => q(`[data-copy="${id}"]`)[0];
       const windowOf = (stop, key) => stop.windows?.[key] ?? WINDOWS[key];
 
-      // A chapter may resolve poses per build (the landing measures its hero column). On a
+      // A chapter may resolve poses per build (to measure its copy column, say). On a
       // portrait field a stop's `portrait` overrides merge over its poses first and the stack
       // template sets every host's y (portraitStopActors) — geometry only; every other read of a
       // stop below is orientation-blind.
@@ -92,8 +93,17 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
 
       // The current stop, written to the DOM — never React state.
       let current = -1;
-      const markStop = (progress) => {
+      let notified = null;
+      // `report` is false for the build's own first call: a rebuild (a resize) starts at stop 0
+      // before ScrollTrigger says where the page really is, and the backdrop must not be sent
+      // back to the first stop and forward again. It is told only what ScrollTrigger reports.
+      const markStop = (progress, report = true) => {
         const idx = stopAt(progress, timeline);
+        const listener = stopListenerRef?.current;
+        if (report && listener && notified !== stops[idx].id) {
+          notified = stops[idx].id;
+          listener(notified);
+        }
         if (idx === current) return;
         current = idx;
         root.setAttribute('data-stop', stops[idx].id);
@@ -102,7 +112,7 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
           el.style.pointerEvents = i === idx ? 'auto' : 'none';
         });
       };
-      markStop(0);
+      markStop(0, false);
 
       const tl = gsap.timeline({
         defaults: { ease: easeMove },
@@ -119,6 +129,7 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
           // negative priority would sort a pin after every default-priority trigger below it.
           refreshPriority: 0,
           onUpdate: (self) => markStop(self.progress),
+          onRefresh: (self) => markStop(self.progress),
         },
       });
 

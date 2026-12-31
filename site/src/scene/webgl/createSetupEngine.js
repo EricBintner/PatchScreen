@@ -4,10 +4,11 @@ import {
   PerspectiveCamera,
   SRGBColorSpace,
   Scene,
+  TextureLoader,
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { computeBlendedProjectionMatrix } from '../sceneState.js';
+import { computeBlendedProjectionMatrix, effectiveFrustumHeight } from '../sceneState.js';
 import { ACTOR_IDS, createActors } from './actors.js';
 import { CABLE_IDS, createCables, createDraftingGrid } from './cables.js';
 import { createSharedLineUniforms, disposeSubtree } from './materials.js';
@@ -97,6 +98,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
   const miscState = {
     gridOpacity: 0,
     wifiOpacity: 0,
+    appScreen: 0,
     screenActive: false,
     badAdapterVisible: false,
     knobSyncActive: false,
@@ -118,18 +120,18 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
   let elapsed = 0;
   let needsRender = true;
   let lastAnchorSig = '';
+  let active = true;
+  let appScreenRequested = false;
+  // 0 until the app picture has arrived, then eased to 1, so it fades in over the drawn panel
+  // instead of appearing in one frame. Kept apart from miscState, whose tweens each pose restarts.
+  const appScreenLoad = { value: 0 };
 
   const tmpVec = new Vector3();
   const tmpTarget = new Vector3();
 
+  // The rule lives in sceneState.js: the landing's poses need it to know what a view will show.
   function getEffectiveFrustumHeight(baseHeight, aspect) {
-    // Use a tighter threshold for overhead layouts so diagrams fill mobile/split panes cleanly;
-    // keep 1.65 for 3/4 and 3D detail views so wide hardware rigs never clip horizontally.
-    const minAspect = miscState.isOverhead ? 1.28 : 1.65;
-    if (aspect < minAspect) {
-      return baseHeight * (minAspect / Math.max(aspect, 0.55));
-    }
-    return baseHeight;
+    return effectiveFrustumHeight(baseHeight, aspect, miscState.isOverhead);
   }
 
   function applyCamera() {
@@ -251,6 +253,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       knobSyncActive: miscState.knobSyncActive,
       synth2KnobSyncActive: miscState.synth2KnobSyncActive,
       keys2Active: miscState.keys2Active,
+      appScreen: miscState.appScreen * appScreenLoad.value,
       usbActive: cableTweens.usb.opacity > 0.25 && cableTweens.usb.progress > 0.2,
       dinOutToInActive:
         cableTweens.dinOutToIn.opacity > 0.25 && cableTweens.dinOutToIn.progress > 0.2,
@@ -315,7 +318,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
   }
 
   function tick(now) {
-    if (disposed) return;
+    if (disposed || !active) return;
     rafId = requestAnimationFrame(tick);
 
     if (document.hidden) {
@@ -464,15 +467,18 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
       }
     }
 
-    // Drafting grid & Wi-Fi opacity
+    // Drafting grid, Wi-Fi and the laptop's app screen
+    const appScreenTarget = pose.screens?.computer === 'app' ? 1 : 0;
     gsap.killTweensOf(miscState);
     if (snap) {
       miscState.gridOpacity = pose.gridOpacity ?? 0;
       miscState.wifiOpacity = pose.wifiLink?.active ? 1 : 0;
+      miscState.appScreen = appScreenTarget;
     } else {
       gsap.to(miscState, {
         gridOpacity: pose.gridOpacity ?? 0,
         wifiOpacity: pose.wifiLink?.active ? 1 : 0,
+        appScreen: appScreenTarget,
         duration: dur * 0.9,
         ease: 'power2.inOut',
         onUpdate: markRender,
@@ -524,6 +530,49 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     }
   }
 
+  /** Fetches the picture the laptop shows when a pose sets `screens.computer` to `'app'`. */
+  function loadAppScreen(url) {
+    if (disposed || appScreenRequested || !url) return;
+    appScreenRequested = true;
+    new TextureLoader().load(url, (texture) => {
+      if (disposed) {
+        texture.dispose();
+        return;
+      }
+      texture.colorSpace = SRGBColorSpace;
+      texture.anisotropy = renderer.capabilities?.getMaxAnisotropy?.() ?? 1;
+      actors.computer.setAppScreenTexture(texture);
+      if (reducedMotion) {
+        appScreenLoad.value = 1;
+      } else {
+        gsap.to(appScreenLoad, {
+          value: 1,
+          duration: 0.4,
+          ease: 'power2.out',
+          onUpdate: () => {
+            needsRender = true;
+          },
+        });
+      }
+      needsRender = true;
+    });
+  }
+
+  /** Stops the frame loop while the stage is off screen; one fresh frame is drawn on return. */
+  function setActive(next) {
+    const on = Boolean(next);
+    if (disposed || on === active) return;
+    active = on;
+    if (active) {
+      lastFrameTime = performance.now();
+      needsRender = true;
+      rafId = requestAnimationFrame(tick);
+    } else if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+
   const handleVisibility = () => {
     if (!document.hidden && !disposed) {
       lastFrameTime = performance.now();
@@ -543,6 +592,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     gsap.killTweensOf(camState);
     gsap.killTweensOf(orbitState);
     gsap.killTweensOf(miscState);
+    gsap.killTweensOf(appScreenLoad);
     for (const id of ACTOR_IDS) gsap.killTweensOf(actorTweens[id]);
     for (const id of CABLE_IDS) gsap.killTweensOf(cableTweens[id]);
 
@@ -555,6 +605,8 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     setPose,
     setOrbitOffset,
     resize,
+    loadAppScreen,
+    setActive,
     dispose,
   };
 }

@@ -129,13 +129,12 @@ describe('headingLevel', () => {
     expect(h3).not.toContain('<h2');
   });
   it('the landing keeps h2 on every stop and panel title', () => {
-    // The closing pricing block needs the pricing provider; it renders its own markup (no stop title) so it is stubbed out here.
+    // The closing block renders its own markup (no stop title), so it is stubbed out here.
     const story = renderToStaticMarkup(h(StoryCopy, { chapter: { ...landing, copy: { ...landing.copy, close: { render: () => null } } } }));
-    expect(story.match(/<h2 /g)?.length).toBe(3); // vault · review · fill (hero is a frame, close a render)
+    expect(story.match(/<h2 /g)?.length).toBe(4); // sync · edit · second · recall (hero is a frame, close a render)
     expect(story).not.toContain('<h3');
     const stacked = renderToStaticMarkup(h(StackedChapter, { chapter: { ...landing, stackedTail: undefined } }));
-    // The mockups inside the panels carry their own headings; count the panel titles by their class.
-    expect(stacked.split('<h2 class="text-3xl font-semibold tracking-display leading-[1.1] text-ink mb-3 text-balance">').length - 1).toBe(3);
+    expect(stacked.split('<h2 class="text-3xl font-semibold tracking-display leading-[1.1] text-ink mb-3 text-balance">').length - 1).toBe(4);
     expect(stacked).not.toContain('<h3 class="text-3xl font-semibold');
   });
 });
@@ -260,17 +259,17 @@ describe('storyboardLint', () => {
 });
 
 describe('the landing chapter', () => {
-  it('declares its actors, copy, actions and panels', () => {
+  it('declares its stops, copy, backdrop and panels, and no actors', () => {
     expect(landing.id).toBe('landing');
-    expect(landing.actors.map((a) => a.name)).toEqual(['heroPhoto', 'tablet', 'synth', 'daw']);
-    expect(landing.actors.some((a) => a.satellite)).toBe(false);
-    expect(landing.stops.map((s) => s.id)).toEqual(['hero', 'screen', 'edit', 'recall', 'close']);
-    expect(Object.keys(landing.copy).sort()).toEqual(['close', 'edit', 'hero', 'recall', 'screen']);
+    expect(landing.actors).toEqual([]);
+    expect(landing.actions).toEqual([]);
+    expect(typeof landing.Backdrop).toBe('function');
+    expect(landing.stops.map((s) => s.id)).toEqual(['hero', 'sync', 'edit', 'second', 'recall', 'close']);
+    expect(Object.keys(landing.copy).sort()).toEqual(['close', 'edit', 'hero', 'recall', 'second', 'sync']);
     expect(typeof landing.copy.hero.frame).toBe('function');
     expect(typeof landing.copy.close.render).toBe('function');
-    expect(landing.actions).toHaveLength(1);
-    expect(landing.panels.map((p) => p.id)).toEqual(['screen', 'edit', 'recall']);
-    expect(typeof landing.posed).toBe('function');
+    expect(Object.keys(landing.slots)).toEqual(['side']);
+    expect(landing.panels.map((p) => p.id)).toEqual(['sync', 'edit', 'second', 'recall']);
   });
 });
 

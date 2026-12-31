@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { DETAIL_LEVELS, SECTIONS } from '../sections.js';
+import { DETAIL_LEVELS, SECTIONS } from '../../scene/sections.js';
 import { SetupGuide } from '../SetupGuide.jsx';
 
 describe('SetupGuide (server render)', () => {

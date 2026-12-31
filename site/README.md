@@ -6,8 +6,8 @@ All copy and links match the actual `v0.1 Alpha` repo state ([`../docs/CUSTOMER-
 
 ## Routes (Vite MPA)
 
-- **`/` (`index.html`)** — 5-stop pinned scroll story (`hero`, `screen`, `edit`, `recall`, `close`) linking directly to `/setup/`, GitHub (`EricBintner/PatchScreen`), `SYNTHS.md`, Synth Requests, and `SPEC.md`. Loads **0 KB** of WebGL.
-- **`/setup/` (`setup/index.html`)** — One World B WebGL stage (`three@0.188.0`, dynamically imported only on `/setup/`) that says one thing: PatchScreen is a dedicated screen for your synth. It has exactly two controls:
+- **`/` (`index.html`)** — 6-stop pinned scroll story (`hero`, `sync`, `edit`, `second`, `recall`, `close`) told on one World B WebGL scene, the same one `/setup/` uses. The scene stays on stage while the copy changes beside it; the laptop shows the real app at `edit`. three.js is fetched only after first paint, and never on screens under 744px wide or with reduced motion, which get the same story as still drawings. Links to `/setup/`, GitHub (`EricBintner/PatchScreen`) and Synth Requests. Design: [`../docs/LANDING-SCENE-DESIGN.md`](../docs/LANDING-SCENE-DESIGN.md).
+- **`/setup/` (`setup/index.html`)** — One World B WebGL stage (`three@0.188.0`, dynamically imported) that says one thing: PatchScreen is a dedicated screen for your synth. It has exactly two controls:
   - **Scenario** (bottom): `One synth` · `Two synths` · `With a DAW`. Picks the rig.
   - **Detail** (top-left): `The idea` · `How it connects` · `In your studio`. Picks how much of the studio is drawn. Drag-to-rotate is available only at `How it connects`; a vertical swipe on a touch screen still scrolls the page.
   - Each synth and its screen share one colour. Every cable is thin graphite. The DAW, speakers and controller keys are 50% ghosts, and nothing ever attaches to the tablet. Inline SVG fallbacks cover SSR prerendering, `prefers-reduced-motion`, and no-WebGL environments.
@@ -17,22 +17,33 @@ All copy and links match the actual `v0.1 Alpha` repo state ([`../docs/CUSTOMER-
 
 For **external reviewer context** (founder intentions, creative rules, and review scope), read **[`../docs/SETUP-PAGE-HANDOFF.md`](../docs/SETUP-PAGE-HANDOFF.md)**. For the full 7-phase evolution, visual grammar, projection-blend math, QA lessons, and **`/how-to/`** roadmap, see **[`../docs/SETUP-AND-HOWTO-WEBGL-PLAN.md`](../docs/SETUP-AND-HOWTO-WEBGL-PLAN.md)**.
 
-## Setup Stage Module Structure (`src/setup/`)
+## Scene Module Structure (`src/scene/`, `src/setup/`, `src/story/landing/`)
 
 ```text
-src/setup/
+src/scene/                     # Shared by / and /setup/
 ├── sections.js                # ACTOR_IDS, CABLE_IDS, 3 SECTIONS, 3 DETAIL_LEVELS, chip LABELS
 ├── sceneState.js              # Pure resolveScenePose(sectionId, detailLevel, orbitActive, spread)
-├── orbitGesture.js            # Pure drag-start classifier: wait, page scroll, or orbit
-├── SetupGuide.jsx             # Split stage, Scenario + Detail controls, copy, CTA
-├── SetupCanvas.jsx            # Lazy Three.js wrapper, drag-to-rotate at "How it connects", DOM chip pool
-├── SetupStaticFallback.jsx    # SVG version of the same nine cells
+├── SceneCanvas.jsx            # Lazy Three.js wrapper: engine lifecycle, canvas, DOM chip pool
+├── SceneStaticFallback.jsx    # SVG version of the nine cells (`bare`, `wifi` for the landing)
 ├── webgl/
 │   ├── materials.js           # World B PALETTE, HLR fills, thick edges & hull/cable shaders
-│   ├── actors.js              # Procedural actors, two-line LCD readout, panel readout
+│   ├── actors.js              # Procedural actors, two-line LCD readout, panel readout, app screen
 │   ├── cables.js              # Cable specs and CatmullRom routes, Wi-Fi arcs
-│   └── createSetupEngine.js   # GSAP tweens, anchor projection, aspect auto-fit & dispose()
-└── __tests__/                 # Model, fallback, canvas and page tests (webgl/__tests__/ for cables, readouts and the engine)
+│   └── createSetupEngine.js   # GSAP tweens, anchor projection, loadAppScreen, setActive, dispose
+└── __tests__/                 # Model, fallback and canvas tests (webgl/__tests__/ for the engine)
+
+src/setup/                     # /setup/ only
+├── orbitGesture.js            # Pure drag-start classifier: wait, page scroll, or orbit
+├── SetupGuide.jsx             # Split stage, Scenario + Detail controls, copy, CTA
+└── SetupCanvas.jsx            # SceneCanvas plus drag-to-rotate at "How it connects"
+
+src/story/landing/             # / only
+├── storyboard.js              # 6 stops: pacing and copy slot
+├── landingPose.js             # Pure resolveLandingPose(stopId, spread, aspect): a setup cell + camera
+├── LandingScene.jsx           # The chapter's backdrop: SceneCanvas in the scene region
+├── StopStill.jsx              # Still drawing per stop (stacked page, pre-WebGL, no-WebGL)
+├── AppScreenStill.jsx         # The edit stop's still: the app picture in a drawn laptop
+└── copy.jsx, copyEntries.jsx, HeroColumn.jsx, ClosingBlock.jsx, panels.jsx, chapter.js
 ```
 
 ## Commands
@@ -53,7 +64,15 @@ Deploys run via [`.github/workflows/deploy-site.yml`](../.github/workflows/deplo
 ## Where to Swap Assets Later
 
 - **Final logo SVG:** `src/components/BrandMark.jsx` and `public/favicon.svg` (currently dotless `B6` placeholder).
-- **Landing screen animations / mockups:** `src/story/landing/mockups.jsx` and `src/story/landing/actions.js`.
+- **Landing scene framing:** `src/story/landing/landingPose.js` (camera per stop) and `.landing-copy` / `.landing-scene` in `src/index.css` (where copy and scene sit).
+- **App picture on the laptop (`public/app-screen.webp`):** a 1600 × 956 capture of the app's demo mode. To retake it, serve `../ui/` on a free port, then:
+
+  ```zsh
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --hide-scrollbars \
+    --window-size=1280,765 --force-device-scale-factor=1.25 --virtual-time-budget=6000 \
+    --screenshot=/tmp/app-screen.png "http://127.0.0.1:<port>/shell/?demo=1"
+  cwebp -q 88 /tmp/app-screen.png -o public/app-screen.webp
+  ```
 - **Landing copy:** `src/story/landing/copy.jsx` and `src/story/landing/ClosingBlock.jsx`.
-- **Setup stage copy, poses & future `/how-to/` recipes:** `src/setup/sections.js`, `src/setup/sceneState.js`, and [`../docs/SETUP-AND-HOWTO-WEBGL-PLAN.md`](../docs/SETUP-AND-HOWTO-WEBGL-PLAN.md).
+- **Setup stage copy, poses & future `/how-to/` recipes:** `src/scene/sections.js`, `src/scene/sceneState.js`, and [`../docs/SETUP-AND-HOWTO-WEBGL-PLAN.md`](../docs/SETUP-AND-HOWTO-WEBGL-PLAN.md).
 - **Theme tokens:** `src/tokens.css` (1:1 match with `ui/shell/tokens.css` `[data-theme="metal"]`).

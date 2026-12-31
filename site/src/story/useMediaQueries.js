@@ -15,13 +15,12 @@ function useMediaQuery(query) {
 }
 
 /**
- * The pinned story needs motion; reduced motion gets the stacked page. The width floor is 0
- * (the phone story, 2026-10-14 — founder: "a mobile version of the desktop animations"): phones
- * get the same pinned story on the portrait stack template with phone-sized poses (the `phone`
- * tier, stageEngine PHONE_MAX_W). It was 744 (tablet spec D5) and 768 before that. A page may
- * pass its own floor.
+ * The pinned story needs motion and room: reduced motion and screens under 744px wide get the
+ * stacked page. The landing's stage is a WebGL scene beside a column of copy, which a phone
+ * cannot hold; a phone gets the same story as still drawings instead. A page may pass its own
+ * floor.
  */
-export const STORY_MIN_WIDTH = 0;
+export const STORY_MIN_WIDTH = 744;
 export const storyQuery = (minWidth = STORY_MIN_WIDTH) => `(min-width: ${minWidth}px) and (prefers-reduced-motion: no-preference)`;
 export const STORY_QUERY = storyQuery();
 export function useStoryMode(minWidth = STORY_MIN_WIDTH) {
