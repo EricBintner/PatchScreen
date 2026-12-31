@@ -24,7 +24,8 @@ export const COPY = {
   },
   close: {
     eyebrow: '',
-    title: <>Free on desktop.<br />Tablet apps coming soon.</>,
+    // The no-break space keeps "coming soon." on one line in the story's narrow copy column.
+    title: <>Free on desktop.<br />Tablet apps coming{'\u00A0'}soon.</>,
     body: 'PatchScreen is free and open source on GitHub (early alpha). Free Mac, Windows, and Linux installers are on the way—plus optional $9.99 iPad and Android companion apps, with no subscription.',
     meta: 'New synth profiles are being added · Request yours on GitHub',
   },
