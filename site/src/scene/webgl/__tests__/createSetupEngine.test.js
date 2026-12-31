@@ -184,6 +184,24 @@ describe('setup engine app screen and activity', () => {
     expect(appScreen().visible).toBe(false);
   });
 
+  it('fades the app image in when it arrives, instead of showing it in one frame', () => {
+    engine = createSetupEngine({ canvas: document.createElement('canvas'), reducedMotion: false });
+    engine.resize(800, 450, 1);
+    engine.loadAppScreen('/app-screen.webp');
+
+    engine.setPose(withApp, { immediate: true });
+    expect(appScreen().material.opacity).toBe(0);
+
+    seekTweens(0.5);
+    engine.setPose(withApp, { immediate: true });
+    expect(appScreen().material.opacity).toBeGreaterThan(0);
+    expect(appScreen().material.opacity).toBeLessThan(1);
+
+    seekTweens(1);
+    engine.setPose(withApp, { immediate: true });
+    expect(appScreen().material.opacity).toBe(1);
+  });
+
   it('keeps the drawn panel when no image has loaded', () => {
     mount();
     engine.setPose(withApp, { immediate: true });

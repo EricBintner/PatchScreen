@@ -132,9 +132,22 @@ describe('SceneCanvas', () => {
     io.callback([{ isIntersecting: true }]);
     expect(engine.setActive).toHaveBeenLastCalledWith(true);
 
-    act(() => root.unmount());
+    // Turning the option off while off screen must not leave the engine paused.
+    io.callback([{ isIntersecting: false }]);
+    await render({ pose: poseA, poseKey: 'a', pauseOffscreen: false });
     expect(io.disconnected).toBe(true);
-    root = createRoot(host);
+    expect(engine.setActive).toHaveBeenLastCalledWith(true);
+
     vi.unstubAllGlobals();
+  });
+
+  it('hides an unlabelled canvas from assistive tech', async () => {
+    await render({ pose: poseA, poseKey: 'a', ariaLabel: 'A drawing' });
+    await mounted();
+    expect(host.querySelector('canvas').hasAttribute('aria-hidden')).toBe(false);
+
+    await render({ pose: poseA, poseKey: 'a' });
+    expect(host.querySelector('canvas').getAttribute('aria-hidden')).toBe('true');
+    expect(host.querySelector('canvas').hasAttribute('aria-label')).toBe(false);
   });
 });

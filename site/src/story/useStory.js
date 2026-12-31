@@ -41,7 +41,7 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
       const copyEl = (id) => q(`[data-copy="${id}"]`)[0];
       const windowOf = (stop, key) => stop.windows?.[key] ?? WINDOWS[key];
 
-      // A chapter may resolve poses per build (the landing measures its hero column). On a
+      // A chapter may resolve poses per build (to measure its copy column, say). On a
       // portrait field a stop's `portrait` overrides merge over its poses first and the stack
       // template sets every host's y (portraitStopActors) — geometry only; every other read of a
       // stop below is orientation-blind.
@@ -99,9 +99,10 @@ export function useStory({ scope, chapter, stage, blurCapable, index = 0, copyFi
       // back to the first stop and forward again. It is told only what ScrollTrigger reports.
       const markStop = (progress, report = true) => {
         const idx = stopAt(progress, timeline);
-        if (report && notified !== stops[idx].id) {
+        const listener = stopListenerRef?.current;
+        if (report && listener && notified !== stops[idx].id) {
           notified = stops[idx].id;
-          stopListenerRef?.current?.(notified);
+          listener(notified);
         }
         if (idx === current) return;
         current = idx;

@@ -8,7 +8,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import { computeBlendedProjectionMatrix } from '../sceneState.js';
+import { computeBlendedProjectionMatrix, effectiveFrustumHeight } from '../sceneState.js';
 import { ACTOR_IDS, createActors } from './actors.js';
 import { CABLE_IDS, createCables, createDraftingGrid } from './cables.js';
 import { createSharedLineUniforms, disposeSubtree } from './materials.js';
@@ -129,14 +129,9 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
   const tmpVec = new Vector3();
   const tmpTarget = new Vector3();
 
+  // The rule lives in sceneState.js: the landing's poses need it to know what a view will show.
   function getEffectiveFrustumHeight(baseHeight, aspect) {
-    // Use a tighter threshold for overhead layouts so diagrams fill mobile/split panes cleanly;
-    // keep 1.65 for 3/4 and 3D detail views so wide hardware rigs never clip horizontally.
-    const minAspect = miscState.isOverhead ? 1.28 : 1.65;
-    if (aspect < minAspect) {
-      return baseHeight * (minAspect / Math.max(aspect, 0.55));
-    }
-    return baseHeight;
+    return effectiveFrustumHeight(baseHeight, aspect, miscState.isOverhead);
   }
 
   function applyCamera() {

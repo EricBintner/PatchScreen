@@ -45,6 +45,20 @@ function clampSpread(v) {
   return !Number.isFinite(v) ? 0 : Math.max(0, Math.min(MAX_SPREAD, v));
 }
 
+/**
+ * The view height the engine really shows for a pose's `frustumHeight` on a stage of the given
+ * shape (width / height). A stage narrower than the threshold keeps the pose's width by showing
+ * more height. Overhead layouts use a tighter threshold so diagrams fill split panes; the 3/4
+ * views keep 1.65 so wide hardware rigs never clip horizontally.
+ */
+export function effectiveFrustumHeight(baseHeight, aspect, isOverhead = false) {
+  const minAspect = isOverhead ? 1.28 : 1.65;
+  if (aspect < minAspect) {
+    return baseHeight * (minAspect / Math.max(aspect, 0.55));
+  }
+  return baseHeight;
+}
+
 export function computeStageSpread(stageWidthPx) {
   if (!Number.isFinite(stageWidthPx) || stageWidthPx <= 560) return 0;
   if (stageWidthPx <= 1160) return (stageWidthPx - 560) / 600;

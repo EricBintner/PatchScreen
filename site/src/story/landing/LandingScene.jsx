@@ -57,21 +57,25 @@ export function LandingScene({ stopId }) {
   const handleError = useCallback(() => setFailed(true), []);
 
   const live = ready && !failed;
+  // One name for the picture, whichever of the still and the canvas is showing.
+  const label =
+    stopId === 'edit'
+      ? 'PatchScreen on a laptop, showing the whole synth on one screen'
+      : `PatchScreen setup drawing: ${getSectionAriaLabel(landingScenario(stopId))}`;
 
   return (
-    <div ref={regionRef} className="landing-scene" data-landing-scene={stopId}>
+    <div ref={regionRef} className="landing-scene" data-landing-scene={stopId} role="img" aria-label={label}>
       <div
-        aria-hidden={live ? 'true' : undefined}
+        aria-hidden="true"
         className={`absolute inset-0 transition-opacity duration-300 ${live ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
       >
         <StopStill stopId={stopId} />
       </div>
       {!failed && (
-        <div className={`absolute inset-0 transition-opacity duration-300 ${ready ? 'opacity-100' : 'opacity-0'}`}>
+        <div aria-hidden="true" className={`absolute inset-0 transition-opacity duration-300 ${ready ? 'opacity-100' : 'opacity-0'}`}>
           <SceneCanvas
             pose={pose}
             poseKey={pose.stopId}
-            ariaLabel={`PatchScreen setup drawing: ${getSectionAriaLabel(landingScenario(stopId))}`}
             appScreenUrl={APP_SCREEN_URL}
             pauseOffscreen
             framed={false}

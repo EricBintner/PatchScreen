@@ -94,14 +94,15 @@ describe('resolveLandingPose', () => {
       expect(edit.camera.target[2]).toBeCloseTo(cz - 0.66, 6);
       expect(edit.camera.perspFactor).toBe(0);
     }
-    // A tall region shows more height, so the aim rises to keep the synth below the view:
-    // never on a wide region, more the taller it gets, and never above the lid's top edge.
+    // A tall region shows more height, so the aim rises: never on a wide region, and never less
+    // as the region gets taller. (editFraming.test.js checks what that keeps out of the picture.)
     const editY = (aspect) => resolveLandingPose({ stopId: 'edit', spread: 0.75, aspect }).camera.target[1];
-    expect(editY(1.8)).toBeCloseTo(0.62, 6);
-    expect(editY(1.3)).toBeCloseTo(0.62, 6);
-    expect(editY(0.85)).toBeGreaterThan(0.7);
-    expect(editY(0.7)).toBeGreaterThan(editY(0.85));
-    expect(editY(0.3)).toBeLessThan(1);
+    expect(editY(2)).toBeCloseTo(0.62, 6);
+    expect(editY(1.65)).toBeCloseTo(0.62, 6);
+    const tall = [1, 0.85, 0.7, 0.55].map(editY);
+    for (let i = 1; i < tall.length; i++) expect(tall[i]).toBeGreaterThanOrEqual(tall[i - 1]);
+    expect(tall[0]).toBeGreaterThanOrEqual(0.62);
+    expect(tall[tall.length - 1]).toBeGreaterThan(0.62);
     expect(resolveLandingPose({ stopId: 'hero', aspect: 0.85 })).toEqual(resolveLandingPose({ stopId: 'hero' }));
     const ids = (stopId) => at(stopId, 0.75).callouts.map((c) => c.id);
     expect(ids('hero')).toEqual(['screen-a', 'lcd-a']);

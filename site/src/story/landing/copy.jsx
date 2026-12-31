@@ -16,7 +16,7 @@ export const COPY = {
   },
   second: {
     title: 'A screen for every synth.',
-    body: 'Add a second synth and give it its own screen—a spare computer, or an iPad or tablet over Wi-Fi. No cable runs to the tablet.',
+    body: 'Add a second synth and give it its own screen—a spare computer, or an iPad or Android tablet over Wi-Fi. No cable runs to the tablet.',
   },
   recall: {
     title: 'Save patches with your song.',

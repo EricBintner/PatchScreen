@@ -1,4 +1,4 @@
-import { resolveScenePose } from '../../scene/sceneState.js';
+import { effectiveFrustumHeight, resolveScenePose } from '../../scene/sceneState.js';
 
 /** The app picture the laptop shows at the `edit` stop. `site/README.md` says how to retake it. */
 export const APP_SCREEN_URL = '/app-screen.webp';
@@ -34,23 +34,30 @@ const SYNC_TARGET_Y = 0.45;
 /** Square on the laptop lid, which leans back 19.5°, with the 1.62 × 1.04 lid filling the view. */
 const EDIT_CAMERA = Object.freeze({ azimuthDeg: 4, elevationDeg: 19, frustumHeight: 1.2 });
 /**
- * The engine keeps a view's width on a stage narrower than this (width / height) by showing more
- * height (createSetupEngine getEffectiveFrustumHeight).
+ * The part of the synth that reaches highest in the `edit` view, in the synth's own space: its
+ * height and its distance behind the synth's centre. Measured from the built actor;
+ * editFraming.test.js projects the real synth and fails if this stops being true.
  */
-const WIDEN_BELOW_ASPECT = 1.65;
-/** In the `edit` view, how far below the screen's centre the synth in front of the laptop begins. */
-const EDIT_CLEAR_BELOW = 0.95;
-const EDIT_MAX_LIFT = 0.3;
+const SYNTH_HIGH_POINT = Object.freeze({ y: 0.44, z: -0.446 });
+/** The synth stays at least this far below the bottom of the `edit` view (its outlines are thick). */
+const EDIT_BOTTOM_MARGIN = 0.06;
 
 /**
  * How far above the screen's centre the `edit` camera aims. A tall scene region shows more
- * height; lifting the aim keeps the synth in front of the laptop below the bottom of the view.
+ * height (effectiveFrustumHeight), enough to bring the synth in front of the laptop into the
+ * bottom of the view; lifting the aim by the overshoot keeps it out. The laptop's hinge is
+ * above the synth in the view, so the lid never leaves with it.
  */
-function editTargetLift(aspect) {
-  if (!(aspect > 0) || aspect >= WIDEN_BELOW_ASPECT) return 0;
-  const halfHeight = (EDIT_CAMERA.frustumHeight * (WIDEN_BELOW_ASPECT / Math.max(aspect, 0.55))) / 2;
-  const lift = Math.max(0, halfHeight - EDIT_CLEAR_BELOW) / Math.cos((EDIT_CAMERA.elevationDeg * Math.PI) / 180);
-  return Math.min(EDIT_MAX_LIFT, lift);
+function editTargetLift(screen, synthPosition, aspect) {
+  if (!(aspect > 0)) return 0;
+  const azimuth = (EDIT_CAMERA.azimuthDeg * Math.PI) / 180;
+  const elevation = (EDIT_CAMERA.elevationDeg * Math.PI) / 180;
+  const halfHeight = effectiveFrustumHeight(EDIT_CAMERA.frustumHeight, aspect) / 2;
+  // How far below the screen's centre the synth's highest point sits in the picture.
+  const below =
+    (screen[1] - SYNTH_HIGH_POINT.y) * Math.cos(elevation) +
+    (synthPosition[2] + SYNTH_HIGH_POINT.z - screen[2]) * Math.cos(azimuth) * Math.sin(elevation);
+  return Math.max(0, halfHeight - below + EDIT_BOTTOM_MARGIN) / Math.cos(elevation);
 }
 
 export function landingScenario(stopId) {
@@ -65,7 +72,7 @@ export function landingScenario(stopId) {
  *  - spread: 0..1.25 desk spacing from the stage width (computeStageSpread)
  *  - aspect: the scene region's width / height; only the `edit` view depends on it
  */
-export function resolveLandingPose({ stopId, spread = 0, aspect = WIDEN_BELOW_ASPECT } = {}) {
+export function resolveLandingPose({ stopId, spread = 0, aspect = 16 / 9 } = {}) {
   const id = Object.hasOwn(SCENARIO, stopId) ? stopId : 'hero';
   const base = resolveScenePose({ sectionId: SCENARIO[id], detailLevel: 'idea', spread });
   const pose = { ...base, stopId: id, screens: { computer: 'panel' } };
@@ -83,7 +90,7 @@ export function resolveLandingPose({ stopId, spread = 0, aspect = WIDEN_BELOW_AS
     } else {
       pose.camera = {
         ...base.camera,
-        target: [screen[0], screen[1] + editTargetLift(aspect), screen[2]],
+        target: [screen[0], screen[1] + editTargetLift(screen, base.actors.synth.position, aspect), screen[2]],
         ...EDIT_CAMERA,
       };
       pose.callouts = [];

@@ -4,7 +4,9 @@ Status: built on branch `site/landing-scene`; plan in [LANDING-SCENE-PLAN.md](LA
 
 Built differently from the text below, after looking at it in the browser:
 
-- `resolveLandingPose` also takes the scene region's `aspect`. Only the `edit` view uses it, to lift the camera's aim on a tall region so the synth in front of the laptop stays out of frame.
+- `resolveLandingPose` also takes the scene region's `aspect`. Only the `edit` view uses it, to lift the camera's aim on a tall region so the synth in front of the laptop stays out of frame. `editFraming.test.js` checks this against the real synth and laptop.
+- The rule for how much height a narrow stage shows (`effectiveFrustumHeight`) moved from the engine into `scene/sceneState.js`, so the landing's poses and the engine share it.
+- The scene region carries one accessible name (`role="img"`); the still and the canvas inside it are hidden from assistive tech.
 - The `hero` and `close` stops show 0.74× the resting view's height, and `sync` 0.54×, because one synth and a laptop sat small in the near-square region.
 - `SceneCanvas` hands its engine to a parent through an `onEngine` callback, not a ref prop.
 - The closing headline uses the hero's size in the story column so it fits at 1024 wide.
