@@ -1,6 +1,13 @@
 # Landing page: one WebGL scene
 
-Status: design approved 2026-12-31; plan in [LANDING-SCENE-PLAN.md](LANDING-SCENE-PLAN.md). No code written.
+Status: built on branch `site/landing-scene`; plan in [LANDING-SCENE-PLAN.md](LANDING-SCENE-PLAN.md). The source and tests are the reference for current behaviour.
+
+Built differently from the text below, after looking at it in the browser:
+
+- `resolveLandingPose` also takes the scene region's `aspect`. Only the `edit` view uses it, to lift the camera's aim on a tall region so the synth in front of the laptop stays out of frame.
+- The `hero` and `close` stops show 0.74× the resting view's height, and `sync` 0.54×, because one synth and a laptop sat small in the near-square region.
+- `SceneCanvas` hands its engine to a parent through an `onEngine` callback, not a ref prop.
+- The closing headline uses the hero's size in the story column so it fits at 1024 wide.
 Date: 2026-12-31.
 Builds on: [SETUP-SCENE-CLARITY-DESIGN.md](SETUP-SCENE-CLARITY-DESIGN.md) (the `/setup/` scene, shipped).
 

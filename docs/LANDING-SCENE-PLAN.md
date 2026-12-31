@@ -1,6 +1,8 @@
 # Landing Page WebGL Scene — Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+>
+> **Status:** Executed on branch `site/landing-scene`. The code listings below are the plan as written; the framing constants tuned in Task 12 and the differences listed at the top of the design are in the source.
 
 **Goal:** Replace the landing page's AI photo and flat mock-up cards with the `/setup/` WebGL scene, held on stage for the whole page while six stops of copy change beside it, as designed in [LANDING-SCENE-DESIGN.md](LANDING-SCENE-DESIGN.md).
 
