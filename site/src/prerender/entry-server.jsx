@@ -35,13 +35,20 @@ export const PAGE_NAMES = Object.keys(PAGES);
  *     The keyframe failsafe reveals them after 3 s in case the bundle never arrives — the same
  *     idea as `[data-story-stage]`'s in index.css, with a delay long past any ordinary load so
  *     the fade still begins from hidden.
+ *  3. The `/setup/` stage's flat drawing, held back where the page will draw the WebGL scene
+ *     (motion allowed; under reduced motion the flat drawing is what the page shows, so it
+ *     paints at once). It is a different picture of the same desk, and painting it first made
+ *     the page open on one drawing and swap to another. The sheet, its ticks and the controls
+ *     paint as usual, and the same failsafe reveals the drawing if the bundle never arrives.
  */
 const storyFeatures = STORY_QUERY.split(' and ');
 export const NOT_STORY_QUERY = storyFeatures.map((f) => `not all and ${f}`).join(', ');
 export const ENTER_HIDDEN_SELECTORS = ['.stacked-panel', '.feat-reveal'];
+const SETUP_STAGE_DRAWING = '[data-prerender] [data-setup-stage] svg[data-cell]';
 export const PRERENDER_STYLE = [
   `@media ${STORY_QUERY}{[data-prerender] [data-prerender-stacked]{display:none}}`,
   `@media ${NOT_STORY_QUERY}{[data-prerender] [data-prerender-story]{display:none}}`,
   `${ENTER_HIDDEN_SELECTORS.map((s) => `[data-prerender] ${s}`).join(',')}{opacity:0;animation:prerender-reveal 0s 3s forwards}`,
+  `@media (prefers-reduced-motion: no-preference){${SETUP_STAGE_DRAWING}{opacity:0;animation:prerender-reveal 0s 3s forwards}}`,
   '@keyframes prerender-reveal{to{opacity:1}}',
 ].join('\n');

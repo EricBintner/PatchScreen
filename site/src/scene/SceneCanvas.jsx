@@ -1,6 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { fadeIn } from '../lib/fadeIn';
 
 const MAX_CHIPS = 10;
+/** How long the drawn scene takes to fade in. */
+const SCENE_FADE_MS = 300;
 
 function chipToneClasses(tone) {
   switch (tone) {
@@ -42,6 +45,12 @@ function chipToneClasses(tone) {
  * Dynamic-imports `./webgl/createSetupEngine.js` strictly inside `useEffect`, so SSR
  * prerendering and any page that never mounts this never load Three.js.
  *
+ * The canvas and the chips stay hidden until the engine has drawn its first pose, then fade in
+ * where they will stay; the sheet, the corner ticks and `children` are on show throughout. The
+ * fade is stepped by frames (lib/fadeIn.js), not a CSS transition or a tween: both are cut
+ * short, by the landing's pin moving the stage in the document and by the pause the first WebGL
+ * frame causes, and the scene then cuts in instead of fading.
+ *
  *  - `pose` / `poseKey`: a pose with a new key is eased to; a new pose with the same key is
  *    applied at once (the stage was resized).
  *  - `onEngine` / `containerRef`: for a parent that drives the engine itself (the `/setup/`
@@ -74,6 +83,8 @@ export function SceneCanvas({
   const engineRef = useRef(null);
 
   const canvasRef = useRef(null);
+  const drawingRef = useRef(null);
+  const [drawn, setDrawn] = useState(false);
   const chipRefs = useRef([]);
   const chipBoxRefs = useRef([]);
   const chipGlyphRefs = useRef([]);
@@ -232,6 +243,7 @@ export function SceneCanvas({
         if (!onScreenRef.current) engine.setActive(false);
         if (appScreenUrlRef.current) engine.loadAppScreen(appScreenUrlRef.current);
         engine.drawNow();
+        setDrawn(true);
         onReadyRef.current?.();
 
         if (typeof ResizeObserver !== 'undefined') {
@@ -266,6 +278,13 @@ export function SceneCanvas({
       onEngineRef.current?.(null);
     };
   }, [containerRef]);
+
+  // Fade the first drawing in. Set before paint, so it is never seen at full strength first.
+  useLayoutEffect(() => {
+    const drawing = drawingRef.current;
+    if (!drawn || !drawing) return undefined;
+    return fadeIn(drawing, SCENE_FADE_MS);
+  }, [drawn]);
 
   // Forward the pose: eased when its key changed, at once when only its numbers did.
   useEffect(() => {
@@ -313,59 +332,62 @@ export function SceneCanvas({
         </div>
       )}
 
-      {/* Single continuous WebGL canvas */}
-      <canvas ref={canvasRef} className="block w-full h-full" aria-label={ariaLabel} aria-hidden={ariaLabel ? undefined : 'true'} />
+      {/* The drawing: hidden until the engine has drawn, then faded in */}
+      <div ref={drawingRef} data-scene-drawing="" className={`absolute inset-0 ${drawn ? '' : 'opacity-0'}`}>
+        {/* Single continuous WebGL canvas */}
+        <canvas ref={canvasRef} className="block w-full h-full" aria-label={ariaLabel} aria-hidden={ariaLabel ? undefined : 'true'} />
 
-      {/* Pre-allocated DOM callout chip overlay (updated via refs, zero React re-renders/frame) */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-        {Array.from({ length: MAX_CHIPS }).map((_, idx) => (
-          <div
-            key={idx}
-            ref={(el) => {
-              chipRefs.current[idx] = el;
-            }}
-            data-vis="0"
-            data-tone="ink"
-            className="absolute top-0 left-0 flex flex-col items-center opacity-0 will-change-transform transition-opacity duration-150"
-            style={{ transform: 'translate3d(-999px, -999px, 0)' }}
-          >
+        {/* Pre-allocated DOM callout chip overlay (updated via refs, zero React re-renders/frame) */}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+          {Array.from({ length: MAX_CHIPS }).map((_, idx) => (
             <div
+              key={idx}
               ref={(el) => {
-                chipBoxRefs.current[idx] = el;
+                chipRefs.current[idx] = el;
               }}
-              className="inline-flex items-center gap-1 sm:gap-1.5 px-1.5 py-0.5 sm:px-2 sm:py-0.5 rounded-[3px] border text-[9.5px] sm:text-[11px] leading-tight font-mono tracking-[0.02em] whitespace-nowrap bg-canvas/95 text-ink border-hairline-strong"
+              data-vis="0"
+              data-tone="ink"
+              className="absolute top-0 left-0 flex flex-col items-center opacity-0 will-change-transform transition-opacity duration-150"
+              style={{ transform: 'translate3d(-999px, -999px, 0)' }}
             >
-              <span
+              <div
                 ref={(el) => {
-                  chipGlyphRefs.current[idx] = el;
+                  chipBoxRefs.current[idx] = el;
                 }}
-                style={{ display: 'none' }}
-              />
-              <span className="flex flex-col">
+                className="inline-flex items-center gap-1 sm:gap-1.5 px-1.5 py-0.5 sm:px-2 sm:py-0.5 rounded-[3px] border text-[9.5px] sm:text-[11px] leading-tight font-mono tracking-[0.02em] whitespace-nowrap bg-canvas/95 text-ink border-hairline-strong"
+              >
                 <span
                   ref={(el) => {
-                    chipLabelRefs.current[idx] = el;
+                    chipGlyphRefs.current[idx] = el;
                   }}
-                  className="font-semibold"
-                />
-                <span
-                  ref={(el) => {
-                    chipSubRefs.current[idx] = el;
-                  }}
-                  className="hidden sm:block text-[10px] font-normal text-ink-secondary"
                   style={{ display: 'none' }}
                 />
-              </span>
+                <span className="flex flex-col">
+                  <span
+                    ref={(el) => {
+                      chipLabelRefs.current[idx] = el;
+                    }}
+                    className="font-semibold"
+                  />
+                  <span
+                    ref={(el) => {
+                      chipSubRefs.current[idx] = el;
+                    }}
+                    className="hidden sm:block text-[10px] font-normal text-ink-secondary"
+                    style={{ display: 'none' }}
+                  />
+                </span>
+              </div>
+              <span className="w-px h-1.5 sm:h-2.5 bg-hairline-strong/80" />
+              <span
+                ref={(el) => {
+                  chipStemRefs.current[idx] = el;
+                }}
+                className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full border bg-ink border-ink"
+              />
             </div>
-            <span className="w-px h-1.5 sm:h-2.5 bg-hairline-strong/80" />
-            <span
-              ref={(el) => {
-                chipStemRefs.current[idx] = el;
-              }}
-              className="w-1 h-1 sm:w-1.5 sm:h-1.5 rounded-full border bg-ink border-ink"
-            />
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
       {children}

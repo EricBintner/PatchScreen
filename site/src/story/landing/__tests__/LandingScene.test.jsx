@@ -31,7 +31,6 @@ describe('LandingScene', () => {
     });
   const region = () => host.querySelector('[data-landing-scene]');
   const still = () => host.querySelector('svg');
-  const canvasLayer = () => host.querySelector('[data-canvas]')?.parentElement ?? null;
 
   beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -71,7 +70,7 @@ describe('LandingScene', () => {
     render();
     expect(region()).not.toBeNull();
     expect(still()).toBeNull();
-    expect(canvasLayer().className).toContain('opacity-0');
+    expect(host.querySelector('[data-canvas]')).not.toBeNull();
   });
 
   it('hands the scene its measured pose from the start', () => {
@@ -91,31 +90,11 @@ describe('LandingScene', () => {
     expect(canvas.props.pose.stopId).toBe('hero');
   });
 
-  it('fades the scene in once it has drawn, with no still behind it', async () => {
+  it('keeps the still away once the scene has drawn', () => {
     render();
-    act(() => canvas.props.onReady());
-    const layer = canvasLayer();
-    expect(layer.className).not.toContain('opacity-0');
-    expect(layer.style.opacity).toBe('0');
+    act(() => canvas.props.onReady?.());
     expect(still()).toBeNull();
-
-    await vi.waitFor(() => expect(layer.style.opacity).toBe(''), { timeout: 2000 });
-  });
-
-  it('fades by script, so the pin moving the stage in the document cannot cut the fade short', async () => {
-    render();
-    act(() => canvas.props.onReady());
-    const layer = canvasLayer();
-    // A CSS transition is cancelled when its element leaves the document, even for an instant.
-    expect(layer.className).not.toContain('transition');
-
-    await vi.waitFor(() => expect(Number(layer.style.opacity)).toBeGreaterThan(0));
-    const parent = host.parentElement;
-    parent.removeChild(host);
-    parent.appendChild(host);
-    expect(Number(layer.style.opacity)).toBeLessThan(1);
-
-    await vi.waitFor(() => expect(layer.style.opacity).toBe(''), { timeout: 2000 });
+    expect(host.querySelector('[data-canvas]')).not.toBeNull();
   });
 
   it('shows the stop still instead if the scene fails', () => {

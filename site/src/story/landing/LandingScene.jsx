@@ -1,34 +1,24 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { fadeIn } from '../../lib/fadeIn';
 import { SceneCanvas } from '../../scene/SceneCanvas';
 import { computeStageSpread } from '../../scene/sceneState';
 import { getSectionAriaLabel } from '../../scene/sections';
 import { APP_SCREEN_URL, landingScenario, resolveLandingPose } from './landingPose';
 import { StopStill } from './StopStill';
 
-/** How long the drawn scene takes to fade in. */
-const SCENE_FADE_MS = 300;
-
 /**
  * The landing chapter's backdrop: the `/setup/` scene in the stage's scene region, showing
  * whatever the current stop's pose says.
  *
- * The region stays empty until the engine has drawn, and the scene then fades in where it will
- * stay. The stop's still is a different drawing of the same desk (flat, smaller, elsewhere in
- * the region), so showing it first made the page open on one picture and swap to another. It
- * stands in only if WebGL fails.
- *
- * The fade is stepped by frames (lib/fadeIn.js), not a CSS transition or a tween: both are cut
- * short here, by the pin moving the stage in the document and by the pause the first WebGL frame
- * causes, and the scene then cuts in instead of fading.
+ * The region stays empty until the engine has drawn, and SceneCanvas then fades the scene in
+ * where it will stay. The stop's still is a different drawing of the same desk (flat, smaller,
+ * elsewhere in the region), so showing it first made the page open on one picture and swap to
+ * another. It stands in only if WebGL fails.
  */
 export function LandingScene({ stopId }) {
   const regionRef = useRef(null);
-  const layerRef = useRef(null);
   const [spread, setSpread] = useState(0);
   const [aspect, setAspect] = useState(undefined);
   const [measured, setMeasured] = useState(false);
-  const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
   // Desk spacing follows the region's width, as the stage's does on /setup/; the laptop close-up
@@ -61,15 +51,7 @@ export function LandingScene({ stopId }) {
     return () => observer.disconnect();
   }, []);
 
-  // Fade the drawn scene in. Set before paint, so the layer is never seen opaque and empty.
-  useLayoutEffect(() => {
-    const layer = layerRef.current;
-    if (!ready || !layer) return undefined;
-    return fadeIn(layer, SCENE_FADE_MS);
-  }, [ready]);
-
   const pose = useMemo(() => resolveLandingPose({ stopId, spread, aspect }), [stopId, spread, aspect]);
-  const handleReady = useCallback(() => setReady(true), []);
   const handleError = useCallback(() => setFailed(true), []);
 
   // One name for the picture, whichever of the still and the canvas is showing.
@@ -86,14 +68,13 @@ export function LandingScene({ stopId }) {
         </div>
       )}
       {!failed && measured && (
-        <div ref={layerRef} aria-hidden="true" className={`absolute inset-0 ${ready ? '' : 'opacity-0'}`}>
+        <div aria-hidden="true" className="absolute inset-0">
           <SceneCanvas
             pose={pose}
             poseKey={pose.stopId}
             appScreenUrl={APP_SCREEN_URL}
             pauseOffscreen
             framed={false}
-            onReady={handleReady}
             onError={handleError}
           />
         </div>

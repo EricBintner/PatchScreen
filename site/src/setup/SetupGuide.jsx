@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_DETAIL_LEVEL, DETAIL_LEVELS, SECTIONS } from '../scene/sections';
 import { computeStageSpread, resolveScenePose } from '../scene/sceneState';
 import { SetupCanvas } from './SetupCanvas';
@@ -28,6 +28,7 @@ export function SetupGuide() {
   const [detailLevel, setDetailLevel] = useState(DEFAULT_DETAIL_LEVEL);
   const [orbitActive, setOrbitActive] = useState(false);
   const [stageSpread, setStageSpread] = useState(0);
+  const [stageMeasured, setStageMeasured] = useState(false);
 
   // SSR-safe: false in Node so prerendered HTML emits SceneStaticFallback cleanly.
   const [motionOk, setMotionOk] = useState(
@@ -47,24 +48,23 @@ export function SetupGuide() {
     activeSectionIdRef.current = activeSectionId;
   }, [activeSectionId]);
 
-  // Responsive large-screen spatial spread from live stage width (0 on SSR / mobile <= 560px)
-  useEffect(() => {
+  // Responsive large-screen spatial spread from live stage width (0 on SSR / mobile <= 560px).
+  // Measured before the first paint, and the scene is not started until it has been: a scene
+  // first drawn for an unmeasured stage would jump once the width arrived.
+  useLayoutEffect(() => {
     const el = stageRef.current;
-    if (!el || typeof window === 'undefined') return undefined;
+    if (!el) return undefined;
 
     const applyWidth = (width) => {
       if (!(width > 0)) return;
       const next = Math.round(computeStageSpread(width) * 50) / 50;
       setStageSpread((prev) => (Math.abs(prev - next) >= 0.015 ? next : prev));
+      setStageMeasured(true);
     };
 
-    const rafId = window.requestAnimationFrame(() => {
-      applyWidth(el.getBoundingClientRect().width);
-    });
+    applyWidth(el.getBoundingClientRect().width);
 
-    if (typeof ResizeObserver === 'undefined') {
-      return () => window.cancelAnimationFrame(rafId);
-    }
+    if (typeof ResizeObserver === 'undefined') return undefined;
 
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -73,10 +73,7 @@ export function SetupGuide() {
     });
     observer.observe(el);
 
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
@@ -189,15 +186,18 @@ export function SetupGuide() {
             the copy, so there it scrolls away with the page instead of sticking. */}
         <div
           ref={stageRef}
+          data-setup-stage=""
           className="sticky top-[var(--header-h)] max-lg:[@media(max-height:520px)]:relative max-lg:[@media(max-height:520px)]:top-0 z-30 h-[46svh] min-h-[260px] max-h-[420px] lg:h-[calc(100svh-var(--header-h))] lg:max-h-none border-b lg:border-b-0 lg:border-r border-hairline bg-canvas"
         >
           {showWebGL ? (
-            <SetupCanvas
-              pose={pose}
-              onError={handleWebGLError}
-              onOrbitStart={handleOrbitStart}
-              onOrbitReset={handleOrbitReset}
-            />
+            stageMeasured && (
+              <SetupCanvas
+                pose={pose}
+                onError={handleWebGLError}
+                onOrbitStart={handleOrbitStart}
+                onOrbitReset={handleOrbitReset}
+              />
+            )
           ) : (
             <SceneStaticFallback sectionId={activeSectionId} detailLevel={detailLevel} />
           )}

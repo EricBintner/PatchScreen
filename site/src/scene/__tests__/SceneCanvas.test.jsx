@@ -111,6 +111,39 @@ describe('SceneCanvas', () => {
     expect(order(engine.drawNow)).toBeLessThan(order(onReady));
   });
 
+  it('keeps its drawing hidden until the engine has drawn, then fades it in by script', async () => {
+    const drawing = () => host.querySelector('[data-scene-drawing]');
+    act(() => {
+      root.render(<SceneCanvas pose={poseA} poseKey="a" />);
+    });
+    // The engine has not arrived yet: the canvas and the chips are there, and not on show.
+    expect(engine.setPose).not.toHaveBeenCalled();
+    expect(drawing().className).toContain('opacity-0');
+    expect(drawing().contains(host.querySelector('canvas'))).toBe(true);
+    expect(drawing().querySelectorAll('[data-vis]').length).toBeGreaterThan(0);
+
+    await act(async () => {
+      await mounted();
+    });
+    await vi.waitFor(() => expect(drawing().className).not.toContain('opacity-0'));
+    // A CSS transition is cancelled when the pinned stage is moved in the document.
+    expect(drawing().className).not.toContain('transition');
+    await vi.waitFor(() => expect(drawing().style.opacity).toBe(''), { timeout: 2000 });
+  });
+
+  it('leaves the sheet and whatever its parent put on the stage on show while it loads', () => {
+    act(() => {
+      root.render(
+        <SceneCanvas pose={poseA} poseKey="a">
+          <button type="button">Reset view</button>
+        </SceneCanvas>,
+      );
+    });
+    const drawing = host.querySelector('[data-scene-drawing]');
+    expect(drawing.contains(host.querySelector('button'))).toBe(false);
+    expect(drawing.contains(host.querySelector('span.border-t'))).toBe(false);
+  });
+
   it('asks for no image when none is given', async () => {
     await render({ pose: poseA, poseKey: 'a' });
     await mounted();
