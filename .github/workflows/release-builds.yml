@@ -247,7 +247,7 @@ jobs:
           PORTS
             fi
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends \
+            sudo apt-get install -y --allow-downgrades --no-install-recommends \
               pkg-config gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross libasound2-dev:arm64
           else
             sudo apt-get update
