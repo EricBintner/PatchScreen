@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { LANDING_STOP_IDS } from '../landingPose.js';
+import { LANDING_STOP_IDS, stillAspect } from '../landingPose.js';
 import { StopStill } from '../StopStill.jsx';
 import { PANELS, stackedHead } from '../panels.jsx';
 import { COPY } from '../copy.jsx';
@@ -40,6 +40,29 @@ describe('landing stills', () => {
   it('draws the landing stills bare', () => {
     expect(still('hero')).not.toContain('bg-canvas');
   });
+
+  it('keeps the shared sheet unless asked to fit, so the story still sits where the scene will', () => {
+    expect(still('hero')).toContain('viewBox="0 0 640 420"');
+    expect(still('recall')).toContain('viewBox="0 0 640 420"');
+  });
+
+  it('crops a fitted still to its drawing and enlarges its labels', () => {
+    const fitted = (stopId) => renderToStaticMarkup(<StopStill stopId={stopId} fit />);
+    expect(fitted('hero')).toContain('viewBox="72 32 330 290"');
+    expect(fitted('second')).toContain('viewBox="46 12 530 282"');
+    expect(fitted('recall')).toContain('viewBox="-4 12 612 282"');
+    expect(fitted('second')).toContain('font-size="14"');
+    expect(fitted('second')).not.toContain('font-size="9"');
+    // The app close-up fills its own sheet already.
+    expect(fitted('edit')).toContain('viewBox="0 0 640 420"');
+  });
+
+  it('gives every stop the aspect of its fitted still', () => {
+    expect(stillAspect('hero')).toBeCloseTo(330 / 290);
+    expect(stillAspect('second')).toBeCloseTo(530 / 282);
+    expect(stillAspect('recall')).toBeCloseTo(612 / 282);
+    expect(stillAspect('edit')).toBeCloseTo(640 / 420);
+  });
 });
 
 describe('the stacked landing page', () => {
@@ -48,6 +71,7 @@ describe('the stacked landing page', () => {
     expect(html).toContain('<h1');
     expect(html).toContain('A dedicated screen for your classic synth.');
     expect(html).toContain('data-cell="one-synth:idea"');
+    expect(html).toContain('viewBox="72 32 330 290"');
     expect(html).toContain('How it connects');
     expect(html).not.toContain('hero-setup.jpg');
     expect(html).not.toContain('<canvas');

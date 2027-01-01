@@ -18,10 +18,13 @@ function useMediaQuery(query) {
  * The pinned story needs motion and room: reduced motion and screens under 744px wide get the
  * stacked page. The landing's stage is a WebGL scene beside a column of copy, which a phone
  * cannot hold; a phone gets the same story as still drawings instead. A page may pass its own
- * floor.
+ * width floor. The height floor catches a phone on its side: wide enough, but too short for the
+ * pinned copy, whose buttons would sit below the fold with no way to scroll to them.
  */
 export const STORY_MIN_WIDTH = 744;
-export const storyQuery = (minWidth = STORY_MIN_WIDTH) => `(min-width: ${minWidth}px) and (prefers-reduced-motion: no-preference)`;
+export const STORY_MIN_HEIGHT = 480;
+export const storyQuery = (minWidth = STORY_MIN_WIDTH) =>
+  `(min-width: ${minWidth}px) and (min-height: ${STORY_MIN_HEIGHT}px) and (prefers-reduced-motion: no-preference)`;
 export const STORY_QUERY = storyQuery();
 export function useStoryMode(minWidth = STORY_MIN_WIDTH) {
   return useMediaQuery(storyQuery(minWidth)) ? 'story' : 'stacked';

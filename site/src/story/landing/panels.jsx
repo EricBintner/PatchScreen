@@ -4,6 +4,7 @@ import { ClosingBlock } from './ClosingBlock';
 import { CtaRow } from '../../components/CtaRow';
 import { COPY } from './copy';
 import { StopStill } from './StopStill';
+import { stillAspect } from './landingPose';
 
 export const stackedHead = () => (
   <div className="grid grid-cols-1 lg:grid-cols-2 lg:items-center gap-10 lg:gap-12 pt-4">
@@ -23,8 +24,12 @@ export const stackedHead = () => (
       <p className="text-xs text-ink-secondary max-w-[50ch] text-pretty m-0">{COPY.hero.note}</p>
     </div>
 
-    <div className="w-full aspect-[4/3]">
-      <StopStill stopId="hero" />
+    {/* A phone's box hugs the drawing; wider, the shared 4:3 box. Never taller than the screen. */}
+    <div
+      className="w-full aspect-[var(--still-aspect)] sm:aspect-[4/3] max-h-[calc(100svh-var(--header-h)-2rem)]"
+      style={{ '--still-aspect': stillAspect('hero') }}
+    >
+      <StopStill stopId="hero" fit />
     </div>
   </div>
 );
@@ -33,7 +38,8 @@ export const stackedHead = () => (
 export const PANELS = ['sync', 'edit', 'second', 'recall'].map((id) => ({
   id,
   ...COPY[id],
-  render: () => <StopStill stopId={id} />,
+  aspect: stillAspect(id),
+  render: () => <StopStill stopId={id} fit />,
 }));
 
 export const stackedTail = () => <ClosingBlock className="stacked-panel pt-6" />;

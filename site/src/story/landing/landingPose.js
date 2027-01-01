@@ -1,4 +1,5 @@
 import { effectiveFrustumHeight, resolveScenePose } from '../../scene/sceneState.js';
+import { fitAspect } from '../../scene/fitFrames.js';
 
 /** The app picture the laptop shows at the `edit` stop. `site/README.md` says how to retake it. */
 export const APP_SCREEN_URL = '/app-screen.webp';
@@ -105,4 +106,12 @@ export function resolveLandingPose({ stopId, spread = 0, aspect = 16 / 9 } = {})
   if (id === 'close') pose.callouts = [];
 
   return pose;
+}
+
+/**
+ * Width over height of a stop's still once fitted to its drawing, so the stacked page's box can
+ * hug the picture on a phone. The `edit` stop's still is the app close-up, drawn to its own sheet.
+ */
+export function stillAspect(stopId) {
+  return stopId === 'edit' ? 640 / 420 : fitAspect(landingScenario(stopId));
 }

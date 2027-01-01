@@ -1,4 +1,5 @@
 import { LABELS, getDetailAriaClause, getSectionById, normalizeDetailLevel } from './sections';
+import { FIT_FRAMES } from './fitFrames';
 
 const INK = '#1E2228';
 const HAIR = '#737B87';
@@ -11,14 +12,14 @@ const OLED = '#0C0F13';
 const OLED_INK = '#EEF2F6';
 const MONO = 'ui-monospace, monospace';
 
-function Label({ x, y, color = INK, anchor = 'middle', children }) {
+function Label({ x, y, color = INK, anchor = 'middle', size = 9, children }) {
   return (
     <text
       x={x}
       y={y}
       textAnchor={anchor}
       fontFamily={MONO}
-      fontSize="9"
+      fontSize={size}
       fontWeight="700"
       letterSpacing="0.04em"
       fill={color}
@@ -256,7 +257,7 @@ function ControllerKeys({ x, y, w, h, plugX, plugY }) {
 }
 
 /** Ghost: the DAW. Not wired to anything unless the wiring is being shown. */
-function Daw({ linked }) {
+function Daw({ linked, labelSize }) {
   return (
     <g>
       <g opacity="0.5">
@@ -264,7 +265,7 @@ function Daw({ linked }) {
         <rect x="34" y="84" width="78" height="7" rx="1.5" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
         <rect x="34" y="98" width="54" height="7" rx="1.5" fill={HAIR} />
         <rect x="46" y="112" width="66" height="7" rx="1.5" fill={CANVAS} stroke={HAIR} strokeWidth="1" />
-        <Label x={73} y={150} color={INK}>
+        <Label x={73} y={150} color={INK} size={labelSize}>
           {LABELS.daw}
         </Label>
       </g>
@@ -285,13 +286,13 @@ function Daw({ linked }) {
   );
 }
 
-function OneSynth({ wiring, studio }) {
+function OneSynth({ wiring, studio, labelSize }) {
   return (
     <g>
       {studio && <Speakers x={40} y={300} fromX={194} fromY={290} />}
 
       <LaptopScreen x={200} y={66} w={184} h={104} />
-      <Label x={292} y={50} color={ACCENT}>
+      <Label x={292} y={50} color={ACCENT} size={labelSize}>
         {LABELS.screenA}
       </Label>
 
@@ -306,7 +307,7 @@ function OneSynth({ wiring, studio }) {
 
       <SynthBox x={194} y={226} w={196} h={84} formFactor="keyboard" color={ACCENT} />
       <line x1="186" y1="245" x2="204" y2="245" stroke={HAIR} strokeWidth="1" />
-      <Label x={182} y={248} color={INK} anchor="end">
+      <Label x={182} y={248} color={INK} anchor="end" size={labelSize}>
         {LABELS.lcd}
       </Label>
     </g>
@@ -314,19 +315,19 @@ function OneSynth({ wiring, studio }) {
 }
 
 /** Shared by `two-synths` and `with-daw`: the two pairs sit in the same place in both. */
-function TwoSynths({ withDaw, wiring, studio, wifi }) {
+function TwoSynths({ withDaw, wiring, studio, wifi, labelSize, dawLabelSize }) {
   return (
     <g transform={withDaw ? undefined : 'translate(-40 0)'}>
-      {withDaw && <Daw linked={wiring} />}
+      {withDaw && <Daw linked={wiring} labelSize={dawLabelSize} />}
       {/* Without the DAW the group is shifted left, so the speakers move right to stay on the sheet. */}
       {studio && <Speakers x={withDaw ? 40 : 80} y={312} fromX={150} fromY={282} />}
 
       <LaptopScreen x={148} y={54} w={156} h={94} />
-      <Label x={226} y={40} color={ACCENT}>
+      <Label x={226} y={40} color={ACCENT} size={labelSize}>
         {LABELS.screenA}
       </Label>
       <WirelessTablet x={442} y={44} w={152} h={86} />
-      <Label x={518} y={32} color={CYAN}>
+      <Label x={518} y={32} color={CYAN} size={labelSize}>
         {LABELS.screenB}
       </Label>
 
@@ -360,12 +361,15 @@ function TwoSynths({ withDaw, wiring, studio, wifi }) {
  * prefers-reduced-motion, and when WebGL is unavailable.
  *  - `bare`: no sheet colour, padding or corner ticks (the landing page lays it on its own stage).
  *  - `wifi`: draw the Wi-Fi link even at the `idea` level, where `/setup/` leaves it out.
+ *  - `fit`: crop to the drawing's own bounds (see fitFrames.js). `idea` level only; the other levels draw
+ *    past those bounds and keep the full sheet.
  */
 export function SceneStaticFallback({
   sectionId = 'one-synth',
   detailLevel = 'idea',
   bare = false,
   wifi = false,
+  fit = false,
   className = '',
 }) {
   const level = normalizeDetailLevel(detailLevel);
@@ -374,6 +378,7 @@ export function SceneStaticFallback({
   const scenario = section.id;
   const wiring = level !== 'idea';
   const studio = level === 'studio';
+  const frame = fit && level === 'idea' ? FIT_FRAMES[scenario] : null;
 
   return (
     <div
@@ -390,16 +395,23 @@ export function SceneStaticFallback({
 
       <div className="w-full h-full max-w-[680px] max-h-[460px] flex items-center justify-center">
         <svg
-          viewBox="0 0 640 420"
+          viewBox={frame ? frame.viewBox : '0 0 640 420'}
           className="w-full h-full"
           role="img"
           aria-label={`${section.ariaLabel}, ${getDetailAriaClause(level)}`}
           data-cell={`${scenario}:${level}`}
         >
           {scenario === 'one-synth' ? (
-            <OneSynth wiring={wiring} studio={studio} />
+            <OneSynth wiring={wiring} studio={studio} labelSize={frame?.label} />
           ) : (
-            <TwoSynths withDaw={scenario === 'with-daw'} wiring={wiring} studio={studio} wifi={wifi} />
+            <TwoSynths
+              withDaw={scenario === 'with-daw'}
+              wiring={wiring}
+              studio={studio}
+              wifi={wifi}
+              labelSize={frame?.label}
+              dawLabelSize={frame?.dawLabel}
+            />
           )}
         </svg>
       </div>

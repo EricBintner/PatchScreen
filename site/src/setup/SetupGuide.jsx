@@ -10,8 +10,10 @@ import { CtaRow } from '../components/CtaRow';
 const PILL_BAR =
   'pointer-events-auto inline-flex items-center rounded-[4px] border border-hairline-strong/85 bg-canvas/95 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)] shrink-0';
 
+// On a phone or any touch screen the segments are taller, and an invisible margin above and
+// below takes each one past a 44px target.
 function pillClass(isActive) {
-  return `px-2.5 sm:px-3 py-1 rounded-[3px] font-mono text-[10px] sm:text-[10.5px] tracking-[0.03em] whitespace-nowrap transition-colors ${
+  return `relative px-2.5 sm:px-3 py-1 max-sm:py-2 pointer-coarse:py-2 after:absolute after:inset-x-0 after:-inset-y-2 after:content-[''] rounded-[3px] font-mono text-[10px] sm:text-[10.5px] tracking-[0.03em] whitespace-nowrap transition-colors ${
     isActive ? 'bg-ink text-canvas font-semibold' : 'text-ink-secondary hover:text-ink'
   }`;
 }
@@ -183,10 +185,11 @@ export function SetupGuide() {
   return (
     <div className="pt-[var(--header-h)] bg-canvas text-ink min-h-svh">
       <div className="w-full lg:grid lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_430px] 2xl:grid-cols-[minmax(0,1fr)_470px]">
-        {/* Sticky WebGL / static stage */}
+        {/* Sticky WebGL / static stage. On a phone on its side the stage would leave a sliver for
+            the copy, so there it scrolls away with the page instead of sticking. */}
         <div
           ref={stageRef}
-          className="sticky top-[var(--header-h)] z-30 h-[46svh] min-h-[260px] max-h-[420px] lg:h-[calc(100svh-var(--header-h))] lg:max-h-none border-b lg:border-b-0 lg:border-r border-hairline bg-canvas"
+          className="sticky top-[var(--header-h)] max-lg:[@media(max-height:520px)]:relative max-lg:[@media(max-height:520px)]:top-0 z-30 h-[46svh] min-h-[260px] max-h-[420px] lg:h-[calc(100svh-var(--header-h))] lg:max-h-none border-b lg:border-b-0 lg:border-r border-hairline bg-canvas"
         >
           {showWebGL ? (
             <SetupCanvas
