@@ -1,4 +1,5 @@
 import { DOWNLOAD_URL, SETUP_URL, SYNTHS_URL } from '../../components/links';
+import { CtaRow } from '../../components/CtaRow';
 import { COPY } from './copy';
 
 /**
@@ -18,17 +19,11 @@ export function ClosingBlock({ className = '', align = 'center' }) {
         {c.body}
       </p>
       <p className="text-xs font-mono text-ink-secondary max-w-[48ch] mb-6 text-pretty">{c.meta}</p>
-      <div className={`flex flex-wrap items-center gap-3 ${start ? 'justify-start' : 'justify-center'}`}>
-        <a href={DOWNLOAD_URL} className="btn-primary h-11 px-6 text-sm">
-          Download
-        </a>
-        <a href={SETUP_URL} className="btn-secondary h-11 px-6 text-sm">
-          See how it connects
-        </a>
-        <a href={SYNTHS_URL} className="btn-secondary h-11 px-6 text-sm">
-          Synth List
-        </a>
-      </div>
+      <CtaRow>
+        <a href={DOWNLOAD_URL} className="btn-primary">Download</a>
+        <a href={SETUP_URL} className="btn-secondary">How it connects</a>
+        <a href={SYNTHS_URL} className="btn-secondary">Synth List</a>
+      </CtaRow>
     </div>
   );
 }

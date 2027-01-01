@@ -1,6 +1,7 @@
 // JSX values, not components: data only for fast refresh.
 import { DOWNLOAD_URL, SETUP_URL, SYNTHS_URL } from '../../components/links';
 import { ClosingBlock } from './ClosingBlock';
+import { CtaRow } from '../../components/CtaRow';
 import { COPY } from './copy';
 import { StopStill } from './StopStill';
 
@@ -14,11 +15,11 @@ export const stackedHead = () => (
       <p className="text-base sm:text-lg text-ink-secondary max-w-[46ch] text-pretty m-0">
         {COPY.hero.body}
       </p>
-      <div className="flex flex-wrap items-center justify-start gap-3 mt-1">
-        <a href={DOWNLOAD_URL} className="btn-primary h-11 px-6 text-sm">Download</a>
-        <a href={SETUP_URL} className="btn-secondary h-11 px-6 text-sm">How it connects</a>
-        <a href={SYNTHS_URL} className="btn-secondary h-11 px-6 text-sm">Synth List</a>
-      </div>
+      <CtaRow className="mt-1">
+        <a href={DOWNLOAD_URL} className="btn-primary">Download</a>
+        <a href={SETUP_URL} className="btn-secondary">How it connects</a>
+        <a href={SYNTHS_URL} className="btn-secondary">Synth List</a>
+      </CtaRow>
       <p className="text-xs text-ink-secondary max-w-[50ch] text-pretty m-0">{COPY.hero.note}</p>
     </div>
 

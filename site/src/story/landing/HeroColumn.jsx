@@ -1,4 +1,5 @@
 import { DOWNLOAD_URL, SETUP_URL, SYNTHS_URL } from '../../components/links';
+import { CtaRow } from '../../components/CtaRow';
 import { COPY } from './copy';
 
 /**
@@ -21,17 +22,11 @@ export function HeroColumn({ stop }) {
         <p className="text-base sm:text-lg lg:text-xl text-ink-secondary max-w-[44ch] text-pretty m-0">
           {c.body}
         </p>
-        <div className="flex flex-wrap items-center justify-start gap-3 mt-1">
-          <a href={DOWNLOAD_URL} className="btn-primary h-11 px-6 text-sm sm:text-base">
-            Download
-          </a>
-          <a href={SETUP_URL} className="btn-secondary h-11 px-6 text-sm sm:text-base">
-            How it connects
-          </a>
-          <a href={SYNTHS_URL} className="btn-secondary h-11 px-6 text-sm sm:text-base">
-            Synth List
-          </a>
-        </div>
+        <CtaRow className="mt-1">
+          <a href={DOWNLOAD_URL} className="btn-primary">Download</a>
+          <a href={SETUP_URL} className="btn-secondary">How it connects</a>
+          <a href={SYNTHS_URL} className="btn-secondary">Synth List</a>
+        </CtaRow>
         <p className="text-xs sm:text-[13px] text-ink-secondary max-w-[48ch] text-pretty m-0">
           {c.note}
         </p>
