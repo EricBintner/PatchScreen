@@ -48,7 +48,7 @@ function chipToneClasses(tone) {
  *    orbit gesture). `onEngine` is called with the engine once it is running and with `null`
  *    when it is disposed; `containerRef` is a ref the parent owns, set to the root element.
  *  - `containerProps`: handlers and style for the root element.
- *  - `onReady`: called once, after the engine has drawn its first pose.
+ *  - `onReady`: called once, after the engine has drawn its first pose to the canvas.
  *  - `appScreenUrl`: the picture the laptop shows when a pose sets `screens.computer` to `'app'`.
  *    Read once, when the engine starts.
  *  - `pauseOffscreen`: stop the engine's frame loop while the stage is out of the viewport.
@@ -231,6 +231,7 @@ export function SceneCanvas({
         engine.setPose(poseRef.current, { immediate: true });
         if (!onScreenRef.current) engine.setActive(false);
         if (appScreenUrlRef.current) engine.loadAppScreen(appScreenUrlRef.current);
+        engine.drawNow();
         onReadyRef.current?.();
 
         if (typeof ResizeObserver !== 'undefined') {

@@ -41,7 +41,7 @@ describe('landing stills', () => {
     expect(still('hero')).not.toContain('bg-canvas');
   });
 
-  it('keeps the shared sheet unless asked to fit, so the story still sits where the scene will', () => {
+  it('keeps the shared sheet unless asked to fit, so every stop sits alike in the story region', () => {
     expect(still('hero')).toContain('viewBox="0 0 640 420"');
     expect(still('recall')).toContain('viewBox="0 0 640 420"');
   });

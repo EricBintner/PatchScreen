@@ -530,6 +530,17 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     }
   }
 
+  /**
+   * Draws the current pose now rather than on the next frame, so whoever is about to reveal the
+   * canvas reveals a picture. The first draw compiles the shaders; doing it here keeps that
+   * pause before the reveal instead of in the middle of it.
+   */
+  function drawNow() {
+    if (disposed || !hasInitializedPose) return;
+    needsRender = false;
+    renderOnce(performance.now());
+  }
+
   /** Fetches the picture the laptop shows when a pose sets `screens.computer` to `'app'`. */
   function loadAppScreen(url) {
     if (disposed || appScreenRequested || !url) return;
@@ -605,6 +616,7 @@ export function createSetupEngine({ canvas, onAnchorsUpdate, reducedMotion = fal
     setPose,
     setOrbitOffset,
     resize,
+    drawNow,
     loadAppScreen,
     setActive,
     dispose,

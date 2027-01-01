@@ -11,6 +11,7 @@ const engine = vi.hoisted(() => ({
   dispose: vi.fn(),
   loadAppScreen: vi.fn(),
   setActive: vi.fn(),
+  drawNow: vi.fn(),
 }));
 vi.mock('../webgl/createSetupEngine.js', () => ({ createSetupEngine: () => engine }));
 
@@ -98,6 +99,16 @@ describe('SceneCanvas', () => {
     await render({ pose: poseB, poseKey: 'b', onReady, appScreenUrl: '/app-screen.webp' });
     expect(onReady).toHaveBeenCalledTimes(1);
     expect(engine.loadAppScreen).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws the first pose before it says it is ready, so nothing is revealed empty', async () => {
+    const onReady = vi.fn();
+    await render({ pose: poseA, poseKey: 'a', onReady });
+    await mounted();
+    expect(engine.drawNow).toHaveBeenCalledTimes(1);
+    const order = (fn) => fn.mock.invocationCallOrder[0];
+    expect(order(engine.setPose)).toBeLessThan(order(engine.drawNow));
+    expect(order(engine.drawNow)).toBeLessThan(order(onReady));
   });
 
   it('asks for no image when none is given', async () => {
