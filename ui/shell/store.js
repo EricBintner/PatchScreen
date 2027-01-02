@@ -43,12 +43,18 @@
     return out;
   }
 
+  function isForbiddenKey(key) {
+    return key === '__proto__' || key === 'constructor' || key === 'prototype';
+  }
+
   function cloneObj(src) {
     var out = {};
     if (!src) return out;
     var keys = Object.keys(src);
     for (var i = 0; i < keys.length; i++) {
-      out[keys[i]] = src[keys[i]];
+      var k = keys[i];
+      if (isForbiddenKey(k)) continue;
+      out[k] = src[k];
     }
     return out;
   }
@@ -290,6 +296,32 @@
     if (!st.mixerMutes || st.mixerMutes.length < needed) {
       st.mixerMutes = buildMixerArray(st.mixerMutes, needed, DEFAULT_MIXER_MUTES, false);
     }
+    /* Solo is session-only: it lives on the in-memory synth state and is never persisted. */
+    if (!st.mixerSolos || st.mixerSolos.length < needed) {
+      st.mixerSolos = buildMixerArray(st.mixerSolos, needed, null, false);
+    }
+  }
+
+  function mixerHasSolo(st) {
+    var solos = st.mixerSolos || [];
+    for (var i = 0; i < solos.length; i++) {
+      if (solos[i]) { return true; }
+    }
+    return false;
+  }
+
+  /* A part is silenced when it is muted, or when any part is soloed and it is not one of them. */
+  function mixerIsSilenced(st, idx) {
+    if (st.mixerMutes && st.mixerMutes[idx]) { return true; }
+    return mixerHasSolo(st) && !(st.mixerSolos && st.mixerSolos[idx]);
+  }
+
+  function mixerSilencedSnapshot(st, partCount) {
+    var out = new Array(partCount);
+    for (var i = 0; i < partCount; i++) {
+      out[i] = mixerIsSilenced(st, i);
+    }
+    return out;
   }
 
   /* ---- Schema-driven dynamic UI slot (0..N-1) <-> Hub wire index/paramId/key maps ---- */
@@ -1021,6 +1053,7 @@
       var mergedSettings = defaultSynthSettings(sid, def, themeId, layoutId, complexity);
       var skKeys = Object.keys(savedSettings);
       for (var sk = 0; sk < skKeys.length; sk++) {
+        if (isForbiddenKey(skKeys[sk])) continue;
         mergedSettings[skKeys[sk]] = savedSettings[skKeys[sk]];
       }
       mergedSettings.inst_id = sid;
@@ -1304,14 +1337,45 @@
       }
     }
 
+    function stripForbiddenDeep(node) {
+      if (Array.isArray(node)) {
+        var arr = [];
+        for (var i = 0; i < node.length; i++) {
+          arr.push(stripForbiddenDeep(node[i]));
+        }
+        return arr;
+      }
+      if (node && typeof node === 'object') {
+        var out = {};
+        var keys = Object.keys(node);
+        for (var k = 0; k < keys.length; k++) {
+          var key = keys[k];
+          if (isForbiddenKey(key)) continue;
+          out[key] = stripForbiddenDeep(node[key]);
+        }
+        return out;
+      }
+      return node;
+    }
+
     function stripInternalPanelMeta(panel) {
-      var copy = deepCloneJson(panel);
+      var copy = stripForbiddenDeep(deepCloneJson(panel));
       if (copy && typeof copy === 'object') {
         delete copy._source;
         delete copy._validation;
         delete copy.has_official_base;
       }
       return copy;
+    }
+
+    function validatePanelSpecForStore(panel) {
+      if (!panel || typeof panel !== 'object' || Array.isArray(panel)) {
+        return { valid: false, errors: [{ code: 'INVALID_PANEL', message: 'Panel specification must be an object.' }] };
+      }
+      if (SM.Panels && typeof SM.Panels.validatePanel === 'function') {
+        return SM.Panels.validatePanel(panel, null);
+      }
+      return { valid: true, errors: [] };
     }
 
     function getOfficialPanelsFor(id) {
@@ -2204,6 +2268,16 @@
 
     function registerDiscoveredPanelsForSynth(synthId, cleanList) {
       if (!synthId || !Array.isArray(cleanList) || !cleanList.length) return;
+      var validated = [];
+      for (var vi = 0; vi < cleanList.length; vi++) {
+        var cand = stripForbiddenDeep(cleanList[vi]);
+        if (!cand || typeof cand !== 'object' || !cand.id || isForbiddenKey(String(cand.id))) continue;
+        if (validatePanelSpecForStore(cand).valid) {
+          validated.push(cand);
+        }
+      }
+      if (!validated.length) return;
+      cleanList = validated;
       hubPanelsBySynth[synthId] = cleanList;
       if (synthStates[synthId]) {
         synthStates[synthId].hasHubPanels = true;
@@ -2294,15 +2368,17 @@
     function fetchSchemaForCurrent() {
       if (!transport || !isInstrumentOnHub(store.instId)) return null;
       var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
       var boundViaPromise = false;
       var req = transport.fetchSchema(targetId, function (schema) {
-        if (!boundViaPromise && schema && typeof schema === 'object') {
+        if (!boundViaPromise && store.instId === reqSynthId && schema && typeof schema === 'object') {
           bindSchemaParameters(schema);
         }
       });
       if (req && typeof req.then === 'function') {
         boundViaPromise = true;
         return req.then(function (schema) {
+          if (store.instId !== reqSynthId) return null;
           if (!schema || typeof schema !== 'object' || schema.error) return null;
           bindSchemaParameters(schema);
           return schema;
@@ -2367,17 +2443,21 @@
 
     function syncSettingsFromHub() {
       var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
       var p = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/settings');
       if (!p) return null;
       return p.then(function (dto) {
         if (!dto || typeof dto !== 'object') return null;
-        var st = currentState();
+        var st = synthStates[reqSynthId];
+        if (!st) return null;
         if (typeof dto.sysex_device_id === 'number' && dto.sysex_device_id >= 0 && dto.sysex_device_id <= 126) {
           st.settings.sysex_device_id = Math.round(dto.sysex_device_id);
         }
         if (dto.soft_thru === 'auto' || dto.soft_thru === 'on' || dto.soft_thru === 'off') {
           st.settings.soft_thru = dto.soft_thru;
-          softThru = dto.soft_thru;
+          if (store.instId === reqSynthId) {
+            softThru = dto.soft_thru;
+          }
         }
         if (typeof dto.packet_delay_ms === 'number') {
           st.settings.packet_delay_ms = clamp(dto.packet_delay_ms, 0, 2000);
@@ -2573,12 +2653,14 @@
     function syncPatchesFromHub() {
       if (!isInstrumentOnHub(store.instId)) return null;
       var targetId = effectiveHubInstId();
+      var reqSynthId = store.instId;
       var p = hubHttpJson('GET', '/v1/instruments/' + encodeURIComponent(targetId) + '/patches');
       if (!p) return null;
       return p.then(function (data) {
         if (!data || !Array.isArray(data.patches)) return null;
-        var st = currentState();
-        var def = currentSynth();
+        var st = synthStates[reqSynthId];
+        var def = SM.SYNTHS && SM.SYNTHS[reqSynthId];
+        if (!st || !def) return null;
         for (var i = 0; i < data.patches.length; i++) {
           var dto = data.patches[i];
           if (!dto || !dto.preset_id) continue;
@@ -3342,7 +3424,15 @@
         return { ok: false, error: 'Panel specification requires an id.' };
       }
       var pid = String(panelSpec.id);
+      if (isForbiddenKey(pid)) {
+        return { ok: false, error: 'Invalid panel id.' };
+      }
       var clean = stripInternalPanelMeta(panelSpec);
+      var valRep = validatePanelSpecForStore(clean);
+      if (!valRep.valid) {
+        var firstErr = (valRep.errors && valRep.errors[0] && valRep.errors[0].message) || 'Invalid panel specification.';
+        return { ok: false, error: firstErr, validation: valRep };
+      }
       var officials = getOfficialPanelsFor(sid);
       var hasBase = false;
       for (var oi = 0; oi < officials.length; oi++) {
@@ -3742,7 +3832,15 @@
     };
 
     store.clearPairingToken = function () {
-      if (transport) transport.clearToken();
+      if (transport) {
+        transport.clearToken();
+        if (isHubConnected()) {
+          transport.disconnect();
+          recallProgress = null;
+          hasHydratedFromHub = false;
+        }
+      }
+      pairingInfo = null;
       setToast('Pairing token cleared');
       emit();
     };
@@ -4688,7 +4786,11 @@
           }
           document.body.removeChild(link);
           if (typeof URL.revokeObjectURL === 'function') {
-            URL.revokeObjectURL(url);
+            if (typeof setTimeout === 'function') {
+              setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            } else {
+              URL.revokeObjectURL(url);
+            }
           }
         }
       } catch (err) {
@@ -5579,7 +5681,11 @@
           }
           document.body.removeChild(link);
           if (typeof URL.revokeObjectURL === 'function') {
-            URL.revokeObjectURL(url);
+            if (typeof setTimeout === 'function') {
+              setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            } else {
+              URL.revokeObjectURL(url);
+            }
           }
         }
       } catch (err) {
@@ -5808,34 +5914,38 @@
             tsst.settings.soft_thru = sd.soft_thru;
           }
           if (typeof sd.packet_delay_ms === 'number') tsst.settings.packet_delay_ms = clamp(sd.packet_delay_ms, 0, 2000);
-          if (typeof sd.experimental_hw_write === 'boolean') tsst.settings.experimental_hw_write = sd.experimental_hw_write;
+          if (sd.experimental_hw_write === false) tsst.settings.experimental_hw_write = false;
           if (typeof sd.midi_in_port === 'string') tsst.settings.midi_in_port = sd.midi_in_port;
           if (typeof sd.midi_out_port === 'string') tsst.settings.midi_out_port = sd.midi_out_port;
           importedSettings += 1;
         }
       }
 
+      var validViewsForHub = [];
       if (Array.isArray(data.views)) {
         for (var v = 0; v < data.views.length; v++) {
           var vd = data.views[v];
           if (!vd || typeof vd !== 'object') continue;
           var panelObj = vd.panel && typeof vd.panel === 'object' ? vd.panel : (vd.schema === 'patchscreen.panel/v1' ? vd : null);
-          if (!panelObj || !panelObj.id) continue;
+          if (!panelObj || !panelObj.id || isForbiddenKey(String(panelObj.id))) continue;
           var vSid = resolveImportedSynthId(vd.inst_id, panelObj.profile_id, null);
           if (!vSid) continue;
+          var cleanView = stripInternalPanelMeta(panelObj);
+          if (!validatePanelSpecForStore(cleanView).valid) continue;
           if (!userPanelsBySynth[vSid] || typeof userPanelsBySynth[vSid] !== 'object') {
             userPanelsBySynth[vSid] = {};
           }
-          var cleanView = stripInternalPanelMeta(panelObj);
-          cleanView._source = 'ui_view';
-          userPanelsBySynth[vSid][String(panelObj.id)] = cleanView;
+          var storedView = deepCloneJson(cleanView);
+          storedView._source = 'ui_view';
+          userPanelsBySynth[vSid][String(panelObj.id)] = storedView;
+          validViewsForHub.push({ inst_id: vSid, panel: cleanView });
           importedViews += 1;
         }
       }
 
       var hubReq = null;
       if (isHubConnected() && transport && typeof transport.importBackup === 'function') {
-        var hubPayload = deepCloneJson(data);
+        var hubPayload = stripForbiddenDeep(deepCloneJson(data));
         var mapLocalToHubId = function (localOrHubId, profId) {
           var loc = resolveImportedSynthId(localOrHubId, profId, null);
           if (loc) {
@@ -5853,17 +5963,27 @@
         }
         if (Array.isArray(hubPayload.settings)) {
           for (var hs = 0; hs < hubPayload.settings.length; hs++) {
-            if (hubPayload.settings[hs] && hubPayload.settings[hs].inst_id) {
-              hubPayload.settings[hs].inst_id = mapLocalToHubId(hubPayload.settings[hs].inst_id, hubPayload.settings[hs].profile_id);
+            if (hubPayload.settings[hs]) {
+              if (hubPayload.settings[hs].experimental_hw_write === true) {
+                hubPayload.settings[hs].experimental_hw_write = false;
+              }
+              if (hubPayload.settings[hs].tier2b_enabled === true) {
+                hubPayload.settings[hs].tier2b_enabled = false;
+              }
+              if (hubPayload.settings[hs].inst_id) {
+                hubPayload.settings[hs].inst_id = mapLocalToHubId(hubPayload.settings[hs].inst_id, hubPayload.settings[hs].profile_id);
+              }
             }
           }
         }
         if (Array.isArray(hubPayload.views)) {
-          for (var hv = 0; hv < hubPayload.views.length; hv++) {
-            if (hubPayload.views[hv] && hubPayload.views[hv].inst_id) {
-              var vProf = hubPayload.views[hv].panel && hubPayload.views[hv].panel.profile_id;
-              hubPayload.views[hv].inst_id = mapLocalToHubId(hubPayload.views[hv].inst_id, vProf);
-            }
+          hubPayload.views = [];
+          for (var hv = 0; hv < validViewsForHub.length; hv++) {
+            var vv = validViewsForHub[hv];
+            hubPayload.views.push({
+              inst_id: mapLocalToHubId(vv.inst_id, vv.panel && vv.panel.profile_id),
+              panel: deepCloneJson(vv.panel)
+            });
           }
         }
         hubReq = transport.importBackup(hubPayload);
@@ -6701,6 +6821,31 @@
       return null;
     }
 
+    function cancelPendingMixerVolume(partNum) {
+      var tKey = effectiveHubInstId() + ':' + partNum + ':vol';
+      if (mixerThrottleTimers[tKey] && typeof clearTimeout === 'function') {
+        clearTimeout(mixerThrottleTimers[tKey]);
+      }
+      delete mixerThrottleTimers[tKey];
+      delete mixerThrottlePending[tKey];
+    }
+
+    /* Sends one message per part whose silenced state differs from `before`.
+       Un-silencing always carries the part's volume, so the wire level never
+       depends on what the Hub happened to cache. */
+    function emitSilenceChanges(st, before, partCount) {
+      for (var i = 0; i < partCount; i++) {
+        var nowSilenced = mixerIsSilenced(st, i);
+        if (nowSilenced === Boolean(before[i])) { continue; }
+        if (nowSilenced) {
+          cancelPendingMixerVolume(i + 1);
+          emitMixerUpdate(i + 1, { mute: true }, { immediate: true });
+        } else {
+          emitMixerUpdate(i + 1, { mute: false, volume: st.mixerVolumes[i] }, { immediate: true });
+        }
+      }
+    }
+
     store.getLastMixerEmit = function () {
       return lastMixerEmit ? deepCloneJson(lastMixerEmit) : null;
     };
@@ -6725,7 +6870,7 @@
         st.mixerVolumes[idx] = next;
         persistAll();
       }
-      if (changed || (opts && opts.immediate)) {
+      if ((changed || (opts && opts.immediate)) && !mixerIsSilenced(st, idx)) {
         emitMixerUpdate(partNum, { volume: next }, opts);
       }
       if (changed) {
@@ -6779,12 +6924,49 @@
       var idx = partNum - 1;
       var next = Boolean(muted);
       if (Boolean(st.mixerMutes[idx]) !== next) {
+        var before = mixerSilencedSnapshot(st, maxCh);
         st.mixerMutes[idx] = next;
         persistAll();
-        emitMixerUpdate(partNum, { mute: next }, { immediate: true });
+        emitSilenceChanges(st, before, maxCh);
         emit();
       }
       return next;
+    };
+
+    store.isChannelSoloed = function (ch) {
+      var st = currentState();
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
+      return Boolean(st.mixerSolos[idx]);
+    };
+
+    store.setChannelSoloed = function (ch, soloed) {
+      var st = currentState();
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      var idx = clamp(ch, 1, maxCh) - 1;
+      var next = Boolean(soloed);
+      if (Boolean(st.mixerSolos[idx]) !== next) {
+        var before = mixerSilencedSnapshot(st, maxCh);
+        st.mixerSolos[idx] = next;
+        emitSilenceChanges(st, before, maxCh);
+        emit();
+      }
+      return next;
+    };
+
+    store.hasSoloedChannels = function () {
+      var st = currentState();
+      ensureMixerCapacity(st, getMaxPartForState(st, currentSynth()));
+      return mixerHasSolo(st);
+    };
+
+    store.isChannelSilenced = function (ch) {
+      var st = currentState();
+      var maxCh = getMaxPartForState(st, currentSynth());
+      ensureMixerCapacity(st, maxCh);
+      return mixerIsSilenced(st, clamp(ch, 1, maxCh) - 1);
     };
 
     store.getChannelPatchName = function (ch) {

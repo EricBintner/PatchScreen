@@ -14,6 +14,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::hygiene::{MAX_PANEL_BYTES, read_to_string_bounded, scan_json_hygiene};
 use crate::profile::Profile;
 
 pub const PANEL_SCHEMA: &str = "patchscreen.panel/v1";
@@ -85,16 +86,6 @@ pub const WHEEL_STYLES: &[&str] = &["pitch_wheel", "mod_wheel", "xy_pad", "joyst
 pub const WHEEL_MODES: &[&str] = &["unipolar", "bipolar"];
 pub const PATCH_BAY_STYLES: &[&str] = &["jack_grid", "virtual_cords"];
 pub const JACK_KINDS: &[&str] = &["in", "out"];
-
-const FORBIDDEN_SUBSTRINGS: &[&str] = &[
-    "<script",
-    "<svg",
-    "onerror=",
-    "javascript:",
-    "http://",
-    "https://",
-    "data:image/",
-];
 
 #[derive(Debug, Error)]
 pub enum PanelError {
@@ -332,7 +323,7 @@ fn default_true() -> bool {
 impl PanelSpec {
     /// Loads a `.panel.yaml` (or `.json`) file from disk.
     pub fn load_from_path(path: &Path) -> Result<Self, PanelError> {
-        let text = std::fs::read_to_string(path).map_err(|source| PanelError::Io {
+        let text = read_to_string_bounded(path, MAX_PANEL_BYTES).map_err(|source| PanelError::Io {
             path: path.display().to_string(),
             source,
         })?;
@@ -341,6 +332,15 @@ impl PanelSpec {
 
     /// Parses a panel spec from YAML or JSON text.
     pub fn load_from_str(text: &str, source_label: &str) -> Result<Self, PanelError> {
+        if text.len() > MAX_PANEL_BYTES {
+            return Err(PanelError::Parse {
+                path: source_label.to_string(),
+                message: format!(
+                    "panel exceeds maximum allowed size of {MAX_PANEL_BYTES} bytes ({} bytes)",
+                    text.len()
+                ),
+            });
+        }
         let trimmed = text.trim_start();
         if trimmed.starts_with('{') {
             serde_json::from_str(text).map_err(|e| PanelError::Parse {
@@ -497,9 +497,22 @@ pub fn validate_panel(panel: &PanelSpec, profile: Option<&Profile>) -> PanelVali
         report.warn("EMPTY_PANEL", "sections", "panel defines no sections");
     }
 
-    // (e) XSS / clean-room hygiene across ALL serialized string values.
-    if let Ok(json_val) = serde_json::to_value(panel) {
-        scan_hygiene(&json_val, "", &mut report);
+    // (e) XSS / clean-room hygiene across ALL serialized string values (fail closed on JSON error).
+    match serde_json::to_value(panel) {
+        Ok(json_val) => {
+            let mut violations = Vec::new();
+            scan_json_hygiene(&json_val, "", &mut violations);
+            for v in violations {
+                report.error("HYGIENE_VIOLATION", v.path, v.reason);
+            }
+        }
+        Err(e) => {
+            report.error(
+                "HYGIENE_VIOLATION",
+                "$",
+                format!("panel JSON projection failed during hygiene scan: {e}"),
+            );
+        }
     }
 
     // Prepare compiled profile parameter index for (c) referential integrity & (f) coverage.
@@ -559,6 +572,13 @@ pub fn validate_panel(panel: &PanelSpec, profile: Option<&Profile>) -> PanelVali
 
         match sec.section_type.as_str() {
             "section" => {
+                if !sec.tabs.is_empty() {
+                    report.error(
+                        "INVALID_STRUCTURE",
+                        format!("{sec_path}.tabs"),
+                        "section of type 'section' must not define 'tabs'",
+                    );
+                }
                 validate_section(
                     sec,
                     &sec_path,
@@ -568,6 +588,13 @@ pub fn validate_panel(panel: &PanelSpec, profile: Option<&Profile>) -> PanelVali
                 );
             }
             "tab_group" => {
+                if !sec.controls.is_empty() {
+                    report.error(
+                        "INVALID_STRUCTURE",
+                        format!("{sec_path}.controls"),
+                        "section of type 'tab_group' must not define direct 'controls'",
+                    );
+                }
                 if sec.tabs.is_empty() {
                     report.error(
                         "MISSING_FIELD",
@@ -643,6 +670,13 @@ pub fn validate_panel(panel: &PanelSpec, profile: Option<&Profile>) -> PanelVali
                                 ),
                             );
                         }
+                        if !inner.tabs.is_empty() {
+                            report.error(
+                                "INVALID_STRUCTURE",
+                                format!("{inner_path}.tabs"),
+                                "nested section inside tab must not define 'tabs'",
+                            );
+                        }
                         validate_section(
                             inner,
                             &inner_path,
@@ -686,54 +720,6 @@ fn is_valid_panel_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
-}
-
-fn scan_hygiene(val: &serde_json::Value, path: &str, report: &mut PanelValidationReport) {
-    match val {
-        serde_json::Value::String(s) => {
-            let lower = s.to_ascii_lowercase();
-            for pat in FORBIDDEN_SUBSTRINGS {
-                if lower.contains(pat) {
-                    report.error(
-                        "HYGIENE_VIOLATION",
-                        if path.is_empty() { "$" } else { path },
-                        format!("forbidden substring '{pat}' found in string value"),
-                    );
-                }
-            }
-        }
-        serde_json::Value::Array(arr) => {
-            for (i, item) in arr.iter().enumerate() {
-                let next = format!("{path}[{i}]");
-                scan_hygiene(item, &next, report);
-            }
-        }
-        serde_json::Value::Object(map) => {
-            for (k, v) in map {
-                let lower_k = k.to_ascii_lowercase();
-                for pat in FORBIDDEN_SUBSTRINGS {
-                    if lower_k.contains(pat) {
-                        report.error(
-                            "HYGIENE_VIOLATION",
-                            if path.is_empty() {
-                                k.clone()
-                            } else {
-                                format!("{path}.{k}")
-                            },
-                            format!("forbidden substring '{pat}' found in object key"),
-                        );
-                    }
-                }
-                let next = if path.is_empty() {
-                    k.clone()
-                } else {
-                    format!("{path}.{k}")
-                };
-                scan_hygiene(v, &next, report);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn check_sibling_section_collisions(

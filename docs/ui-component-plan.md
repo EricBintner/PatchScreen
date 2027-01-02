@@ -42,7 +42,7 @@ ui/
 │   ├── synths.js                  # window.PatchScreen.THEMES + clean-room SYNTHS (xl7, p2000, m1000)
 │   ├── transport.js               # window.PatchScreen.Transport: #token= auth, 0x53 enc/dec, WS/HTTP adapter
 │   ├── store.js                   # StageHost + Int32Array/Uint16Array LUT + Transport wiring + Stages registry
-│   ├── index.html                 # Entry HTML (3 stylesheets + 15 classic ES2017 scripts in fixed order)
+│   ├── index.html                 # Entry HTML (4 stylesheets + 15 classic ES2017 scripts in fixed order)
 │   └── app.js                     # Permanent Shell chrome (Demo|Hub pill) + mounts active stage in #sm-stage-root
 ├── components/
 │   ├── dom.js                     # window.PatchScreen.Dom shared pure helpers (escapeHtml, clamp, pad2, etc.)

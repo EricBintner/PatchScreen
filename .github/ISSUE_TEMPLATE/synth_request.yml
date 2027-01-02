@@ -1,58 +1,56 @@
-name: "🎹 Synth or Expansion Support Request"
-description: "Request support for a 5-pin MIDI synthesizer, expansion ROM/board, or firmware variant"
-title: "[Synth]: <Manufacturer Model>"
+name: "🎹 Request a synth"
+description: "Ask for a synth, expansion board, or firmware version to be supported."
+title: "[Synth]: "
 labels: ["synth-request"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping prioritize the **PatchScreen** hardware catalog! Before submitting, check **[SYNTHS.md](../../SYNTHS.md)** and existing **`synth-request`** issues—if your synth is already listed, add a 👍 reaction to vote it up and comment below if you have expansion cards or can test on real hardware.
+        Already requested? Add a 👍 to the [existing request](https://github.com/EricBintner/PatchScreen/issues?q=is%3Aissue+label%3Asynth-request) instead. Only the first field is required.
 
   - type: input
     id: manufacturer_model
     attributes:
-      label: "Manufacturer & Model"
-      description: "Exact hardware name (and rack/keyboard sibling models that share the same engine, if known)."
-      placeholder: "e.g., Roland JV-2080 (JV-1080 / XP-80 family) or E-MU Mo' Phatt"
+      label: "Synth"
+      description: "Manufacturer and model."
+      placeholder: "Roland JV-2080"
     validations:
       required: true
 
-  - type: textarea
+  - type: input
     id: modular_expansions
     attributes:
-      label: "Expansions, Plug-In Boards, Memory Cards, or Firmware Variants (Optional)"
-      description: |
-        Does this synth support variable hardware beyond stock factory defaults? (e.g., E-MU SIMM ROMs, Roland SR-JV80/SRX boards, Yamaha PLG150 boards, PCM/RAM cards, 8-vs-16 voice expansions, dual MIDI A/B 32-channel ports, or third-party/updated OS firmware like Matrix-1000 v1.20 or DX7 E!).
-      placeholder: "e.g., Firmware v1.20 (Tauntek), or 3x SR-JV80 expansion boards installed (Vintage Synth, Bass & Drums, Session)"
+      label: "Expansions or firmware (optional)"
+      description: "Expansion boards, ROMs, cards, or non-stock firmware installed in yours."
+      placeholder: "3 SR-JV80 boards, or firmware v1.20"
     validations:
       required: false
 
   - type: dropdown
     id: desired_tier
     attributes:
-      label: "What level of integration matters most to you first?"
+      label: "What do you want most? (optional)"
       options:
-        - "Live Touchscreen Editor + Software Patch Library (CC / NRPN / SysEx live tweaks)"
-        - "Full Hardware Bank Librarian + Safe Backup Vault (pull/scan/backup internal RAM/Flash slots)"
-        - "DAW Total Recall (AUv2 / VST3 / CLAP automatic project patch recall)"
-        - "All of the above"
+        - "Edit sounds on screen"
+        - "Back up and organize patches"
+        - "Recall patches with my DAW project"
+        - "All of it"
     validations:
-      required: true
+      required: false
 
-  - type: textarea
+  - type: input
     id: sysex_docs
     attributes:
-      label: "MIDI Implementation / SysEx Specification Reference (Public Links Only)"
-      description: |
-        Link to the official public owner's manual or MIDI SysEx specification PDF (or note any permissive MIT/Apache-2.0/BSD/CC0 open-source reference). Please do NOT upload copyrighted factory ROM dumps, firmware binaries, or commercial patch banks.
-      placeholder: "https://..."
+      label: "Link to the manual or MIDI spec (optional)"
+      description: "Public links only. Please don't upload manuals, ROMs, firmware, or patch banks."
+      placeholder: "https://"
     validations:
       required: false
 
   - type: checkboxes
     id: hardware_tester
     attributes:
-      label: "Hardware Ownership & Testing"
+      label: "Can you help? (optional)"
       options:
-        - label: "I physically own this synth + a USB-to-MIDI interface and am willing to beta-test a profile"
-        - label: "I'm interested in helping draft or review the declarative `.synth.yaml` profile"
+        - label: "I own this synth and can test it"
+        - label: "I can help write its profile"

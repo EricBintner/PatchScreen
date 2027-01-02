@@ -14,21 +14,12 @@ use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
 use thiserror::Error;
 
+use crate::hygiene::{MAX_CONTROLLER_BYTES, check_hygiene_str, read_to_string_bounded, scan_json_hygiene};
 use crate::panel::ALLOWED_ROLES;
 use crate::profile::{CodecKind, Profile};
 
 pub const CONTROLLER_SCHEMA: &str = "patchscreen.controller/v1";
 pub const CONTROLLER_MAP_SCHEMA: &str = "patchscreen.controller_map/v1";
-
-const FORBIDDEN_SUBSTRINGS: &[&str] = &[
-    "<script",
-    "<svg",
-    "onerror=",
-    "javascript:",
-    "http://",
-    "https://",
-    "data:image/",
-];
 
 #[derive(Debug, Error)]
 pub enum ControllerError {
@@ -314,14 +305,24 @@ pub struct ControllerSpec {
 
 impl ControllerSpec {
     pub fn load_from_path(path: &Path) -> Result<Self, ControllerError> {
-        let text = std::fs::read_to_string(path).map_err(|e| ControllerError::Io {
-            path: path.display().to_string(),
-            source: e,
-        })?;
+        let text =
+            read_to_string_bounded(path, MAX_CONTROLLER_BYTES).map_err(|e| ControllerError::Io {
+                path: path.display().to_string(),
+                source: e,
+            })?;
         Self::load_from_str(&text, &path.display().to_string())
     }
 
     pub fn load_from_str(text: &str, source_name: &str) -> Result<Self, ControllerError> {
+        if text.len() > MAX_CONTROLLER_BYTES {
+            return Err(ControllerError::Parse {
+                path: source_name.to_string(),
+                message: format!(
+                    "controller spec exceeds maximum allowed size of {MAX_CONTROLLER_BYTES} bytes ({} bytes)",
+                    text.len()
+                ),
+            });
+        }
         yaml_serde::from_str(text).map_err(|e| ControllerError::Parse {
             path: source_name.to_string(),
             message: e.to_string(),
@@ -556,14 +557,24 @@ pub struct ControllerMapSpec {
 
 impl ControllerMapSpec {
     pub fn load_from_path(path: &Path) -> Result<Self, ControllerError> {
-        let text = std::fs::read_to_string(path).map_err(|e| ControllerError::Io {
-            path: path.display().to_string(),
-            source: e,
-        })?;
+        let text =
+            read_to_string_bounded(path, MAX_CONTROLLER_BYTES).map_err(|e| ControllerError::Io {
+                path: path.display().to_string(),
+                source: e,
+            })?;
         Self::load_from_str(&text, &path.display().to_string())
     }
 
     pub fn load_from_str(text: &str, source_name: &str) -> Result<Self, ControllerError> {
+        if text.len() > MAX_CONTROLLER_BYTES {
+            return Err(ControllerError::Parse {
+                path: source_name.to_string(),
+                message: format!(
+                    "controller map exceeds maximum allowed size of {MAX_CONTROLLER_BYTES} bytes ({} bytes)",
+                    text.len()
+                ),
+            });
+        }
         yaml_serde::from_str(text).map_err(|e| ControllerError::Parse {
             path: source_name.to_string(),
             message: e.to_string(),
@@ -644,13 +655,29 @@ fn is_valid_page_id(id: &str) -> bool {
 }
 
 fn check_str_hygiene(report: &mut ControllerValidationReport, path: &str, value: &str) {
-    let lower = value.to_ascii_lowercase();
-    for forbidden in FORBIDDEN_SUBSTRINGS {
-        if lower.contains(forbidden) {
+    if let Some(reason) = check_hygiene_str(value) {
+        report.error("HYGIENE_VIOLATION", path, reason);
+    }
+}
+
+fn scan_struct_hygiene<T: Serialize>(
+    report: &mut ControllerValidationReport,
+    prefix: &str,
+    value: &T,
+) {
+    match serde_json::to_value(value) {
+        Ok(json_val) => {
+            let mut violations = Vec::new();
+            scan_json_hygiene(&json_val, prefix, &mut violations);
+            for v in violations {
+                report.error("HYGIENE_VIOLATION", v.path, v.reason);
+            }
+        }
+        Err(e) => {
             report.error(
                 "HYGIENE_VIOLATION",
-                path,
-                format!("string contains forbidden token '{forbidden}'"),
+                prefix,
+                format!("JSON projection failed during hygiene scan: {e}"),
             );
         }
     }
@@ -720,14 +747,7 @@ fn validate_controller_into(ctrl: &ControllerSpec, report: &mut ControllerValida
         );
     }
 
-    check_str_hygiene(report, "controller.id", &ctrl.id);
-    check_str_hygiene(report, "controller.name", &ctrl.name);
-    check_str_hygiene(report, "controller.manufacturer", &ctrl.manufacturer);
-    check_str_hygiene(report, "controller.description", &ctrl.description);
-    check_str_hygiene(report, "controller.license", &ctrl.license);
-    for (i, pat) in ctrl.usb_port_match.patterns.iter().enumerate() {
-        check_str_hygiene(report, &format!("controller.usb_port_match[{i}]"), pat);
-    }
+    scan_struct_hygiene(report, "controller", ctrl);
 
     let mut seen_ids = BTreeSet::new();
     let mut used_cc: BTreeMap<(u8, u8), String> = BTreeMap::new();
@@ -774,17 +794,18 @@ fn validate_controller_into(ctrl: &ControllerSpec, report: &mut ControllerValida
                                     c.id
                                 ),
                             );
-                        }
-                        for num in [msb, lsb] {
-                            if let Some(prev) = used_cc.insert((c.channel, num), c.id.clone()) {
-                                report.error(
-                                    "WIRE_COLLISION",
-                                    &cpath,
-                                    format!(
-                                        "control '{}' collides with '{prev}' on channel {} CC {num}",
-                                        c.id, c.channel
-                                    ),
-                                );
+                        } else {
+                            for num in [msb, lsb] {
+                                if let Some(prev) = used_cc.insert((c.channel, num), c.id.clone()) {
+                                    report.error(
+                                        "WIRE_COLLISION",
+                                        &cpath,
+                                        format!(
+                                            "control '{}' collides with '{prev}' on channel {} CC {num}",
+                                            c.id, c.channel
+                                        ),
+                                    );
+                                }
                             }
                         }
                     }
@@ -828,6 +849,13 @@ fn validate_controller_into(ctrl: &ControllerSpec, report: &mut ControllerValida
             | ControlEncoding::RelTwosComplement
             | ControlEncoding::RelBinaryOffset
             | ControlEncoding::RelSignMagnitude => {
+                if c.cc.is_some() && c.note.is_some() {
+                    report.error(
+                        "INVALID_ENCODING_ADDR",
+                        &cpath,
+                        format!("control '{}' must specify either cc or note, not both", c.id),
+                    );
+                }
                 if let Some(cc) = c.cc {
                     if cc > 127 {
                         report.error(
@@ -845,7 +873,8 @@ fn validate_controller_into(ctrl: &ControllerSpec, report: &mut ControllerValida
                             ),
                         );
                     }
-                } else if let Some(note) = c.note {
+                }
+                if let Some(note) = c.note {
                     if note > 127 {
                         report.error(
                             "INVALID_ENCODING_ADDR",
@@ -862,7 +891,8 @@ fn validate_controller_into(ctrl: &ControllerSpec, report: &mut ControllerValida
                             ),
                         );
                     }
-                } else {
+                }
+                if c.cc.is_none() && c.note.is_none() {
                     report.error(
                         "INVALID_ENCODING_ADDR",
                         &cpath,
@@ -944,6 +974,13 @@ fn validate_controller_into(ctrl: &ControllerSpec, report: &mut ControllerValida
                 "page_select bank button requires target_page",
             );
         }
+        if b.cc.is_some() && b.note.is_some() {
+            report.error(
+                "INVALID_ENCODING_ADDR",
+                &bpath,
+                format!("bank button '{}' must specify either cc or note, not both", b.id),
+            );
+        }
         if let Some(cc) = b.cc {
             if cc > 127 {
                 report.error(
@@ -961,7 +998,8 @@ fn validate_controller_into(ctrl: &ControllerSpec, report: &mut ControllerValida
                     ),
                 );
             }
-        } else if let Some(note) = b.note {
+        }
+        if let Some(note) = b.note {
             if note > 127 {
                 report.error(
                     "INVALID_ENCODING_ADDR",
@@ -978,7 +1016,8 @@ fn validate_controller_into(ctrl: &ControllerSpec, report: &mut ControllerValida
                     ),
                 );
             }
-        } else {
+        }
+        if b.cc.is_none() && b.note.is_none() {
             report.error(
                 "INVALID_ENCODING_ADDR",
                 &bpath,
@@ -1051,16 +1090,15 @@ pub fn validate_controller_and_map(
         );
     }
 
-    check_str_hygiene(&mut report, "map.id", &map.id);
-    if let Some(name) = &map.name {
-        check_str_hygiene(&mut report, "map.name", name);
-    }
-    check_str_hygiene(&mut report, "map.description", &map.description);
-    check_str_hygiene(&mut report, "map.license", &map.license);
-    check_str_hygiene(&mut report, "map.controller_id", &map.controller_id);
-    check_str_hygiene(&mut report, "map.profile_id", &map.profile_id);
-    if let Some(panel_id) = &map.companion_panel_id {
-        check_str_hygiene(&mut report, "map.companion_panel_id", panel_id);
+    scan_struct_hygiene(&mut report, "map", map);
+    if let Some(panel_id) = &map.companion_panel_id
+        && !is_valid_slug_id(panel_id)
+    {
+        report.error(
+            "INVALID_ID",
+            "map.companion_panel_id",
+            format!("invalid companion_panel_id '{panel_id}'; must match [a-z0-9._-]+"),
+        );
     }
 
     let max_parts = profile.capabilities.multitimbral_parts.max(1);

@@ -54,10 +54,11 @@ Run the headless JavaScriptCore smoke + protocol + Safari 12 syntax audit:
   - `synths.js` — `window.PatchScreen.THEMES` and `window.PatchScreen.SYNTHS` (`xl7`, `p2000`, `m1000`).
   - `transport.js` — `window.PatchScreen.Transport` (single source of truth for Hub WebSocket, Bearer HTTP, `0x53` codec, `#token=` pairing, reconnect backoff, echo suppression, and 30–60 Hz throttling).
   - `store.js` — `window.PatchScreen.Stages` registry and `window.PatchScreen.createStore()` delegating wire I/O to `SM.Transport` with schema-driven UI-slot (`0..15`) ↔ Hub wire-index (`18..33` on XL-7) translation, offline `U1` Demo Mode, 30-step Undo, A/B compare, ±15% mutate, save/copy with tags, inline rename + broadcast log, and MIDI-Learn CC bindings.
-  - `index.html` — Entry page loading 3 stylesheets and all 15 scripts in strict order.
+  - `index.html` — Entry page loading 4 stylesheets (`tokens.css`, `chrome.css`, `shell.css`, `components.css`) and all 15 scripts in strict order.
   - `app.js` — Permanent shell chrome, Demo/Hub connection pill, and stage lifecycle controller.
 - `ui/components/` — Reusable UI primitives & shared stylesheet:
-  - `dom.js` — `window.PatchScreen.Dom` (`escapeHtml`, `clamp`, `pad2`, `slugify`, `findParamIndex`, `formatHz`).
+  - `dom.js` — `window.PatchScreen.Dom` (`escapeHtml`, `iconSvg`, `clamp`, `pad2`, `slugify`, `findParamIndex`, `formatHz`).
+  - `chrome.css` — The chrome kit: the one set of shell controls (button, latching key, segmented, tabs, select, text field, check, icon button, display, status). Sized and typed by the scale tokens in `shell/tokens.css`. Build shell UI from these classes; a screen adds layout hooks only. Catalog: the first section of `/showcase/`. The smoke suite fails on a new button, tab or select family outside the kit.
   - `components.css` — Extracted styles for stages and shared primitives.
   - `curves.js`, `knob.js`, `part-strip.js`, `mod-matrix.js`, `midi-learn.js`, `broadcast-bar.js`, `patch-bar.js`, `utility-tabs.js`.
 - `ui/stages/` — Pluggable main surfaces composing `ui/components/*`:

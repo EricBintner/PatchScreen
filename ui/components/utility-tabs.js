@@ -168,7 +168,7 @@
     var pct = Math.max(0, Math.min(100, Math.round((done / total) * 100)));
     var etaSec = rp.eta_ms ? (Math.round(rp.eta_ms / 100) / 10).toFixed(1) + 's left' : '';
     var cancelBtn = rp.cancelable !== false
-      ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-recall-cancel="1">Cancel</button>'
+      ? '<button type="button" class="sm-btn" data-sm-recall-cancel="1">Cancel</button>'
       : '';
 
     return '' +
@@ -283,10 +283,10 @@
       if (isUserDeletablePatch(p)) {
         if (state.confirmDeleteId === p.id) {
           delHtml = '' +
-            '<button type="button" class="sm-btn sm-btn-sm sm-btn-danger" data-sm-util-delete-confirm="' + escapeHtml(p.id) + '">Confirm Delete</button>' +
-            '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-util-delete-cancel="1">Cancel</button>';
+            '<button type="button" class="sm-btn sm-btn-danger" data-sm-util-delete-confirm="' + escapeHtml(p.id) + '">Confirm Delete</button>' +
+            '<button type="button" class="sm-btn sm-btn-ghost" data-sm-util-delete-cancel="1">Cancel</button>';
         } else {
-          delHtml = '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-util-delete="' + escapeHtml(p.id) + '" aria-label="Delete ' + escapeHtml(p.name) + '">Delete</button>';
+          delHtml = '<button type="button" class="sm-btn sm-btn-ghost" data-sm-util-delete="' + escapeHtml(p.id) + '" aria-label="Delete ' + escapeHtml(p.name) + '">Delete</button>';
         }
       }
 
@@ -303,8 +303,8 @@
         '<div class="sm-util-patch-foot">' +
         '<span class="sm-util-patch-meta">' + (p.isHubHit ? 'Library' : (customCount > 0 ? (customCount + ' renamed') : 'Default labels')) + '</span>' +
         '<div class="sm-util-patch-actions sm-util-patch-btns">' +
-        (p.isHubHit ? '<button type="button" class="sm-btn sm-btn-primary" data-sm-util-audition="' + escapeHtml(p.presetId) + '">Preview on Synth</button>' : delHtml) +
-        '<button type="button" class="sm-btn' + (isCurrent || p.isHubHit ? '' : ' sm-btn-primary') + '" data-sm-util-load="' + escapeHtml(p.id) + '">' +
+        (p.isHubHit ? '<button type="button" class="sm-btn" data-sm-util-audition="' + escapeHtml(p.presetId) + '">Preview on Synth</button>' : delHtml) +
+        '<button type="button" class="sm-btn" data-sm-util-load="' + escapeHtml(p.id) + '">' +
         (isCurrent ? 'Open Standard' : 'Load') +
         '</button>' +
         '</div>' +
@@ -365,8 +365,8 @@
       if (isPendingMatch) {
         confirmActions = '' +
           '<div class="sm-confirm-row">' +
-          '<button type="button" class="sm-btn sm-btn-sm sm-btn-danger" data-sm-hw-confirm-write="1">Confirm Write</button>' +
-          '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-hw-cancel-write="1">Cancel</button>' +
+          '<button type="button" class="sm-btn sm-btn-danger" data-sm-hw-confirm-write="1">Confirm Write</button>' +
+          '<button type="button" class="sm-btn sm-btn-ghost" data-sm-hw-cancel-write="1">Cancel</button>' +
           '</div>';
       }
       dryRunBox = '<div class="' + drCls + '">' +
@@ -417,8 +417,8 @@
         '<td>' + escapeHtml(s.category || '') + '</td>' +
         '<td>' + statusBadge + '</td>' +
         '<td class="sm-hw-actions-cell">' +
-        '<button type="button" class="sm-btn sm-btn-sm" data-sm-hw-pull="' + escapeHtml(s.bank_id + ':' + s.slot) + '">Load from Synth</button>' +
-        '<button type="button" class="sm-btn sm-btn-sm' + (pushDisabled ? '' : ' sm-btn-primary') + '" data-sm-hw-push="' + escapeHtml(s.bank_id + ':' + s.slot) + '"' + pushDisabled + ' title="' + escapeHtml(pushTitle) + '">Write to Slot</button>' +
+        '<button type="button" class="sm-btn" data-sm-hw-pull="' + escapeHtml(s.bank_id + ':' + s.slot) + '">Load from Synth</button>' +
+        '<button type="button" class="sm-btn" data-sm-hw-push="' + escapeHtml(s.bank_id + ':' + s.slot) + '"' + pushDisabled + ' title="' + escapeHtml(pushTitle) + '">Write to Slot</button>' +
         '</td>' +
         '</tr>';
     }
@@ -427,7 +427,7 @@
     }
 
     var moreHtml = filtered.length > maxRender
-      ? '<div class="sm-hw-more-wrap"><button type="button" class="sm-btn sm-btn-sm" data-sm-hw-show-all="1">Show all ' + escapeHtml(String(filtered.length)) + ' slots</button></div>'
+      ? '<div class="sm-hw-more-wrap"><button type="button" class="sm-btn" data-sm-hw-show-all="1">Show all ' + escapeHtml(String(filtered.length)) + ' slots</button></div>'
       : '';
 
     return '' +
@@ -446,7 +446,7 @@
       '<span class="sm-badge ' + (hwWriteEnabled ? 'sm-badge-accent' : '') + '">' + (hwWriteEnabled ? 'Synth Memory Writes: On (Beta)' : 'Synth Memory Writes: Off (Safe Mode)') + '</span>' +
       protectHtml +
       lastScanHtml +
-      (hwWriteEnabled ? '' : '<button type="button" class="sm-btn sm-btn-sm" data-sm-hw-open-settings="1">Enable in Setup</button>') +
+      (hwWriteEnabled ? '' : '<button type="button" class="sm-btn" data-sm-hw-open-settings="1">Enable in Setup</button>') +
       '</div>' +
       '<div class="sm-hw-toolbar">' +
       '<select class="sm-select sm-hw-bank-select" data-sm-hw-bank="1" aria-label="Synth bank">' + bankOpts + '</select>' +
@@ -478,10 +478,10 @@
     var subTabSwitcher = '';
     if (hasHw) {
       subTabSwitcher = '' +
-        '<div class="sm-patch-subtabs" role="tablist" aria-label="Library source">' +
-        '<button type="button" role="tab" class="sm-seg-btn' + (subTab === 'software' ? ' is-active' : '') + '" ' +
+        '<div class="sm-tabs sm-patch-subtabs" role="tablist" aria-label="Library source">' +
+        '<button type="button" role="tab" class="sm-tab' + (subTab === 'software' ? ' is-active' : '') + '" ' +
         'data-sm-patch-subtab="software" aria-selected="' + (subTab === 'software' ? 'true' : 'false') + '">Library</button>' +
-        '<button type="button" role="tab" class="sm-seg-btn' + (subTab === 'hw' ? ' is-active' : '') + '" ' +
+        '<button type="button" role="tab" class="sm-tab' + (subTab === 'hw' ? ' is-active' : '') + '" ' +
         'data-sm-patch-subtab="hw" aria-selected="' + (subTab === 'hw' ? 'true' : 'false') + '">Synth Memory (Beta)</button>' +
         '</div>';
     }
@@ -531,8 +531,8 @@
       'value="' + escapeHtml(searchQuery) + '" placeholder="Search patches by name, bank, or mood tag…" ' +
       'aria-label="Search patches" />' +
       '<div class="sm-util-sw-btns">' +
-      '<button type="button" class="sm-btn sm-btn-sm" data-sm-export-json="1">Export Backup</button>' +
-      '<button type="button" class="sm-btn sm-btn-sm" data-sm-import-toggle="1">Import Backup</button>' +
+      '<button type="button" class="sm-btn" data-sm-export-json="1">Export Backup</button>' +
+      '<button type="button" class="sm-btn" data-sm-import-toggle="1">Import Backup</button>' +
       '</div>' +
       '</div>' +
       '<div class="sm-tag-chip-row">' + tagChips + '</div>' +
@@ -554,11 +554,11 @@
       var i;
       for (i = 0; i < ports.length; i++) {
         var pn = String(ports[i] || '');
-        if (!pn || seen[pn]) continue;
+        if (!pn || Object.prototype.hasOwnProperty.call(seen, pn)) continue;
         seen[pn] = true;
         opts += '<option value="' + escapeHtml(pn) + '"' + (curVal === pn ? ' selected="selected"' : '') + '>' + escapeHtml(pn) + '</option>';
       }
-      if (curVal && !seen[curVal]) {
+      if (curVal && !Object.prototype.hasOwnProperty.call(seen, curVal)) {
         opts += '<option value="' + escapeHtml(curVal) + '" selected="selected">' + escapeHtml(curVal + ' (unplugged)') + '</option>';
       }
       return '<select class="sm-select" ' + attrName + '="1">' + opts + '</select>';
@@ -636,7 +636,7 @@
         '</div>';
     }
     var refreshBtnHtml = liveMode
-      ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-midi-refresh="1">Refresh Ports</button>'
+      ? '<button type="button" class="sm-btn" data-sm-midi-refresh="1">Refresh Ports</button>'
       : '';
     var overlaysHtml = renderHardwareOverlaysSubcardHtml(store);
 
@@ -682,8 +682,8 @@
       '<input type="number" class="sm-text-input" data-sm-settings-delay="1" data-sm-keep-focus="1" min="0" max="2000" value="' + escapeHtml(delayVal) + '" />' +
       '</label>' +
       '</div>' +
-      '<label class="sm-save-hw-toggle sm-settings-exp-toggle">' +
-      '<input type="checkbox" data-sm-settings-exp-write="1"' + (expWriteVal ? ' checked="checked"' : '') + ' />' +
+      '<label class="sm-check">' +
+      '<input type="checkbox" class="sm-check-box" data-sm-settings-exp-write="1"' + (expWriteVal ? ' checked="checked"' : '') + ' />' +
       '<span>Allow writing patches to synth memory (Beta)</span>' +
       '</label>' +
       '<p class="sm-hw-protect-note">Keeps hidden synth settings intact. Always creates a backup first and blocks read-only ROM or locked recall slots. Turn Memory Protect OFF on your synth before writing.</p>' +
@@ -728,7 +728,7 @@
         var checked = Boolean(enabledMap[String(item.id)]);
         listHtml += '' +
           '<label class="sm-overlay-check-row' + (checked ? ' is-enabled' : '') + '">' +
-          '<input type="checkbox" data-sm-overlay-toggle="' + escapeHtml(item.id) + '"' + (checked ? ' checked="checked"' : '') + ' />' +
+          '<input type="checkbox" class="sm-check-box" data-sm-overlay-toggle="' + escapeHtml(item.id) + '"' + (checked ? ' checked="checked"' : '') + ' />' +
           '<span class="sm-overlay-name">' + escapeHtml(item.name || item.id) + '</span>' +
           '<span class="sm-mini-tag">' + escapeHtml(formatOverlayKindLabel(item.kind)) + '</span>' +
           '</label>';
@@ -802,8 +802,8 @@
       '<input type="text" class="sm-text-input" data-sm-bridge-hub-url="1" data-sm-keep-focus="1" value="' + escapeHtml(hubUrlVal) + '" placeholder="ws://127.0.0.1:48100/v1/ws" aria-label="Bridge Hub WebSocket URL" />' +
       '</label>' +
       '</div>' +
-      '<label class="sm-save-hw-toggle sm-settings-exp-toggle">' +
-      '<input type="checkbox" data-sm-bridge-allow-flash="1"' + (allowFlashVal ? ' checked="checked"' : '') + ' />' +
+      '<label class="sm-check">' +
+      '<input type="checkbox" class="sm-check-box" data-sm-bridge-allow-flash="1"' + (allowFlashVal ? ' checked="checked"' : '') + ' />' +
       '<span>Allow Scratch Slot Writes (Tier 2B reserved scratch slots only)</span>' +
       '</label>' +
       errHtml +
@@ -864,7 +864,7 @@
       var selectTargetId = inst.local_id || inst.inst_id || '';
       var isCurrentInst = Boolean(selectTargetId && store.getSynth && store.getSynth() && store.getSynth().id === selectTargetId);
       var selectRigBtn = selectTargetId
-        ? ('<button type="button" class="sm-btn sm-btn-sm' + (isCurrentInst ? '' : ' sm-btn-primary') + '" data-sm-util-synth="' + escapeHtml(selectTargetId) + '">' +
+        ? ('<button type="button" class="sm-btn' + (isCurrentInst ? '' : ' sm-btn-primary') + '" data-sm-util-synth="' + escapeHtml(selectTargetId) + '">' +
             (isCurrentInst ? 'Active' : 'Open') +
           '</button>')
         : '';
@@ -912,9 +912,9 @@
       var isOpenDev = typeof store.isDeviceOpen === 'function' ? Boolean(store.isDeviceOpen(s.id)) : false;
       var openDisabled = (isOpenDev && openCount <= 1) ? ' disabled="disabled"' : '';
       var openToggleBtn = (typeof store.toggleOpenDevice === 'function')
-        ? ('<button type="button" class="sm-btn sm-btn-sm' + (isOpenDev ? ' is-active' : '') + '" ' +
-            'data-sm-toggle-open-device="' + escapeHtml(s.id) + '"' + openDisabled + '>' +
-            (isOpenDev ? 'In Switcher ✓' : '+ Add to Switcher') +
+        ? ('<button type="button" class="sm-key' + (isOpenDev ? ' is-active' : '') + '" ' +
+            'data-sm-toggle-open-device="' + escapeHtml(s.id) + '" aria-pressed="' + (isOpenDev ? 'true' : 'false') + '"' + openDisabled + '>' +
+            '<span class="sm-key-led" aria-hidden="true"></span>In Switcher' +
             '</button>')
         : '';
       mapBadge = s.hasHardwareMap ? 'Hardware + Standard Views' : 'Standard View Only';
@@ -940,7 +940,7 @@
         '</div>' +
         (s.note ? '<p class="sm-util-synth-note">' + escapeHtml(s.note) + '</p>' : '') +
         '<div class="sm-util-synth-foot">' +
-        '<button type="button" class="sm-btn' + (isActive ? '' : ' sm-btn-primary') + '" data-sm-util-synth="' + escapeHtml(s.id) + '">' +
+        '<button type="button" class="sm-btn" data-sm-util-synth="' + escapeHtml(s.id) + '">' +
         (isActive ? 'Selected' : 'Select Synth') +
         '</button>' +
         openToggleBtn +
@@ -954,24 +954,6 @@
       '<p class="sm-section-sub sm-util-catalog-sub">Synths wired to this Hub appear under My Rig above. Select any synth below to switch views or try offline demo profiles.</p>' +
       '<div class="sm-synth-grid">' + cardsHtml + '</div>' +
       '</section>';
-  }
-
-  function renderSynthsTabHtml(store, uiState) {
-    var controllerTableHtml = typeof Components.renderControllerTableHtml === 'function'
-      ? Components.renderControllerTableHtml(store, uiState)
-      : '';
-
-    return '' +
-      '<div class="sm-util-panel">' +
-      renderHubSummaryStripHtml(store) +
-      renderNoMidiBannerHtml(store) +
-      renderLiveHubInstrumentsHtml(store) +
-      renderRecallBannerHtml(store) +
-      renderSynthSettingsCardHtml(store, uiState) +
-      renderBridgeConfigCardHtml(store, uiState) +
-      renderSynthSelectorGridHtml(store) +
-      controllerTableHtml +
-      '</div>';
   }
 
   function formatFrameHex(buffer) {
@@ -1106,8 +1088,8 @@
       '<h3 class="sm-section-title">Label Sync</h3>' +
       '<p class="sm-section-sub">When enabled, renaming a knob broadcasts the new label to your DAW, external controllers, and connected screens.</p>' +
       '</div>' +
-      '<button type="button" class="sm-btn' + (enabled ? ' is-active' : '') + '" data-sm-bc-toggle="1" aria-pressed="' + (enabled ? 'true' : 'false') + '">' +
-      (enabled ? 'Label Sync: On' : 'Label Sync: Off') +
+      '<button type="button" class="sm-key' + (enabled ? ' is-active' : '') + '" data-sm-bc-toggle="1" aria-pressed="' + (enabled ? 'true' : 'false') + '">' +
+      '<span class="sm-key-led" aria-hidden="true"></span>Label Sync' +
       '</button>' +
       '</div>' +
       '</section>';
@@ -1200,7 +1182,7 @@
       '<div class="sm-util-panel">' +
       '<div class="sm-diag-link-row">' +
       '<span class="sm-section-sub">Manage pairing and Hub URL in <strong>Setup</strong>.</span>' +
-      '<button type="button" class="sm-btn sm-btn-sm" data-sm-diag-open-settings="1">Desktop Hub Connection</button>' +
+      '<button type="button" class="sm-btn" data-sm-diag-open-settings="1">Desktop Hub Connection</button>' +
       '</div>' +
       '<div class="sm-diag-grid">' +
       '<div class="sm-diag-card"><span class="sm-diag-k">State</span><span class="sm-diag-v">' + escapeHtml(d.mode === 'Live Hub' ? ('Live (' + (d.wsStatus || 'connected') + ')') : ('Demo (' + (d.wsStatus || 'offline') + ')')) + '</span></div>' +
@@ -1404,10 +1386,10 @@
 
     return '' +
       '<section class="sm-utility" aria-label="Setup and Diagnostics">' +
-      '<div class="sm-utility-tabs" role="tablist" aria-label="Setup sections">' +
-      '<button type="button" role="tab" class="sm-util-tab' + (isSetup ? ' is-active' : '') + '" ' +
+      '<div class="sm-tabs sm-util-nav" role="tablist" aria-label="Setup sections">' +
+      '<button type="button" role="tab" class="sm-tab' + (isSetup ? ' is-active' : '') + '" ' +
       'data-sm-util-tab="setup" aria-selected="' + (isSetup ? 'true' : 'false') + '">Setup</button>' +
-      '<button type="button" role="tab" class="sm-util-tab' + (isDiag ? ' is-active' : '') + '" ' +
+      '<button type="button" role="tab" class="sm-tab' + (isDiag ? ' is-active' : '') + '" ' +
       'data-sm-util-tab="diagnostics" aria-selected="' + (isDiag ? 'true' : 'false') + '">Diagnostics</button>' +
       '</div>' +
       bodyHtml +
@@ -1428,7 +1410,7 @@
     return '' +
       '<div class="sm-patch-drawer-head">' +
       '<h2 class="sm-patch-drawer-title">Patches &middot; ' + escapeHtml(shortName) + '</h2>' +
-      '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost sm-patch-drawer-close" data-sm-drawer-close="1" aria-label="Close Patch Library">&times;</button>' +
+      '<button type="button" class="sm-icon-btn" data-sm-drawer-close="1" aria-label="Close Patch Library">' + Dom.iconSvg('close') + '</button>' +
       '</div>' +
       '<div class="sm-patch-drawer-body">' +
       renderPatchesTabHtml(store, state) +
@@ -1593,7 +1575,13 @@
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            if (typeof URL.revokeObjectURL === 'function') {
+              if (typeof setTimeout === 'function') {
+                setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+              } else {
+                URL.revokeObjectURL(url);
+              }
+            }
           }
         } catch (err) {
           state.importOpen = true;
@@ -1959,31 +1947,43 @@
         var urlEl = containerEl.querySelector('[data-sm-pair-lan-url]');
         var copyText = urlEl ? String(urlEl.value || '') : '';
         if (!copyText) return;
-        var copied = false;
+        function showCopyStatus(ok) {
+          pairCopyBtn.textContent = ok ? 'Copied!' : 'Select & Copy';
+          if (typeof setTimeout === 'function') {
+            setTimeout(function () {
+              pairCopyBtn.textContent = 'Copy Pairing Link';
+            }, 1800);
+          }
+        }
+        function fallbackExecCopy() {
+          var ok = false;
+          if (urlEl && typeof urlEl.select === 'function') {
+            try {
+              urlEl.select();
+              if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+                ok = Boolean(document.execCommand('copy'));
+              }
+            } catch (err2) {
+              ok = false;
+            }
+          }
+          showCopyStatus(ok);
+        }
         if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
           try {
-            navigator.clipboard.writeText(copyText);
-            copied = true;
-          } catch (err) {
-            copied = false;
-          }
-        }
-        if (!copied && urlEl && typeof urlEl.select === 'function') {
-          try {
-            urlEl.select();
-            if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
-              copied = Boolean(document.execCommand('copy'));
+            var pClip = navigator.clipboard.writeText(copyText);
+            if (pClip && typeof pClip.then === 'function') {
+              pClip.then(function () { showCopyStatus(true); }, fallbackExecCopy);
+              return;
             }
-          } catch (err2) {
-            copied = false;
+            showCopyStatus(true);
+            return;
+          } catch (err) {
+            fallbackExecCopy();
+            return;
           }
         }
-        pairCopyBtn.textContent = copied ? 'Copied!' : 'Select & Copy';
-        if (typeof setTimeout === 'function') {
-          setTimeout(function () {
-            pairCopyBtn.textContent = 'Copy Pairing Link';
-          }, 1800);
-        }
+        fallbackExecCopy();
       });
     }
     if (devIdInp) {
@@ -2152,7 +2152,8 @@
         var wsUrl = hubUrlInput ? hubUrlInput.value.replace(/^\s+|\s+$/g, '') : (state.hubUrlDraft || 'ws://127.0.0.1:48100/v1/ws');
         var token = hubTokenInput ? hubTokenInput.value.replace(/^\s+|\s+$/g, '') : (state.hubTokenDraft || '');
         state.hubUrlDraft = wsUrl;
-        state.hubTokenDraft = token;
+        state.hubTokenDraft = '';
+        if (hubTokenInput) { hubTokenInput.value = ''; }
         if (typeof store.connectHub === 'function') {
           store.connectHub(wsUrl, token);
         }
@@ -2174,7 +2175,8 @@
     if (saveTokenBtn) {
       saveTokenBtn.addEventListener('click', function () {
         var nextTok = hubTokenInput ? hubTokenInput.value.replace(/^\s+|\s+$/g, '') : (state.hubTokenDraft || '');
-        state.hubTokenDraft = nextTok;
+        state.hubTokenDraft = '';
+        if (hubTokenInput) { hubTokenInput.value = ''; }
         if (typeof store.setPairingToken === 'function') {
           store.setPairingToken(nextTok);
         }

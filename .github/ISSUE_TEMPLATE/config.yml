@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: "📖 Supported Synths & Expansion Roadmap (SYNTHS.md)"
+  - name: "📖 Supported synths"
     url: https://github.com/EricBintner/PatchScreen/blob/main/SYNTHS.md
-    about: "Check current synth readiness badges, modular/expansion board support, and the priority queue before opening a request."
-  - name: "🛠️ Author a Declarative YAML Synth Profile (CONTRIBUTING_PROFILES.md)"
+    about: "See which synths work today and which are planned."
+  - name: "🛠️ Write a synth profile"
     url: https://github.com/EricBintner/PatchScreen/blob/main/docs/CONTRIBUTING_PROFILES.md
-    about: "Step-by-step guide + starter YAML templates and AI PDF-to-YAML prompt—no Rust or UI coding required."
+    about: "Step-by-step guide with starter templates. No coding needed."

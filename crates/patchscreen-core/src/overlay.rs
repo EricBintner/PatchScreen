@@ -12,6 +12,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::hygiene::{
+    MAX_OVERLAY_BYTES, check_hygiene_str, read_to_string_bounded, scan_json_hygiene,
+};
 use crate::profile::{
     CodecDef, ParameterDef, Profile, ProfileError, SemanticBlock, ValueType,
 };
@@ -19,14 +22,13 @@ use crate::storage::StorageBank;
 
 pub const OVERLAY_SCHEMA: &str = "patchscreen.overlay/v1";
 
-const FORBIDDEN_SUBSTRINGS: &[&str] = &[
-    "<script",
-    "<svg",
-    "onerror=",
-    "javascript:",
-    "http://",
-    "https://",
-    "data:image/",
+const ALLOWED_OVERLAY_LICENSES: &[&str] = &[
+    "MIT",
+    "Apache-2.0",
+    "MIT OR Apache-2.0",
+    "Apache-2.0 OR MIT",
+    "CC0-1.0",
+    "Unlicense",
 ];
 
 /// Errors produced when loading, validating, or applying a `HardwareOverlay`.
@@ -155,58 +157,55 @@ fn is_valid_id(id: &str) -> bool {
 }
 
 fn check_hygiene(path: &str, text: &str) -> Result<(), OverlayError> {
-    let lower = text.to_ascii_lowercase();
-    for forbidden in FORBIDDEN_SUBSTRINGS {
-        if lower.contains(forbidden) {
-            return Err(OverlayError::HygieneViolation {
-                path: path.to_string(),
-                reason: format!("contains forbidden token '{forbidden}'"),
-            });
-        }
+    if let Some(reason) = check_hygiene_str(text) {
+        return Err(OverlayError::HygieneViolation {
+            path: path.to_string(),
+            reason,
+        });
     }
     Ok(())
 }
 
-fn scan_overlay_json_hygiene(val: &serde_json::Value, path: &str) -> Result<(), OverlayError> {
-    match val {
-        serde_json::Value::String(s) => check_hygiene(if path.is_empty() { "$" } else { path }, s),
-        serde_json::Value::Array(arr) => {
-            for (i, item) in arr.iter().enumerate() {
-                scan_overlay_json_hygiene(item, &format!("{path}[{i}]"))?;
-            }
-            Ok(())
-        }
-        serde_json::Value::Object(map) => {
-            for (k, v) in map {
-                let next = if path.is_empty() {
-                    k.clone()
-                } else {
-                    format!("{path}.{k}")
-                };
-                check_hygiene(&next, k)?;
-                scan_overlay_json_hygiene(v, &next)?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
+fn scan_overlay_json_hygiene(val: &serde_json::Value) -> Result<(), OverlayError> {
+    let mut violations = Vec::new();
+    scan_json_hygiene(val, "", &mut violations);
+    if let Some(first) = violations.into_iter().next() {
+        return Err(OverlayError::HygieneViolation {
+            path: first.path,
+            reason: first.reason,
+        });
     }
+    Ok(())
 }
 
 impl HardwareOverlay {
     /// Loads and validates a `.overlay.yaml` file from disk.
     pub fn load_from_path(path: &Path) -> Result<Self, OverlayError> {
-        let text = std::fs::read_to_string(path).map_err(|e| OverlayError::Io {
+        let text = read_to_string_bounded(path, MAX_OVERLAY_BYTES).map_err(|e| OverlayError::Io {
             path: path.display().to_string(),
             source: e,
         })?;
-        Self::load_from_str(&text)
+        Self::load_from_str_with_label(&text, &path.display().to_string())
     }
 
     /// Parses and validates a `patchscreen.overlay/v1` YAML string.
     pub fn load_from_str(yaml_text: &str) -> Result<Self, OverlayError> {
+        Self::load_from_str_with_label(yaml_text, "<memory>")
+    }
+
+    fn load_from_str_with_label(yaml_text: &str, source_label: &str) -> Result<Self, OverlayError> {
+        if yaml_text.len() > MAX_OVERLAY_BYTES {
+            return Err(OverlayError::Yaml {
+                path: source_label.to_string(),
+                message: format!(
+                    "overlay exceeds maximum allowed size of {MAX_OVERLAY_BYTES} bytes ({} bytes)",
+                    yaml_text.len()
+                ),
+            });
+        }
         let overlay: HardwareOverlay =
             yaml_serde::from_str(yaml_text).map_err(|e| OverlayError::Yaml {
-                path: "<memory>".into(),
+                path: source_label.to_string(),
                 message: e.to_string(),
             })?;
         overlay.validate()?;
@@ -278,10 +277,12 @@ impl HardwareOverlay {
                 "overlay must declare at least one target_profiles or target_families entry".into(),
             ));
         }
-        if !self.license.contains("MIT") && !self.license.contains("Apache-2.0") {
+        if !ALLOWED_OVERLAY_LICENSES.contains(&self.license.trim()) {
             return Err(OverlayError::Validation(format!(
-                "overlay '{}' license '{}' must include MIT or Apache-2.0",
-                self.id, self.license
+                "overlay '{}' license '{}' must be one of: {}",
+                self.id,
+                self.license,
+                ALLOWED_OVERLAY_LICENSES.join(", ")
             )));
         }
 
@@ -360,7 +361,7 @@ impl HardwareOverlay {
         // short_label, unit, enum_values, role, block, codec_ref, default, and modes).
         let json_val = serde_json::to_value(self)
             .map_err(|e| OverlayError::Validation(format!("overlay JSON projection failed: {e}")))?;
-        scan_overlay_json_hygiene(&json_val, "")?;
+        scan_overlay_json_hygiene(&json_val)?;
 
         Ok(())
     }
@@ -445,7 +446,8 @@ impl Profile {
                 }
             }
             if param.value_type == ValueType::Enum && !param.enum_values.is_empty() {
-                let needed_max = param.range[0] + (param.enum_values.len() as i32) - 1;
+                let extra = i32::try_from(param.enum_values.len() - 1).unwrap_or(i32::MAX);
+                let needed_max = param.range[0].saturating_add(extra);
                 if needed_max > param.range[1] {
                     param.range[1] = needed_max;
                 }

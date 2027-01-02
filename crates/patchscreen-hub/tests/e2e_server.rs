@@ -825,7 +825,7 @@ async fn ui_shell_live_wiring_e2e() {
         .expect("GET /shell must include Location header");
     assert_eq!(shell_loc, "/shell/");
 
-    // 2. Verify /shell/ and /screen/xl7-main return 200 and ALL 3 CSS + 15 JS assets resolve.
+    // 2. Verify /shell/ and /screen/xl7-main return 200 and ALL 4 CSS + 21 JS assets resolve.
     for entry in ["/shell/", "/screen/xl7-main"] {
         let (code, headers, html) = srv.raw_http_get(entry, &[]).await;
         assert_eq!(code, 200, "entry route {entry} must return 200");
@@ -836,10 +836,22 @@ async fn ui_shell_live_wiring_e2e() {
         let js_refs: Vec<&String> = refs.iter().filter(|r| r.ends_with(".js")).collect();
         assert_eq!(
             css_refs.len(),
-            3,
-            "expected 3 CSS stylesheets referenced by ui/shell/index.html, got {:?}",
+            4,
+            "expected 4 CSS stylesheets referenced by ui/shell/index.html, got {:?}",
             css_refs
         );
+        for expected_css in [
+            "./tokens.css",
+            "../components/chrome.css",
+            "./shell.css",
+            "../components/components.css",
+        ] {
+            assert!(
+                css_refs.iter().any(|r| r.as_str() == expected_css),
+                "expected stylesheet {expected_css} in ui/shell/index.html, got {:?}",
+                css_refs
+            );
+        }
         assert!(
             js_refs.len() >= 15 && js_refs.len() <= 22,
             "expected 15..=22 JS files referenced by ui/shell/index.html, got {} ({:?})",
@@ -4713,6 +4725,684 @@ storage:
         }),
         "expected per-part RAM Edit Buffer SysEx dump on PresetAudition, got {out_log:02X?}"
     );
+
+    srv.handle.abort();
+}
+
+#[tokio::test]
+async fn hub_phase2_security_headers_host_origin_query_and_dotfiles_e2e() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // HUB-05 & HUB-06: security headers on API & static routes.
+    let (code, headers, _) = srv.raw_http_req("GET", "/v1/hub/pairing", &auth, None).await;
+    assert_eq!(code, 200);
+    let hl = headers.to_ascii_lowercase();
+    assert!(
+        hl.contains("cache-control: no-store"),
+        "missing no-store on /v1/hub/pairing: {headers}"
+    );
+    assert!(hl.contains("pragma: no-cache"), "missing pragma no-cache: {headers}");
+    assert!(hl.contains("cross-origin-resource-policy: same-origin"));
+    assert!(hl.contains("cross-origin-opener-policy: same-origin"));
+
+    let (code, static_headers, _) = srv.raw_http_get("/shell/", &[]).await;
+    assert_eq!(code, 200);
+    let shl = static_headers.to_ascii_lowercase();
+    assert!(shl.contains("cross-origin-resource-policy: same-origin"));
+    assert!(shl.contains("cross-origin-opener-policy: same-origin"));
+
+    // HUB-01: bare Host without port (when port != 80) and Origin without port must be rejected.
+    let (code, _, _) = srv.raw_http_get("/v1/hub", &[("Host", "localhost")]).await;
+    assert_eq!(code, 421, "bare Host: localhost without port must be rejected on non-80 port");
+    let (code, _, _) = srv.raw_http_get("/v1/hub", &[("Host", "127.0.0.1")]).await;
+    assert_eq!(code, 421);
+
+    for bad_origin in [
+        "http://localhost",
+        "https://localhost",
+        "http://127.0.0.1",
+        "https://127.0.0.1",
+        &format!("http://patchscreen.local:{}", srv.addr.port()),
+    ] {
+        let mut req = srv.ws_url().into_client_request().unwrap();
+        req.headers_mut()
+            .insert("Origin", HeaderValue::from_str(bad_origin).unwrap());
+        let err = tokio_tungstenite::connect_async(req)
+            .await
+            .expect_err(&format!("Origin '{bad_origin}' must be rejected"));
+        assert!(
+            format!("{err}").contains("403"),
+            "expected 403 for Origin '{bad_origin}', got {err}"
+        );
+    }
+
+    // HUB-02: patchscreen.local is NOT allowlisted on loopback-only binds.
+    let patchscreen_host = format!("patchscreen.local:{}", srv.addr.port());
+    let (code, _, _) = srv
+        .raw_http_get("/v1/hub", &[("Host", patchscreen_host.as_str())])
+        .await;
+    assert_eq!(code, 421, "patchscreen.local must be rejected on loopback-only Hub");
+    let (_, _, pairing_body) = srv.raw_http_req("GET", "/v1/hub/pairing", &auth, None).await;
+    let pairing: serde_json::Value = serde_json::from_str(&pairing_body).unwrap();
+    assert_eq!(pairing["lan_hosts"].as_array().unwrap().len(), 0);
+
+    // HUB-16: percent-encoded & semicolon-delimited ?token= bypasses rejected with 400.
+    for path in [
+        "/screen/xl7?%74oken=secret",
+        "/v1/hub?foo=1&%54%4f%4b%45%4e=secret",
+        "/v1/hub?foo=1;token=secret",
+        "/v1/hub?+token=secret",
+    ] {
+        let (code, _, _) = srv.raw_http_get(path, &[]).await;
+        assert_eq!(code, 400, "path '{path}' must be rejected with 400");
+    }
+
+    // HUB-15: dotfiles (raw and percent-encoded) on static mounts rejected.
+    for dot_path in [
+        "/shell/.DS_Store",
+        "/shell/%2eDS_Store",
+        "/screen/.env",
+        "/components/.hidden",
+        "/ui/shell/.git",
+    ] {
+        let (code, _, _) = srv.raw_http_get(dot_path, &[]).await;
+        assert!(
+            code == 400 || code == 404,
+            "dotfile path '{dot_path}' must not be served (got {code})"
+        );
+    }
+
+    // HUB-15: symlinks escaping ui/shell must not be served via /screen/<file>.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let tmp_root = std::env::temp_dir().join(format!(
+            "patchscreen-ui-symlink-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_root);
+        let ui_dir = tmp_root.join("ui");
+        let shell_dir = ui_dir.join("shell");
+        std::fs::create_dir_all(&shell_dir).unwrap();
+        std::fs::write(shell_dir.join("index.html"), "<html>shell</html>").unwrap();
+        let outside = tmp_root.join("secret.txt");
+        std::fs::write(&outside, "TOP_SECRET_DATA").unwrap();
+        symlink(&outside, shell_dir.join("escape.txt")).unwrap();
+
+        let token = patchscreen_hub::auth::generate_token_hex();
+        let db = EngineDb::open_in_memory().unwrap();
+        let midi = MidiBridge::mock(DEFAULT_VIRTUAL_PORT_NAME);
+        let allowlist = HostAllowlist::new(0, vec![]);
+        let state = HubState::new(
+            "sym-hub",
+            token,
+            allowlist,
+            ui_dir,
+            db,
+            midi,
+            vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        );
+        let (listener, addr, state) =
+            bind_and_prepare("127.0.0.1:0".parse().unwrap(), state)
+                .await
+                .unwrap();
+        let app = build_router(state);
+        let h = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(
+                format!("GET /screen/escape.txt HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut resp = Vec::new();
+        stream.read_to_end(&mut resp).await.unwrap();
+        let resp_str = String::from_utf8_lossy(&resp);
+        assert!(
+            !resp_str.contains("TOP_SECRET_DATA"),
+            "symlink escaping ui/shell must never be served: {resp_str}"
+        );
+        h.abort();
+        let _ = std::fs::remove_dir_all(&tmp_root);
+    }
+}
+
+#[tokio::test]
+async fn hub_phase2_import_settings_configs_panels_isolation_and_caps_e2e() {
+    let srv = TestServer::start(
+        vec![
+            ("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile()),
+            ("edge".into(), "Test BinaryEdge".into(), 1, load_binary_edge_profile()),
+        ],
+        false,
+    )
+    .await;
+    let bearer = format!("Bearer {}", srv.token);
+    let auth = [("Authorization", bearer.as_str())];
+
+    // HUB-03: PUT /settings clamps packet_delay_ms to profile bounds (XL-7 max = 8000).
+    let (code, _, body) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/settings",
+            &auth,
+            Some(r#"{"packet_delay_ms":999999}"#),
+        )
+        .await;
+    assert_eq!(code, 200, "put settings failed: {body}");
+    let saved: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(saved["settings"]["packet_delay_ms"], 8000);
+
+    // HUB-03 & HUB-09: POST /v1/import preserves local experimental_hw_write/tier2b_enabled,
+    // clamps packet_delay_ms, ignores unknown inst_ids, rejects invalid views & oversized bundles.
+    let crafted_import = serde_json::json!({
+        "schema": "patchscreen.backup/v1",
+        "exported_at": "2027-01-01T00:00:00Z",
+        "patches": [],
+        "settings": [
+            {
+                "inst_id": "xl7",
+                "display_name": "E-MU XL-7",
+                "sysex_device_id": 0,
+                "packet_delay_ms": 500000,
+                "soft_thru": "auto",
+                "tier2b_enabled": true,
+                "experimental_hw_write": true,
+                "checklist_ack": false
+            },
+            {
+                "inst_id": "unknown-ghost",
+                "display_name": "Ghost",
+                "sysex_device_id": 0,
+                "packet_delay_ms": 0,
+                "soft_thru": "auto",
+                "tier2b_enabled": true,
+                "experimental_hw_write": true,
+                "checklist_ack": false
+            }
+        ],
+        "configs": [],
+        "views": []
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req("POST", "/v1/import", &auth, Some(&crafted_import))
+        .await;
+    assert_eq!(code, 200, "sanitized import should succeed: {body}");
+    let imp: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(imp["imported_settings"], 1, "unknown inst_id setting must be ignored");
+
+    let (code, _, sbody) = srv
+        .raw_http_req("GET", "/v1/instruments/xl7/settings", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+    let sjson: serde_json::Value = serde_json::from_str(&sbody).unwrap();
+    assert_eq!(sjson["experimental_hw_write"], false, "import must not enable experimental_hw_write");
+    assert_eq!(sjson["tier2b_enabled"], false, "import must not enable tier2b_enabled");
+    assert_eq!(sjson["packet_delay_ms"], 8000, "import must clamp packet_delay_ms");
+
+    // HUB-09: reject trimmed __meta.* view_id, invalid PanelSpec JSON, and >MAX_IMPORT_SETTINGS.
+    let bad_meta_view = serde_json::json!({
+        "schema": "patchscreen.backup/v1",
+        "exported_at": "2027-01-01T00:00:00Z",
+        "patches": [],
+        "settings": [],
+        "configs": [],
+        "views": [{
+            "view_id": " __meta.bridge_config.xl7",
+            "name": "Evil",
+            "targets_json": "[\"*\"]",
+            "view_json": "{}",
+            "is_builtin": false,
+            "updated_at": 1
+        }]
+    })
+    .to_string();
+    let (code, _, _) = srv
+        .raw_http_req("POST", "/v1/import", &auth, Some(&bad_meta_view))
+        .await;
+    assert_eq!(code, 400);
+
+    let bad_panel_view = serde_json::json!({
+        "schema": "patchscreen.backup/v1",
+        "exported_at": "2027-01-01T00:00:00Z",
+        "patches": [],
+        "settings": [],
+        "configs": [],
+        "views": [{
+            "view_id": "custom.evil",
+            "name": "Evil",
+            "targets_json": "[\"*\"]",
+            "view_json": "{\"not_a_panel\":\"<img src=x onload=alert(1)>\"}",
+            "is_builtin": false,
+            "updated_at": 1
+        }]
+    })
+    .to_string();
+    let (code, _, _) = srv
+        .raw_http_req("POST", "/v1/import", &auth, Some(&bad_panel_view))
+        .await;
+    assert_eq!(code, 400);
+
+    let too_many_settings: Vec<serde_json::Value> = (0..=patchscreen_hub::server::MAX_IMPORT_SETTINGS)
+        .map(|i| {
+            serde_json::json!({
+                "inst_id": format!("i-{i}"),
+                "display_name": "X",
+                "sysex_device_id": 0,
+                "packet_delay_ms": 0,
+                "soft_thru": "auto",
+                "tier2b_enabled": false,
+                "experimental_hw_write": false,
+                "checklist_ack": false
+            })
+        })
+        .collect();
+    let cap_body = serde_json::json!({
+        "schema": "patchscreen.backup/v1",
+        "exported_at": "2027-01-01T00:00:00Z",
+        "patches": [],
+        "settings": too_many_settings,
+        "configs": [],
+        "views": []
+    })
+    .to_string();
+    let (code, _, _) = srv
+        .raw_http_req("POST", "/v1/import", &auth, Some(&cap_body))
+        .await;
+    assert_eq!(code, 400);
+
+    // HUB-10: save_config_handler normalizes kind, forces readonly:false, blocks cross-instrument overwrite.
+    let (code, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/configs",
+            &auth,
+            Some(r#"{"name":"CaseBypass","kind":" DAW_RECALL "}"#),
+        )
+        .await;
+    assert_eq!(code, 403);
+
+    let (code, _, body) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/xl7/configs",
+            &auth,
+            Some(r#"{"config_id":"shared-cfg","name":"Mine","kind":"snapshot","readonly":true}"#),
+        )
+        .await;
+    assert_eq!(code, 200, "snapshot config save failed: {body}");
+    let saved_cfg: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(saved_cfg["config"]["readonly"], false);
+
+    // Another instrument cannot overwrite xl7's config_id.
+    let (code, _, _) = srv
+        .raw_http_req(
+            "POST",
+            "/v1/instruments/edge/configs",
+            &auth,
+            Some(r#"{"config_id":"shared-cfg","name":"Hijack","kind":"snapshot"}"#),
+        )
+        .await;
+    assert_eq!(code, 403);
+
+    // And because readonly was forced false, xl7 can still delete its own config.
+    let (code, _, _) = srv
+        .raw_http_req("DELETE", "/v1/instruments/xl7/configs/shared-cfg", &auth, None)
+        .await;
+    assert_eq!(code, 200);
+
+    // HUB-10: put_instrument_panel refuses overwriting builtin view or another instrument's panel.
+    let valid_xl7_panel = serde_json::json!({
+        "schema": "patchscreen.panel/v1",
+        "id": "custom.owned.by.xl7",
+        "profile_id": "emu.xl7_command_station",
+        "name": "XL-7 Owned",
+        "sections": [{
+            "id": "s1",
+            "title": "Quick",
+            "colSpan": 6,
+            "grid": { "cols": 2, "rows": 1 },
+            "controls": [{ "type": "knob", "param": "quick_edit.knob_a" }]
+        }]
+    })
+    .to_string();
+    let (code, _, body) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/panels/custom.owned.by.xl7",
+            &auth,
+            Some(&valid_xl7_panel),
+        )
+        .await;
+    assert_eq!(code, 200, "xl7 panel save failed: {body}");
+
+    let hijack_edge_panel = serde_json::json!({
+        "schema": "patchscreen.panel/v1",
+        "id": "custom.owned.by.xl7",
+        "profile_id": "test.binary_edge",
+        "name": "Edge Hijack",
+        "sections": [{
+            "id": "s1",
+            "title": "Hijack",
+            "colSpan": 6,
+            "grid": { "cols": 2, "rows": 1 },
+            "controls": [{ "type": "knob", "param": "test.signed_val" }]
+        }]
+    })
+    .to_string();
+    let (code, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/edge/panels/custom.owned.by.xl7",
+            &auth,
+            Some(&hijack_edge_panel),
+        )
+        .await;
+    assert_eq!(code, 403, "cross-instrument panel overwrite must be forbidden");
+
+    // Seed a builtin ui_view row and verify PUT /panels refuses overwriting it.
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        guard
+            .db
+            .upsert_ui_view(&patchscreen_engine::UiViewRecord {
+                view_id: "builtin.locked.xl7".into(),
+                name: "Locked Builtin".into(),
+                targets_json: "[\"emu.xl7_command_station\"]".into(),
+                view_json: valid_xl7_panel.clone(),
+                is_builtin: true,
+                updated_at: 1,
+            })
+            .unwrap();
+    }
+    let builtin_overwrite = valid_xl7_panel.replace("custom.owned.by.xl7", "builtin.locked.xl7");
+    let (code, _, _) = srv
+        .raw_http_req(
+            "PUT",
+            "/v1/instruments/xl7/panels/builtin.locked.xl7",
+            &auth,
+            Some(&builtin_overwrite),
+        )
+        .await;
+    assert_eq!(code, 403, "builtin ui_view overwrite must be forbidden");
+
+    // HUB-18: audition.notes cap, controller_event.midi cap, ad-hoc controller cap, WS part/string caps.
+    let too_many_notes: Vec<u8> = vec![60; patchscreen_hub::server::MAX_AUDITION_NOTES + 1];
+    let aud_body = serde_json::json!({ "action": "chord", "notes": too_many_notes }).to_string();
+    let (code, _, _) = srv
+        .raw_http_req("POST", "/v1/instruments/xl7/audition", &auth, Some(&aud_body))
+        .await;
+    assert_eq!(code, 400);
+
+    let big_midi: Vec<u8> = vec![0xB0; patchscreen_hub::server::MAX_CONTROLLER_MIDI_BYTES + 1];
+    let ctrl_big = serde_json::json!({ "controller_id": "test-ctrl", "midi": big_midi }).to_string();
+    let (code, _, _) = srv
+        .raw_http_req("POST", "/v1/controllers/event", &auth, Some(&ctrl_big))
+        .await;
+    assert_eq!(code, 400);
+
+    for i in 0..patchscreen_hub::server::MAX_ADHOC_CONTROLLERS {
+        let ev = serde_json::json!({
+            "controller_id": format!("adhoc-{i}"),
+            "inst_id": "xl7",
+            "cc": 1,
+            "value": 64
+        })
+        .to_string();
+        let (code, _, _) = srv
+            .raw_http_req("POST", "/v1/controllers/event", &auth, Some(&ev))
+            .await;
+        assert_eq!(code, 200);
+    }
+    let overflow_ev = serde_json::json!({
+        "controller_id": "adhoc-overflow",
+        "inst_id": "xl7",
+        "cc": 1,
+        "value": 64
+    })
+    .to_string();
+    let (code, _, _) = srv
+        .raw_http_req("POST", "/v1/controllers/event", &auth, Some(&overflow_ev))
+        .await;
+    assert_eq!(code, 429);
+
+    // WS HUB-18 checks: part > 32, string on int param, overly long ControlRename label.
+    let (mut ws, _) =
+        connect_authed_ws(&srv.ws_url(), &srv.token, ClientKind::Screen, "CapsCheck").await;
+    let bad_part_bin = BinaryFrame {
+        frame_type: BinaryFrameType::ParamSet,
+        inst_slot: 0,
+        part: 33,
+        param_index: 1,
+        raw_value: 10,
+        rev: 0,
+    }
+    .encode(BinaryEncoding::I16Le)
+    .unwrap();
+    ws.send(WsMessage::Binary(bad_part_bin.to_vec().into()))
+        .await
+        .unwrap();
+    let err_txt = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let err_env: WireEnvelope = serde_json::from_str(&err_txt).unwrap();
+    assert!(matches!(
+        err_env.message,
+        WireMessage::Error { code: ErrorCode::ValueOutOfRange, .. }
+    ));
+
+    let bad_str_param = WireEnvelope::new(
+        Some(9),
+        WireMessage::ParamSet {
+            inst_id: "edge".into(),
+            part: 1,
+            changes: BTreeMap::from([("test.signed_val".into(), serde_json::json!("not-an-int"))]),
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&bad_str_param).unwrap().into()))
+        .await
+        .unwrap();
+    let err_txt2 = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let err_env2: WireEnvelope = serde_json::from_str(&err_txt2).unwrap();
+    assert!(matches!(
+        err_env2.message,
+        WireMessage::Error { code: ErrorCode::ValueOutOfRange, .. }
+    ));
+
+    let long_rename = WireEnvelope::new(
+        Some(10),
+        WireMessage::ControlRename {
+            inst_id: "edge".into(),
+            part: Some(1),
+            param_id: "test.signed_val".into(),
+            label: "x".repeat(patchscreen_hub::server::MAX_WS_STRING_BYTES + 1),
+        },
+    );
+    ws.send(WsMessage::Text(serde_json::to_string(&long_rename).unwrap().into()))
+        .await
+        .unwrap();
+    let err_txt3 = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+        .into_text()
+        .unwrap();
+    let err_env3: WireEnvelope = serde_json::from_str(&err_txt3).unwrap();
+    assert!(matches!(
+        err_env3.message,
+        WireMessage::Error { code: ErrorCode::ValueOutOfRange, .. }
+    ));
+}
+
+#[tokio::test]
+async fn hub_phase2_ws_handshake_semaphore_and_slowloris_timeout_e2e() {
+    let token = patchscreen_hub::auth::generate_token_hex();
+    let db = EngineDb::open_in_memory().expect("db");
+    let ui_dir = repo_root().join("ui");
+    let midi = MidiBridge::mock(DEFAULT_VIRTUAL_PORT_NAME);
+    let allowlist = HostAllowlist::new(0, vec![]);
+    let state = HubState::new(
+        "hardened-hub",
+        token.clone(),
+        allowlist,
+        ui_dir,
+        db,
+        midi,
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+    );
+    let (listener, addr, state) =
+        bind_and_prepare("127.0.0.1:0".parse().unwrap(), state)
+            .await
+            .expect("bind :0");
+    let app = build_router(state);
+    let hardened = patchscreen_hub::server::HardenedTcpListener::with_limits(
+        listener,
+        128,
+        Duration::from_millis(150),
+    );
+    let handle = tokio::spawn(async move {
+        let _ = axum::serve(hardened, app).await;
+    });
+
+    // 1. Slowloris peer sending incomplete HTTP headers must be disconnected after ~150 ms.
+    let mut slow = TcpStream::connect(addr).await.unwrap();
+    slow.write_all(format!("GET /v1/hub HTTP/1.1\r\nHost: {addr}\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut buf = [0u8; 64];
+    let read_res = tokio::time::timeout(Duration::from_secs(2), slow.read(&mut buf))
+        .await
+        .expect("Slowloris connection should close promptly");
+    assert!(
+        matches!(read_res, Ok(0) | Err(_)),
+        "expected closed/reset stream for Slowloris peer, got {read_res:?}"
+    );
+
+    // 2. HUB-08: filling MAX_PENDING_WS_HANDSHAKES (32) unauthenticated WS handshakes causes 503.
+    let ws_url = format!("ws://{addr}/v1/ws");
+    let mut pending = Vec::new();
+    for _ in 0..patchscreen_hub::server::MAX_PENDING_WS_HANDSHAKES {
+        let (ws, _) = tokio_tungstenite::connect_async(&ws_url)
+            .await
+            .expect("pending ws slot should upgrade");
+        pending.push(ws);
+    }
+    let overflow_err = tokio_tungstenite::connect_async(&ws_url)
+        .await
+        .expect_err("33rd pending WS handshake must be rejected with 503");
+    assert!(
+        format!("{overflow_err}").contains("503"),
+        "expected 503 when handshake semaphore is saturated, got {overflow_err}"
+    );
+    drop(pending);
+    handle.abort();
+}
+
+#[tokio::test]
+async fn hub_q6_transport_state_ignores_spoofed_daw_source_from_screen() {
+    let srv = TestServer::start(
+        vec![("xl7".into(), "E-MU XL-7".into(), 0, load_xl7_profile())],
+        false,
+    )
+    .await;
+    let ws_url = srv.ws_url();
+
+    // A Screen client spoofing TransportSource::DawBridge must NOT set mux daw_transport_override.
+    let (mut screen, _) =
+        connect_authed_ws(&ws_url, &srv.token, ClientKind::Screen, "Screen").await;
+    screen
+        .send(WsMessage::Text(
+            r#"{"v":"0.1","seq":1,"type":"subscribe","inst_id":"xl7","parts":"all"}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), screen.next())
+        .await
+        .expect("screen snapshot timeout");
+    let spoof = WireEnvelope::new(
+        Some(2),
+        WireMessage::TransportState {
+            inst_id: "xl7".into(),
+            playing: true,
+            bpm: Some(140.0),
+            source: patchscreen_core::wire::TransportSource::DawBridge,
+        },
+    );
+    screen
+        .send(WsMessage::Text(serde_json::to_string(&spoof).unwrap().into()))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), screen.next())
+        .await
+        .expect("screen echo timeout");
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        let inst = guard.instruments.get("xl7").unwrap();
+        assert_eq!(
+            inst.mux.stats(&inst.profile, 0).daw_transport_override,
+            None,
+            "Screen client must not be able to spoof DAW transport state"
+        );
+    }
+
+    // A real DawBridge client CAN set mux daw_transport_override.
+    let (mut bridge, _) =
+        connect_authed_ws(&ws_url, &srv.token, ClientKind::DawBridge, "Bridge").await;
+    bridge
+        .send(WsMessage::Text(
+            r#"{"v":"0.1","seq":1,"type":"subscribe","inst_id":"xl7","parts":"all"}"#.into(),
+        ))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .expect("bridge snapshot timeout");
+    let real_play = WireEnvelope::new(
+        Some(3),
+        WireMessage::TransportState {
+            inst_id: "xl7".into(),
+            playing: true,
+            bpm: Some(128.0),
+            source: patchscreen_core::wire::TransportSource::DawBridge,
+        },
+    );
+    bridge
+        .send(WsMessage::Text(serde_json::to_string(&real_play).unwrap().into()))
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(2), bridge.next())
+        .await
+        .expect("bridge echo timeout");
+    {
+        let guard = srv.state.inner.lock().unwrap();
+        let inst = guard.instruments.get("xl7").unwrap();
+        assert_eq!(
+            inst.mux.stats(&inst.profile, 0).daw_transport_override,
+            Some(true)
+        );
+    }
 
     srv.handle.abort();
 }

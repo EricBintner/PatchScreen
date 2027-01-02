@@ -56,6 +56,9 @@ jobs:
             if [ ! -d "$dir" ]; then
               continue
             fi
+            while IFS= read -r -d '' link; do
+              violations+=("${link} (symlink)")
+            done < <(find "$dir" -type l -print0)
             while IFS= read -r -d '' file; do
               lower="$(echo "$file" | tr '[:upper:]' '[:lower:]')"
               case "$lower" in
@@ -99,22 +102,23 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Run cargo test --workspace
-        run: cargo test --workspace
+        run: cargo test --locked --workspace
 
       - name: Validate all synth profiles & overlays (profile test --all)
-        run: cargo run -p patchscreen-hub -- profile test --all
+        run: cargo run --locked -p patchscreen-hub -- profile test --all
 
       - name: Validate all hardware controllers & maps (controller test --all)
-        run: cargo run -p patchscreen-hub -- controller test --all
+        run: cargo run --locked -p patchscreen-hub -- controller test --all
 
       - name: Validate all hardware panels (panel test --all --markdown-summary)
         shell: bash
         run: |
           set -euo pipefail
           status=0
-          cargo run -p patchscreen-hub -- panel test --all --markdown-summary > /tmp/panel_summary.md || status=$?
-          cat /tmp/panel_summary.md
-          cat /tmp/panel_summary.md >> "$GITHUB_STEP_SUMMARY"
+          SUMMARY_FILE="${RUNNER_TEMP}/panel_summary.md"
+          cargo run --locked -p patchscreen-hub -- panel test --all --markdown-summary > "${SUMMARY_FILE}" || status=$?
+          cat "${SUMMARY_FILE}"
+          cat "${SUMMARY_FILE}" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
       - name: Append validation checklist reminder

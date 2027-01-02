@@ -7,16 +7,26 @@
 //! - External-content `presets_fts` FTS5 index kept synced via triggers.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use patchscreen_core::hygiene::{check_hygiene_str, scan_json_hygiene};
 use patchscreen_core::profile::ScratchUserSlots;
 use patchscreen_core::wire::{HwLinkDto, HwSyncState, PatchDto, PresetHit, SettingsDto};
 
 use crate::error::EngineError;
+
+const MAX_IMPORT_PATCHES: usize = 10_000;
+const MAX_IMPORT_CONFIGS: usize = 2_000;
+const MAX_IMPORT_VIEWS: usize = 500;
+const MAX_IMPORT_SETTINGS: usize = 128;
+const MAX_IMPORT_ITEM_BYTES: usize = 256 * 1024;
+const MAX_FTS_QUERY_TOKENS: usize = 16;
+const MAX_FTS_TOKEN_CHARS: usize = 64;
 
 const SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
@@ -170,7 +180,8 @@ CREATE TABLE IF NOT EXISTS vault_entries (
     patch_name      TEXT,
     blob_sha256     TEXT NOT NULL REFERENCES vault_blobs(sha256),
     byte_size       INTEGER NOT NULL CHECK (byte_size >= 0),
-    captured_at     INTEGER NOT NULL
+    captured_at     INTEGER NOT NULL,
+    is_container    INTEGER NOT NULL DEFAULT 0 CHECK (is_container IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_vault_entries_inst_bank_slot
     ON vault_entries (inst_id, bank_id, slot, captured_at DESC);
@@ -287,6 +298,12 @@ fn run_migrations(conn: &Connection) -> Result<(), rusqlite::Error> {
         CREATE INDEX IF NOT EXISTS idx_vault_entries_run
             ON vault_entries (run_id, bank_id, slot);
         "#,
+    )?;
+    add_column_if_missing(
+        conn,
+        "vault_entries",
+        "is_container",
+        "INTEGER NOT NULL DEFAULT 0 CHECK (is_container IN (0, 1))",
     )?;
 
     Ok(())
@@ -484,22 +501,98 @@ pub struct EngineDb {
     conn: Connection,
 }
 
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut os = OsString::from(path.as_os_str());
+    os.push(suffix);
+    PathBuf::from(os)
+}
+
+#[cfg(unix)]
+fn set_unix_mode_if_regular(path: &Path, mode: u32) -> Result<(), EngineError> {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(EngineError::Validation(format!(
+                    "refusing to chmod symlinked path '{}'",
+                    path.display()
+                )));
+            }
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(
+                |e| {
+                    EngineError::Validation(format!(
+                        "failed to set permissions 0o{mode:o} on '{}': {e}",
+                        path.display()
+                    ))
+                },
+            )?;
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(EngineError::Validation(format!(
+            "failed to inspect '{}': {e}",
+            path.display()
+        ))),
+    }
+}
+
 impl EngineDb {
     pub fn open(path: &Path) -> Result<Self, EngineError> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            let _ = std::fs::create_dir_all(parent);
+            let parent_existed = parent.exists();
+            std::fs::create_dir_all(parent).map_err(|e| {
+                EngineError::Validation(format!(
+                    "failed to create database directory '{}': {e}",
+                    parent.display()
+                ))
+            })?;
+            #[cfg(unix)]
+            if !parent_existed {
+                set_unix_mode_if_regular(parent, 0o700)?;
+            }
+            #[cfg(not(unix))]
+            let _ = parent_existed;
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(path)
+            && meta.file_type().is_symlink()
+        {
+            return Err(EngineError::Validation(format!(
+                "refusing to open symlinked database file '{}'",
+                path.display()
+            )));
+        }
+        for suffix in ["-wal", "-shm"] {
+            let sc = sidecar_path(path, suffix);
+            if let Ok(meta) = std::fs::symlink_metadata(&sc)
+                && meta.file_type().is_symlink()
+            {
+                return Err(EngineError::Validation(format!(
+                    "refusing to open database with symlinked sidecar '{}'",
+                    sc.display()
+                )));
+            }
         }
         let conn = Connection::open(path)?;
+        conn.pragma_update(None, "busy_timeout", 5_000)?;
+        conn.pragma_update(None, "trusted_schema", "OFF")?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.execute_batch(SCHEMA_SQL)?;
         run_migrations(&conn)?;
+        #[cfg(unix)]
+        {
+            set_unix_mode_if_regular(path, 0o600)?;
+            set_unix_mode_if_regular(&sidecar_path(path, "-wal"), 0o600)?;
+            set_unix_mode_if_regular(&sidecar_path(path, "-shm"), 0o600)?;
+        }
         Ok(Self { conn })
     }
 
     pub fn open_in_memory() -> Result<Self, EngineError> {
         let conn = Connection::open_in_memory()?;
+        conn.pragma_update(None, "busy_timeout", 5_000)?;
+        conn.pragma_update(None, "trusted_schema", "OFF")?;
         conn.execute_batch(SCHEMA_SQL)?;
         run_migrations(&conn)?;
         Ok(Self { conn })
@@ -781,13 +874,8 @@ impl EngineDb {
     // ---- saved_configs ----
 
     pub fn save_config(&self, rec: &SavedConfigRecord) -> Result<(), EngineError> {
-        // Guard against overwriting an existing readonly daw_recall config.
-        if let Some(existing) = self.get_config(&rec.config_id)?
-            && existing.readonly
-        {
-            return Err(EngineError::ReadonlyConfig(rec.config_id.clone()));
-        }
-        self.conn.execute(
+        // Enforce readonly protection atomically inside SQL (no TOCTOU window).
+        let rows = self.conn.execute(
             "INSERT INTO saved_configs (
                 config_id, name, kind, owner_project_key, readonly, inst_id,
                 part_scope, view_id, state_json, notes, updated_at
@@ -802,7 +890,8 @@ impl EngineDb {
                 view_id = excluded.view_id,
                 state_json = excluded.state_json,
                 notes = excluded.notes,
-                updated_at = excluded.updated_at",
+                updated_at = excluded.updated_at
+             WHERE saved_configs.readonly = 0",
             params![
                 rec.config_id,
                 rec.name,
@@ -817,6 +906,9 @@ impl EngineDb {
                 rec.updated_at,
             ],
         )?;
+        if rows == 0 {
+            return Err(EngineError::ReadonlyConfig(rec.config_id.clone()));
+        }
         Ok(())
     }
 
@@ -848,16 +940,21 @@ impl EngineDb {
     }
 
     pub fn delete_config(&self, config_id: &str) -> Result<bool, EngineError> {
-        if let Some(existing) = self.get_config(config_id)?
-            && existing.readonly
-        {
-            return Err(EngineError::ReadonlyConfig(config_id.to_string()));
-        }
-        let rows = self.conn.execute(
-            "DELETE FROM saved_configs WHERE config_id = ?1",
-            params![config_id],
-        )?;
-        Ok(rows > 0)
+        self.with_immediate_tx(|| {
+            let rows = self.conn.execute(
+                "DELETE FROM saved_configs WHERE config_id = ?1 AND readonly = 0",
+                params![config_id],
+            )?;
+            if rows > 0 {
+                return Ok(true);
+            }
+            if let Some(existing) = self.get_config(config_id)?
+                && existing.readonly
+            {
+                return Err(EngineError::ReadonlyConfig(config_id.to_string()));
+            }
+            Ok(false)
+        })
     }
 
     // ---- slot_leases (Tier 2B SHA-256 scratch Flash ledger) ----
@@ -954,19 +1051,45 @@ impl EngineDb {
         inst_id: &str,
         scratch: &ScratchUserSlots,
     ) -> Result<(u16, u16, u16), EngineError> {
-        let capacity = scratch.slot_end.saturating_sub(scratch.slot_start) + 1;
+        if scratch.slot_end < scratch.slot_start {
+            return Err(EngineError::ScratchSlotsUnavailable);
+        }
+        let capacity = (scratch.slot_end as u32) - (scratch.slot_start as u32) + 1;
         let leases = self.list_slot_leases(inst_id)?;
-        for idx in 0..capacity {
-            if !leases.iter().any(|l| l.slot_index == idx) {
-                return Ok((idx, scratch.slot_start + idx, scratch.global_index_start + idx));
+        let valid_leases: Vec<&SlotLeaseRecord> = leases
+            .iter()
+            .filter(|l| (l.slot_index as u32) < capacity)
+            .collect();
+        for idx_u32 in 0..capacity {
+            let Ok(idx) = u16::try_from(idx_u32) else {
+                break;
+            };
+            if !valid_leases.iter().any(|l| l.slot_index == idx) {
+                let slot_num = scratch
+                    .slot_start
+                    .checked_add(idx)
+                    .ok_or(EngineError::ScratchSlotsUnavailable)?;
+                let global_idx = scratch
+                    .global_index_start
+                    .checked_add(idx)
+                    .ok_or(EngineError::ScratchSlotsUnavailable)?;
+                return Ok((idx, slot_num, global_idx));
             }
         }
-        let lru = leases
+        let lru = valid_leases
             .iter()
             .min_by_key(|l| (l.last_used_at, l.slot_index))
             .map(|l| l.slot_index)
             .unwrap_or(0);
-        Ok((lru, scratch.slot_start + lru, scratch.global_index_start + lru))
+        let slot_num = scratch
+            .slot_start
+            .checked_add(lru)
+            .ok_or(EngineError::ScratchSlotsUnavailable)?;
+        let global_idx = scratch
+            .global_index_start
+            .checked_add(lru)
+            .ok_or(EngineError::ScratchSlotsUnavailable)?;
+        Ok((lru, slot_num, global_idx))
     }
 
     // ---- ui_views ----
@@ -1730,6 +1853,17 @@ impl EngineDb {
                     out.push(r?);
                 }
             }
+            (Some(b), None) => {
+                let mut stmt = self.conn.prepare(
+                    "SELECT backup_id, inst_id, bank_id, slot, rom_id, name, raw_blob, sha256, reason, created_at
+                     FROM hw_slot_backups WHERE inst_id = ?1 AND bank_id = ?2
+                     ORDER BY created_at DESC",
+                )?;
+                let rows = stmt.query_map(params![inst_id, b], map_hw_backup)?;
+                for r in rows {
+                    out.push(r?);
+                }
+            }
             _ => {
                 let mut stmt = self.conn.prepare(
                     "SELECT backup_id, inst_id, bank_id, slot, rom_id, name, raw_blob, sha256, reason, created_at
@@ -1803,8 +1937,10 @@ impl EngineDb {
 
     /// Imports a portable `patchscreen.backup/v1` bundle atomically inside an explicit SQLite
     /// transaction (`#45 P1-13`).
-    /// NEVER overwrites readonly `daw_recall` configs, NEVER writes `__meta.*` or `is_builtin`
-    /// views, enforces XSS/URL hygiene on imported views (`#42 P1-6`), and NEVER writes to hardware.
+    /// NEVER overwrites readonly `daw_recall` configs, NEVER writes `__meta.*` or overwrites
+    /// `is_builtin = 1` views, NEVER enables `experimental_hw_write` / `tier2b_enabled`,
+    /// enforces row/size caps and XSS/URL hygiene across all imported records, and NEVER writes
+    /// to hardware.
     pub fn import_bundle(
         &self,
         bundle: &BackupBundle,
@@ -1816,10 +1952,56 @@ impl EngineDb {
                 bundle.schema
             )));
         }
+        if bundle.patches.len() > MAX_IMPORT_PATCHES {
+            return Err(EngineError::Validation(format!(
+                "backup bundle contains {} patches (max {MAX_IMPORT_PATCHES})",
+                bundle.patches.len()
+            )));
+        }
+        if bundle.settings.len() > MAX_IMPORT_SETTINGS {
+            return Err(EngineError::Validation(format!(
+                "backup bundle contains {} settings entries (max {MAX_IMPORT_SETTINGS})",
+                bundle.settings.len()
+            )));
+        }
+        if bundle.configs.len() > MAX_IMPORT_CONFIGS {
+            return Err(EngineError::Validation(format!(
+                "backup bundle contains {} configs (max {MAX_IMPORT_CONFIGS})",
+                bundle.configs.len()
+            )));
+        }
+        if bundle.views.len() > MAX_IMPORT_VIEWS {
+            return Err(EngineError::Validation(format!(
+                "backup bundle contains {} views (max {MAX_IMPORT_VIEWS})",
+                bundle.views.len()
+            )));
+        }
+
+        let check_item_hygiene = |label: &str, json_val: &serde_json::Value| -> Result<(), EngineError> {
+            let mut violations = Vec::new();
+            scan_json_hygiene(json_val, label, &mut violations);
+            if let Some(first) = violations.into_iter().next() {
+                return Err(EngineError::Validation(format!(
+                    "hygiene violation in imported {label} at {}: {}",
+                    first.path, first.reason
+                )));
+            }
+            Ok(())
+        };
 
         self.with_immediate_tx(|| {
             let mut imported_patches = 0usize;
-            for p in &bundle.patches {
+            for (idx, p) in bundle.patches.iter().enumerate() {
+                let serialized = serde_json::to_vec(p)?;
+                if serialized.len() > MAX_IMPORT_ITEM_BYTES {
+                    return Err(EngineError::Validation(format!(
+                        "imported patch[{idx}] '{}' exceeds max size {MAX_IMPORT_ITEM_BYTES} bytes",
+                        p.preset_id
+                    )));
+                }
+                let p_val = serde_json::to_value(p)?;
+                check_item_hygiene(&format!("patch[{idx}]"), &p_val)?;
+
                 let prof_id = profile_lookup(&p.inst_id);
                 let input = UpsertPatchInput {
                     preset_id: Some(p.preset_id.clone()),
@@ -1839,18 +2021,57 @@ impl EngineDb {
             }
 
             let mut imported_settings = 0usize;
-            for s in &bundle.settings {
-                let prof_id = profile_lookup(&s.inst_id);
-                self.put_settings(&prof_id, s)?;
+            for (idx, s) in bundle.settings.iter().enumerate() {
+                let serialized = serde_json::to_vec(s)?;
+                if serialized.len() > MAX_IMPORT_ITEM_BYTES {
+                    return Err(EngineError::Validation(format!(
+                        "imported settings[{idx}] '{}' exceeds max size {MAX_IMPORT_ITEM_BYTES} bytes",
+                        s.inst_id
+                    )));
+                }
+                let s_val = serde_json::to_value(s)?;
+                check_item_hygiene(&format!("settings[{idx}]"), &s_val)?;
+
+                // Never allow imported backups to arm hardware Flash write flags: preserve local
+                // values when an instrument_prefs row already exists, otherwise default to false.
+                let existing_flags: Option<(bool, bool)> = self
+                    .conn
+                    .query_row(
+                        "SELECT experimental_hw_write, tier2b_enabled
+                         FROM instrument_prefs WHERE inst_id = ?1",
+                        params![&s.inst_id],
+                        |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, i64>(1)? != 0)),
+                    )
+                    .optional()?;
+                let (local_hw_write, local_tier2b) = existing_flags.unwrap_or((false, false));
+                let mut sanitized_settings = s.clone();
+                sanitized_settings.experimental_hw_write = local_hw_write;
+                sanitized_settings.tier2b_enabled = local_tier2b;
+
+                let prof_id = profile_lookup(&sanitized_settings.inst_id);
+                self.put_settings(&prof_id, &sanitized_settings)?;
                 imported_settings += 1;
             }
 
             let mut imported_configs = 0usize;
-            for c in &bundle.configs {
+            for (idx, c) in bundle.configs.iter().enumerate() {
                 // Never overwrite or import-clobber daw_recall configs.
                 if c.kind == "daw_recall" || c.readonly {
                     continue;
                 }
+                let serialized = serde_json::to_vec(c)?;
+                if serialized.len() > MAX_IMPORT_ITEM_BYTES {
+                    return Err(EngineError::Validation(format!(
+                        "imported config[{idx}] '{}' exceeds max size {MAX_IMPORT_ITEM_BYTES} bytes",
+                        c.config_id
+                    )));
+                }
+                let c_val = serde_json::to_value(c)?;
+                check_item_hygiene(&format!("config[{idx}]"), &c_val)?;
+                if let Ok(parsed_state) = serde_json::from_str::<serde_json::Value>(&c.state_json) {
+                    check_item_hygiene(&format!("config[{idx}].state_json"), &parsed_state)?;
+                }
+
                 if let Some(existing) = self.get_config(&c.config_id)?
                     && (existing.readonly || existing.kind == "daw_recall")
                 {
@@ -1860,18 +2081,23 @@ impl EngineDb {
                 imported_configs += 1;
             }
 
-            const FORBIDDEN_PATTERNS: &[&str] = &[
-                "<script",
-                "<svg",
-                "onerror=",
-                "javascript:",
-                "http://",
-                "https://",
-                "data:image/",
-            ];
-            for v in &bundle.views {
-                if v.view_id.starts_with("__meta.") {
+            for (idx, v) in bundle.views.iter().enumerate() {
+                let trimmed_id = v.view_id.trim();
+                if trimmed_id.is_empty() {
+                    return Err(EngineError::Validation(format!(
+                        "imported ui_view[{idx}] has empty view_id"
+                    )));
+                }
+                if trimmed_id.starts_with("__meta.") {
                     continue;
+                }
+                if v.targets_json.len() > MAX_IMPORT_ITEM_BYTES
+                    || v.view_json.len() > MAX_IMPORT_ITEM_BYTES
+                {
+                    return Err(EngineError::Validation(format!(
+                        "imported ui_view '{}' exceeds max size {MAX_IMPORT_ITEM_BYTES} bytes",
+                        v.view_id
+                    )));
                 }
                 for (field, text) in [
                     ("view_id", v.view_id.as_str()),
@@ -1879,19 +2105,49 @@ impl EngineDb {
                     ("targets_json", v.targets_json.as_str()),
                     ("view_json", v.view_json.as_str()),
                 ] {
-                    let lower = text.to_ascii_lowercase();
-                    for pat in FORBIDDEN_PATTERNS {
-                        if lower.contains(pat) {
-                            return Err(EngineError::Validation(format!(
-                                "hygiene violation in imported ui_view '{}' ({field} contains '{pat}')",
-                                v.view_id
-                            )));
-                        }
+                    if let Some(reason) = check_hygiene_str(text) {
+                        return Err(EngineError::Validation(format!(
+                            "hygiene violation in imported ui_view '{}' ({field}: {reason})",
+                            v.view_id
+                        )));
                     }
                 }
-                let mut sanitized = v.clone();
-                sanitized.is_builtin = false;
-                self.upsert_ui_view(&sanitized)?;
+                let targets_val: serde_json::Value = serde_json::from_str(&v.targets_json)
+                    .map_err(|e| {
+                        EngineError::Validation(format!(
+                            "imported ui_view '{}' has invalid targets_json: {e}",
+                            v.view_id
+                        ))
+                    })?;
+                let view_val: serde_json::Value = serde_json::from_str(&v.view_json).map_err(
+                    |e| {
+                        EngineError::Validation(format!(
+                            "imported ui_view '{}' has invalid view_json: {e}",
+                            v.view_id
+                        ))
+                    },
+                )?;
+                check_item_hygiene(&format!("ui_view[{idx}].targets_json"), &targets_val)?;
+                check_item_hygiene(&format!("ui_view[{idx}].view_json"), &view_val)?;
+
+                // Never overwrite an existing built-in view (`is_builtin = 1`).
+                self.conn.execute(
+                    "INSERT INTO ui_views (view_id, name, targets_json, view_json, is_builtin, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, 0, ?5)
+                     ON CONFLICT(view_id) DO UPDATE SET
+                        name = excluded.name,
+                        targets_json = excluded.targets_json,
+                        view_json = excluded.view_json,
+                        updated_at = excluded.updated_at
+                     WHERE ui_views.is_builtin = 0",
+                    params![
+                        trimmed_id,
+                        v.name,
+                        v.targets_json,
+                        v.view_json,
+                        v.updated_at,
+                    ],
+                )?;
             }
 
             Ok(ImportBundleResult {
@@ -2059,13 +2315,14 @@ fn map_slot_lease(row: &rusqlite::Row<'_>) -> rusqlite::Result<SlotLeaseRecord> 
     })
 }
 
-/// Converts arbitrary user search input into safe quoted FTS5 prefix terms.
+/// Converts arbitrary user search input into safe quoted FTS5 prefix terms (bounded).
 fn sanitize_fts_query(raw: &str) -> String {
     raw.split_whitespace()
         .filter_map(|tok| {
             let cleaned: String = tok
                 .chars()
                 .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+                .take(MAX_FTS_TOKEN_CHARS)
                 .collect();
             if cleaned.is_empty() {
                 None
@@ -2073,6 +2330,7 @@ fn sanitize_fts_query(raw: &str) -> String {
                 Some(format!("\"{cleaned}\"*"))
             }
         })
+        .take(MAX_FTS_QUERY_TOKENS)
         .collect::<Vec<_>>()
         .join(" AND ")
 }

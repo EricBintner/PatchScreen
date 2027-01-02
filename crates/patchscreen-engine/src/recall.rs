@@ -15,14 +15,14 @@ use std::collections::BTreeMap;
 use patchscreen_core::profile::{CodecKind, Profile};
 use patchscreen_core::wire::{RecallPartState, RecallTier, WireMessage};
 
-use crate::db::{EngineDb, SlotLeaseRecord};
+use crate::db::{EngineDb, SlotLeaseRecord, sha256_hex};
 use crate::error::EngineError;
 use crate::mux::{
     BulkDumpJob, DEFAULT_DUMP_UPLOAD_MIN_MS, build_channel_unlock_footer, split_sysex_frames,
 };
 use crate::q2_serializer::{Q2EditItem, encode_cc_wire_value, resolve_wire_channel};
 use crate::shadow_state::ShadowState;
-use crate::sysex_asm::validate_unicast_device_id;
+use crate::sysex_asm::{validate_sysex_frame_bytes, validate_unicast_device_id};
 
 /// Inputs to [`RecallEngine::plan_recall`].
 #[derive(Debug, Clone)]
@@ -222,7 +222,7 @@ impl RecallEngine {
                     if let Some(p) = param
                         && let Some(v) = val_json
                             .as_i64()
-                            .map(|n| n as i32)
+                            .and_then(|n| i32::try_from(n).ok())
                             .or_else(|| val_json.as_bool().map(|b| if b { 1 } else { 0 }))
                     {
                         desired_by_id.insert(p.id.clone(), v.clamp(p.range[0], p.range[1]));
@@ -376,6 +376,13 @@ impl RecallEngine {
                             ps.part
                         ))
                     })?;
+                    let actual_sha = sha256_hex(raw_blob);
+                    if !actual_sha.eq_ignore_ascii_case(sha) {
+                        return Err(EngineError::InvalidDump(format!(
+                            "dump payload SHA-256 mismatch on part {}: expected {sha}, got {actual_sha}",
+                            ps.part
+                        )));
+                    }
 
                     let reserved_in_plan: Vec<u16> =
                         plan.pending_leases.iter().map(|l| l.slot_index).collect();
@@ -485,29 +492,52 @@ impl RecallEngine {
         if excluded_indices.is_empty() {
             return db.allocate_lru_scratch_slot(inst_id, scratch);
         }
-        let capacity = scratch.slot_end.saturating_sub(scratch.slot_start) + 1;
+        if scratch.slot_end < scratch.slot_start {
+            return Err(EngineError::ScratchSlotsUnavailable);
+        }
+        let capacity = (scratch.slot_end as u32) - (scratch.slot_start as u32) + 1;
         let leases = db.list_slot_leases(inst_id)?;
-        for idx in 0..capacity {
-            if !excluded_indices.contains(&idx) && !leases.iter().any(|l| l.slot_index == idx) {
-                return Ok((
-                    idx,
-                    scratch.slot_start + idx,
-                    scratch.global_index_start + idx,
-                ));
+        let valid_leases: Vec<&SlotLeaseRecord> = leases
+            .iter()
+            .filter(|l| (l.slot_index as u32) < capacity)
+            .collect();
+        for idx_u32 in 0..capacity {
+            let Ok(idx) = u16::try_from(idx_u32) else {
+                break;
+            };
+            if !excluded_indices.contains(&idx) && !valid_leases.iter().any(|l| l.slot_index == idx)
+            {
+                let slot_num = scratch
+                    .slot_start
+                    .checked_add(idx)
+                    .ok_or(EngineError::ScratchSlotsUnavailable)?;
+                let global_idx = scratch
+                    .global_index_start
+                    .checked_add(idx)
+                    .ok_or(EngineError::ScratchSlotsUnavailable)?;
+                return Ok((idx, slot_num, global_idx));
             }
         }
-        let lru = leases
+        let lru = valid_leases
             .iter()
             .filter(|l| !excluded_indices.contains(&l.slot_index))
             .min_by_key(|l| (l.last_used_at, l.slot_index))
             .map(|l| l.slot_index)
-            .or_else(|| (0..capacity).find(|idx| !excluded_indices.contains(idx)))
-            .unwrap_or(0);
-        Ok((
-            lru,
-            scratch.slot_start + lru,
-            scratch.global_index_start + lru,
-        ))
+            .or_else(|| {
+                (0..capacity)
+                    .filter_map(|i| u16::try_from(i).ok())
+                    .find(|idx| !excluded_indices.contains(idx))
+            })
+            .ok_or(EngineError::ScratchSlotsUnavailable)?;
+        let slot_num = scratch
+            .slot_start
+            .checked_add(lru)
+            .ok_or(EngineError::ScratchSlotsUnavailable)?;
+        let global_idx = scratch
+            .global_index_start
+            .checked_add(lru)
+            .ok_or(EngineError::ScratchSlotsUnavailable)?;
+        Ok((lru, slot_num, global_idx))
     }
 
     fn encode_or_split_recall_dump(
@@ -542,13 +572,20 @@ impl RecallEngine {
                 if let Some(sel) = &bank.select_sysex
                     && !sel.is_empty()
                 {
+                    validate_sysex_frame_bytes(sel)?;
                     frames.push(sel.clone());
                 }
                 frames.extend(storage.encode_dump(device_id, bank, slot_num, raw_blob)?);
                 return Ok(frames);
             }
         }
-        Ok(split_sysex_frames(raw_blob))
+        let frames = split_sysex_frames(raw_blob);
+        for f in &frames {
+            if f.first() == Some(&0xF0) {
+                validate_sysex_frame_bytes(f)?;
+            }
+        }
+        Ok(frames)
     }
 
     fn diff_part_values(
@@ -570,13 +607,14 @@ impl RecallEngine {
                     .push(format!("unknown recall param '{key}' on part {}", ps.part));
                 continue;
             };
-            let Some(target_val) = val_json
+            let Some(raw_target) = val_json
                 .as_i64()
-                .map(|v| v as i32)
+                .and_then(|v| i32::try_from(v).ok())
                 .or_else(|| val_json.as_bool().map(|b| if b { 1 } else { 0 }))
             else {
                 continue;
             };
+            let target_val = raw_target.clamp(param.range[0], param.range[1]);
 
             // Diff-on-recall: unchanged values emit 0 B.
             if shadow.values.get(&(ps.part, param.index)) == Some(&target_val) {

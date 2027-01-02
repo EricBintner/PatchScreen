@@ -40,6 +40,36 @@
     return n;
   }
 
+  function clampInt(val, min, max, fallback) {
+    var n = Math.floor(Number(val));
+    if (isNaN(n) || !isFinite(n)) return fallback;
+    if (n < min) return min;
+    if (n > max) return max;
+    return n;
+  }
+
+  function isForbiddenKey(key) {
+    return key === '__proto__' || key === 'constructor' || key === 'prototype';
+  }
+
+  function assertNoForbiddenKeys(node) {
+    if (Array.isArray(node)) {
+      for (var i = 0; i < node.length; i++) {
+        assertNoForbiddenKeys(node[i]);
+      }
+      return;
+    }
+    if (node && typeof node === 'object') {
+      var keys = Object.keys(node);
+      for (var k = 0; k < keys.length; k++) {
+        if (isForbiddenKey(keys[k])) {
+          throw new Error('Forbidden property key: ' + keys[k]);
+        }
+        assertNoForbiddenKeys(node[keys[k]]);
+      }
+    }
+  }
+
   function inList(val, list) {
     for (var i = 0; i < list.length; i++) {
       if (list[i] === val) return true;
@@ -220,6 +250,9 @@
           throw new Error('Invalid inline mapping entry: ' + objParts[oi]);
         }
         var ok = unquoteScalarKey(objParts[oi].slice(0, cIdx));
+        if (isForbiddenKey(ok)) {
+          throw new Error('Forbidden property key: ' + ok);
+        }
         var ov = parseScalarOrFlow(objParts[oi].slice(cIdx + 1));
         objOut[ok] = ov;
       }
@@ -241,7 +274,9 @@
       throw new Error('Empty panel blueprint input.');
     }
     if (trimmed.charAt(0) === '{' || trimmed.charAt(0) === '[') {
-      return JSON.parse(trimmed);
+      var jsonParsed = JSON.parse(trimmed);
+      assertNoForbiddenKeys(jsonParsed);
+      return jsonParsed;
     }
 
     var rawLines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
@@ -305,6 +340,9 @@
           var itemIndent = seqIndent + 2;
           var obj = {};
           var firstKey = unquoteScalarKey(afterDash.slice(0, colonIdx));
+          if (isForbiddenKey(firstKey)) {
+            throw new Error('Line ' + ln.lineNum + ': forbidden property key "' + firstKey + '".');
+          }
           var firstValRaw = afterDash.slice(colonIdx + 1).trim();
           if (firstValRaw.length > 0) {
             obj[firstKey] = parseScalarOrFlow(firstValRaw);
@@ -324,6 +362,9 @@
               throw new Error('Line ' + kLn.lineNum + ': expected "key: value" inside list item.');
             }
             var kName = unquoteScalarKey(kLn.text.slice(0, kColon));
+            if (isForbiddenKey(kName)) {
+              throw new Error('Line ' + kLn.lineNum + ': forbidden property key "' + kName + '".');
+            }
             var kValRaw = kLn.text.slice(kColon + 1).trim();
             pos += 1;
             if (kValRaw.length > 0) {
@@ -360,6 +401,9 @@
           throw new Error('Line ' + ln.lineNum + ': expected "key: value" pair.');
         }
         var key = unquoteScalarKey(ln.text.slice(0, colonIdx));
+        if (isForbiddenKey(key)) {
+          throw new Error('Line ' + ln.lineNum + ': forbidden property key "' + key + '".');
+        }
         var valRaw = ln.text.slice(colonIdx + 1).trim();
         pos += 1;
 
@@ -384,15 +428,26 @@
 
   function hasHygieneViolation(str) {
     if (typeof str !== 'string') return null;
+    if (/[\x00-\x1f\x7f]/.test(str)) return 'contains forbidden control character';
+    if (/[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/.test(str)) return 'contains forbidden zero-width/bidi character';
     var low = str.toLowerCase();
-    if (low.indexOf('<script') !== -1) return 'contains forbidden "<script"';
-    if (low.indexOf('<svg') !== -1) return 'contains forbidden "<svg"';
-    if (low.indexOf('onerror=') !== -1) return 'contains forbidden "onerror="';
-    if (low.indexOf('javascript:') !== -1) return 'contains forbidden "javascript:"';
+    var compact = low.replace(/\s+/g, '');
+    if (/<[a-z!\/]/.test(low) || /<[a-z!\/]/.test(compact)) return 'contains forbidden HTML tag';
+    if (/\bon[a-z]+\s*=/.test(low)) return 'contains forbidden inline event handler';
+    if (/\bsrcdoc\s*=/.test(low)) return 'contains forbidden "srcdoc="';
+    if (compact.indexOf('javascript:') !== -1) return 'contains forbidden "javascript:"';
+    if (compact.indexOf('vbscript:') !== -1) return 'contains forbidden "vbscript:"';
+    if (compact.indexOf('data:text/html') !== -1) return 'contains forbidden "data:text/html"';
+    if (compact.indexOf('data:image/') !== -1) return 'contains forbidden "data:image/"';
+    if (/\bfile:/.test(low) || compact.indexOf('file:') !== -1) return 'contains forbidden "file:"';
+    if (/\bblob:/.test(low) || compact.indexOf('blob:') !== -1) return 'contains forbidden "blob:"';
+    if (/\bexpression\s*\(/.test(low)) return 'contains forbidden CSS "expression("';
+    if (/\burl\s*\(/.test(low)) return 'contains forbidden CSS "url("';
+    if (/@import\b/.test(low)) return 'contains forbidden "@import"';
     if (low.indexOf('ht' + 'tp://') !== -1 || low.indexOf('ht' + 'tps://') !== -1) {
       return 'contains forbidden external URL';
     }
-    if (low.indexOf('data:image/') !== -1) return 'contains forbidden "data:image/"';
+    if (low.indexOf('//') !== -1) return 'contains forbidden protocol-relative "//"';
     return null;
   }
 
@@ -414,6 +469,10 @@
       var keys = Object.keys(node);
       for (var k = 0; k < keys.length; k++) {
         var key = keys[k];
+        if (isForbiddenKey(key)) {
+          errors.push({ code: 'HYGIENE_VIOLATION', path: path ? (path + '.' + key) : key, message: 'Forbidden key "' + key + '".' });
+          continue;
+        }
         var keyReason = hasHygieneViolation(key);
         if (keyReason) {
           errors.push({ code: 'HYGIENE_VIOLATION', path: path + '.' + key, message: 'Key "' + key + '" ' + keyReason + '.' });
@@ -549,6 +608,20 @@
     return placed;
   }
 
+  function validateNumericGridField(obj, field, min, max, itemPath, errors) {
+    if (!obj || obj[field] === undefined || obj[field] === null) return true;
+    var v = obj[field];
+    if (typeof v !== 'number' || !isFinite(v) || Math.floor(v) !== v || v < min || v > max) {
+      errors.push({
+        code: 'INVALID_GRID_COORD',
+        path: itemPath + '.' + field,
+        message: itemPath + '.' + field + ' must be an integer between ' + min + ' and ' + max + '.'
+      });
+      return false;
+    }
+    return true;
+  }
+
   function validateGridCollisions(items, maxCols, maxRows, scopePath, errors) {
     var cells = {};
     var i;
@@ -559,10 +632,14 @@
     for (i = 0; i < items.length; i++) {
       var it = items[i];
       if (!isPlainObject(it)) continue;
-      var w = typeof it.colSpan === 'number' && it.colSpan >= 1 ? Math.floor(it.colSpan) : 1;
-      var h = typeof it.rowSpan === 'number' && it.rowSpan >= 1 ? Math.floor(it.rowSpan) : 1;
-      var lbl = it.id || it.param || it.label || it.type || ('item_' + i);
       var itemPath = scopePath + '[' + i + ']';
+      validateNumericGridField(it, 'col', 1, 24, itemPath, errors);
+      validateNumericGridField(it, 'row', 1, 24, itemPath, errors);
+      validateNumericGridField(it, 'colSpan', 1, 24, itemPath, errors);
+      validateNumericGridField(it, 'rowSpan', 1, 24, itemPath, errors);
+      var w = typeof it.colSpan === 'number' && isFinite(it.colSpan) && it.colSpan >= 1 ? Math.floor(it.colSpan) : 1;
+      var h = typeof it.rowSpan === 'number' && isFinite(it.rowSpan) && it.rowSpan >= 1 ? Math.floor(it.rowSpan) : 1;
+      var lbl = it.id || it.param || it.label || it.type || ('item_' + i);
       if (w > maxCols) {
         errors.push({ code: 'GRID_OUT_OF_BOUNDS', path: itemPath, message: lbl + ' colSpan ' + w + ' exceeds grid cols ' + maxCols + '.' });
       }
@@ -630,10 +707,13 @@
     }
 
     var chassis = isPlainObject(panelSpec.chassis) ? panelSpec.chassis : {};
-    var chassisCols = typeof chassis.columns === 'number' ? Math.floor(chassis.columns) : 12;
-    if (chassisCols < 1 || chassisCols > 24) {
-      errors.push({ code: 'INVALID_CHASSIS_COLUMNS', path: 'chassis.columns', message: 'chassis.columns must be between 1 and 24.' });
-      chassisCols = 12;
+    var chassisCols = 12;
+    if (chassis.columns !== undefined && chassis.columns !== null) {
+      if (typeof chassis.columns !== 'number' || !isFinite(chassis.columns) || Math.floor(chassis.columns) !== chassis.columns || chassis.columns < 1 || chassis.columns > 24) {
+        errors.push({ code: 'INVALID_CHASSIS_COLUMNS', path: 'chassis.columns', message: 'chassis.columns must be an integer between 1 and 24.' });
+      } else {
+        chassisCols = Math.floor(chassis.columns);
+      }
     }
     if (chassis.default_skin && !inList(chassis.default_skin, VALID_SKINS)) {
       errors.push({ code: 'UNKNOWN_SKIN', path: 'chassis.default_skin', message: 'Unknown skin "' + chassis.default_skin + '".' });
@@ -823,12 +903,14 @@
       }
 
       var grid = isPlainObject(sec.grid) ? sec.grid : { cols: 4, rows: 1 };
-      var gCols = typeof grid.cols === 'number' ? Math.floor(grid.cols) : 4;
-      var gRows = typeof grid.rows === 'number' ? Math.floor(grid.rows) : 1;
-      if (gCols < 1 || gCols > 24 || gRows < 1 || gRows > 24) {
-        errors.push({ code: 'INVALID_GRID', path: sPath + '.grid', message: 'Section grid cols/rows must be between 1 and 24.' });
+      var gColsValid = validateNumericGridField(grid, 'cols', 1, 24, sPath + '.grid', errors);
+      var gRowsValid = validateNumericGridField(grid, 'rows', 1, 24, sPath + '.grid', errors);
+      if (!gColsValid || !gRowsValid) {
+        errors.push({ code: 'INVALID_GRID', path: sPath + '.grid', message: 'Section grid cols/rows must be integers between 1 and 24.' });
         return;
       }
+      var gCols = typeof grid.cols === 'number' ? Math.floor(grid.cols) : 4;
+      var gRows = typeof grid.rows === 'number' ? Math.floor(grid.rows) : 1;
       var controls = Array.isArray(sec.controls) ? sec.controls : [];
       for (var ci = 0; ci < controls.length; ci++) {
         validateControl(controls[ci], sPath + '.controls[' + ci + ']');
@@ -1053,6 +1135,9 @@
       if (typeof containerEl._smBasicCleanup === 'function') {
         containerEl._smBasicCleanup();
       }
+      if (typeof containerEl._smTabCleanup === 'function') {
+        containerEl._smTabCleanup();
+      }
     }
 
     function teardownEditor() {
@@ -1093,15 +1178,17 @@
       });
 
       var colStyle = '';
-      if (typeof ctrlSpec.col === 'number' && ctrlSpec.col >= 1) {
-        colStyle += 'grid-column:' + ctrlSpec.col + ' / span ' + (ctrlSpec.colSpan || 1) + ';';
-      } else if (ctrlSpec.colSpan && ctrlSpec.colSpan > 1) {
-        colStyle += 'grid-column:span ' + ctrlSpec.colSpan + ';';
+      var cColSpan = clampInt(ctrlSpec.colSpan, 1, 24, 1);
+      var cRowSpan = clampInt(ctrlSpec.rowSpan, 1, 24, 1);
+      if (typeof ctrlSpec.col === 'number' && isFinite(ctrlSpec.col) && ctrlSpec.col >= 1) {
+        colStyle += 'grid-column:' + clampInt(ctrlSpec.col, 1, 24, 1) + ' / span ' + cColSpan + ';';
+      } else if (cColSpan > 1) {
+        colStyle += 'grid-column:span ' + cColSpan + ';';
       }
-      if (typeof ctrlSpec.row === 'number' && ctrlSpec.row >= 1) {
-        colStyle += 'grid-row:' + ctrlSpec.row + ' / span ' + (ctrlSpec.rowSpan || 1) + ';';
-      } else if (ctrlSpec.rowSpan && ctrlSpec.rowSpan > 1) {
-        colStyle += 'grid-row:span ' + ctrlSpec.rowSpan + ';';
+      if (typeof ctrlSpec.row === 'number' && isFinite(ctrlSpec.row) && ctrlSpec.row >= 1) {
+        colStyle += 'grid-row:' + clampInt(ctrlSpec.row, 1, 24, 1) + ' / span ' + cRowSpan + ';';
+      } else if (cRowSpan > 1) {
+        colStyle += 'grid-row:span ' + cRowSpan + ';';
       }
 
       var inner = '';
@@ -1173,16 +1260,16 @@
       var C = SM.Components || {};
       var sId = secSpec.id || 'sec';
       var sType = secSpec.type || 'section';
-      var spanCols = secSpec.colSpan || 4;
-      var spanRows = secSpec.rowSpan || 1;
+      var spanCols = clampInt(secSpec.colSpan, 1, 24, 4);
+      var spanRows = clampInt(secSpec.rowSpan, 1, 24, 1);
       var gridStyle = '';
-      if (typeof secSpec.col === 'number' && secSpec.col >= 1) {
-        gridStyle += 'grid-column:' + secSpec.col + ' / span ' + spanCols + ';';
+      if (typeof secSpec.col === 'number' && isFinite(secSpec.col) && secSpec.col >= 1) {
+        gridStyle += 'grid-column:' + clampInt(secSpec.col, 1, 24, 1) + ' / span ' + spanCols + ';';
       } else {
         gridStyle += 'grid-column:span ' + spanCols + ';';
       }
-      if (typeof secSpec.row === 'number' && secSpec.row >= 1) {
-        gridStyle += 'grid-row:' + secSpec.row + ' / span ' + spanRows + ';';
+      if (typeof secSpec.row === 'number' && isFinite(secSpec.row) && secSpec.row >= 1) {
+        gridStyle += 'grid-row:' + clampInt(secSpec.row, 1, 24, 1) + ' / span ' + spanRows + ';';
       } else if (spanRows > 1) {
         gridStyle += 'grid-row:span ' + spanRows + ';';
       }
@@ -1200,7 +1287,7 @@
           currentTabId = tabs[0].id;
           activeTabs[sId] = currentTabId;
         }
-        var bodiesMap = {};
+        var bodiesMap = Object.create(null);
         for (t = 0; t < tabs.length; t++) {
           var tab = tabs[t];
           var tabInner = '';
@@ -1208,7 +1295,9 @@
           for (var ts = 0; ts < tSecs.length; ts++) {
             tabInner += renderSection(tSecs[ts], store, synth, themeId, 12);
           }
-          bodiesMap[tab.id] = '<div class="sm-pr-tab-sections" style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-gap:10px;">' + tabInner + '</div>';
+          if (tab && tab.id && !isForbiddenKey(String(tab.id))) {
+            bodiesMap[tab.id] = '<div class="sm-pr-tab-sections" style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));grid-gap:10px;">' + tabInner + '</div>';
+          }
         }
         return C.renderTabGroupHtml
           ? C.renderTabGroupHtml(secSpec, currentTabId, bodiesMap, { themeId: themeId, parentCols: parentCols })
@@ -1217,6 +1306,7 @@
 
       var isCollapsed = Boolean(collapsedSections[sId]);
       var gridCfg = isPlainObject(secSpec.grid) ? secSpec.grid : { cols: 4, rows: 1 };
+      var safeGridCols = clampInt(gridCfg.cols, 1, 24, 4);
       var controls = Array.isArray(secSpec.controls) ? secSpec.controls : [];
       var controlsHtml = '';
       if (!isCollapsed) {
@@ -1231,7 +1321,7 @@
           '<div class="sm-pr-chassis-slot" style="' + gridStyle + '">' +
             '<section class="sm-pr-section" data-sm-sec-id="' + esc(sId) + '">' +
               '<div class="sm-pr-sec-head">' + esc(secSpec.title || sId) + '</div>' +
-              '<div class="sm-pr-sec-grid" style="display:grid;grid-template-columns:repeat(' + (gridCfg.cols || 4) + ',minmax(0,1fr));grid-gap:8px;">' +
+              '<div class="sm-pr-sec-grid" style="display:grid;grid-template-columns:repeat(' + safeGridCols + ',minmax(0,1fr));grid-gap:8px;">' +
                 controlsHtml +
               '</div>' +
             '</section>' +
@@ -1363,6 +1453,8 @@
       var panelSpec = getActivePanel(store, synth);
 
       if (!synth || !panelSpec) {
+        teardownEditor();
+        cleanupControlListeners();
         var sName = synth ? (synth.name || synth.shortName) : 'This synth';
         containerEl.innerHTML =
           '<div class="sm-pr-wrap">' +
@@ -1467,7 +1559,7 @@
       html += '<span class="sm-pr-axis-badge is-proto" title="Protocol Readiness">Protocol: ' + esc(formatReadinessShort(readiness)) + '</span>';
       html += '<span class="sm-pr-axis-badge is-fidelity-' + esc(fidelity) + '" title="Panel Fidelity">Panel: ' + esc(formatFidelityShort(fidelity)) + '</span>';
       if (canEdit) {
-        html += '<button type="button" class="sm-btn sm-btn-sm sm-pr-edit-btn" data-sm-pr-edit="1" title="Edit this faceplate layout">Edit Layout</button>';
+        html += '<button type="button" class="sm-btn sm-pr-edit-btn" data-sm-pr-edit="1" title="Edit this faceplate layout">Edit Layout</button>';
       }
       html += '</div>';
       html += '</div>';

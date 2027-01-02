@@ -4,6 +4,9 @@ use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use patchscreen_core::controller::{
@@ -19,12 +22,15 @@ use patchscreen_engine::{
     VirtualSynthSim,
 };
 
-use crate::auth::{HostAllowlist, default_token_path, load_or_create_token};
+use crate::auth::{
+    HostAllowlist, default_token_path, ensure_private_state_dir, load_or_create_token,
+    rotate_token,
+};
 use crate::mdns::MdnsAdvertiser;
 use crate::midi_io::{
     DEFAULT_VIRTUAL_PORT_NAME, MidiBridge, MidiRxEvent, list_hardware_ports, now_epoch_ms,
 };
-use crate::server::{DEFAULT_PORT, HubState, bind_and_prepare, build_router};
+use crate::server::{DEFAULT_PORT, HardenedTcpListener, HubState, bind_and_prepare, build_router};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -236,16 +242,82 @@ pub enum MidiCommands {
     List,
 }
 
+/// Validates an instrument identifier (`^[a-zA-Z0-9_-]{1,64}$`).
+pub fn validate_inst_id(inst: &str) -> Result<(), String> {
+    let trimmed = inst.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || trimmed != inst
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(format!(
+            "invalid instrument id '{inst}' (expected 1..=64 ASCII alphanumeric, '-', or '_' characters)"
+        ));
+    }
+    Ok(())
+}
+
+/// Validates a host value used in pairing URLs or Hub proof requests (rejects whitespace,
+/// control chars, path/query/fragment/userinfo delimiters).
+pub fn validate_pairing_host(host: &str) -> Result<(), String> {
+    let trimmed = host.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 253
+        || trimmed.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '/' | '\\' | '?' | '#' | '@')
+        })
+    {
+        return Err(format!(
+            "invalid host '{host}' (contains disallowed URL or control characters)"
+        ));
+    }
+    Ok(())
+}
+
+fn is_safe_opener_url(url: &str) -> bool {
+    url.starts_with("http://")
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// Formats a ready-to-click browser pairing URL using the `#token=` fragment (never `?token=`).
 pub fn format_pairing_url(host: &str, port: u16, inst: &str, token: &str) -> String {
-    let display_host = match host.trim() {
+    let raw_host = match host.trim() {
         "" | "0.0.0.0" | "::" | "[::]" => "127.0.0.1",
         other => other,
     };
-    if display_host.contains(':') && !display_host.starts_with('[') {
-        format!("http://[{display_host}]:{port}/screen/{inst}#token={token}")
+    let clean_host: String = raw_host
+        .chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !c.is_control()
+                && !matches!(c, '/' | '\\' | '?' | '#' | '@')
+        })
+        .collect();
+    let display_host = if clean_host.is_empty() {
+        "127.0.0.1"
     } else {
-        format!("http://{display_host}:{port}/screen/{inst}#token={token}")
+        clean_host.as_str()
+    };
+    let clean_inst: String = inst
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect();
+    let safe_inst = if clean_inst.is_empty() {
+        "xl7"
+    } else {
+        clean_inst.as_str()
+    };
+    if display_host.contains(':') && !display_host.starts_with('[') {
+        format!("http://[{display_host}]:{port}/screen/{safe_inst}#token={token}")
+    } else {
+        format!("http://{display_host}:{port}/screen/{safe_inst}#token={token}")
     }
 }
 
@@ -335,7 +407,24 @@ pub fn derive_inst_id(profile: &Profile, index: usize) -> String {
             .rsplit('.')
             .next()
             .filter(|s| !s.is_empty())
-            .map(|s| s.replace('_', "-"))
+            .map(|s| {
+                let sanitized: String = s
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                            c
+                        } else {
+                            '-'
+                        }
+                    })
+                    .take(64)
+                    .collect();
+                if sanitized.is_empty() {
+                    format!("synth-{index}")
+                } else {
+                    sanitized
+                }
+            })
             .unwrap_or_else(|| format!("synth-{index}")),
     }
 }
@@ -1203,19 +1292,23 @@ pub fn run_controller_test_cmd(
 }
 
 pub fn run_token_cmd(args: TokenArgs) -> Result<(), String> {
+    if args.url || args.verify_hub {
+        validate_pairing_host(&args.host)?;
+    }
+    if args.url {
+        validate_inst_id(&args.inst)?;
+    }
     let path = args.token_file.unwrap_or_else(default_token_path);
-    if args.rotate {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("failed to remove {}: {e}", path.display())),
-        }
+    let token = if args.rotate {
+        let rotated = rotate_token(&path).map_err(|e| e.to_string())?;
         eprintln!(
             "[patchscreen] token rotated at {}; restart the Hub and re-pair your screens",
             path.display()
         );
-    }
-    let token = load_or_create_token(&path).map_err(|e| e.to_string())?;
+        rotated
+    } else {
+        load_or_create_token(&path).map_err(|e| e.to_string())?
+    };
     if args.verify_hub {
         verify_hub_listener(&args.host, args.port, &token, std::time::Duration::from_secs(2))?;
     }
@@ -1242,6 +1335,7 @@ pub fn verify_hub_listener(
     use std::io::{Read, Write};
     use std::net::{TcpStream, ToSocketAddrs};
 
+    validate_pairing_host(host)?;
     let connect_host = match host.trim().trim_start_matches('[').trim_end_matches(']') {
         "" | "0.0.0.0" | "::" => "127.0.0.1",
         other => other,
@@ -1341,6 +1435,10 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         }
     }
 
+    if let Some(ref explicit_id) = args.inst_id {
+        validate_inst_id(explicit_id)?;
+    }
+
     let mut loaded_profiles = Vec::with_capacity(profile_paths.len());
     let mut used_inst_ids = std::collections::BTreeSet::new();
     let single = profile_paths.len() == 1;
@@ -1366,12 +1464,14 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         } else {
             derive_inst_id(&profile, idx)
         };
+        validate_inst_id(&base_inst_id)?;
         let mut inst_id = base_inst_id.clone();
         let mut suffix = 2usize;
         while !used_inst_ids.insert(inst_id.clone()) {
             inst_id = format!("{base_inst_id}-{suffix}");
             suffix += 1;
         }
+        validate_inst_id(&inst_id)?;
         let display_name = format!("{} {}", profile.meta.manufacturer, profile.meta.model);
         let device_id = profile.capabilities.sysex_device_id.default.min(126);
         loaded_profiles.push((inst_id, display_name, device_id, profile));
@@ -1388,18 +1488,28 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
     let primary_default_delay = loaded_profiles[0].3.capabilities.packet_delay_ms.default;
 
     let token_path = args.token_file.unwrap_or_else(default_token_path);
+    if let Some(parent) = token_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        ensure_private_state_dir(parent).map_err(|e| e.to_string())?;
+    }
     let token = load_or_create_token(&token_path).map_err(|e| e.to_string())?;
 
-    let db = match args.db {
-        Some(path) => EngineDb::open(&path).map_err(|e| e.to_string())?,
-        None => {
-            let default_db = default_token_path()
-                .parent()
-                .map(|p| p.join("patchscreen.db"))
-                .unwrap_or_else(|| PathBuf::from("patchscreen.db"));
-            EngineDb::open(&default_db).map_err(|e| e.to_string())?
-        }
+    let db_path = match args.db {
+        Some(path) => path,
+        None => default_token_path()
+            .parent()
+            .map(|p| p.join("patchscreen.db"))
+            .unwrap_or_else(|| PathBuf::from("patchscreen.db")),
     };
+    if let Some(parent) = db_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        ensure_private_state_dir(parent).map_err(|e| e.to_string())?;
+    }
+    prepare_private_db_path(&db_path)?;
+    let db = EngineDb::open(&db_path).map_err(|e| e.to_string())?;
+    tighten_private_db_files(&db_path);
 
     let saved_prefs = db.get_instrument_prefs(&primary_inst_id).ok().flatten();
     let preferred_in = args
@@ -1457,8 +1567,18 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         }
     }
 
+    let ip: IpAddr = args
+        .host
+        .parse()
+        .map_err(|e| format!("invalid --host '{}': {e}", args.host))?;
+
     let mut extra_hosts = args.lan_hosts.clone();
     extra_hosts.push(args.host.clone());
+    // HUB-02: only allowlist `patchscreen.local` when binding non-loopback with mDNS enabled
+    // (or when explicitly passed via `--lan-host`).
+    if !ip.is_loopback() && !args.no_mdns {
+        extra_hosts.push("patchscreen.local".to_string());
+    }
     let allowlist = HostAllowlist::new(args.port, extra_hosts);
 
     let state = HubState::new(
@@ -1471,30 +1591,46 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
         loaded_profiles,
     );
 
-    let ip: IpAddr = args
-        .host
-        .parse()
-        .map_err(|e| format!("invalid --host '{}': {e}", args.host))?;
     let bind_addr = SocketAddr::new(ip, args.port);
     let (listener, local_addr, state) =
         bind_and_prepare(bind_addr, state).await.map_err(|e| e.to_string())?;
+    if !local_addr.ip().is_loopback() {
+        eprintln!(
+            "[patchscreen] WARNING: listening on non-loopback address {local_addr} over plaintext HTTP/WS; use only on a trusted local studio network."
+        );
+    }
 
     let _mdns = if args.no_mdns || local_addr.ip().is_loopback() {
         MdnsAdvertiser::disabled()
     } else {
-        MdnsAdvertiser::start("studio-hub-01", "patchscreen.local", local_addr.port())
+        MdnsAdvertiser::start(
+            "studio-hub-01",
+            "patchscreen.local",
+            local_addr.ip(),
+            local_addr.port(),
+        )
     };
+
+    let (shutdown_tx, mut rx_shutdown) = tokio::sync::watch::channel(false);
+    let mut tx_shutdown = shutdown_tx.subscribe();
+    let ctrl_shutdown = Arc::new(AtomicBool::new(false));
 
     // Spawn live MIDI RX -> PriorityMux / ShadowState + WS broadcast task.
     let rx_state = state.clone();
-    tokio::spawn(async move {
-        while let Some(ev) = midi_rx.recv().await {
-            match ev {
-                MidiRxEvent::HardwareDin { bytes, ts_ms } => {
-                    rx_state.handle_raw_din_in(&bytes, ts_ms);
-                }
-                MidiRxEvent::DawVirtualIn { bytes, ts_ms } => {
-                    rx_state.handle_daw_virtual_in(&bytes, ts_ms);
+    let midi_rx_handle = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = rx_shutdown.changed() => break,
+                maybe_ev = midi_rx.recv() => {
+                    let Some(ev) = maybe_ev else { break; };
+                    match ev {
+                        MidiRxEvent::HardwareDin { bytes, ts_ms } => {
+                            rx_state.handle_raw_din_in(&bytes, ts_ms);
+                        }
+                        MidiRxEvent::DawVirtualIn { bytes, ts_ms } => {
+                            rx_state.handle_daw_virtual_in(&bytes, ts_ms);
+                        }
+                    }
                 }
             }
         }
@@ -1502,22 +1638,37 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
 
     // Periodic MUX pump (flushes paced Q2/Q3 packets while running).
     let tx_state = state.clone();
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(2));
+    let mux_tick_handle = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(2));
         loop {
-            tick.tick().await;
-            tx_state.flush_mux_tx(now_epoch_ms());
+            tokio::select! {
+                _ = tx_shutdown.changed() => break,
+                _ = tick.tick() => {
+                    tx_state.flush_mux_tx(now_epoch_ms());
+                }
+            }
         }
     });
 
     // Dedicated physical USB-MIDI ControllerPort RX -> ControllerRouter + WS Learn bridge.
     let ctrl_rx = state.port_pool.subscribe_controller_rx();
     let ctrl_state = state.clone();
-    std::thread::spawn(move || {
-        while let Ok((controller_id, bytes, ts_ms)) = ctrl_rx.recv() {
-            let _ = ctrl_state.handle_controller_midi(&controller_id, None, &bytes, ts_ms);
-        }
-    });
+    let ctrl_shutdown_flag = Arc::clone(&ctrl_shutdown);
+    let ctrl_thread = std::thread::Builder::new()
+        .name("patchscreen-ctrl-bridge".into())
+        .spawn(move || {
+            while !ctrl_shutdown_flag.load(Ordering::Acquire) {
+                match ctrl_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok((controller_id, bytes, ts_ms)) => {
+                        let _ =
+                            ctrl_state.handle_controller_midi(&controller_id, None, &bytes, ts_ms);
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        })
+        .ok();
 
     let app = build_router(state);
     let display_host = local_addr.ip().to_string();
@@ -1553,24 +1704,112 @@ pub async fn run_hub_cmd(args: HubArgs) -> Result<(), String> {
     );
 
     if args.open {
-        #[cfg(target_os = "macos")]
-        let opener = "/usr/bin/open";
-        #[cfg(not(target_os = "macos"))]
-        let opener = "xdg-open";
-        if let Err(err) = std::process::Command::new(opener)
-            .arg(&pair_inst_url)
-            .spawn()
-        {
-            eprintln!("[patchscreen] warning: failed to launch browser via {opener}: {err}");
+        if !is_safe_opener_url(&pair_inst_url) {
+            eprintln!("[patchscreen] warning: refused to launch browser for malformed URL");
+        } else {
+            #[cfg(target_os = "macos")]
+            {
+                let opener = "/usr/bin/open";
+                if let Err(err) = std::process::Command::new(opener)
+                    .arg(&pair_inst_url)
+                    .spawn()
+                {
+                    eprintln!("[patchscreen] warning: failed to launch browser via {opener}: {err}");
+                }
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let opener = if Path::new("/usr/bin/xdg-open").is_file() {
+                    "/usr/bin/xdg-open"
+                } else {
+                    "xdg-open"
+                };
+                if let Err(err) = std::process::Command::new(opener)
+                    .arg(&pair_inst_url)
+                    .spawn()
+                {
+                    eprintln!("[patchscreen] warning: failed to launch browser via {opener}: {err}");
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                eprintln!(
+                    "[patchscreen] warning: --open is not supported on this platform; open the pairing URL manually"
+                );
+            }
         }
     }
 
-    axum::serve(listener, app)
+    let hardened_listener = HardenedTcpListener::new(listener);
+    let serve_res = axum::serve(hardened_listener, app)
         .with_graceful_shutdown(wait_for_shutdown_signal())
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string());
 
+    // HUB-20: cleanly terminate all 3 background workers so `Arc<HubState>` drops without leaking.
+    ctrl_shutdown.store(true, Ordering::Release);
+    let _ = shutdown_tx.send(true);
+    let _ = midi_rx_handle.await;
+    let _ = mux_tick_handle.await;
+    if let Some(handle) = ctrl_thread {
+        let _ = handle.join();
+    }
+
+    serve_res?;
     Ok(())
+}
+
+fn prepare_private_db_path(db_path: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        match std::fs::symlink_metadata(db_path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+                    return Err(format!(
+                        "refusing symlink or non-regular database file at {}",
+                        db_path.display()
+                    ));
+                }
+                let _ = std::fs::set_permissions(db_path, std::fs::Permissions::from_mode(0o600));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(db_path)
+                    .map_err(|err| format!("failed to pre-create {}: {err}", db_path.display()))?;
+                let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+            }
+            Err(err) => {
+                return Err(format!("failed to inspect {}: {err}", db_path.display()));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = db_path;
+    Ok(())
+}
+
+fn tighten_private_db_files(db_path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let base = db_path.as_os_str().to_os_string();
+        for suffix in ["", "-wal", "-shm"] {
+            let mut candidate = base.clone();
+            candidate.push(suffix);
+            let p = PathBuf::from(candidate);
+            if let Ok(meta) = std::fs::symlink_metadata(&p)
+                && meta.file_type().is_file()
+            {
+                let _ = std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = db_path;
 }
 
 async fn wait_for_shutdown_signal() {
@@ -1592,5 +1831,69 @@ async fn wait_for_shutdown_signal() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_validates_inst_id_and_pairing_host_and_sanitizes_url() {
+        assert!(validate_inst_id("xl7").is_ok());
+        assert!(validate_inst_id("synth_01-a").is_ok());
+        assert!(validate_inst_id("").is_err());
+        assert!(validate_inst_id("xl7?evil=1").is_err());
+        assert!(validate_inst_id("xl7#frag").is_err());
+        assert!(validate_inst_id("../etc").is_err());
+        assert!(validate_inst_id("xl7 bad").is_err());
+        assert!(validate_inst_id(&"a".repeat(65)).is_err());
+
+        assert!(validate_pairing_host("127.0.0.1").is_ok());
+        assert!(validate_pairing_host("[::1]").is_ok());
+        assert!(validate_pairing_host("192.168.1.42").is_ok());
+        assert!(validate_pairing_host("127.0.0.1@evil.example").is_err());
+        assert!(validate_pairing_host("evil.example/path").is_err());
+        assert!(validate_pairing_host("127.0.0.1\r\nX-Injected: 1").is_err());
+        assert!(validate_pairing_host("host?q=1").is_err());
+        assert!(validate_pairing_host("host#frag").is_err());
+
+        // `verify_hub_listener` must refuse malformed hosts before touching sockets.
+        assert!(verify_hub_listener("127.0.0.1\r\nEvil: 1", 48100, "tok", Duration::from_millis(50)).is_err());
+        assert!(verify_hub_listener("127.0.0.1@evil", 48100, "tok", Duration::from_millis(50)).is_err());
+
+        // `format_pairing_url` sanitizes any injected delimiters if called directly.
+        let sanitized = format_pairing_url("127.0.0.1@evil", 48100, "xl7?x=1#y", "abc123");
+        assert!(!sanitized.contains('@'));
+        assert!(!sanitized.contains('?'));
+        assert!(is_safe_opener_url(&sanitized));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_db_and_state_dir_enforce_owner_only_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let root = std::env::temp_dir().join(format!(
+            "patchscreen-cli-perms-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let state_dir = root.join(".patchscreen");
+        ensure_private_state_dir(&state_dir).expect("create private .patchscreen");
+        let dir_mode = std::fs::metadata(&state_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+
+        let db_path = state_dir.join("patchscreen.db");
+        prepare_private_db_path(&db_path).expect("pre-create private db");
+        let db_mode = std::fs::metadata(&db_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(db_mode, 0o600);
+
+        // Symlink DB path must be refused.
+        let link_db = state_dir.join("link.db");
+        symlink(&db_path, &link_db).unwrap();
+        assert!(prepare_private_db_path(&link_db).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

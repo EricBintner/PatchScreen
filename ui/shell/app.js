@@ -152,36 +152,36 @@
         var isOneWay = Boolean(synth.oneWay || store.confirmed === false);
         if (isOneWay) {
           return (
-            '<span class="sm-status-pill is-oneway" role="status" title="' + escapeHtml('Connected (send-only — synth does not report back) · ' + axisTip) + '">' +
-              '<span class="sm-status-dot" aria-hidden="true"></span>1-Way' +
+            '<span class="sm-status is-warn is-oneway" role="status" title="' + escapeHtml('Connected (send-only — synth does not report back) · ' + axisTip) + '">' +
+              '<span class="sm-led" aria-hidden="true"></span>1-Way' +
             '</span>'
           );
         }
         return (
-          '<span class="sm-status-pill is-live" role="status" title="' + escapeHtml('Connected to Desktop Hub (two-way) · ' + axisTip) + '">' +
-            '<span class="sm-status-dot" aria-hidden="true"></span>Live' +
+          '<span class="sm-status is-ok is-live" role="status" title="' + escapeHtml('Connected to Desktop Hub (two-way) · ' + axisTip) + '">' +
+            '<span class="sm-led" aria-hidden="true"></span>Live' +
           '</span>'
         );
       }
       if (wsStatus === 'reconnecting' || wsStatus === 'connecting') {
         return (
-          '<span class="sm-status-pill is-warn" role="status" title="' + escapeHtml('Reconnecting to Desktop Hub · ' + axisTip) + '">' +
-            '<span class="sm-status-dot" aria-hidden="true"></span>Reconnecting…' +
+          '<span class="sm-status is-busy" role="status" title="' + escapeHtml('Reconnecting to Desktop Hub · ' + axisTip) + '">' +
+            '<span class="sm-led" aria-hidden="true"></span>Reconnecting…' +
           '</span>'
         );
       }
       if (wsStatus === 'unauthorized') {
         return (
-          '<button type="button" class="sm-status-pill is-warn" data-sm-open-settings="1" ' +
+          '<button type="button" class="sm-status is-busy" data-sm-open-settings="1" ' +
             'title="' + escapeHtml('Pairing needed — open Settings to connect your Desktop Hub · ' + axisTip) + '">' +
-            '<span class="sm-status-dot" aria-hidden="true"></span>Pair Hub' +
+            '<span class="sm-led" aria-hidden="true"></span>Pair Hub' +
           '</button>'
         );
       }
       return (
-        '<button type="button" class="sm-status-pill is-demo" data-sm-open-settings="1" ' +
+        '<button type="button" class="sm-status is-demo" data-sm-open-settings="1" ' +
           'title="' + escapeHtml('Running in offline Demo mode — click to connect your Desktop Hub · ' + axisTip) + '">' +
-          '<span class="sm-status-dot" aria-hidden="true"></span>Demo' +
+          '<span class="sm-led" aria-hidden="true"></span>Demo' +
         '</button>'
       );
     }
@@ -232,26 +232,20 @@
           if (v.id === 'hardware_map' && !hasHw) vActive = false;
           if (v.id === 'multi_mixer' && !isMulti) vActive = false;
           tabItems +=
-            '<button type="button" class="sm-console-tab' + (vActive ? ' is-active' : '') + '" ' +
+            '<button type="button" class="sm-tab' + (vActive ? ' is-active' : '') + '" ' +
               'data-sm-layout="' + escapeHtml(v.id) + '" ' +
               'title="' + escapeHtml(v.tip) + '" ' +
               'aria-pressed="' + (vActive ? 'true' : 'false') + '">' +
               escapeHtml(v.label) +
             '</button>';
         }
-        tabsHtml = '<nav class="sm-console-tabs" aria-label="View">' + tabItems + '</nav>';
+        tabsHtml = '<nav class="sm-tabs" aria-label="View">' + tabItems + '</nav>';
       }
 
-      var gearSvg =
-        '<svg class="sm-gear-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-          '<circle cx="12" cy="12" r="3"></circle>' +
-          '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c0 .66.26 1.3.73 1.77.47.47 1.11.73 1.77.73H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>' +
-        '</svg>';
-
       var gearHtml =
-        '<button type="button" class="sm-icon-btn sm-gear-btn' + (settingsActive ? ' is-active' : '') + '" ' +
+        '<button type="button" class="sm-icon-btn' + (settingsActive ? ' is-active' : '') + '" ' +
           'data-sm-screen="settings" aria-label="Setup" title="Setup &amp; Diagnostics" aria-pressed="' + (settingsActive ? 'true' : 'false') + '">' +
-          gearSvg +
+          SM.Dom.iconSvg('gear') +
         '</button>';
 
       var viewGroupHtml = tabsHtml + gearHtml;
@@ -259,8 +253,8 @@
       var hubControlsHtml = '';
       if (!hasHw && bindingCount > 0) {
         hubControlsHtml +=
-          '<button type="button" class="sm-hdr-badge sm-hdr-badge-btn" data-sm-open-synths="1" title="Manage external MIDI controller bindings">' +
-            bindingCount + ' Mapped' +
+          '<button type="button" class="sm-status is-ok" data-sm-open-synths="1" title="Manage external MIDI controller bindings">' +
+            '<span class="sm-led" aria-hidden="true"></span>' + bindingCount + ' Mapped' +
           '</button>';
       }
       if (isHub && typeof store.isFollowMode === 'function') {
@@ -277,8 +271,8 @@
       }
       if (typeof store.isBundleUpdateAvailable === 'function' && store.isBundleUpdateAvailable()) {
         hubControlsHtml +=
-          '<button type="button" class="sm-update-pill" data-sm-reload-ui="1" title="Update ready — click to reload">' +
-            'Update ready' +
+          '<button type="button" class="sm-status is-warn" data-sm-reload-ui="1" title="Update ready — click to reload">' +
+            '<span class="sm-led" aria-hidden="true"></span>Update ready' +
           '</button>';
       }
 
@@ -306,7 +300,7 @@
 
       headerEl.innerHTML =
         '<div class="sm-header-group sm-header-left">' +
-          '<select class="sm-header-select sm-synth-select" data-sm-synth-select aria-label="Active Synth">' +
+          '<select class="sm-select sm-synth-select" data-sm-synth-select aria-label="Active Synth">' +
             synthOptsHtml +
           '</select>' +
           pillHtml +
@@ -357,8 +351,12 @@
       for (var j = 0; j < layoutBtns.length; j++) {
         layoutBtns[j].addEventListener('click', function () {
           var nextLayout = this.getAttribute('data-sm-layout');
-          if (nextLayout === 'hardware_map' && !store.getSynth().hasHardwareMap) {
-            var msg = store.getSynth().shortName + ' has no front-panel knob layout — use Standard view with MIDI Learn.';
+          var curSynth = store.getSynth();
+          var hasHw = typeof store.hasHardwarePanel === 'function'
+            ? Boolean(store.hasHardwarePanel(curSynth.id))
+            : Boolean(curSynth.hasHardwareMap);
+          if (nextLayout === 'hardware_map' && !hasHw) {
+            var msg = curSynth.shortName + ' has no front-panel knob layout — use Standard view with MIDI Learn.';
             if (typeof store.showToast === 'function') {
               store.showToast(msg);
             }
@@ -543,13 +541,13 @@
       }
       var cls = 'sm-toast' + (t.kind === 'warn' ? ' is-warn' : '');
       var redoHtml = (t.canRedo && typeof store.redo === 'function')
-        ? '<button type="button" class="sm-toast-action" data-sm-toast-redo="1">Redo</button>'
+        ? '<button type="button" class="sm-btn" data-sm-toast-redo="1">Redo</button>'
         : '';
       toastWrap.innerHTML =
         '<div class="' + cls + '" role="status">' +
           '<span class="sm-toast-msg">' + escapeHtml(t.message) + '</span>' +
           redoHtml +
-          '<button type="button" class="sm-toast-close" data-sm-toast-close aria-label="Dismiss">&times;</button>' +
+          '<button type="button" class="sm-icon-btn" data-sm-toast-close aria-label="Dismiss">' + SM.Dom.iconSvg('close') + '</button>' +
         '</div>';
       var redoBtn = toastWrap.querySelector('[data-sm-toast-redo]');
       if (redoBtn) {
@@ -631,6 +629,9 @@
         if (!mod || ev.altKey) return;
         if (key !== 'z') return;
         if (isEditableTarget(ev.target || document.activeElement)) return;
+        if (stageRoot && typeof stageRoot.querySelector === 'function' && stageRoot.querySelector('[data-sm-panel-editor="1"]')) {
+          return;
+        }
         if (ev.shiftKey) {
           if (typeof store.redo === 'function' && (!store.canRedo || store.canRedo())) {
             ev.preventDefault();

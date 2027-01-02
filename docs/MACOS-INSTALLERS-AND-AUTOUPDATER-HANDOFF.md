@@ -20,20 +20,21 @@ This document captures the completed macOS installer (`.dmg` + `.pkg`) and Spark
 ### Files Added / Updated
 | Path | Purpose |
 | :--- | :--- |
-| `scripts/fetch-sparkle.sh` | Downloads, SHA256-verifies, and caches Universal 2 Sparkle 2.9.6 into `target/vendor/sparkle-2.9.6/` (`--check`, `--print-dir`). |
+| `scripts/fetch-sparkle.sh` | Downloads, SHA256-verifies (archive + all 7 Sparkle 2.9.6 executables on every run, including cache hits), enforces HTTPS/TLS 1.2 + timeouts, guards `rm -rf`, and caches Universal 2 Sparkle 2.9.6 into `target/vendor/sparkle-2.9.6/` (`--check`, `--print-dir`). |
 | `packaging/macos/AppIcon.icns` | Multi-resolution macOS icon rendered from the locked `B6` mark (`site/public/favicon.svg`). |
 | `packaging/macos/Info.plist.template` | Source-controlled `Info.plist` template with `__APP_VERSION__`, `__APP_BUILD__`, `__MIN_MACOS__`, `__SU_FEED_URL__`, committed `SUPublicEDKey`, `SUEnableAutomaticChecks`, and macOS 15+ Bonjour/Local Network keys (`_patchscreen._tcp`). |
 | `packaging/macos/PatchScreen.entitlements` | Non-sandboxed entitlements plist for hardened-runtime Developer ID signing. |
-| `packaging/macos/patchscreen_launcher.m` | Objective-C launcher with CLI passthrough, Hub supervision (`:48100`), Main Menu + `PS` status bar item, `Open PatchScreen in Browser`, `Open Logs Folder`, `About PatchScreen`, `Check for Updates…`, and guarded Sparkle 2 integration (`updaterWillRelaunchApplication:` terminates the Hub child before relaunch). |
+| `packaging/macos/patchscreen_launcher.m` | Objective-C launcher with CLI passthrough, Hub supervision (`:48100`), Main Menu + `PS` status bar item, `Open PatchScreen in Browser` (opens via `[[NSWorkspace sharedWorkspace] openURL:]` so the token never touches `/usr/bin/open` `argv`, validates URL prefix, wipes buffer with `memset_s`), `Open Logs Folder`, `About PatchScreen`, `Check for Updates…`, static-retained ARC delegate & dispatch sources under `-O2 -fobjc-arc`, `O_NOFOLLOW \| O_CLOEXEC` `hub.log`, checked `snprintf` calls, signal-safe TTY reaping, and guarded Sparkle 2 integration (`updaterWillRelaunchApplication:` terminates the Hub child before relaunch). |
 | `packaging/macos/pkg/distribution.xml.template` | `installer-gui-script` defining selectable App + AUv2 / VST3 / CLAP choices. |
 | `packaging/macos/pkg/resources/{welcome,conclusion}.html` | Self-contained installer screens (zero external URLs/images). |
-| `packaging/macos/pkg/scripts/auv2/postinstall` | Refreshes `AudioComponentRegistrar` after installing the AUv2 bundle. |
-| `scripts/build-universal-macos.sh` | Reads version from `Cargo.toml`, stamps all plugin `Info.plist` files, supports `SIGN_IDENTITY` (ad-hoc without `--timestamp`, or Developer ID with `--options runtime --timestamp`). |
-| `scripts/build-macos-app.sh` | Adds `--with-sparkle` / `--no-sparkle`, optional `PATCHSCREEN_HUB_BIN` reuse (avoids duplicate Hub builds), embeds & rewires `Sparkle.framework` via `install_name_tool`, renders `Info.plist` using template `SUPublicEDKey` (overridable via `PATCHSCREEN_SPARKLE_PUBLIC_KEY`) with stale-bundle version guard, bundles `AppIcon.icns`, signs strictly inside-out (no `--deep` for Developer ID), renames bundled Hub binary to `patchscreen-hub` to avoid macOS case-insensitive APFS collision, and asserts distinct binaries + `PatchScreen --version` passthrough. |
-| `scripts/build-macos-installers.sh` | Builds `.dmg` by default (`.pkg` opt-in via `--with-pkg`), enforces pre-package version / release-mode `SUPublicEDKey` / Sparkle load-path / `codesign` checks, disables `.pkg` bundle relocation (`BundleIsRelocatable=false`), runs `notarytool` (default profile `PowerMate-Notarization2`) + `stapler` + mounted-`.dmg` `spctl` check in `--release` mode with Apple agreement diagnostics, and prints the post-notarization Sparkle `sign_update --account patchscreen` `<item>` block. |
+| `packaging/macos/pkg/scripts/auv2/postinstall` | Sets explicit `PATH="/usr/bin:/bin:/usr/sbin:/sbin"` and runs `/usr/bin/killall -TERM AudioComponentRegistrar >/dev/null 2>&1 \|\| true` after installing the AUv2 bundle. |
+| `scripts/build-universal-macos.sh` | Reads version from `Cargo.toml`, builds with `--locked`, XML-escapes generated plugin `Info.plist` files, stamps `AudioComponents[0].version` from semver `(major<<16)\|(minor<<8)\|patch`, and supports `SIGN_IDENTITY` (ad-hoc without `--timestamp`, or Developer ID with `--options runtime --timestamp`). |
+| `scripts/bundle-bridge.sh` | Local ad-hoc bridge bundler building with `--locked`, XML-escaping plists, syncing `Info.auv2.plist` versions + `AudioComponents[0].version`, and running `xattr -cr` before `codesign`. |
+| `scripts/build-macos-app.sh` | Adds `--with-sparkle` / `--no-sparkle`, builds with `--locked`, optional `PATCHSCREEN_HUB_BIN` reuse (avoids duplicate Hub builds), embeds & rewires `Sparkle.framework` via `install_name_tool`, renders `Info.plist` using template `SUPublicEDKey` (overridable via `PATCHSCREEN_SPARKLE_PUBLIC_KEY`) with stale-bundle version guard, bundles `AppIcon.icns`, signs strictly inside-out (no `--deep` for Developer ID), renames bundled Hub binary to `patchscreen-hub` to avoid macOS case-insensitive APFS collision, and asserts distinct binaries + `PatchScreen --version` passthrough. |
+| `scripts/build-macos-installers.sh` | Builds `.dmg` by default (`.pkg` opt-in via `--with-pkg`), quote-escapes XML attributes in `distribution.xml`, enforces pre-package version / release-mode `SUPublicEDKey` / Sparkle load-path / `codesign` checks, disables `.pkg` bundle relocation (`BundleIsRelocatable=false`), runs `notarytool` (supporting `--keychain` when provided; default profile `PowerMate-Notarization2`) + `stapler` + mounted-`.dmg` `spctl` check in `--release` mode with Apple agreement diagnostics, and prints the post-notarization Sparkle `sign_update --account patchscreen` `<item>` block. |
 | `docs/appcast.xml` & `scripts/appcast-template.xml` | Valid RSS 2.0 Sparkle 2 appcast channel and release `<item>` template. |
 | `scripts/SPARKLE_SETUP.md` & `scripts/CODE_SIGNING.md` | Focused reference guides for Sparkle key/appcast setup, Developer ID signing, notarization, and CI secrets. |
-| `.github/workflows/release-builds.yml` | Caches/fetches Sparkle 2.9.6, optionally imports Apple signing/notarization secrets when present (falling back cleanly to ad-hoc artifacts otherwise), and builds/uploads `.dmg` + `.pkg` alongside the `.zip`. |
+| `.github/workflows/release-builds.yml` | Builds with `--locked`, validates semver `APP_VERSION`, fetches & SHA-256-verifies Sparkle 2.9.6 without `actions/cache`, skips `Swatinem/rust-cache` on `refs/tags/*` release runs, imports Apple signing secrets under `umask 077` with `EXIT` trap cleanup + scoped `-T` keychain ACLs + quoted keychain array + `--keychain` on `notarytool`, and uploads `.dmg` + `.pkg` alongside the `.zip`. |
 
 ### Local Verification Completed (Native `arm64` Ad-Hoc Dev Build)
 - `bash -n` and `xmllint --noout` passed on all shell scripts, entitlements, appcast XMLs, and plist/distribution templates.
@@ -63,9 +64,9 @@ Run on the Mac you will sign releases from:
    ```
    - Saves the **private key** in macOS Keychain and prints a 44-character base64 **public key** (ending in `=`).
    - Back up the private key securely in a password manager (`./target/vendor/sparkle-2.9.6/bin/generate_keys -x sparkle_private.key`, then delete the temp file). If lost, existing installs cannot verify future updates.
-3. **Put the public key into the app bundle template:**
-   - Replace `__SU_PUBLIC_ED_KEY__` in [`packaging/macos/Info.plist.template`](../packaging/macos/Info.plist.template) with the exact 44-character public key (verify case sensitivity!).
-   - Commit the update so both local and CI builds embed it automatically.
+3. **Confirm the committed public key & Keychain backup:**
+   - The isolated `--account patchscreen` public key `2I96eJpHOwI6Q/z6EQZc+joG3S/5Cw5x6tQxzoG5BEk=` is **already committed** in [`packaging/macos/Info.plist.template`](../packaging/macos/Info.plist.template).
+   - Confirm the matching private key exists in Keychain on your signing Mac (`./target/vendor/sparkle-2.9.6/bin/generate_keys --account patchscreen -p`) and keep a secure backup in your password manager (only replace the committed key in `Info.plist.template` if rotating keys).
 4. **Enable GitHub Pages for `docs/appcast.xml`:**
    - Open `https://github.com/EricBintner/PatchScreen/settings/pages`
    - **Source:** `Deploy from a branch`
@@ -168,3 +169,14 @@ After a tagged CI run attaches the signed/notarized `.dmg` to GitHub Releases, d
 - **Inside-out Developer ID signing (no `--deep`):** Sign `patchscreen-hub`, Sparkle nested XPCs/helpers (`Installer.xpc`, `Downloader.xpc`, `Autoupdate`, `Updater.app`), `Sparkle.framework`, then `PatchScreen.app` with `--options runtime --timestamp`. Never pass `--timestamp` on ad-hoc `-` signatures, and never swallow `codesign` errors with `|| true`.
 - **Post-notarization `sign_update`:** Always compute `sparkle:edSignature` and `length` on the final notarized and stapled `.dmg`.
 - **Guarded Sparkle startup:** `PatchScreenAppDelegate` leaves Sparkle disabled (greyed-out menu item, zero error sheets) unless running inside a `.app` bundle with a valid `https://` `SUFeedURL` and a non-placeholder 44-char base64 `SUPublicEDKey`.
+
+---
+
+## 4. Security & Release Hardening Follow-Ups
+
+See [`docs/SECURITY-AND-ARCHITECTURE-AUDIT.md`](SECURITY-AND-ARCHITECTURE-AUDIT.md) for the full Pass 3 audit ledger. Remaining packaging/release decisions awaiting owner sign-off:
+
+- **App Sandbox posture (`BP-A02`):** Confirm keeping Hardened Runtime + `app-sandbox: false` on direct-distributed `PatchScreen.app` (vs. future App Group + sandboxed Sparkle XPC).
+- **AUv2 `hubs/` sandbox exception (`BP-A02`):** Decide whether sandboxed AUv2 hosts should also receive `temporary-exception.files.home-relative-path.read-only` for `/.patchscreen/hubs/` (for remote LAN Hub tokens).
+- **Sparkle 2.9.6 floor vs. Bridge plugin skew (`BP-A03`):** Revisit macOS 10.15 vs. 12+ floor for Sparkle 2.10+ updates, and consider reporting `bridge_version` in `WireMessage::Hello` so the UI alerts users when auto-updating `PatchScreen.app` leaves installed DAW plugins behind.
+- **CI action SHA-pinning & `NOTARY_PROFILE` default (`BP-A06`):** Pin remaining mutable `@v4` `actions/*` tags to full 40-char commit SHAs, extract shared `scripts/lib-macos.sh` helpers, and replace the hardcoded personal default `NOTARY_PROFILE="PowerMate-Notarization2"` in `scripts/build-macos-installers.sh`.

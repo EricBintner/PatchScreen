@@ -249,7 +249,7 @@ impl ShadowState {
             key,
             GestureLock {
                 client_id: client_id.to_string(),
-                expires_at_ms: now_ms + ttl_ms,
+                expires_at_ms: now_ms.saturating_add(ttl_ms),
             },
         );
         Ok(())
@@ -331,7 +331,7 @@ impl ShadowState {
 
         if let Some(lock) = self.gesture_locks.get_mut(&key) {
             if lock.client_id == client_id {
-                lock.expires_at_ms = now_ms + ttl;
+                lock.expires_at_ms = now_ms.saturating_add(ttl);
             } else if client_kind == ClientKind::DawBridge {
                 // Temporarily suppress playback automation during active touch drag / controller turn.
                 let cur = self.values.get(&key).copied().unwrap_or(value);
@@ -489,7 +489,8 @@ impl ShadowState {
         let mut outcomes = Vec::with_capacity(report.values.len());
         for dv in report.values {
             if dv.param_id == "multitimbral.preset_rom_id" {
-                self.part_rom_ids.insert(dv.part, dv.value.max(0) as u16);
+                self.part_rom_ids
+                    .insert(dv.part, dv.value.clamp(0, u16::MAX as i32) as u16);
             }
             outcomes.push(self.apply_hw_param(
                 &dv.param_id,
@@ -603,7 +604,7 @@ impl ShadowState {
     /// Updates Shadow State from a decoded `0x1C` Current Setup Dump.
     pub fn apply_current_setup_dump(&mut self, dump: &CurrentSetupDump) {
         for ch in &dump.channels {
-            let part = ch.midi_channel + 1;
+            let part = ch.midi_channel.saturating_add(1);
             self.part_rom_ids.insert(part, ch.rom_id);
             self.active_presets.entry(part).or_insert_with(|| ActivePresetInfo {
                 name: format!("Preset {}", ch.preset_id),
@@ -726,6 +727,11 @@ impl CurrentSetupDump {
             ));
         }
         let device_id = data[3];
+        if device_id > 0x7F {
+            return Err(EngineError::InvalidDump(format!(
+                "invalid 0x1C device_id byte 0x{device_id:02X} (> 0x7F)"
+            )));
+        }
         let body_end = data.len() - 1;
         let mut off = 6;
 
@@ -742,6 +748,12 @@ impl CurrentSetupDump {
         };
 
         let read_words = |off: &mut usize, count: u16| -> Result<Vec<u16>, EngineError> {
+            let needed = (count as usize).saturating_mul(2);
+            if (*off).checked_add(needed).is_none_or(|end| end > body_end) {
+                return Err(EngineError::InvalidDump(format!(
+                    "truncated 0x1C dump: count {count} exceeds remaining bytes at offset {off}"
+                )));
+            }
             let mut out = Vec::with_capacity(count as usize);
             for _ in 0..count {
                 out.push(read_word(off)?);
@@ -757,13 +769,45 @@ impl CurrentSetupDump {
         let n_channels = read_word(&mut off)?;
         let n_per_channel = read_word(&mut off)?;
 
+        if n_channels > 32 {
+            return Err(EngineError::InvalidDump(format!(
+                "0x1C dump n_channels {n_channels} exceeds max 32"
+            )));
+        }
+        if n_per_channel > 64 {
+            return Err(EngineError::InvalidDump(format!(
+                "0x1C dump n_per_channel {n_per_channel} exceeds max 64"
+            )));
+        }
+        if n_channels > 0 && n_per_channel == 0 {
+            return Err(EngineError::InvalidDump(
+                "0x1C dump declares channels with n_per_channel == 0".into(),
+            ));
+        }
+
         if off + 16 > body_end {
             return Err(EngineError::InvalidDump(
                 "truncated 0x1C setup name".into(),
             ));
         }
         let title_bytes = &data[off..off + 16];
-        let title = String::from_utf8_lossy(title_bytes).trim().to_string();
+        if let Some(&bad) = title_bytes.iter().find(|&&b| b > 0x7F) {
+            return Err(EngineError::InvalidDump(format!(
+                "invalid non-7-bit byte 0x{bad:02X} in 0x1C setup name"
+            )));
+        }
+        let title: String = title_bytes
+            .iter()
+            .map(|&b| {
+                if (0x20..=0x7E).contains(&b) {
+                    b as char
+                } else {
+                    ' '
+                }
+            })
+            .collect::<String>()
+            .trim()
+            .to_string();
         off += 16;
 
         let master_general = read_words(&mut off, n_master_gen)?;
@@ -774,10 +818,13 @@ impl CurrentSetupDump {
 
         let mut channels = Vec::with_capacity(n_channels as usize);
         for ch in 0..n_channels {
+            let midi_channel = u8::try_from(ch).map_err(|_| {
+                EngineError::InvalidDump(format!("0x1C channel index {ch} exceeds u8"))
+            })?;
             let words = read_words(&mut off, n_per_channel)?;
             let get = |i: usize| words.get(i).copied().unwrap_or(0);
             channels.push(SetupChannelParams {
-                midi_channel: ch as u8,
+                midi_channel,
                 preset_id: get(0),
                 volume: get(1),
                 pan: get(2),

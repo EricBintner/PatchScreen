@@ -5,6 +5,10 @@
   var Components = PatchScreen.Components = PatchScreen.Components || {};
   var Dom = PatchScreen.Dom || {};
 
+  function iconSvg(name) {
+    return typeof Dom.iconSvg === 'function' ? Dom.iconSvg(name) : '';
+  }
+
   var MOOD_TAGS = ['Acid', 'Warm', 'Bass', 'Pad', 'Lead', 'Analog', 'Airy', 'Z-Plane'];
 
   var AUDITION_PADS = [
@@ -178,12 +182,12 @@
       var pad = AUDITION_PADS[i];
       var isLatched = holdOn && activePad === pad.id;
       padsHtml +=
-        '<button type="button" class="sm-btn sm-btn-sm sm-hw-switch sm-audition-pad' + (isLatched ? ' is-active' : '') + '" ' +
+        '<button type="button" class="' + (holdOn ? 'sm-key' : 'sm-btn') + ' sm-audition-pad' + (isLatched ? ' is-active' : '') + '" ' +
         'data-sm-audition-pad="' + escapeHtml(pad.id) + '" ' +
         'data-sm-audition-notes="' + escapeHtml(pad.notes.join(',')) + '" ' +
         'aria-pressed="' + (isLatched ? 'true' : 'false') + '" ' +
         'title="' + escapeHtml(pad.title) + '">' +
-        (holdOn ? '<span class="sm-hw-switch-led" aria-hidden="true"></span>' : '') +
+        (holdOn ? '<span class="sm-key-led" aria-hidden="true"></span>' : '') +
         escapeHtml(pad.label) +
         '</button>';
     }
@@ -195,12 +199,12 @@
       padsHtml +
       '</div>' +
       '<div class="sm-audition-right">' +
-      '<button type="button" class="sm-btn sm-btn-sm sm-hw-switch' + (holdOn ? ' is-active' : '') + '" ' +
+      '<button type="button" class="sm-key' + (holdOn ? ' is-active' : '') + '" ' +
       'data-sm-audition-hold="1" aria-pressed="' + (holdOn ? 'true' : 'false') + '" ' +
       'title="Latch notes while tweaking knobs">' +
-      '<span class="sm-hw-switch-led" aria-hidden="true"></span>Hold' +
+      '<span class="sm-key-led" aria-hidden="true"></span>Hold' +
       '</button>' +
-      '<button type="button" class="sm-btn sm-btn-sm sm-btn-danger sm-audition-panic" ' +
+      '<button type="button" class="sm-btn sm-btn-danger sm-audition-panic" ' +
       'data-sm-midi-panic="1" title="Send 3-layer MIDI Panic (Sustain Off, All Sound Off, All Notes Off)">' +
       'Panic' +
       '</button>' +
@@ -257,11 +261,11 @@
       '<span class="sm-badge ' + (rows.length > 0 ? 'sm-badge-accent' : 'sm-badge-sync') + ' sm-td-mono">' + escapeHtml(countBadgeText) + '</span>' +
       '</div>' +
       '<div class="sm-diff-actions">' +
-      '<div class="sm-seg-group" role="group" aria-label="Diff comparison target">' +
+      '<div class="sm-seg" role="group" aria-label="Diff comparison target">' +
       '<button type="button" class="sm-seg-btn' + (mode === 'saved' ? ' is-active' : '') + '" data-sm-diff-mode="saved" aria-pressed="' + (mode === 'saved' ? 'true' : 'false') + '">Current vs Saved</button>' +
       '<button type="button" class="sm-seg-btn' + (mode === 'ab' ? ' is-active' : '') + '" data-sm-diff-mode="ab" aria-pressed="' + (mode === 'ab' ? 'true' : 'false') + '">A vs B</button>' +
       '</div>' +
-      '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-diff-close="1" aria-label="Close comparison">Close</button>' +
+      '<button type="button" class="sm-btn sm-btn-ghost" data-sm-diff-close="1" aria-label="Close comparison">Close</button>' +
       '</div>' +
       '</div>' +
       bodyHtml +
@@ -309,7 +313,7 @@
       optionsHtml += '<option value="' + escapeHtml(p.id) + '"' + selected + '>' + escapeHtml(label) + '</option>';
     }
 
-    var dirtyCls = ps.dirty ? 'is-dirty' : 'is-saved';
+    var dirtyCls = ps.dirty ? 'is-warn' : 'is-ok';
     var dirtyText = ps.dirty ? 'Edited' : 'Saved';
     var undoDisabled = ps.canUndo ? '' : ' disabled="disabled"';
     var redoEnabled = (store && typeof store.canRedo === 'function') ? Boolean(store.canRedo()) : false;
@@ -373,13 +377,17 @@
         var defaultBank = firstWritableBank(storage);
         var chosenBankId = state.saveHwBankId || (ps.hwLink && ps.hwLink.bank_id) || (defaultBank ? defaultBank.id : storage.banks[0].id);
         var chosenBank = findBank(storage, chosenBankId) || defaultBank || storage.banks[0];
+        var bankSlotStart = Math.floor(Number(chosenBank.slot_start));
+        if (isNaN(bankSlotStart) || bankSlotStart < 0) bankSlotStart = 0;
+        var bankSlotEnd = Math.floor(Number(chosenBank.slot_end));
+        if (isNaN(bankSlotEnd) || bankSlotEnd < bankSlotStart) bankSlotEnd = Math.max(bankSlotStart, 127);
         var chosenSlot = (state.saveHwSlot !== undefined && state.saveHwSlot !== null)
           ? Number(state.saveHwSlot)
-          : ((ps.hwLink && ps.hwLink.slot != null) ? Number(ps.hwLink.slot) : chosenBank.slot_start);
+          : ((ps.hwLink && ps.hwLink.slot != null) ? Number(ps.hwLink.slot) : bankSlotStart);
         var hwEnabled = Boolean(settings && settings.experimental_hw_write);
         var saveToHw = Boolean(state.saveToHw && hwEnabled);
         var reserved = isSlotReserved(chosenBank, chosenSlot);
-        var slotWritable = Boolean(chosenBank.writable && !reserved && chosenSlot >= chosenBank.slot_start && chosenSlot <= chosenBank.slot_end);
+        var slotWritable = Boolean(chosenBank.writable && !reserved && chosenSlot >= bankSlotStart && chosenSlot <= bankSlotEnd);
 
         var bankOpts = '';
         for (i = 0; i < storage.banks.length; i++) {
@@ -397,14 +405,14 @@
         } else if (slotWritable) {
           slotHintHtml = '<span class="sm-hw-slot-hint is-writable">Ready to write &middot; Backup created first</span>';
         } else {
-          slotHintHtml = '<span class="sm-hw-slot-hint is-blocked">Slot out of range (' + chosenBank.slot_start + '–' + chosenBank.slot_end + ')</span>';
+          slotHintHtml = '<span class="sm-hw-slot-hint is-blocked">Slot out of range (' + bankSlotStart + '–' + bankSlotEnd + ')</span>';
         }
 
         var gateNotice = '';
         if (!hwEnabled) {
           gateNotice = '<div class="sm-hw-gate-note">' +
             '<span>Synth memory writes are OFF by default for safety.</span> ' +
-            '<button type="button" class="sm-btn sm-btn-sm" data-sm-save-open-settings="1">Enable in Setup</button>' +
+            '<button type="button" class="sm-btn" data-sm-save-open-settings="1">Enable in Setup</button>' +
             '</div>';
         }
 
@@ -414,16 +422,16 @@
 
         hwSectionHtml = '' +
           '<div class="sm-save-hw-box">' +
-          '<label class="sm-save-hw-toggle">' +
-          '<input type="checkbox" data-sm-save-to-hw="1"' + (saveToHw ? ' checked="checked"' : '') + (hwEnabled ? '' : ' disabled="disabled"') + ' /> ' +
+          '<label class="sm-check">' +
+          '<input type="checkbox" class="sm-check-box" data-sm-save-to-hw="1"' + (saveToHw ? ' checked="checked"' : '') + (hwEnabled ? '' : ' disabled="disabled"') + ' /> ' +
           '<span>Also write to synth memory (Beta)</span>' +
           '</label>' +
           gateNotice +
           '<div class="sm-save-hw-controls">' +
           '<select class="sm-select sm-hw-bank-select" data-sm-save-hw-bank="1" aria-label="Synth bank">' + bankOpts + '</select>' +
           '<input type="number" class="sm-text-input sm-hw-slot-input" data-sm-save-hw-slot="1" ' +
-          'min="' + chosenBank.slot_start + '" max="' + chosenBank.slot_end + '" value="' + escapeHtml(String(chosenSlot)) + '" aria-label="Synth slot" />' +
-          '<button type="button" class="sm-btn sm-btn-sm" data-sm-save-dry-run="1">Preview Write</button>' +
+          'min="' + bankSlotStart + '" max="' + bankSlotEnd + '" value="' + escapeHtml(String(chosenSlot)) + '" aria-label="Synth slot" />' +
+          '<button type="button" class="sm-btn" data-sm-save-dry-run="1">Preview Write</button>' +
           slotHintHtml +
           '</div>' +
           protectHtml +
@@ -461,36 +469,36 @@
     return '' +
       '<section class="sm-patch-bar-wrap" aria-label="Patch bar">' +
       '<div class="sm-patch-bar">' +
-      '<div class="sm-patch-bar-left sm-patch-oled-window">' +
-      '<div class="sm-patch-stepper">' +
-      '<button type="button" class="sm-btn sm-btn-sm sm-patch-step-btn" data-sm-patch-prev="1"' + stepDisabled + ' aria-label="Previous patch" title="Previous patch">&lt;</button>' +
-      '<select class="sm-patch-select" data-sm-patch-select="1" aria-label="Select patch">' +
+      '<div class="sm-patch-bar-left">' +
+      '<div class="sm-display sm-patch-display">' +
+      '<button type="button" class="sm-icon-btn" data-sm-patch-prev="1"' + stepDisabled + ' aria-label="Previous patch" title="Previous patch">' + iconSvg('chevron-left') + '</button>' +
+      '<select class="sm-select" data-sm-patch-select="1" aria-label="Select patch">' +
       optionsHtml +
       '</select>' +
-      '<button type="button" class="sm-btn sm-btn-sm sm-patch-step-btn" data-sm-patch-next="1"' + stepDisabled + ' aria-label="Next patch" title="Next patch">&gt;</button>' +
+      '<button type="button" class="sm-icon-btn" data-sm-patch-next="1"' + stepDisabled + ' aria-label="Next patch" title="Next patch">' + iconSvg('chevron-right') + '</button>' +
       '</div>' +
-      '<button type="button" class="sm-btn sm-btn-sm sm-patch-browse-btn' + (drawerOpen ? ' is-active' : '') + '" data-sm-patch-browse="1" aria-expanded="' + (drawerOpen ? 'true' : 'false') + '" title="Search and browse patch library">Browse&hellip;</button>' +
-      '<span class="sm-dirty-pill ' + dirtyCls + '" aria-live="polite">' +
-      '<span class="sm-dirty-dot" aria-hidden="true"></span>' +
+      '<button type="button" class="sm-btn' + (drawerOpen ? ' is-active' : '') + '" data-sm-patch-browse="1" aria-expanded="' + (drawerOpen ? 'true' : 'false') + '" title="Search and browse patch library">Browse&hellip;</button>' +
+      '<span class="sm-status ' + dirtyCls + '" aria-live="polite">' +
+      '<span class="sm-led" aria-hidden="true"></span>' +
       '<span>' + dirtyText + '</span>' +
       '</span>' +
       renderSyncPillHtml(ps) +
       '</div>' +
       '<div class="sm-patch-bar-right">' +
-      '<button type="button" class="sm-btn sm-hw-switch" data-sm-patch-undo="1"' + undoDisabled + ' title="Undo last edit (Cmd/Ctrl+Z)">Undo</button>' +
+      '<button type="button" class="sm-btn" data-sm-patch-undo="1"' + undoDisabled + ' title="Undo last edit (Cmd/Ctrl+Z)">Undo</button>' +
       '<div class="sm-ab-wrap">' +
-      '<div class="sm-seg-group sm-ab-group" role="group" aria-label="A/B Compare">' +
-      '<button type="button" class="sm-seg-btn sm-hw-switch' + (abA ? ' is-active' : '') + '" data-sm-ab="A" aria-pressed="' + (abA ? 'true' : 'false') + '"><span class="sm-hw-switch-led" aria-hidden="true"></span>A</button>' +
-      '<button type="button" class="sm-seg-btn sm-hw-switch' + (!abA ? ' is-active' : '') + '" data-sm-ab="B" aria-pressed="' + (!abA ? 'true' : 'false') + '"><span class="sm-hw-switch-led" aria-hidden="true"></span>B</button>' +
-      '<button type="button" class="sm-seg-btn sm-hw-switch sm-ab-caret' + (abMenuOpen ? ' is-active' : '') + '" data-sm-ab-menu-toggle="1" aria-haspopup="menu" aria-expanded="' + (abMenuOpen ? 'true' : 'false') + '" aria-label="More patch compare actions" title="Compare Changes, Mutate Tone, Copy A/B, Revert, Init, Redo">&#9662;</button>' +
+      '<div class="sm-seg" role="group" aria-label="A/B Compare">' +
+      '<button type="button" class="sm-seg-btn' + (abA ? ' is-active' : '') + '" data-sm-ab="A" aria-pressed="' + (abA ? 'true' : 'false') + '">A</button>' +
+      '<button type="button" class="sm-seg-btn' + (!abA ? ' is-active' : '') + '" data-sm-ab="B" aria-pressed="' + (!abA ? 'true' : 'false') + '">B</button>' +
       '</div>' +
+      '<button type="button" class="sm-btn sm-btn-icon' + (abMenuOpen ? ' is-active' : '') + '" data-sm-ab-menu-toggle="1" aria-haspopup="menu" aria-expanded="' + (abMenuOpen ? 'true' : 'false') + '" aria-label="More patch actions" title="Compare Changes, Mutate Tone, Copy A/B, Revert, Init, Redo">' + iconSvg('chevron-down') + '</button>' +
       abMenuHtml +
       '</div>' +
-      '<button type="button" class="sm-btn sm-hw-switch' + ((auditionOpen || audState.hold) ? ' is-active' : '') + '" ' +
+      '<button type="button" class="sm-key' + ((auditionOpen || audState.hold) ? ' is-active' : '') + '" ' +
       'data-sm-audition-toggle="1" aria-expanded="' + (auditionOpen ? 'true' : 'false') + '" title="Toggle 1-tap MIDI Audition &amp; Panic strip">' +
-      '<span class="sm-hw-switch-led" aria-hidden="true"></span>Audition' +
+      '<span class="sm-key-led" aria-hidden="true"></span>Audition' +
       '</button>' +
-      '<button type="button" class="sm-btn sm-hw-switch' + ((ps.dirty || saveOpen) ? ' sm-btn-primary' : '') + '" ' +
+      '<button type="button" class="sm-btn' + ((ps.dirty || saveOpen) ? ' sm-btn-primary' : '') + '" ' +
       'data-sm-patch-save-toggle="1" aria-expanded="' + (saveOpen ? 'true' : 'false') + '">Save Patch</button>' +
       '</div>' +
       '</div>' +

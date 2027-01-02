@@ -1,35 +1,29 @@
-name: "✨ Feature or Workflow Request"
-description: "Suggest an editor capability, librarian workflow, DAW integration, or old-computer/tablet improvement"
+name: "✨ Suggest a feature"
+description: "Propose an improvement to the editor, patch library, or DAW recall."
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        PatchScreen is built around **vintage 5-pin DIN MIDI physics (31.25 kbps)**, **old-computer / 10-year-old-iPad performance (60 fps in Safari 12+)**, and **calm, uncluttered studio screens** (see **[SYNTHS.md](../../SYNTHS.md)** and **[docs/feature-roadmap-and-ux-curation.md](../../docs/feature-roadmap-and-ux-curation.md)**).
-
   - type: textarea
     id: studio_problem
     attributes:
-      label: "What studio workflow or hardware pain point does this solve?"
-      description: "Describe what you're trying to do with your synth, computer/tablet, or DAW."
-      placeholder: "e.g., When using an old 2013 MacBook connected via a Roland UM-ONE to my rack synth..."
+      label: "What are you trying to do?"
+      placeholder: "When I use my rack synth with an old MacBook..."
     validations:
       required: true
 
   - type: textarea
     id: proposed_solution
     attributes:
-      label: "How should it work?"
-      description: "Keep in mind that PatchScreen never hard-caps parameter counts, banks, or expansion boards, and avoids cluttering the main instrument screen."
+      label: "How should it work? (optional)"
+      description: "PatchScreen keeps its screens uncluttered and has to run well on old computers and tablets."
     validations:
-      required: true
+      required: false
 
   - type: input
     id: setup_context
     attributes:
-      label: "Your Studio Setup (Optional)"
-      description: "Synth(s), USB-to-MIDI interface, computer/tablet age & OS, and DAW (if any)."
-      placeholder: "e.g., E-MU Proteus 2000 (3 ROMs) + MOTU micro lite + 2014 Intel Mac mini + old iPad Air 2"
+      label: "Your setup (optional)"
+      description: "Synth, MIDI interface, computer or tablet, and DAW."
+      placeholder: "E-MU Proteus 2000, MOTU micro lite, 2014 Mac mini, iPad Air 2"
     validations:
       required: false

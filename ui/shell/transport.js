@@ -84,6 +84,26 @@
    * Persists safely to sessionStorage + localStorage (try/catch) and strips immediately
    * via window.history.replaceState. Strictly ignores/rejects ?token= query strings.
    */
+  function clearLocationHashSafely() {
+    var cleared = false;
+    try {
+      if (window.history && typeof window.history.replaceState === 'function') {
+        var cleanUrl = (window.location.pathname || '') + (window.location.search || '');
+        window.history.replaceState(null, '', cleanUrl);
+        cleared = true;
+      }
+    } catch (err) {
+      cleared = false;
+    }
+    if (!cleared) {
+      try {
+        window.location.hash = '';
+      } catch (err2) {
+        /* Ignore restricted location environments */
+      }
+    }
+  }
+
   function extractFragmentToken() {
     try {
       if (typeof window !== 'undefined' && window.location) {
@@ -95,14 +115,16 @@
             var eq = parts[i].indexOf('=');
             var k = eq === -1 ? parts[i] : parts[i].slice(0, eq);
             if (k === 'token' && eq !== -1) {
-              var secret = decodeURIComponent(parts[i].slice(eq + 1));
+              var secret = '';
+              try {
+                secret = decodeURIComponent(parts[i].slice(eq + 1));
+              } catch (decErr) {
+                secret = '';
+              }
               if (secret) {
                 safeWriteToken(secret);
               }
-              if (window.history && typeof window.history.replaceState === 'function') {
-                var cleanUrl = (window.location.pathname || '') + (window.location.search || '');
-                window.history.replaceState(null, '', cleanUrl);
-              }
+              clearLocationHashSafely();
               return secret || memoryToken;
             }
           }
@@ -683,6 +705,7 @@
       shouldReconnect = false;
       clearReconnectTimer();
       closeSocketOnly();
+      activeGestures = {};
       mode = 'demo';
       wsStatus = 'offline';
       clientId = '';
@@ -755,7 +778,7 @@
           }
         }, wait);
       }
-      return encodeFrame0x53(instSlot, part, paramIndex, value, getFrameOpts(paramIndex, opts));
+      return encodeFrame0x53(instSlot, part, paramIndex, value, getFrameOpts(paramIndex, opts, instSlot, false));
     }
 
     function sendGestureBegin(instId, part, paramId, instSlot, wireIndex) {

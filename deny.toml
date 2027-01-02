@@ -8,7 +8,6 @@ ignore = [
 
 [licenses]
 allow = [
-    "CC0-1.0",
     "Unlicense",
     "ISC",
     "MIT",
@@ -28,4 +27,12 @@ deny = [
     { name = "serde_yml", reason = "Deprecated + RUSTSEC-2025-0068; use yaml_serde or serde-saphyr" },
     { name = "rtpmidi", reason = "GPL-3.0-or-later; use zmidi-net (MIT) or clean-room UDP in Phase 3" },
     { name = "vst3-sys", reason = "Legacy GPLv3 exposure; set nih-plug default-features = false" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = [
+    "https://github.com/robbert-vdh/nih-plug.git",
+    "https://github.com/micahrj/clap-sys.git",
 ]

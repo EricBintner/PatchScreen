@@ -189,9 +189,9 @@ build_hub_slice() {
   local triple="$1"
   echo "[build-macos-app] Compiling patchscreen-hub for ${triple} (MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}) ..."
   if [[ -n "${PROFILE_FLAG}" ]]; then
-    "${CARGO_BIN}" build -p patchscreen-hub "${PROFILE_FLAG}" --target "${triple}" --target-dir "${TARGET_DIR}"
+    "${CARGO_BIN}" build --locked -p patchscreen-hub "${PROFILE_FLAG}" --target "${triple}" --target-dir "${TARGET_DIR}"
   else
-    "${CARGO_BIN}" build -p patchscreen-hub --target "${triple}" --target-dir "${TARGET_DIR}"
+    "${CARGO_BIN}" build --locked -p patchscreen-hub --target "${triple}" --target-dir "${TARGET_DIR}"
   fi
 }
 

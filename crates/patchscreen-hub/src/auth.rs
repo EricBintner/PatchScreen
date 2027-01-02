@@ -7,12 +7,13 @@
 //! - Security response headers (`Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`).
 
 use std::collections::BTreeSet;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use rand::RngCore;
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 
@@ -29,8 +30,77 @@ pub enum AuthError {
     },
     #[error("insecure permissions 0{mode:o} on token file {path} (expected 0600 owner read/write only)")]
     InsecurePermissions { path: PathBuf, mode: u32 },
+    #[error("refusing symlink or non-regular file at {path}")]
+    UnsafeFileType { path: PathBuf },
     #[error("empty or invalid token in {path}")]
     InvalidToken { path: PathBuf },
+}
+
+const MAX_TOKEN_FILE_BYTES: u64 = 4096;
+
+fn is_valid_token_format(token: &str) -> bool {
+    (32..=256).contains(&token.len())
+        && !token
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// Ensures `dir` exists as a non-symlink directory and enforces POSIX `0700` when newly created
+/// or when `dir` is a `.patchscreen` state directory.
+pub fn ensure_private_state_dir(dir: &Path) -> Result<(), AuthError> {
+    if dir.as_os_str().is_empty() {
+        return Ok(());
+    }
+    match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(AuthError::UnsafeFileType {
+                    path: dir.to_path_buf(),
+                });
+            }
+            #[cfg(unix)]
+            if dir.file_name() == Some(OsStr::new(".patchscreen")) {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|source| {
+                    AuthError::Io {
+                        path: dir.to_path_buf(),
+                        source,
+                    }
+                })?;
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(dir).map_err(|source| AuthError::Io {
+                path: dir.to_path_buf(),
+                source,
+            })?;
+            let meta = fs::symlink_metadata(dir).map_err(|source| AuthError::Io {
+                path: dir.to_path_buf(),
+                source,
+            })?;
+            if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+                return Err(AuthError::UnsafeFileType {
+                    path: dir.to_path_buf(),
+                });
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|source| {
+                    AuthError::Io {
+                        path: dir.to_path_buf(),
+                        source,
+                    }
+                })?;
+            }
+            Ok(())
+        }
+        Err(source) => Err(AuthError::Io {
+            path: dir.to_path_buf(),
+            source,
+        }),
+    }
 }
 
 /// Resolves the user's home directory across Unix and Windows environments
@@ -83,60 +153,161 @@ pub fn generate_token_hex() -> String {
 }
 
 /// Constant-time comparison between a presented token and the expected Hub secret.
+/// Both values are SHA-256 digested before `ct_eq` so comparison time does not depend on length.
 pub fn constant_time_eq_token(presented: &str, expected: &str) -> bool {
     if presented.is_empty() || expected.is_empty() {
         return false;
     }
-    bool::from(presented.as_bytes().ct_eq(expected.as_bytes()))
+    let presented_digest = Sha256::digest(presented.as_bytes());
+    let expected_digest = Sha256::digest(expected.as_bytes());
+    bool::from(presented_digest.as_slice().ct_eq(expected_digest.as_slice()))
 }
 
-/// Loads an existing token file (refusing insecure Unix group/world permissions)
-/// or creates a new `0600` token file with a 32-byte CSPRNG hex secret.
+/// Loads an existing token file (refusing symlinks, non-regular files, and insecure Unix
+/// group/world permissions) or creates a new `0600` token file with a 32-byte CSPRNG hex secret.
 pub fn load_or_create_token(path: &Path) -> Result<String, AuthError> {
-    if path.exists() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let meta = fs::metadata(path).map_err(|source| AuthError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?;
-            let mode = meta.permissions().mode() & 0o777;
-            if (mode & 0o077) != 0 {
-                return Err(AuthError::InsecurePermissions {
+    match fs::symlink_metadata(path) {
+        Ok(lmeta) => {
+            if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
+                return Err(AuthError::UnsafeFileType {
                     path: path.to_path_buf(),
-                    mode,
                 });
             }
+            if let Some(parent) = path.parent()
+                && parent.file_name() == Some(OsStr::new(".patchscreen"))
+            {
+                ensure_private_state_dir(parent)?;
+            }
+            return read_existing_token(path, &lmeta);
         }
-        let raw = fs::read_to_string(path).map_err(|source| AuthError::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-        let trimmed = raw.trim().to_string();
-        if trimmed.len() < 32 {
-            return Err(AuthError::InvalidToken {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(AuthError::Io {
                 path: path.to_path_buf(),
+                source,
             });
         }
-        return Ok(trimmed);
     }
 
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        fs::create_dir_all(parent).map_err(|source| AuthError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-        }
+        ensure_private_state_dir(parent)?;
     }
 
     let token = generate_token_hex();
+    write_new_token_file(path, &token)?;
+    Ok(token)
+}
+
+/// Atomically rotates the Hub token at `path` by writing a new `0600` sibling temp file and
+/// renaming it into place (refusing symlinks).
+pub fn rotate_token(path: &Path) -> Result<String, AuthError> {
+    match fs::symlink_metadata(path) {
+        Ok(lmeta) => {
+            if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
+                return Err(AuthError::UnsafeFileType {
+                    path: path.to_path_buf(),
+                });
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => {
+            return Err(AuthError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    }
+
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if path.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+        ensure_private_state_dir(parent)?;
+    }
+
+    let token = generate_token_hex();
+    let mut nonce = [0u8; 8];
+    rand::rng().fill_bytes(&mut nonce);
+    let nonce_hex: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+    let base_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("hub.token");
+    let tmp_path = parent.join(format!(".{base_name}.rotate.{}.{nonce_hex}", std::process::id()));
+
+    if let Err(err) = write_new_token_file(&tmp_path, &token) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(source) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(AuthError::Io {
+            path: path.to_path_buf(),
+            source,
+        });
+    }
+    Ok(token)
+}
+
+fn read_existing_token(path: &Path, lmeta: &fs::Metadata) -> Result<String, AuthError> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .open(path)
+        .map_err(|source| AuthError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    let fmeta = file.metadata().map_err(|source| AuthError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !fmeta.file_type().is_file() {
+        return Err(AuthError::UnsafeFileType {
+            path: path.to_path_buf(),
+        });
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if fmeta.dev() != lmeta.dev() || fmeta.ino() != lmeta.ino() {
+            return Err(AuthError::UnsafeFileType {
+                path: path.to_path_buf(),
+            });
+        }
+        let mode = fmeta.permissions().mode() & 0o777;
+        if (mode & 0o077) != 0 {
+            return Err(AuthError::InsecurePermissions {
+                path: path.to_path_buf(),
+                mode,
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = lmeta;
+
+    let mut buf = Vec::new();
+    file.take(MAX_TOKEN_FILE_BYTES)
+        .read_to_end(&mut buf)
+        .map_err(|source| AuthError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    let raw = String::from_utf8(buf).map_err(|_| AuthError::InvalidToken {
+        path: path.to_path_buf(),
+    })?;
+    let trimmed = raw.trim().to_string();
+    if !is_valid_token_format(&trimmed) {
+        return Err(AuthError::InvalidToken {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(trimmed)
+}
+
+fn write_new_token_file(path: &Path, token: &str) -> Result<(), AuthError> {
     let mut file = open_secret_file(path)?;
     file.write_all(token.as_bytes()).map_err(|source| AuthError::Io {
         path: path.to_path_buf(),
@@ -150,7 +321,8 @@ pub fn load_or_create_token(path: &Path) -> Result<String, AuthError> {
         path: path.to_path_buf(),
         source,
     })?;
-    Ok(token)
+    let _ = file.sync_all();
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -165,8 +337,12 @@ fn open_secret_file(path: &Path) -> Result<fs::File, AuthError> {
             path: path.to_path_buf(),
             source,
         })?;
-    // Explicitly enforce 0600 regardless of process umask.
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    // Enforce 0600 on the open fd itself (fchmod, zero TOCTOU) regardless of process umask.
+    file.set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|source| AuthError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
     Ok(file)
 }
 
@@ -192,7 +368,7 @@ pub struct HostAllowlist {
 impl HostAllowlist {
     pub fn new(port: u16, extra_hosts: impl IntoIterator<Item = String>) -> Self {
         let mut bare_hosts = BTreeSet::new();
-        for h in ["127.0.0.1", "[::1]", "::1", "localhost", "patchscreen.local"] {
+        for h in ["127.0.0.1", "[::1]", "::1", "localhost"] {
             bare_hosts.insert(h.to_string());
         }
         for raw in extra_hosts {
@@ -243,20 +419,19 @@ impl HostAllowlist {
         }
     }
 
-    /// Validates an HTTP `Host` header value (case-insensitive hostname, exact port match
-    /// when a port is present).
+    /// Validates an HTTP `Host` header value (case-insensitive hostname, exact port match;
+    /// an omitted port is only permitted when listening on HTTP default port `80`).
     pub fn is_valid_host(&self, host_header: &str) -> bool {
         let h = host_header.trim().to_ascii_lowercase();
         if h.is_empty() {
             return false;
         }
         if let Some((name, port_str)) = split_host_and_port(&h) {
-            if let Some(p) = port_str
-                && p != self.port.to_string()
-            {
-                return false;
-            }
-            self.bare_hosts.contains(name)
+            let port_ok = match port_str {
+                Some(p) => p == self.port.to_string(),
+                None => self.port == 80,
+            };
+            port_ok && self.bare_hosts.contains(name)
         } else {
             false
         }
@@ -265,16 +440,17 @@ impl HostAllowlist {
     /// Validates an HTTP `Origin` header on WebSocket upgrades.
     ///
     /// - Rejects `Origin: null` unconditionally.
-    /// - Requires `http://` or `https://` scheme with an allowlisted host (and matching port).
+    /// - Requires `http://` or `https://` scheme with an allowlisted host and exact port match
+    ///   (an omitted port is only permitted when the scheme's default port `80`/`443` equals `self.port`).
     pub fn is_valid_origin(&self, origin_header: &str) -> bool {
         let o = origin_header.trim().to_ascii_lowercase();
         if o.is_empty() || o == "null" {
             return false;
         }
-        let rest = if let Some(r) = o.strip_prefix("http://") {
-            r
+        let (rest, default_port) = if let Some(r) = o.strip_prefix("http://") {
+            (r, 80u16)
         } else if let Some(r) = o.strip_prefix("https://") {
-            r
+            (r, 443u16)
         } else {
             return false;
         };
@@ -282,7 +458,15 @@ impl HostAllowlist {
         if rest.contains('/') || rest.contains('?') || rest.contains('#') || rest.contains('@') {
             return false;
         }
-        self.is_valid_host(rest)
+        if let Some((name, port_str)) = split_host_and_port(rest) {
+            let port_ok = match port_str {
+                Some(p) => p == self.port.to_string(),
+                None => self.port == default_port,
+            };
+            port_ok && self.bare_hosts.contains(name)
+        } else {
+            false
+        }
     }
 }
 
@@ -319,14 +503,53 @@ fn split_host_and_port(value: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
-/// Returns `true` if a raw URL query string attempts forbidden `?token=` authentication.
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_query_key(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
+                    out.push((hi << 4) | lo);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Returns `true` if a raw URL query string attempts forbidden `?token=` authentication
+/// (including percent-encoded keys like `%74oken` or `;`-delimited parameters).
 pub fn has_forbidden_token_query(query: Option<&str>) -> bool {
     let Some(q) = query else {
         return false;
     };
-    q.split('&').any(|pair| {
-        let key = pair.split('=').next().unwrap_or("");
-        key.eq_ignore_ascii_case("token")
+    q.split(['&', ';']).any(|pair| {
+        let raw_key = pair.split('=').next().unwrap_or("");
+        let decoded = percent_decode_query_key(raw_key);
+        decoded.trim().eq_ignore_ascii_case("token")
     })
 }
 
@@ -349,7 +572,38 @@ mod tests {
 
     #[test]
     fn host_and_origin_validation() {
-        let allow = HostAllowlist::new(48100, vec!["192.168.1.42".into()]);
+        let loopback_only = HostAllowlist::new(48100, vec![]);
+        assert!(loopback_only.is_valid_host("127.0.0.1:48100"));
+        assert!(loopback_only.is_valid_host("localhost:48100"));
+        assert!(loopback_only.is_valid_host("[::1]:48100"));
+        // HUB-02: patchscreen.local must NOT be allowlisted on loopback-only binds.
+        assert!(!loopback_only.is_valid_host("patchscreen.local:48100"));
+        assert!(!loopback_only.is_valid_origin("http://patchscreen.local:48100"));
+        assert!(loopback_only.lan_hosts().is_empty());
+
+        // HUB-01: omitted port must be rejected when listening on non-default port 48100.
+        assert!(!loopback_only.is_valid_host("localhost"));
+        assert!(!loopback_only.is_valid_host("127.0.0.1"));
+        assert!(!loopback_only.is_valid_origin("http://localhost"));
+        assert!(!loopback_only.is_valid_origin("https://localhost"));
+        assert!(!loopback_only.is_valid_origin("http://127.0.0.1"));
+        assert!(!loopback_only.is_valid_origin("https://127.0.0.1"));
+
+        // Scheme default ports work ONLY when self.port matches the scheme default.
+        let port80 = HostAllowlist::new(80, vec![]);
+        assert!(port80.is_valid_host("localhost"));
+        assert!(port80.is_valid_origin("http://localhost"));
+        assert!(!port80.is_valid_origin("https://localhost"));
+
+        let port443 = HostAllowlist::new(443, vec![]);
+        assert!(!port443.is_valid_host("localhost"));
+        assert!(!port443.is_valid_origin("http://localhost"));
+        assert!(port443.is_valid_origin("https://localhost"));
+
+        let allow = HostAllowlist::new(
+            48100,
+            vec!["192.168.1.42".into(), "patchscreen.local".into()],
+        );
         assert!(allow.is_valid_host("127.0.0.1:48100"));
         assert!(allow.is_valid_host("localhost:48100"));
         assert!(allow.is_valid_host("[::1]:48100"));
@@ -362,6 +616,7 @@ mod tests {
         assert!(allow.is_valid_origin("http://127.0.0.1:48100"));
         assert!(allow.is_valid_origin("http://patchscreen.local:48100"));
         assert!(allow.is_valid_origin("http://[::1]:48100"));
+        assert!(!allow.is_valid_origin("http://patchscreen.local"));
         assert!(!allow.is_valid_origin("null"));
         assert!(!allow.is_valid_origin("http://evil.example"));
         assert!(!allow.is_valid_origin("http://127.0.0.1:48100/evil"));
@@ -371,12 +626,57 @@ mod tests {
     fn query_token_and_bearer_parsing() {
         assert!(has_forbidden_token_query(Some("token=abc")));
         assert!(has_forbidden_token_query(Some("ui=xl7&token=abc")));
+        assert!(has_forbidden_token_query(Some("%74oken=abc")));
+        assert!(has_forbidden_token_query(Some("ui=xl7&%54%4f%4b%45%4e=abc")));
+        assert!(has_forbidden_token_query(Some("ui=xl7;token=abc")));
+        assert!(has_forbidden_token_query(Some("%20token%20=abc")));
+        assert!(has_forbidden_token_query(Some("+token=abc")));
         assert!(!has_forbidden_token_query(Some("ui=xl7&demo=1")));
         assert!(!has_forbidden_token_query(None));
 
         assert_eq!(extract_bearer_token("Bearer secret123"), Some("secret123"));
         assert_eq!(extract_bearer_token("bearer  xyz "), Some("xyz"));
         assert_eq!(extract_bearer_token("Basic abc"), None);
+    }
+
+    #[test]
+    fn load_and_rotate_token_reject_symlinks_and_control_chars() {
+        let dir = std::env::temp_dir().join(format!("patchscreen-auth-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let tok_path = dir.join("hub.token");
+        let t1 = load_or_create_token(&tok_path).expect("create token");
+        assert_eq!(t1.len(), 64);
+
+        let t2 = rotate_token(&tok_path).expect("rotate token");
+        assert_eq!(t2.len(), 64);
+        assert_ne!(t1, t2);
+        assert_eq!(load_or_create_token(&tok_path).expect("reload rotated"), t2);
+
+        // Reject token containing embedded whitespace / control characters.
+        fs::write(&tok_path, "0123456789abcdef\r\n0123456789abcdef\n").unwrap();
+        assert!(matches!(
+            load_or_create_token(&tok_path),
+            Err(AuthError::InvalidToken { .. })
+        ));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let real = dir.join("real.token");
+            let _ = load_or_create_token(&real).expect("create real token");
+            let link = dir.join("link.token");
+            symlink(&real, &link).unwrap();
+            assert!(matches!(
+                load_or_create_token(&link),
+                Err(AuthError::UnsafeFileType { .. })
+            ));
+            assert!(matches!(
+                rotate_token(&link),
+                Err(AuthError::UnsafeFileType { .. })
+            ));
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -398,6 +698,7 @@ mod tests {
                 "192.168.1.42".into(),
                 "fd00::1".into(),
                 "imac.local".into(),
+                "patchscreen.local".into(),
             ],
         );
         let hosts = allow.lan_hosts();
@@ -442,5 +743,16 @@ mod tests {
             Some(PathBuf::from("D:\\Users\\music"))
         );
         assert_eq!(resolve_home_from_vars(None, None, None, None), None);
+    }
+
+    #[test]
+    fn constant_time_token_compare_handles_mismatched_lengths() {
+        let tok = generate_token_hex();
+        assert!(constant_time_eq_token(&tok, &tok));
+        assert!(!constant_time_eq_token(&tok[..tok.len() - 1], &tok));
+        assert!(!constant_time_eq_token(&format!("{tok}x"), &tok));
+        assert!(!constant_time_eq_token("short", &tok));
+        assert!(!constant_time_eq_token("", &tok));
+        assert!(!constant_time_eq_token(&tok, ""));
     }
 }

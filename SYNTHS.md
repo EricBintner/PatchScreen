@@ -2,10 +2,9 @@
 
 PatchScreen uses **clean-room, declarative YAML profiles** (`CC0-1.0` open specification, `MIT OR Apache-2.0` profiles) to unlock touchscreen editing, fast patch browsing, safe hardware backups, and DAW total recall for vintage and modern **5-pin DIN MIDI** hardware—without custom C++/Java/Lua driver code per synth.
 
-> **Don't see your synth yet? Let your AI build its faceplate with PatchScreen's real hardware controls.**  
-> - **Browser-only (zero Terminal/Git):** Grab the copy-paste prompt in **[docs/BUILD-MY-SYNTH-PROMPT.md](docs/BUILD-MY-SYNTH-PROMPT.md)**, preview/validate in the **Browser Panel Sandbox** ([`ui/showcase/index.html`](ui/showcase/index.html)), and submit via our **[Panel Submission Issue Form](.github/ISSUE_TEMPLATE/panel_submission.yml)**.  
-> - **AI Coding Apps (Claude Code, Codex, Cursor, Gemini CLI, Antigravity):** Point straight at **[AGENTS.md](AGENTS.md)** ([`CLAUDE.md`](CLAUDE.md)) for the complete `patchscreen.panel/v1` Component Cheat Sheet and 5-step PR recipe.  
-> - **Just want to request a synth?** **[Open a Synth Request Issue](../../issues/new?template=synth_request.yml)** (or 👍 an existing issue), or see **[docs/CONTRIBUTING_PROFILES.md](docs/CONTRIBUTING_PROFILES.md)**.
+> **Don't see your synth?**  
+> - **[Request it](https://github.com/EricBintner/PatchScreen/issues/new?template=synth_request.yml)**, or add a 👍 to an [existing request](https://github.com/EricBintner/PatchScreen/issues?q=is%3Aissue+label%3Asynth-request).  
+> - **[Build it yourself with AI](docs/BUILD-MY-SYNTH-PROMPT.md)** in your browser, no coding. Using a coding agent? Start at [AGENTS.md](AGENTS.md).
 
 ---
 
@@ -84,7 +83,7 @@ Many classic synthesizers in working studios are **not** in stock factory config
 
 ## 4. Public Request Queue — Next Synth Families Under Consideration
 
-Vote on existing issues with 👍 or **[request a synth here](../../issues/new?template=synth_request.yml)** to help prioritize which families graduate to full profiles next. We prioritize **menu-diving hardware without accurate free VST emulations**:
+Add a 👍 to an [existing request](https://github.com/EricBintner/PatchScreen/issues?q=is%3Aissue+label%3Asynth-request) or **[request a synth](https://github.com/EricBintner/PatchScreen/issues/new?template=synth_request.yml)**. Menu-diving hardware with no accurate free plugin emulation comes first:
 
 | Family / Architecture | High-Leverage Candidate Models | Why One Profile Unlocks a Whole Family |
 | :--- | :--- | :--- |
@@ -97,14 +96,10 @@ Vote on existing issues with 👍 or **[request a synth here](../../issues/new?t
 
 ---
 
-## 5. How to Request a Synth, Expansion Overlay, or Feature
+## 5. Request or Contribute
 
-1. **Request or Upvote a Synth:**
-   - Check **[Issues (`synth-request`)](../../issues?q=is%3Aissue+label%3Asynth-request)** first and click 👍 on the top post if your synth is already listed.
-   - Otherwise, open a **[New Synth / Expansion Request](../../issues/new?template=synth_request.yml)**—include any **expansion ROMs/boards or custom firmware** installed in your unit, a link to the public MIDI Implementation / SysEx PDF if you have one, and whether you own the hardware to test beta builds.
-2. **Request a General App or Workflow Feature:**
-   - Open a **[Feature Request](../../issues/new?template=feature_request.yml)**. Note that PatchScreen follows strict **Anti-Clutter & Old-Computer Performance Rules** (must run smoothly on a 10-year-old iPad / Intel Mac and respect 31.25 kbps 5-pin MIDI physics—see [docs/feature-roadmap-and-ux-curation.md](docs/feature-roadmap-and-ux-curation.md)).
-3. **Draft a Profile & Hardware Faceplate Yourself (Zero Rust/JS Coding Needed):**
-   - **Browser-only (no Terminal/Git):** Follow **[docs/BUILD-MY-SYNTH-PROMPT.md](docs/BUILD-MY-SYNTH-PROMPT.md)**, preview live in [`ui/showcase/index.html`](ui/showcase/index.html), and drop your validated YAML into the **[Panel Submission Issue Form](.github/ISSUE_TEMPLATE/panel_submission.yml)**.
-   - **AI Coding App (Claude Code / Cursor / Codex / Antigravity):** Point it at **[AGENTS.md](AGENTS.md)** ([`CLAUDE.md`](CLAUDE.md)) — includes the full `patchscreen.panel/v1` Component Cheat Sheet, 5-step PR recipe, and self-healing error guide.
-   - **Deep Profile / Storage Tier Guide:** Follow **[docs/CONTRIBUTING_PROFILES.md](docs/CONTRIBUTING_PROFILES.md)** for starter YAML templates (`S0`–`S3`, `S2-Bank`) and offline simulator commands (`patchscreen profile test`, `patchscreen profile sim`, `patchscreen panel test`).
+- **Request a synth or expansion:** [open a synth request](https://github.com/EricBintner/PatchScreen/issues/new?template=synth_request.yml). Already requested? Add a 👍 to the [existing one](https://github.com/EricBintner/PatchScreen/issues?q=is%3Aissue+label%3Asynth-request).
+- **Suggest a feature:** [open a feature request](https://github.com/EricBintner/PatchScreen/issues/new?template=feature_request.yml).
+- **Add a synth yourself, no coding:** follow [docs/BUILD-MY-SYNTH-PROMPT.md](docs/BUILD-MY-SYNTH-PROMPT.md), then [submit your files](https://github.com/EricBintner/PatchScreen/issues/new?template=panel_submission.yml).
+- **Add a synth with a coding agent:** point it at [AGENTS.md](AGENTS.md).
+- **Write a profile by hand:** see [docs/CONTRIBUTING_PROFILES.md](docs/CONTRIBUTING_PROFILES.md).

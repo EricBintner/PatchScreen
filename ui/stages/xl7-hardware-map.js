@@ -270,7 +270,7 @@
           var vol = readChannelVol(store, ch);
           var isAct = activePart === ch;
           html += '<div class="sm-xl7-cell sm-xl7-mix-cell' + (isAct ? ' is-selected' : '') + '" data-sm-xl7-mix-cell="' + ch + '">';
-          html += '<button type="button" class="sm-xl7-mix-ch' + (isAct ? ' is-active' : '') + '" data-sm-xl7-mix-ch="' + ch + '">Part ' + Dom.pad2(ch) + '</button>';
+          html += '<button type="button" class="sm-key sm-xl7-mix-ch' + (isAct ? ' is-active' : '') + '" data-sm-xl7-mix-ch="' + ch + '"><span class="sm-key-led" aria-hidden="true"></span>Part ' + Dom.pad2(ch) + '</button>';
           if (C.renderKnobSvg) {
             html += '<div class="sm-xl7-mix-svg" data-sm-xl7-mix-dial="' + ch + '">';
             html += C.renderKnobSvg(vol, { size: 52, stroke: 5, accent: C.getRoleColor ? C.getRoleColor(themeId, 'space') : null, themeId: themeId, modAmt: 0, ghostVal: -1 });
@@ -490,7 +490,7 @@
         fallbackHtml += '<div class="sm-xl7-fallback" role="region" aria-label="Hardware view unavailable">';
         fallbackHtml += '<h2>No Hardware view for ' + Dom.escapeHtml(synthName) + '</h2>';
         fallbackHtml += '<p>Use Standard view for controls, filter/envelope curves, and MIDI Learn.</p>';
-        fallbackHtml += '<button type="button" class="sm-xl7-btn sm-xl7-btn-primary" data-sm-xl7-back="1">Back to Standard</button>';
+        fallbackHtml += '<button type="button" class="sm-btn sm-btn-primary" data-sm-xl7-back="1">Back to Standard</button>';
         fallbackHtml += '</div></div>';
         cleanupChildListeners();
         containerEl.innerHTML = fallbackHtml;
@@ -528,9 +528,9 @@
       html += '<span class="sm-xl7-title">Sound Controls (A&ndash;P)</span>';
       html += '<span class="sm-xl7-subtitle">' + (knobMode === 'quick_edit' ? 'Mirrors sound controls A&ndash;P · sequencing stays in your DAW' : 'Same 4&times;4 controls switched to Parts 01&ndash;16 volume') + '</span>';
       html += '</div>';
-      html += '<div class="sm-xl7-seg" role="group" aria-label="Knob mode">';
-      html += '<button type="button" class="sm-xl7-btn' + (knobMode === 'quick_edit' ? ' is-active' : '') + '" data-sm-xl7-mode="quick_edit" aria-pressed="' + (knobMode === 'quick_edit' ? 'true' : 'false') + '">Quick Edit</button>';
-      html += '<button type="button" class="sm-xl7-btn' + (knobMode === 'mixer_vol' ? ' is-active' : '') + '" data-sm-xl7-mode="mixer_vol" aria-pressed="' + (knobMode === 'mixer_vol' ? 'true' : 'false') + '">Mixer Vol</button>';
+      html += '<div class="sm-seg" role="group" aria-label="Knob mode">';
+      html += '<button type="button" class="sm-seg-btn' + (knobMode === 'quick_edit' ? ' is-active' : '') + '" data-sm-xl7-mode="quick_edit" aria-pressed="' + (knobMode === 'quick_edit' ? 'true' : 'false') + '">Quick Edit</button>';
+      html += '<button type="button" class="sm-seg-btn' + (knobMode === 'mixer_vol' ? ' is-active' : '') + '" data-sm-xl7-mode="mixer_vol" aria-pressed="' + (knobMode === 'mixer_vol' ? 'true' : 'false') + '">Mixer Vol</button>';
       html += '</div>';
       html += '</div>';
       html += renderKnobMatrix(synth, store, themeId);
@@ -538,16 +538,16 @@
 
       html += '<section class="sm-xl7-panel" aria-label="Synth Display">';
       html += '<div class="sm-xl7-disp-controls">';
-      html += '<div class="sm-xl7-seg" role="tablist" aria-label="Display view tabs">';
-      html += '<button type="button" role="tab" class="sm-xl7-btn' + (displayTab === 'filter' ? ' is-active' : '') + '" data-sm-xl7-tab="filter" aria-selected="' + (displayTab === 'filter' ? 'true' : 'false') + '">Z-Plane Filter</button>';
-      html += '<button type="button" role="tab" class="sm-xl7-btn' + (displayTab === 'env' ? ' is-active' : '') + '" data-sm-xl7-tab="env" aria-selected="' + (displayTab === 'env' ? 'true' : 'false') + '">Envelope</button>';
-      html += '<button type="button" role="tab" class="sm-xl7-btn' + (displayTab === 'patchcords' ? ' is-active' : '') + '" data-sm-xl7-tab="patchcords" aria-selected="' + (displayTab === 'patchcords' ? 'true' : 'false') + '">Mod Matrix</button>';
+      html += '<div class="sm-tabs" role="tablist" aria-label="Display view tabs">';
+      html += '<button type="button" role="tab" class="sm-tab' + (displayTab === 'filter' ? ' is-active' : '') + '" data-sm-xl7-tab="filter" aria-selected="' + (displayTab === 'filter' ? 'true' : 'false') + '">Z-Plane Filter</button>';
+      html += '<button type="button" role="tab" class="sm-tab' + (displayTab === 'env' ? ' is-active' : '') + '" data-sm-xl7-tab="env" aria-selected="' + (displayTab === 'env' ? 'true' : 'false') + '">Envelope</button>';
+      html += '<button type="button" role="tab" class="sm-tab' + (displayTab === 'patchcords' ? ' is-active' : '') + '" data-sm-xl7-tab="patchcords" aria-selected="' + (displayTab === 'patchcords' ? 'true' : 'false') + '">Mod Matrix</button>';
       html += '</div>';
 
-      html += '<div class="sm-xl7-seg" role="group" aria-label="Layer selector">';
+      html += '<div class="sm-seg" role="group" aria-label="Layer selector">';
       for (var l = 0; l < layers.length; l++) {
         var lyr = layers[l];
-        html += '<button type="button" class="sm-xl7-btn' + (activeLayer === lyr ? ' is-active' : '') + '" data-sm-xl7-layer="' + Dom.escapeHtml(lyr) + '" aria-pressed="' + (activeLayer === lyr ? 'true' : 'false') + '" title="Patch-level Quick Edit active — per-layer parameter isolation pending">' + Dom.escapeHtml(lyr) + '</button>';
+        html += '<button type="button" class="sm-seg-btn' + (activeLayer === lyr ? ' is-active' : '') + '" data-sm-xl7-layer="' + Dom.escapeHtml(lyr) + '" aria-pressed="' + (activeLayer === lyr ? 'true' : 'false') + '" title="Patch-level Quick Edit active — per-layer parameter isolation pending">' + Dom.escapeHtml(lyr) + '</button>';
       }
       html += '</div>';
       html += '</div>';

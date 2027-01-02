@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nih_plug::params::persist::PersistentField;
@@ -16,8 +16,79 @@ use patchscreen_core::wire::{
 };
 
 use crate::params::{FIXED_MACRO_COUNT, FIXED_MACROS, SLOT_COUNT, USER_MACRO_COUNT};
-use crate::rt_queue::SlotTarget;
+use crate::rt_queue::{sanitize_unit_f32, SlotTarget};
 use crate::ws_thread::DEFAULT_WS_URL;
+
+/// Maximum persisted `patchscreen-chunk` JSON payload accepted on state load (2 MiB).
+pub const MAX_CHUNK_JSON_BYTES: usize = 2 * 1024 * 1024;
+/// Maximum number of recall parts retained in a single `PluginChunkV1`.
+pub const MAX_CHUNK_PARTS: usize = 64;
+/// Maximum number of parameter entries retained per `RecallPartState`.
+pub const MAX_CHUNK_PART_VALUES: usize = 4096;
+/// Maximum length of individual metadata strings inside `PluginChunkV1`.
+pub const MAX_CHUNK_STRING_LEN: usize = 512;
+
+fn truncate_str_in_place(s: &mut String, max_bytes: usize) {
+    if s.len() <= max_bytes {
+        return;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s.truncate(end);
+}
+
+/// Bounds collections, filters out-of-range slot indices, and sanitizes non-finite floats on
+/// deserialized or externally constructed `PluginChunkV1` values.
+pub fn sanitize_chunk(chunk: &mut PluginChunkV1) {
+    truncate_str_in_place(&mut chunk.schema, MAX_CHUNK_STRING_LEN);
+    truncate_str_in_place(&mut chunk.project_key, MAX_CHUNK_STRING_LEN);
+    truncate_str_in_place(&mut chunk.inst_id, MAX_CHUNK_STRING_LEN);
+    if let Some(ref mut pid) = chunk.profile_id {
+        truncate_str_in_place(pid, MAX_CHUNK_STRING_LEN);
+    }
+    truncate_str_in_place(&mut chunk.bridge_label, MAX_CHUNK_STRING_LEN);
+    if let Some(ref mut url) = chunk.hub_url {
+        truncate_str_in_place(url, MAX_CHUNK_STRING_LEN);
+    }
+
+    if chunk.parts.len() > MAX_CHUNK_PARTS {
+        chunk.parts.truncate(MAX_CHUNK_PARTS);
+    }
+    for ps in &mut chunk.parts {
+        if ps.values.len() > MAX_CHUNK_PART_VALUES {
+            let excess: Vec<String> = ps
+                .values
+                .keys()
+                .skip(MAX_CHUNK_PART_VALUES)
+                .cloned()
+                .collect();
+            for k in excess {
+                ps.values.remove(&k);
+            }
+        }
+    }
+
+    chunk
+        .automation_map
+        .retain(|s| (s.slot as usize) < SLOT_COUNT);
+    if chunk.automation_map.len() > SLOT_COUNT {
+        chunk.automation_map.truncate(SLOT_COUNT);
+    }
+    for s in &mut chunk.automation_map {
+        truncate_str_in_place(&mut s.host_label, MAX_CHUNK_STRING_LEN);
+        truncate_str_in_place(&mut s.param_id, MAX_CHUNK_STRING_LEN);
+    }
+
+    let mut clean_slots = BTreeMap::new();
+    for (&slot, &val) in &chunk.slot_values {
+        if (slot as usize) < SLOT_COUNT {
+            clean_slots.insert(slot, sanitize_unit_f32(val));
+        }
+    }
+    chunk.slot_values = clean_slots;
+}
 
 /// Sparse plugin state chunk saved inside Logic Pro / Reason project files (`patchscreen.chunk/v1`),
 /// extended backward-compatibly with optional `hub_url` for LAN Hub recall.
@@ -344,7 +415,7 @@ type HostWaker = Arc<dyn Fn() + Send + Sync>;
 pub struct BridgeChunkField {
     inner: Mutex<PluginChunkV1>,
     slot_labels: Mutex<Box<[String; SLOT_COUNT]>>,
-    host_waker: Mutex<Option<HostWaker>>,
+    host_waker: RwLock<Option<HostWaker>>,
     generation: AtomicU64,
     rescan_needed: AtomicBool,
     info_rescan_needed: AtomicBool,
@@ -358,12 +429,13 @@ impl Default for BridgeChunkField {
 }
 
 impl BridgeChunkField {
-    pub fn new(chunk: PluginChunkV1) -> Self {
+    pub fn new(mut chunk: PluginChunkV1) -> Self {
+        sanitize_chunk(&mut chunk);
         let labels = build_slot_labels(&chunk.automation_map);
         Self {
             inner: Mutex::new(chunk),
             slot_labels: Mutex::new(labels),
-            host_waker: Mutex::new(None),
+            host_waker: RwLock::new(None),
             generation: AtomicU64::new(0),
             rescan_needed: AtomicBool::new(false),
             info_rescan_needed: AtomicBool::new(false),
@@ -373,19 +445,18 @@ impl BridgeChunkField {
 
     /// Registers a thread-safe callback (`clap_host.request_callback`) invoked when background
     /// macro hydration updates parameter metadata requiring `CLAP_PARAM_RESCAN_INFO`.
+    ///
+    /// Acquires the write lock so clearing to `None` on teardown waits for any in-flight
+    /// `wake_host_main_thread()` invocation to finish before returning.
     pub fn set_host_waker(&self, waker: Option<HostWaker>) {
-        let mut guard = self.host_waker.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.host_waker.write().unwrap_or_else(|e| e.into_inner());
         *guard = waker;
     }
 
     /// Requests a main-thread callback on the CLAP host if registered.
     pub fn wake_host_main_thread(&self) {
-        let waker = self
-            .host_waker
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if let Some(w) = waker {
+        let guard = self.host_waker.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(w) = guard.as_ref() {
             w();
         }
     }
@@ -406,7 +477,15 @@ impl BridgeChunkField {
 
     /// Replaces `automation_map`, refreshes dynamic host parameter labels, marks
     /// `CLAP_PARAM_RESCAN_INFO` pending, and wakes the DAW main thread.
-    pub fn set_automation_map(&self, slots: Vec<AutomationSlot>) {
+    pub fn set_automation_map(&self, mut slots: Vec<AutomationSlot>) {
+        slots.retain(|s| (s.slot as usize) < SLOT_COUNT);
+        if slots.len() > SLOT_COUNT {
+            slots.truncate(SLOT_COUNT);
+        }
+        for s in &mut slots {
+            truncate_str_in_place(&mut s.host_label, MAX_CHUNK_STRING_LEN);
+            truncate_str_in_place(&mut s.param_id, MAX_CHUNK_STRING_LEN);
+        }
         let new_labels = build_slot_labels(&slots);
         {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -469,8 +548,8 @@ impl BridgeChunkField {
     ) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let ps = if let Some(existing) = guard.parts.iter_mut().find(|p| p.part == part) {
-            existing
-        } else {
+            Some(existing)
+        } else if guard.parts.len() < MAX_CHUNK_PARTS {
             guard.parts.push(RecallPartState {
                 part,
                 bank_cc0: None,
@@ -479,12 +558,20 @@ impl BridgeChunkField {
                 values: BTreeMap::new(),
                 deep_blob_sha256: None,
             });
-            guard.parts.last_mut().expect("just pushed RecallPartState")
+            guard.parts.last_mut()
+        } else {
+            None
         };
-        ps.values
-            .insert(param_key.to_string(), serde_json::json!(raw_value));
-        if let Some((slot, norm)) = slot_norm {
-            guard.slot_values.insert(slot, norm.clamp(0.0, 1.0));
+        if let Some(ps) = ps
+            && (ps.values.contains_key(param_key) || ps.values.len() < MAX_CHUNK_PART_VALUES)
+        {
+            ps.values
+                .insert(param_key.to_string(), serde_json::json!(raw_value));
+        }
+        if let Some((slot, norm)) = slot_norm
+            && (slot as usize) < SLOT_COUNT
+        {
+            guard.slot_values.insert(slot, sanitize_unit_f32(norm));
         }
     }
 
@@ -498,6 +585,18 @@ impl BridgeChunkField {
     #[inline]
     pub fn take_rescan_needed(&self) -> bool {
         self.rescan_needed.swap(false, Ordering::AcqRel)
+    }
+
+    /// Returns `true` if a `CLAP_PARAM_RESCAN_INFO` rescan is pending without clearing it.
+    #[inline]
+    pub fn has_info_rescan_needed(&self) -> bool {
+        self.info_rescan_needed.load(Ordering::Acquire)
+    }
+
+    /// Explicitly marks `CLAP_PARAM_RESCAN_INFO` pending.
+    #[inline]
+    pub fn mark_info_rescan_needed(&self) {
+        self.info_rescan_needed.store(true, Ordering::Release);
     }
 
     /// Returns `true` if parameter info (macro labels) changed since the last `take_info_rescan_needed()`.
@@ -540,6 +639,7 @@ impl<'a> PersistentField<'a, PluginChunkV1> for BridgeChunkField {
         {
             new_value.hub_url = Some(DEFAULT_WS_URL.to_string());
         }
+        sanitize_chunk(&mut new_value);
         let new_labels = build_slot_labels(&new_value.automation_map);
         {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());

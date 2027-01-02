@@ -18,6 +18,14 @@
   SM.Panels = SM.Panels || {};
 
   var MAX_HISTORY = 50;
+  var MAX_TRACE_BYTES = 15 * 1024 * 1024;
+  var ALLOWED_TRACE_MIMES = {
+    'image/png': true,
+    'image/jpeg': true,
+    'image/webp': true,
+    'image/gif': true
+  };
+  var TRACE_DATA_URL_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=_-]+$/i;
 
   var PALETTE_TYPES = [
     { type: 'knob', label: 'Knob', defaultStyle: 'pointer', needsParam: true },
@@ -78,6 +86,10 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
+  function isForbiddenKey(key) {
+    return key === '__proto__' || key === 'constructor' || key === 'prototype';
+  }
+
   function stripInternalKeys(node) {
     if (Array.isArray(node)) {
       var arr = [];
@@ -91,7 +103,7 @@
       var keys = Object.keys(node);
       for (var k = 0; k < keys.length; k++) {
         var key = keys[k];
-        if (key === '_source' || key === '_validation' || key === 'has_official_base' || key.charAt(0) === '_') {
+        if (isForbiddenKey(key) || key === '_source' || key === '_validation' || key === 'has_official_base' || key.charAt(0) === '_') {
           continue;
         }
         if (node[key] !== undefined) {
@@ -135,11 +147,24 @@
   function needsYamlQuotes(str) {
     if (str === '') return true;
     if (/^\s|\s$/.test(str)) return true;
-    if (/^(true|false|null|~|yes|no|on|off)$/i.test(str)) return true;
-    if (/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(str)) return true;
+    if (/[\x00-\x1f\x7f\u0085\u2028\u2029]/.test(str)) return true;
+    if (/^(?:true|false|null|~|yes|no|on|off|y|n|\.inf|\+\.inf|-\.inf|\.nan)$/i.test(str)) return true;
+    if (/^[+-]?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(str)) return true;
+    if (/^(?:0x[0-9a-f]+|0o[0-7]+|\.[0-9]+(?:[eE][+-]?[0-9]+)?)$/i.test(str)) return true;
     if (/[:#\[\]{},&*!?|>'\"%@`\n\r\t]/.test(str)) return true;
-    if (str.indexOf('---') === 0 || str.indexOf('...') === 0 || str.indexOf('- ') === 0) return true;
+    if (/^[-?:]$/.test(str) || str.indexOf('---') === 0 || str.indexOf('...') === 0 ||
+        str.indexOf('- ') === 0 || str.indexOf('? ') === 0 || str.indexOf(': ') === 0) {
+      return true;
+    }
     return false;
+  }
+
+  function formatYamlKey(key) {
+    var s = String(key == null ? '' : key);
+    if (/^[A-Za-z0-9_.-]+$/.test(s) && !needsYamlQuotes(s)) {
+      return s;
+    }
+    return JSON.stringify(s);
   }
 
   function formatYamlScalar(val) {
@@ -207,7 +232,7 @@
     var keys = orderedKeys(obj, keyOrder);
     var parts = [];
     for (var i = 0; i < keys.length; i++) {
-      parts.push(keys[i] + ': ' + formatYamlScalar(obj[keys[i]]));
+      parts.push(formatYamlKey(keys[i]) + ': ' + formatYamlScalar(obj[keys[i]]));
     }
     return '{ ' + parts.join(', ') + ' }';
   }
@@ -224,17 +249,18 @@
     var pad = spaces(indent);
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
+      var fk = formatYamlKey(k);
       var v = obj[k];
       if (v === undefined) continue;
       if (v === null || typeof v !== 'object') {
-        lines.push(pad + k + ': ' + formatYamlScalar(v));
+        lines.push(pad + fk + ': ' + formatYamlScalar(v));
       } else if (Array.isArray(v)) {
         if (v.length === 0) {
-          lines.push(pad + k + ': []');
+          lines.push(pad + fk + ': []');
         } else if (isScalarArray(v) && v.length <= 16) {
-          lines.push(pad + k + ': ' + serializeFlowArray(v));
+          lines.push(pad + fk + ': ' + serializeFlowArray(v));
         } else {
-          lines.push(pad + k + ':');
+          lines.push(pad + fk + ':');
           var subOrder = childOrderFn ? childOrderFn(k) : null;
           for (var ai = 0; ai < v.length; ai++) {
             var item = v[ai];
@@ -247,17 +273,18 @@
                 continue;
               }
               var firstK = itemKeys[0];
+              var fFirstK = formatYamlKey(firstK);
               var firstV = item[firstK];
               if (firstV === null || typeof firstV !== 'object') {
-                lines.push(spaces(indent + 2) + '- ' + firstK + ': ' + formatYamlScalar(firstV));
+                lines.push(spaces(indent + 2) + '- ' + fFirstK + ': ' + formatYamlScalar(firstV));
               } else if (Array.isArray(firstV) && firstV.length === 0) {
-                lines.push(spaces(indent + 2) + '- ' + firstK + ': []');
+                lines.push(spaces(indent + 2) + '- ' + fFirstK + ': []');
               } else if (Array.isArray(firstV) && isScalarArray(firstV)) {
-                lines.push(spaces(indent + 2) + '- ' + firstK + ': ' + serializeFlowArray(firstV));
+                lines.push(spaces(indent + 2) + '- ' + fFirstK + ': ' + serializeFlowArray(firstV));
               } else if (isSimpleFlatObject(firstV)) {
-                lines.push(spaces(indent + 2) + '- ' + firstK + ': ' + serializeFlowObject(firstV, null));
+                lines.push(spaces(indent + 2) + '- ' + fFirstK + ': ' + serializeFlowObject(firstV, null));
               } else {
-                lines.push(spaces(indent + 2) + '- ' + firstK + ':');
+                lines.push(spaces(indent + 2) + '- ' + fFirstK + ':');
                 lines = lines.concat(emitValueBlock(firstV, indent + 6, firstK));
               }
               var restObj = {};
@@ -271,11 +298,11 @@
           }
         }
       } else if (k === 'grid' && isSimpleFlatObject(v)) {
-        lines.push(pad + k + ': ' + serializeFlowObject(v, ['cols', 'rows']));
+        lines.push(pad + fk + ': ' + serializeFlowObject(v, ['cols', 'rows']));
       } else if (Object.keys(v).length === 0) {
-        lines.push(pad + k + ': {}');
+        lines.push(pad + fk + ': {}');
       } else {
-        lines.push(pad + k + ':');
+        lines.push(pad + fk + ':');
         var nestedOrder = childOrderFn ? childOrderFn(k) : null;
         lines = lines.concat(emitMapping(v, indent + 2, nestedOrder, childOrderFn));
       }
@@ -453,6 +480,7 @@
     /* STRICTLY VOLATILE, CLOSURE-PRIVATE Trace Photo state (never persisted/exported!) */
     var traceState = {
       dataUrl: '',
+      blobUrl: '',
       opacity: 0.35,
       scale: 100,
       offsetX: 0,
@@ -460,7 +488,44 @@
     };
     var tracePanelOpen = false;
 
+    function revokeTraceBlob() {
+      if (traceState.blobUrl) {
+        try {
+          if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+            URL.revokeObjectURL(traceState.blobUrl);
+          }
+        } catch (err) {
+          /* ignore revoke failures */
+        }
+        traceState.blobUrl = '';
+      }
+    }
+
+    function isValidTraceDataUrl(url) {
+      if (typeof url !== 'string' || !url.length || url.length > 22 * 1024 * 1024) {
+        return false;
+      }
+      return TRACE_DATA_URL_RE.test(url);
+    }
+
+    function isAllowedTraceSrc(src) {
+      if (typeof src !== 'string' || !src.length) return false;
+      if (traceState.blobUrl && src === traceState.blobUrl && src.indexOf('blob:') === 0) {
+        return true;
+      }
+      return isValidTraceDataUrl(src);
+    }
+
+    function clampTraceOpacity(val) {
+      var n = Number(val);
+      if (isNaN(n) || !isFinite(n)) return 0.35;
+      if (n < 0) return 0;
+      if (n > 0.8) return 0.8;
+      return Math.round(n * 100) / 100;
+    }
+
     function resetTraceState() {
+      revokeTraceBlob();
       traceState.dataUrl = '';
       traceState.opacity = 0.35;
       traceState.scale = 100;
@@ -917,11 +982,23 @@
       }
       try {
         var parsed = SM.Panels.parseSimplePanelText(text);
-        if (!parsed || typeof parsed !== 'object') {
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           return { ok: false, error: 'Blueprint must be a YAML/JSON object.' };
         }
+        var clean = stripInternalKeys(parsed);
+        if (typeof SM.Panels.validatePanel === 'function') {
+          var valRep = SM.Panels.validatePanel(clean, null);
+          if (!valRep.valid) {
+            var firstErr = (valRep.errors && valRep.errors[0] && valRep.errors[0].message)
+              ? valRep.errors[0].message
+              : ('Validation failed (' + valRep.errors.length + ' error(s)).');
+            setStatus('Import rejected: ' + firstErr, 'warn');
+            render();
+            return { ok: false, error: firstErr, validation: valRep };
+          }
+        }
         pushHistory();
-        workingPanel = stripInternalKeys(parsed);
+        workingPanel = clean;
         selectedSectionPath = [0];
         selectedControlIdx = -1;
         importOpen = false;
@@ -1011,7 +1088,11 @@
             document.body.removeChild(a);
           }
           if (typeof URL.revokeObjectURL === 'function') {
-            URL.revokeObjectURL(url);
+            if (typeof setTimeout === 'function') {
+              setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+            } else {
+              URL.revokeObjectURL(url);
+            }
           }
           setStatus('Downloaded ' + filename, 'ok');
         }
@@ -1022,51 +1103,103 @@
       return yaml;
     }
 
-    function copyYamlToClipboard() {
-      var yaml = exportYaml();
+    function fallbackCopyText(text) {
       try {
-        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          navigator.clipboard.writeText(yaml);
-          setStatus('Copied canonical .panel.yaml to clipboard.', 'ok');
-        } else {
-          setStatus('YAML generated — use Export .panel.yaml or copy from preview.', 'info');
+        if (typeof document !== 'undefined' && document && document.body &&
+            typeof document.createElement === 'function' &&
+            typeof document.execCommand === 'function') {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', 'readonly');
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          if (typeof ta.select === 'function') ta.select();
+          var ok = Boolean(document.execCommand('copy'));
+          document.body.removeChild(ta);
+          return ok;
         }
       } catch (err) {
-        setStatus('Clipboard unavailable — use Export .panel.yaml.', 'warn');
+        return false;
       }
-      render();
+      return false;
+    }
+
+    function writeClipboardText(text, onDone) {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+          var p = navigator.clipboard.writeText(text);
+          if (p && typeof p.then === 'function') {
+            p.then(
+              function () { onDone(true); },
+              function () { onDone(fallbackCopyText(text)); }
+            );
+            return;
+          }
+          onDone(true);
+          return;
+        } catch (err) {
+          onDone(fallbackCopyText(text));
+          return;
+        }
+      }
+      onDone(fallbackCopyText(text));
+    }
+
+    function copyYamlToClipboard() {
+      var yaml = exportYaml();
+      writeClipboardText(yaml, function (ok) {
+        setStatus(ok ? 'Copied canonical .panel.yaml to clipboard.' : 'Clipboard unavailable — use Export .panel.yaml.', ok ? 'ok' : 'warn');
+        render();
+      });
       return yaml;
     }
 
+    /** Copy the panel YAML and say where it goes. The app stays offline, so it never opens GitHub itself. */
+    function shareToGithub() {
+      writeClipboardText(exportYaml(), function (copied) {
+        setStatus(
+          (copied ? 'Panel YAML copied. ' : 'Export .panel.yaml first. ') +
+            'On GitHub: New issue \u2192 Submit a synth you built, then paste.',
+          copied ? 'ok' : 'info'
+        );
+        render();
+      });
+    }
+
     function renderTraceOverlayHtml() {
-      if (!traceState.dataUrl) return '';
-      var style =
-        'position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:2;' +
-        'opacity:' + traceState.opacity + ';' +
-        'background-image:url(' + esc(traceState.dataUrl) + ');' +
-        'background-repeat:no-repeat;background-position:calc(50% + ' + traceState.offsetX + 'px) calc(50% + ' + traceState.offsetY + 'px);' +
-        'background-size:' + traceState.scale + '% auto;';
-      return '<div class="sm-pe-trace-layer" data-sm-pe-trace-overlay="1" aria-hidden="true" style="' + style + '"></div>';
+      if (!isAllowedTraceSrc(traceState.dataUrl)) return '';
+      var op = clampTraceOpacity(traceState.opacity);
+      var sc = clampInt(traceState.scale, 50, 200);
+      var ox = clampInt(traceState.offsetX, -2000, 2000);
+      var oy = clampInt(traceState.offsetY, -2000, 2000);
+      var imgStyle =
+        'position:absolute;top:50%;left:50%;width:' + sc + '%;height:auto;max-width:none;' +
+        'transform:translate(calc(-50% + ' + ox + 'px),calc(-50% + ' + oy + 'px));' +
+        'pointer-events:none;user-select:none;';
+      return '<div class="sm-pe-trace-layer" data-sm-pe-trace-overlay="1" aria-hidden="true" style="opacity:' + op + ';">' +
+        '<img alt="" src="' + esc(traceState.dataUrl) + '" style="' + imgStyle + '" />' +
+        '</div>';
     }
 
     function renderSectionCanvasHtml(sec, path, flatIdx) {
       var secKey = path.join('.');
       var isSecSel = path.join('.') === selectedSectionPath.join('.');
       var isTabGroup = (sec.type || 'section') === 'tab_group';
-      var cols = (sec.grid && sec.grid.cols) || 4;
-      var rows = (sec.grid && sec.grid.rows) || 1;
+      var cols = clampInt((sec.grid && sec.grid.cols) || 4, 1, 24);
+      var rows = clampInt((sec.grid && sec.grid.rows) || 1, 1, 24);
       var controls = Array.isArray(sec.controls) ? sec.controls : [];
 
       var headHtml =
         '<div class="sm-pe-sec-head">' +
-          '<button type="button" class="sm-pe-sec-sel-btn' + (isSecSel ? ' is-selected' : '') + '" data-sm-pe-sel-sec="' + esc(secKey) + '">' +
+          '<button type="button" class="sm-btn sm-btn-ghost sm-pe-sec-sel-btn' + (isSecSel ? ' is-active' : '') + '" data-sm-pe-sel-sec="' + esc(secKey) + '">' +
             esc(sec.title || sec.id || ('Section ' + (flatIdx + 1))) +
             ' <span class="sm-mono">(' + (isTabGroup ? 'tab_group' : (cols + '×' + rows)) + ')</span>' +
           '</button>' +
         '</div>';
 
       if (isTabGroup) {
-        return '<div class="sm-pe-sec sm-pe-sec-tabgroup' + (isSecSel ? ' is-selected' : '') + '">' + headHtml +
+        return '<div class="sm-pe-sec sm-pe-sec-tabgroup' + (isSecSel ? ' is-selected' : '') + '" style="grid-column:span ' + clampInt(sec.colSpan || 4, 1, 12) + ';">' + headHtml +
           '<div class="sm-pe-tabgroup-note">Tab group (' + ((sec.tabs && sec.tabs.length) || 0) + ' tabs) — edit child sections below.</div></div>';
       }
 
@@ -1078,15 +1211,15 @@
       for (var ci = 0; ci < controls.length; ci++) {
         var c = controls[ci];
         if (!c) continue;
-        var cw = c.colSpan || 1;
-        var ch = c.rowSpan || 1;
+        var cw = clampInt(c.colSpan || 1, 1, 24);
+        var ch = clampInt(c.rowSpan || 1, 1, 24);
         var posStyle = '';
-        if (typeof c.col === 'number' && typeof c.row === 'number') {
-          posStyle = 'grid-column:' + c.col + ' / span ' + cw + ';grid-row:' + c.row + ' / span ' + ch + ';';
+        if (typeof c.col === 'number' && isFinite(c.col) && typeof c.row === 'number' && isFinite(c.row)) {
+          posStyle = 'grid-column:' + clampInt(c.col, 1, 24) + ' / span ' + cw + ';grid-row:' + clampInt(c.row, 1, 24) + ' / span ' + ch + ';';
         }
         var isCtrlSel = isSecSel && selectedControlIdx === ci;
         cellsHtml +=
-          '<button type="button" draggable="true" class="sm-pe-ctrl-tile' + (isCtrlSel ? ' is-selected' : '') + '" ' +
+          '<button type="button" draggable="true" class="sm-btn sm-pe-ctrl-tile' + (isCtrlSel ? ' is-active' : '') + '" ' +
             'style="' + posStyle + '" ' +
             'data-sm-pe-ctrl="' + esc(secKey + ':' + ci) + '" ' +
             'data-sm-pe-drag-ctrl="' + esc(secKey + ':' + ci) + '">' +
@@ -1158,9 +1291,9 @@
         html += '<div class="sm-pe-insp-title">Control Inspector</div>';
         html += '<label class="sm-pe-field"><span>Type</span><select class="sm-select" data-sm-pe-c-field="type">' + typeOpts + '</select></label>';
         html += '<label class="sm-pe-field"><span>Style</span><select class="sm-select" data-sm-pe-c-field="style">' + styleOpts + '</select></label>';
-        html += '<label class="sm-pe-field"><span>Label</span><input type="text" class="sm-input" data-sm-pe-c-field="label" value="' + esc(ctrl.label || '') + '" /></label>';
-        html += '<label class="sm-pe-field"><span>Sub-Label</span><input type="text" class="sm-input" data-sm-pe-c-field="subLabel" value="' + esc(ctrl.subLabel || '') + '" /></label>';
-        html += '<label class="sm-pe-field"><span>Search Param</span><input type="search" class="sm-input" data-sm-pe-param-search="1" value="' + esc(paramSearch) + '" placeholder="Filter params…" /></label>';
+        html += '<label class="sm-pe-field"><span>Label</span><input type="text" class="sm-text-input" data-sm-pe-c-field="label" value="' + esc(ctrl.label || '') + '" /></label>';
+        html += '<label class="sm-pe-field"><span>Sub-Label</span><input type="text" class="sm-text-input" data-sm-pe-c-field="subLabel" value="' + esc(ctrl.subLabel || '') + '" /></label>';
+        html += '<label class="sm-pe-field"><span>Search Param</span><input type="search" class="sm-text-input" data-sm-pe-param-search="1" value="' + esc(paramSearch) + '" placeholder="Filter params…" /></label>';
         html += '<label class="sm-pe-field"><span>Param</span><select class="sm-select" data-sm-pe-c-field="param">' + paramOpts + '</select></label>';
 
         if (ctrl.type === 'wheel' && (ctrl.style === 'xy_pad' || ctrl.style === 'joystick')) {
@@ -1170,18 +1303,18 @@
             yOpts += '<option value="' + esc(yp.id) + '"' + (yp.id === ctrl.paramY ? ' selected' : '') + '>' + esc(yp.id) + '</option>';
           }
           html += '<label class="sm-pe-field"><span>Param Y</span><select class="sm-select" data-sm-pe-c-field="paramY">' + yOpts + '</select></label>';
-          html += '<label class="sm-pe-field"><span>Spring Return</span><input type="checkbox" data-sm-pe-c-bool="springReturn"' + (ctrl.springReturn ? ' checked' : '') + ' /></label>';
+          html += '<label class="sm-pe-field"><span>Spring Return</span><input type="checkbox" class="sm-check-box" data-sm-pe-c-bool="springReturn"' + (ctrl.springReturn ? ' checked' : '') + ' /></label>';
         }
         if (ctrl.type === 'display') {
           var dRoles = DISPLAY_PARAM_ROLES[ctrl.style] || ['line1', 'line2'];
           var curParams = ctrl.params || {};
           for (var dri = 0; dri < dRoles.length; dri++) {
             var rName = dRoles[dri];
-            html += '<label class="sm-pe-field"><span>params.' + esc(rName) + '</span><input type="text" class="sm-input sm-mono" data-sm-pe-c-param-role="' + esc(rName) + '" value="' + esc(curParams[rName] || '') + '" /></label>';
+            html += '<label class="sm-pe-field"><span>params.' + esc(rName) + '</span><input type="text" class="sm-text-input sm-mono" data-sm-pe-c-param-role="' + esc(rName) + '" value="' + esc(curParams[rName] || '') + '" /></label>';
           }
         }
         if (ctrl.type === 'silkscreen_label' || ctrl.type === 'signal_arrow') {
-          html += '<label class="sm-pe-field"><span>Text</span><input type="text" class="sm-input" data-sm-pe-c-field="text" value="' + esc(ctrl.text || '') + '" /></label>';
+          html += '<label class="sm-pe-field"><span>Text</span><input type="text" class="sm-text-input" data-sm-pe-c-field="text" value="' + esc(ctrl.text || '') + '" /></label>';
         }
         if (ctrl.type === 'button' || ctrl.type === 'led_indicator') {
           var lcOpts = '';
@@ -1193,17 +1326,17 @@
         }
 
         html += '<div class="sm-pe-row-2">';
-        html += '<label class="sm-pe-field"><span>Col</span><input type="number" min="1" max="24" class="sm-input" data-sm-pe-c-num="col" value="' + esc(ctrl.col || 1) + '" /></label>';
-        html += '<label class="sm-pe-field"><span>Row</span><input type="number" min="1" max="24" class="sm-input" data-sm-pe-c-num="row" value="' + esc(ctrl.row || 1) + '" /></label>';
-        html += '<label class="sm-pe-field"><span>ColSpan</span><input type="number" min="1" max="24" class="sm-input" data-sm-pe-c-num="colSpan" value="' + esc(ctrl.colSpan || 1) + '" /></label>';
-        html += '<label class="sm-pe-field"><span>RowSpan</span><input type="number" min="1" max="24" class="sm-input" data-sm-pe-c-num="rowSpan" value="' + esc(ctrl.rowSpan || 1) + '" /></label>';
+        html += '<label class="sm-pe-field"><span>Col</span><input type="number" min="1" max="24" class="sm-text-input" data-sm-pe-c-num="col" value="' + esc(ctrl.col || 1) + '" /></label>';
+        html += '<label class="sm-pe-field"><span>Row</span><input type="number" min="1" max="24" class="sm-text-input" data-sm-pe-c-num="row" value="' + esc(ctrl.row || 1) + '" /></label>';
+        html += '<label class="sm-pe-field"><span>ColSpan</span><input type="number" min="1" max="24" class="sm-text-input" data-sm-pe-c-num="colSpan" value="' + esc(ctrl.colSpan || 1) + '" /></label>';
+        html += '<label class="sm-pe-field"><span>RowSpan</span><input type="number" min="1" max="24" class="sm-text-input" data-sm-pe-c-num="rowSpan" value="' + esc(ctrl.rowSpan || 1) + '" /></label>';
         html += '</div>';
 
         html += '<div class="sm-pe-nudge-pad" role="group" aria-label="Nudge control">';
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-nudge="left" aria-label="Nudge Left">&#8592;</button>';
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-nudge="up" aria-label="Nudge Up">&#8593;</button>';
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-nudge="down" aria-label="Nudge Down">&#8595;</button>';
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-nudge="right" aria-label="Nudge Right">&#8594;</button>';
+        html += '<button type="button" class="sm-btn sm-btn-icon" data-sm-pe-nudge="left" aria-label="Nudge Left">' + Dom.iconSvg('arrow-left') + '</button>';
+        html += '<button type="button" class="sm-btn sm-btn-icon" data-sm-pe-nudge="up" aria-label="Nudge Up">' + Dom.iconSvg('arrow-up') + '</button>';
+        html += '<button type="button" class="sm-btn sm-btn-icon" data-sm-pe-nudge="down" aria-label="Nudge Down">' + Dom.iconSvg('arrow-down') + '</button>';
+        html += '<button type="button" class="sm-btn sm-btn-icon" data-sm-pe-nudge="right" aria-label="Nudge Right">' + Dom.iconSvg('arrow-right') + '</button>';
         html += '</div>';
 
         html += '<div class="sm-pe-actions">';
@@ -1212,12 +1345,12 @@
             storeRef.isLearnMode() &&
             typeof storeRef.getLearnTargetParamId === 'function' &&
             storeRef.getLearnTargetParamId() === ctrl.param;
-          html += '<button type="button" class="sm-btn sm-btn-sm' + (isArmedParam ? ' sm-btn-primary' : '') + '" data-sm-pe-learn-param="' + esc(ctrl.param) + '">' +
+          html += '<button type="button" class="sm-btn' + (isArmedParam ? ' sm-btn-primary' : '') + '" data-sm-pe-learn-param="' + esc(ctrl.param) + '">' +
             (isArmedParam ? 'Listening…' : 'Learn Knob') +
             '</button>';
         }
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-dup-ctrl="1">Duplicate</button>';
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-del-ctrl="1">Delete</button>';
+        html += '<button type="button" class="sm-btn" data-sm-pe-dup-ctrl="1">Duplicate</button>';
+        html += '<button type="button" class="sm-btn" data-sm-pe-del-ctrl="1">Delete</button>';
         html += '</div>';
         html += '</div>';
       }
@@ -1225,7 +1358,7 @@
       /* Section Inspector */
       html += '<div class="sm-pe-insp-group">';
       html += '<div class="sm-pe-insp-title">' + (isTabGroup ? 'Tab Group Inspector' : 'Section Inspector') + '</div>';
-      html += '<label class="sm-pe-field"><span>Title</span><input type="text" class="sm-input" data-sm-pe-s-field="title" value="' + esc(sec.title || '') + '" /></label>';
+      html += '<label class="sm-pe-field"><span>Title</span><input type="text" class="sm-text-input" data-sm-pe-s-field="title" value="' + esc(sec.title || '') + '" /></label>';
       var accOpts = '';
       var accs = ['tone', 'mod', 'space', 'neutral'];
       for (var ai = 0; ai < accs.length; ai++) {
@@ -1233,25 +1366,25 @@
       }
       html += '<label class="sm-pe-field"><span>Accent</span><select class="sm-select" data-sm-pe-s-field="accent">' + accOpts + '</select></label>';
       html += '<div class="sm-pe-row-2">';
-      html += '<label class="sm-pe-field"><span>ColSpan</span><input type="number" min="1" max="24" class="sm-input" data-sm-pe-s-num="colSpan" value="' + esc(sec.colSpan || 4) + '" /></label>';
-      html += '<label class="sm-pe-field"><span>RowSpan</span><input type="number" min="1" max="12" class="sm-input" data-sm-pe-s-num="rowSpan" value="' + esc(sec.rowSpan || 1) + '" /></label>';
+      html += '<label class="sm-pe-field"><span>ColSpan</span><input type="number" min="1" max="24" class="sm-text-input" data-sm-pe-s-num="colSpan" value="' + esc(sec.colSpan || 4) + '" /></label>';
+      html += '<label class="sm-pe-field"><span>RowSpan</span><input type="number" min="1" max="12" class="sm-text-input" data-sm-pe-s-num="rowSpan" value="' + esc(sec.rowSpan || 1) + '" /></label>';
       if (!isTabGroup) {
-        html += '<label class="sm-pe-field"><span>Grid Cols</span><input type="number" min="1" max="24" class="sm-input" data-sm-pe-s-num="gridCols" value="' + esc((sec.grid && sec.grid.cols) || 4) + '" /></label>';
-        html += '<label class="sm-pe-field"><span>Grid Rows</span><input type="number" min="1" max="24" class="sm-input" data-sm-pe-s-num="gridRows" value="' + esc((sec.grid && sec.grid.rows) || 1) + '" /></label>';
+        html += '<label class="sm-pe-field"><span>Grid Cols</span><input type="number" min="1" max="24" class="sm-text-input" data-sm-pe-s-num="gridCols" value="' + esc((sec.grid && sec.grid.cols) || 4) + '" /></label>';
+        html += '<label class="sm-pe-field"><span>Grid Rows</span><input type="number" min="1" max="24" class="sm-text-input" data-sm-pe-s-num="gridRows" value="' + esc((sec.grid && sec.grid.rows) || 1) + '" /></label>';
       }
       html += '</div>';
-      html += '<label class="sm-pe-field"><span>Collapsible</span><input type="checkbox" data-sm-pe-s-bool="collapsible"' + (sec.collapsible ? ' checked' : '') + ' /></label>';
+      html += '<label class="sm-pe-field"><span>Collapsible</span><input type="checkbox" class="sm-check-box" data-sm-pe-s-bool="collapsible"' + (sec.collapsible ? ' checked' : '') + ' /></label>';
       html += '<div class="sm-pe-actions">';
       if (selectedSectionPath.length === 1) {
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-move-sec="-1">Move &#8592;</button>';
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-move-sec="1">Move &#8594;</button>';
+        html += '<button type="button" class="sm-btn" data-sm-pe-move-sec="-1">Move Left</button>';
+        html += '<button type="button" class="sm-btn" data-sm-pe-move-sec="1">Move Right</button>';
       }
       if (isTabGroup) {
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-add-tab="1">+ Add Tab</button>';
+        html += '<button type="button" class="sm-btn" data-sm-pe-add-tab="1">+ Add Tab</button>';
       } else {
-        html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-quick-add="knob">+ Add Control</button>';
+        html += '<button type="button" class="sm-btn" data-sm-pe-quick-add="knob">+ Add Control</button>';
       }
-      html += '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-del-sec="1">Delete Section</button>';
+      html += '<button type="button" class="sm-btn" data-sm-pe-del-sec="1">Delete Section</button>';
       html += '</div>';
       html += '</div>';
 
@@ -1276,7 +1409,7 @@
       var paletteHtml = '';
       for (var p = 0; p < PALETTE_TYPES.length; p++) {
         var pt = PALETTE_TYPES[p];
-        paletteHtml += '<button type="button" draggable="true" class="sm-pe-palette-chip" data-sm-pe-palette="' + esc(pt.type) + '" title="Drag onto empty cell or tap to add">' + esc(pt.label) + '</button>';
+        paletteHtml += '<button type="button" draggable="true" class="sm-btn sm-pe-palette-chip" data-sm-pe-palette="' + esc(pt.type) + '" title="Drag onto empty cell or tap to add">' + esc(pt.label) + '</button>';
       }
 
       var flat = collectSectionsFlat(workingPanel);
@@ -1290,12 +1423,12 @@
         traceDrawerHtml =
           '<div class="sm-pe-trace-drawer" data-sm-pe-trace-drawer="1">' +
             '<span class="sm-pe-insp-title">Trace Photo (Volatile Memory Only — Never Saved)</span>' +
-            '<input type="file" accept="image/*" data-sm-pe-trace-file="1" />' +
+            '<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-sm-pe-trace-file="1" />' +
             '<label>Opacity <input type="range" min="0" max="80" value="' + Math.round(traceState.opacity * 100) + '" data-sm-pe-trace-opacity="1" /></label>' +
             '<label>Scale <input type="range" min="50" max="200" value="' + traceState.scale + '" data-sm-pe-trace-scale="1" /></label>' +
-            '<label>X <input type="number" class="sm-input" style="width:68px;" value="' + traceState.offsetX + '" data-sm-pe-trace-x="1" /></label>' +
-            '<label>Y <input type="number" class="sm-input" style="width:68px;" value="' + traceState.offsetY + '" data-sm-pe-trace-y="1" /></label>' +
-            '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-trace-clear="1">Clear Trace</button>' +
+            '<label>X <input type="number" class="sm-text-input" style="width:68px;" value="' + traceState.offsetX + '" data-sm-pe-trace-x="1" /></label>' +
+            '<label>Y <input type="number" class="sm-text-input" style="width:68px;" value="' + traceState.offsetY + '" data-sm-pe-trace-y="1" /></label>' +
+            '<button type="button" class="sm-btn" data-sm-pe-trace-clear="1">Clear Trace</button>' +
           '</div>';
       }
 
@@ -1303,10 +1436,10 @@
       if (importOpen) {
         importDrawerHtml =
           '<div class="sm-pe-import-drawer">' +
-            '<textarea class="sm-input" data-sm-pe-import-text="1" style="width:100%;min-height:140px;font-family:var(--sm-font-mono);" placeholder="Paste .panel.yaml or .panel.json…">' + esc(importText) + '</textarea>' +
+            '<textarea class="sm-text-input" data-sm-pe-import-text="1" style="width:100%;min-height:140px;font-family:var(--sm-font-mono);" placeholder="Paste .panel.yaml or .panel.json…">' + esc(importText) + '</textarea>' +
             '<div class="sm-pe-actions">' +
-              '<button type="button" class="sm-btn sm-btn-sm sm-btn-primary" data-sm-pe-import-apply="1">Load Blueprint</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-import-close="1">Close</button>' +
+              '<button type="button" class="sm-btn sm-btn-primary" data-sm-pe-import-apply="1">Load Blueprint</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-import-close="1">Close</button>' +
             '</div>' +
           '</div>';
       }
@@ -1315,12 +1448,12 @@
         '<div class="sm-pe-shell" data-sm-panel-editor="1" data-theme="' + esc(activeSkin) + '">' +
           '<div class="sm-pe-toolbar" role="toolbar" aria-label="Panel Editor Toolbar">' +
             '<div class="sm-pe-tb-group">' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="blank">+ Blank Panel</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="dup_panel">Duplicate</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="import_toggle">Import YAML</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="add_section">+ Section</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="undo"' + (undoStack.length ? '' : ' disabled') + '>Undo (' + undoStack.length + ')</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="redo"' + (redoStack.length ? '' : ' disabled') + '>Redo</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="blank">+ Blank Panel</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="dup_panel">Duplicate</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="import_toggle">Import YAML</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="add_section">+ Section</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="undo"' + (undoStack.length ? '' : ' disabled') + '>Undo (' + undoStack.length + ')</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="redo"' + (redoStack.length ? '' : ' disabled') + '>Redo</button>' +
             '</div>' +
             '<div class="sm-pe-tb-group">' +
               '<div class="sm-seg" role="group" aria-label="Viewport simulator">' +
@@ -1333,24 +1466,25 @@
                 '<option value="metal"' + (activeSkin === 'metal' ? ' selected' : '') + '>Metal</option>' +
                 '<option value="vector"' + (activeSkin === 'vector' ? ' selected' : '') + '>Vector</option>' +
               '</select>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="trace_toggle">Trace Photo</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="trace_toggle">Trace Photo</button>' +
             '</div>' +
             '<div class="sm-pe-tb-group">' +
-              '<span class="sm-pe-val-badge ' + (report.valid ? 'is-ok' : 'is-error') + '" data-sm-pe-val-badge="1">' +
+              '<span class="sm-status ' + (report.valid ? 'is-ok' : 'is-warn') + '" data-sm-pe-val-badge="1">' +
+                '<span class="sm-led" aria-hidden="true"></span>' +
                 (report.valid ? ('Valid · ' + report.coverage.mapped_params + '/' + report.coverage.total_params) : (report.errors.length + ' Error(s)')) +
               '</span>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="copy_yaml">Copy YAML</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="export_yaml">Export .panel.yaml</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="copy_yaml">Copy YAML</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="export_yaml">Export .panel.yaml</button>' +
               (storeRef && typeof storeRef.applyControllerMapToHub === 'function'
-                ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="apply_controller_map">Apply Map to Hub</button>'
+                ? '<button type="button" class="sm-btn" data-sm-pe-action="apply_controller_map">Apply Map to Hub</button>'
                 : '') +
               (storeRef && typeof storeRef.exportControllerMapYaml === 'function'
-                ? '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="export_controller_map">Export .map.yaml</button>'
+                ? '<button type="button" class="sm-btn" data-sm-pe-action="export_controller_map">Export .map.yaml</button>'
                 : '') +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="share_github">Share to GitHub</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="reset">Reset to Official</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-sm-pe-action="cancel">Cancel</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm sm-btn-primary" data-sm-pe-action="save">Save &amp; Done</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="share_github">Share to GitHub</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="reset">Reset to Official</button>' +
+              '<button type="button" class="sm-btn" data-sm-pe-action="cancel">Cancel</button>' +
+              '<button type="button" class="sm-btn sm-btn-primary" data-sm-pe-action="save">Save &amp; Done</button>' +
             '</div>' +
           '</div>' +
           (statusMsg ? ('<div class="sm-pe-status is-' + esc(statusKind) + '">' + esc(statusMsg) + '</div>') : '') +
@@ -1421,8 +1555,7 @@
               render();
             }
           } else if (act === 'share_github') {
-            setStatus('Export .panel.yaml or Copy YAML, then paste it into the Panel Submission Issue Form in GitHub.', 'info');
-            render();
+            shareToGithub();
           } else if (act === 'reset') resetToOfficial();
           else if (act === 'cancel') {
             if (typeof o.onExit === 'function') o.onExit();
@@ -1638,8 +1771,19 @@
       var searchEl = containerEl.querySelector('[data-sm-pe-param-search]');
       if (searchEl) {
         searchEl.addEventListener('input', function () {
+          var selStart = typeof this.selectionStart === 'number' ? this.selectionStart : null;
+          var selEnd = typeof this.selectionEnd === 'number' ? this.selectionEnd : null;
           paramSearch = this.value;
           render();
+          var nextSearchEl = containerEl && containerEl.querySelector('[data-sm-pe-param-search]');
+          if (nextSearchEl && typeof nextSearchEl.focus === 'function') {
+            nextSearchEl.focus();
+            if (selStart !== null && typeof nextSearchEl.setSelectionRange === 'function') {
+              try {
+                nextSearchEl.setSelectionRange(selStart, selEnd !== null ? selEnd : selStart);
+              } catch (selErr) { /* ignore non-selectable input types */ }
+            }
+          }
         });
       }
 
@@ -1721,10 +1865,36 @@
       if (tFile) {
         tFile.addEventListener('change', function () {
           var file = this.files && this.files[0];
-          if (file && typeof FileReader === 'function') {
+          if (!file) return;
+          var mime = String(file.type || '').toLowerCase();
+          if (!Object.prototype.hasOwnProperty.call(ALLOWED_TRACE_MIMES, mime)) {
+            setStatus('Trace photo rejected: only PNG, JPEG, WebP, or GIF images are allowed (SVG is blocked).', 'warn');
+            render();
+            return;
+          }
+          if (typeof file.size === 'number' && file.size > MAX_TRACE_BYTES) {
+            setStatus('Trace photo rejected: image exceeds 15 MB size limit.', 'warn');
+            render();
+            return;
+          }
+          if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+            revokeTraceBlob();
+            traceState.blobUrl = URL.createObjectURL(file);
+            traceState.dataUrl = traceState.blobUrl;
+            setStatus('Loaded trace photo (volatile memory only).', 'ok');
+            render();
+          } else if (typeof FileReader === 'function') {
             var reader = new FileReader();
             reader.onload = function () {
-              traceState.dataUrl = String(reader.result || '');
+              var res = String(reader.result || '');
+              if (!isValidTraceDataUrl(res)) {
+                setStatus('Trace photo rejected: unsupported image encoding.', 'warn');
+                render();
+                return;
+              }
+              revokeTraceBlob();
+              traceState.dataUrl = res;
+              setStatus('Loaded trace photo (volatile memory only).', 'ok');
               render();
             };
             reader.readAsDataURL(file);
@@ -1747,12 +1917,13 @@
         });
       }
       var tX = containerEl.querySelector('[data-sm-pe-trace-x]');
-      if (tX) tX.addEventListener('change', function () { traceState.offsetX = parseInt(this.value, 10) || 0; render(); });
+      if (tX) tX.addEventListener('change', function () { traceState.offsetX = clampInt(parseInt(this.value, 10) || 0, -2000, 2000); render(); });
       var tY = containerEl.querySelector('[data-sm-pe-trace-y]');
-      if (tY) tY.addEventListener('change', function () { traceState.offsetY = parseInt(this.value, 10) || 0; render(); });
+      if (tY) tY.addEventListener('change', function () { traceState.offsetY = clampInt(parseInt(this.value, 10) || 0, -2000, 2000); render(); });
       var tClr = containerEl.querySelector('[data-sm-pe-trace-clear]');
       if (tClr) {
         tClr.addEventListener('click', function () {
+          revokeTraceBlob();
           traceState.dataUrl = '';
           render();
         });
@@ -1828,14 +1999,28 @@
       setViewport: function (vp) { viewportMode = vp || 'desktop'; render(); },
       setPreviewSkin: function (sk) { previewSkin = sk || ''; render(); },
       setTracePhoto: function (dataUrl, opts) {
-        traceState.dataUrl = String(dataUrl || '');
-        if (opts && typeof opts.opacity === 'number') traceState.opacity = opts.opacity;
-        if (opts && typeof opts.scale === 'number') traceState.scale = opts.scale;
-        if (opts && typeof opts.offsetX === 'number') traceState.offsetX = opts.offsetX;
-        if (opts && typeof opts.offsetY === 'number') traceState.offsetY = opts.offsetY;
+        var raw = String(dataUrl || '');
+        if (!raw) {
+          revokeTraceBlob();
+          traceState.dataUrl = '';
+          render();
+          return true;
+        }
+        if (!isValidTraceDataUrl(raw)) {
+          setStatus('Trace photo rejected: only raster PNG/JPEG/WebP/GIF base64 data URLs are allowed.', 'warn');
+          render();
+          return false;
+        }
+        revokeTraceBlob();
+        traceState.dataUrl = raw;
+        if (opts && typeof opts.opacity === 'number') traceState.opacity = clampTraceOpacity(opts.opacity);
+        if (opts && typeof opts.scale === 'number') traceState.scale = clampInt(opts.scale, 50, 200);
+        if (opts && typeof opts.offsetX === 'number') traceState.offsetX = clampInt(opts.offsetX, -2000, 2000);
+        if (opts && typeof opts.offsetY === 'number') traceState.offsetY = clampInt(opts.offsetY, -2000, 2000);
         render();
+        return true;
       },
-      clearTracePhoto: function () { traceState.dataUrl = ''; render(); },
+      clearTracePhoto: function () { revokeTraceBlob(); traceState.dataUrl = ''; render(); },
       getTraceState: function () { return { hasImage: Boolean(traceState.dataUrl), opacity: traceState.opacity, scale: traceState.scale, offsetX: traceState.offsetX, offsetY: traceState.offsetY }; }
     };
   }

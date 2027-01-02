@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,18 +20,27 @@ use patchscreen_core::wire::{
     AutomationSlot, BinaryFrame, BinaryFrameType, ClientKind, InstrumentSummary, RecallPartState,
     SubscribeParts, TransportSource, WireEnvelope, WireMessage,
 };
-use tungstenite::protocol::WebSocket;
+use tungstenite::protocol::{WebSocket, WebSocketConfig};
 use tungstenite::Message;
 
-use crate::params::FIXED_MACROS;
+use crate::params::{FIXED_MACROS, SLOT_COUNT};
 use crate::rt_queue::{
-    raw_to_normalized, AudioToWsEvent, SlotMappingTable, SlotTarget, WsToAudioEvent,
+    raw_to_normalized, sanitize_unit_f32, AudioToWsEvent, SlotMappingTable, SlotTarget,
+    WsToAudioEvent,
 };
 use crate::state::{
     automation_map_from_schema, is_default_xl7_automation_map, BridgeChunkField, PluginChunkV1,
+    MAX_CHUNK_PARTS, MAX_CHUNK_PART_VALUES,
 };
 
 pub const DEFAULT_WS_URL: &str = "ws://127.0.0.1:48100/v1/ws";
+/// Maximum compiled schema HTTP response size accepted from a Hub (4 MiB).
+pub const MAX_SCHEMA_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum token file size accepted by `read_hub_token` (4 KiB).
+pub const MAX_TOKEN_FILE_BYTES: u64 = 4096;
+/// Minimum/maximum length of a Hub pairing token read from disk.
+pub const MIN_TOKEN_LEN: usize = 32;
+pub const MAX_TOKEN_LEN: usize = 256;
 
 /// Configuration for the background synchronous WS thread.
 #[derive(Debug, Clone)]
@@ -162,15 +171,120 @@ pub fn token_path_for_hub_url(local_token_path: &Path, ws_url: &str) -> Option<P
     }
 }
 
-/// Reads and trims the hub token file if present and readable.
-pub fn read_hub_token(path: &Path) -> Option<String> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    let trimmed = raw.trim().to_string();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed)
+#[cfg(unix)]
+const fn unix_o_nofollow() -> i32 {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))]
+    {
+        0x0100
     }
+    #[cfg(all(
+        target_os = "linux",
+        any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64"
+        )
+    ))]
+    {
+        0x8000
+    }
+    #[cfg(all(
+        target_os = "linux",
+        not(any(
+            target_arch = "aarch64",
+            target_arch = "arm",
+            target_arch = "powerpc",
+            target_arch = "powerpc64"
+        ))
+    ))]
+    {
+        0x20000
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        target_os = "linux"
+    )))]
+    {
+        0
+    }
+}
+
+/// Validates a Hub instrument ID before interpolating it into an HTTP request path.
+pub fn is_valid_inst_id(inst_id: &str) -> bool {
+    (1..=64).contains(&inst_id.len())
+        && !inst_id.contains("..")
+        && inst_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// Validates a Hub pairing token string before sending it in HTTP headers or WS auth.
+fn is_valid_token_chars(token: &str) -> bool {
+    !token.is_empty() && token.bytes().all(|b| (0x21..=0x7E).contains(&b))
+}
+
+/// Reads and trims the hub token file if present, rejecting symlinks, non-regular files,
+/// group/world-accessible Unix modes, oversized files, and malformed/control-character tokens.
+pub fn read_hub_token(path: &Path) -> Option<String> {
+    let sym_meta = std::fs::symlink_metadata(path).ok()?;
+    if sym_meta.file_type().is_symlink() || !sym_meta.file_type().is_file() {
+        return None;
+    }
+
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flag = unix_o_nofollow();
+        if flag != 0 {
+            opts.custom_flags(flag);
+        }
+    }
+
+    let file = opts.open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_TOKEN_FILE_BYTES {
+        return None;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if meta.dev() != sym_meta.dev() || meta.ino() != sym_meta.ino() {
+            return None;
+        }
+        let mode = meta.permissions().mode() & 0o777;
+        if (mode & 0o077) != 0 {
+            return None;
+        }
+    }
+
+    let mut raw = String::new();
+    file.take(MAX_TOKEN_FILE_BYTES + 1)
+        .read_to_string(&mut raw)
+        .ok()?;
+    if raw.len() as u64 > MAX_TOKEN_FILE_BYTES {
+        return None;
+    }
+    let trimmed = raw.trim();
+    if !(MIN_TOKEN_LEN..=MAX_TOKEN_LEN).contains(&trimmed.len()) || !is_valid_token_chars(trimmed) {
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 /// Owning handle for the single background WS `std::thread`. Signals shutdown and aborts any
@@ -238,46 +352,134 @@ impl Drop for WsThreadHandle {
 
 pub fn parse_ws_host_port(url: &str) -> Result<(String, u16), io::Error> {
     let trimmed = url.trim();
-    if trimmed.starts_with("wss://") {
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "ws_url must not be empty or contain whitespace/control characters",
+        ));
+    }
+    if trimmed.len() >= 6 && trimmed[..6].eq_ignore_ascii_case("wss://") {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
             "wss:// TLS URLs are not supported by patchscreen-bridge; use ws:// on localhost/LAN",
         ));
     }
-    let rest = trimmed
-        .strip_prefix("ws://")
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "ws_url must start with ws://"))?;
-    let host_port = rest
-        .split('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "missing host in ws_url"))?;
-    if let Some(bracket_end) = host_port.find(']') {
-        let host = host_port[..=bracket_end]
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_string();
-        let after = &host_port[bracket_end + 1..];
-        let port = if let Some(p_str) = after.strip_prefix(':') {
-            p_str
-                .parse::<u16>()
-                .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "invalid port in ws_url"))?
-        } else {
-            80
-        };
-        return Ok((host, port));
+    if trimmed.len() < 5 || !trimmed[..5].eq_ignore_ascii_case("ws://") {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "ws_url must start with ws://",
+        ));
     }
-    if let Some((h, p)) = host_port.rsplit_once(':') {
-        let host = h.trim().to_string();
-        if host.is_empty() {
-            return Err(io::Error::new(ErrorKind::InvalidInput, "empty host in ws_url"));
+    let rest = &trimmed[5..];
+    if rest.contains('@') || rest.contains('?') || rest.contains('#') || rest.contains('\\') {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "ws_url must not contain userinfo, query, fragment, or backslash",
+        ));
+    }
+    let (host_port, path_rest) = rest
+        .split_once('/')
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "ws_url must end with /v1/ws"))?;
+    if path_rest != "v1/ws" {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "ws_url path must be exactly /v1/ws",
+        ));
+    }
+    if host_port.is_empty() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "missing host in ws_url",
+        ));
+    }
+    if host_port.starts_with('[') {
+        let bracket_end = host_port
+            .find(']')
+            .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "unclosed IPv6 bracket in ws_url"))?;
+        let host_slice = &host_port[1..bracket_end];
+        if host_slice.is_empty() || host_slice.parse::<Ipv6Addr>().is_err() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "invalid IPv6 literal in ws_url",
+            ));
+        }
+        let after = &host_port[bracket_end + 1..];
+        let port = if after.is_empty() {
+            80
+        } else if let Some(p_str) = after.strip_prefix(':') {
+            if p_str.is_empty() || !p_str.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "invalid port in ws_url",
+                ));
+            }
+            let port = p_str
+                .parse::<u16>()
+                .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "invalid port in ws_url"))?;
+            if port == 0 {
+                return Err(io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "port must be non-zero in ws_url",
+                ));
+            }
+            port
+        } else {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "unexpected characters after IPv6 host in ws_url",
+            ));
+        };
+        return Ok((host_slice.to_string(), port));
+    }
+    if host_port.contains('[') || host_port.contains(']') {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "unexpected bracket in ws_url host",
+        ));
+    }
+    let (host_slice, port) = if let Some((h, p)) = host_port.rsplit_once(':') {
+        if h.is_empty() || h.contains(':') {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "invalid host in ws_url",
+            ));
+        }
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "invalid port in ws_url",
+            ));
         }
         let port = p
             .parse::<u16>()
             .map_err(|_| io::Error::new(ErrorKind::InvalidInput, "invalid port in ws_url"))?;
-        Ok((host, port))
+        if port == 0 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "port must be non-zero in ws_url",
+            ));
+        }
+        (h, port)
     } else {
-        Ok((host_port.to_string(), 80))
+        (host_port, 80)
+    };
+    if !host_slice
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "invalid host characters in ws_url",
+        ));
+    }
+    Ok((host_slice.to_string(), port))
+}
+
+fn format_host_header(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
     }
 }
 
@@ -288,20 +490,32 @@ fn resolve_socket_addr_fast(host: &str, port: u16, shutdown: &AtomicBool) -> io:
     if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(SocketAddr::new(ip, port));
     }
-    (host, port)
-        .to_socket_addrs()?
-        .next()
-        .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "could not resolve host"))
+    let require_loopback = is_loopback_host(host);
+    let mut addrs = (host, port).to_socket_addrs()?;
+    if require_loopback {
+        addrs
+            .find(|a| a.ip().is_loopback())
+            .ok_or_else(|| {
+                io::Error::new(
+                    ErrorKind::PermissionDenied,
+                    "loopback hostname did not resolve to a loopback IP",
+                )
+            })
+    } else {
+        addrs
+            .next()
+            .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "could not resolve host"))
+    }
 }
 
-fn connect_ws_sync(
-    ws_url: &str,
+fn connect_ws_at_addr(
+    host: &str,
+    port: u16,
+    addr: SocketAddr,
     io_poll_timeout: Duration,
     shutdown: &AtomicBool,
     active_stream: &Mutex<Option<TcpStream>>,
 ) -> io::Result<WebSocket<TcpStream>> {
-    let (host, port) = parse_ws_host_port(ws_url)?;
-    let addr = resolve_socket_addr_fast(&host, port, shutdown)?;
     if shutdown.load(Ordering::Acquire) {
         return Err(io::Error::new(ErrorKind::Interrupted, "bridge shutting down"));
     }
@@ -310,40 +524,39 @@ fn connect_ws_sync(
     stream.set_read_timeout(Some(io_poll_timeout))?;
     stream.set_write_timeout(Some(Duration::from_millis(200)))?;
     *active_stream.lock().unwrap_or_else(|e| e.into_inner()) = stream.try_clone().ok();
-    let (ws, _resp) = tungstenite::client::client(ws_url.trim(), stream).map_err(|e| {
-        *active_stream.lock().unwrap_or_else(|err| err.into_inner()) = None;
-        io::Error::other(e.to_string())
-    })?;
+    let canonical_url = format!("ws://{}/v1/ws", format_host_header(host, port));
+    let mut ws_cfg = WebSocketConfig::default();
+    ws_cfg.max_message_size = Some(MAX_SCHEMA_BYTES);
+    ws_cfg.max_frame_size = Some(2 * 1024 * 1024);
+    let (ws, _resp) =
+        tungstenite::client::client_with_config(canonical_url, stream, Some(ws_cfg)).map_err(
+            |e| {
+                *active_stream.lock().unwrap_or_else(|err| err.into_inner()) = None;
+                io::Error::other(e.to_string())
+            },
+        )?;
     Ok(ws)
 }
 
-/// Challenges the listener behind `ws_url` to prove it holds `token` before the bridge sends that
-/// token in `hello` (see `patchscreen_core::hub_proof`). Any program can bind the Hub port while
-/// the Hub is not running; one that cannot answer the challenge never sees the token. `false`
-/// on any failure: closed port, timeout, missing endpoint (older Hub) or wrong proof.
-pub fn verify_hub_proof_sync(ws_url: &str, token: &str, shutdown: &AtomicBool) -> bool {
+fn verify_hub_proof_at_addr(
+    host: &str,
+    port: u16,
+    addr: SocketAddr,
+    token: &str,
+    shutdown: &AtomicBool,
+) -> bool {
     use patchscreen_core::hub_proof::{
         extract_proof_from_json, proof_nonce_from_bytes, verify_hub_proof, HUB_PROOF_PATH,
     };
-    if shutdown.load(Ordering::Acquire) {
+    if shutdown.load(Ordering::Acquire) || !is_valid_token_chars(token) {
         return false;
     }
-    let Ok((host, port)) = parse_ws_host_port(ws_url) else {
-        return false;
-    };
-    let Ok(addr) = resolve_socket_addr_fast(&host, port, shutdown) else {
-        return false;
-    };
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) else {
         return false;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-    let host_hdr = if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    };
+    let host_hdr = format_host_header(host, port);
     let nonce = proof_nonce_from_bytes(&rand::random::<[u8; 16]>());
     let req = format!(
         "GET {HUB_PROOF_PATH}?nonce={nonce} HTTP/1.1\r\nHost: {host_hdr}\r\nConnection: close\r\n\r\n"
@@ -364,31 +577,53 @@ pub fn verify_hub_proof_sync(ws_url: &str, token: &str, shutdown: &AtomicBool) -
     extract_proof_from_json(body).is_some_and(|proof| verify_hub_proof(token, &nonce, proof))
 }
 
-fn fetch_compiled_schema_sync(
-    ws_url: &str,
+/// Challenges the listener behind `ws_url` to prove it holds `token` before the bridge sends that
+/// token in `hello` (see `patchscreen_core::hub_proof`). Any program can bind the Hub port while
+/// the Hub is not running; one that cannot answer the challenge never sees the token. `false`
+/// on any failure: closed port, timeout, missing endpoint (older Hub) or wrong proof.
+pub fn verify_hub_proof_sync(ws_url: &str, token: &str, shutdown: &AtomicBool) -> bool {
+    if shutdown.load(Ordering::Acquire) {
+        return false;
+    }
+    let Ok((host, port)) = parse_ws_host_port(ws_url) else {
+        return false;
+    };
+    let Ok(addr) = resolve_socket_addr_fast(&host, port, shutdown) else {
+        return false;
+    };
+    verify_hub_proof_at_addr(&host, port, addr, token, shutdown)
+}
+
+fn fetch_compiled_schema_at_addr(
+    host: &str,
+    port: u16,
+    addr: SocketAddr,
     inst_id: &str,
     token: &str,
     shutdown: &AtomicBool,
 ) -> Option<CompiledSchema> {
-    if shutdown.load(Ordering::Acquire) {
+    if shutdown.load(Ordering::Acquire)
+        || !is_valid_inst_id(inst_id)
+        || !is_valid_token_chars(token)
+    {
         return None;
     }
-    let (host, port) = parse_ws_host_port(ws_url).ok()?;
-    let addr = resolve_socket_addr_fast(&host, port, shutdown).ok()?;
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
-    let host_hdr = if host.contains(':') {
-        format!("[{host}]:{port}")
-    } else {
-        format!("{host}:{port}")
-    };
+    let host_hdr = format_host_header(host, port);
     let req = format!(
         "GET /v1/instruments/{inst_id}/schema HTTP/1.1\r\nHost: {host_hdr}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(req.as_bytes()).ok()?;
     let mut buf = Vec::new();
-    stream.read_to_end(&mut buf).ok()?;
+    stream
+        .take((MAX_SCHEMA_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .ok()?;
+    if buf.len() > MAX_SCHEMA_BYTES {
+        return None;
+    }
     let raw = std::str::from_utf8(&buf).ok()?;
     let (head, body) = raw.split_once("\r\n\r\n")?;
     if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
@@ -422,8 +657,12 @@ fn find_slot_by_param_id(
 ) -> Option<(u16, SlotTarget)> {
     let snap = chunk.snapshot();
     for s in &snap.automation_map {
+        let idx = s.slot as usize;
+        if idx >= SLOT_COUNT {
+            continue;
+        }
         if s.param_id == param_id {
-            let t = mappings.get(s.slot as usize);
+            let t = mappings.get(idx);
             if t.mapped && t.part == part {
                 return Some((s.slot, t));
             }
@@ -443,7 +682,9 @@ fn find_slot_by_param_id(
 #[allow(clippy::too_many_arguments)]
 fn hydrate_macros_for_instrument(
     config: &BridgeWsConfig,
-    ws_url: &str,
+    host: &str,
+    port: u16,
+    pinned_addr: SocketAddr,
     token: &str,
     inst: &InstrumentSummary,
     chunk: &BridgeChunkField,
@@ -464,7 +705,7 @@ fn hydrate_macros_for_instrument(
     } else if let Some(cached) = schema_cache.get(&inst.profile_id).cloned() {
         Some(cached)
     } else {
-        fetch_compiled_schema_sync(ws_url, &inst.inst_id, token, shutdown)
+        fetch_compiled_schema_at_addr(host, port, pinned_addr, &inst.inst_id, token, shutdown)
     };
 
     let snap = chunk.snapshot();
@@ -730,9 +971,19 @@ fn run_ws_loop(
     let mut schema_cache: BTreeMap<String, CompiledSchema> = config.preloaded_schemas.clone();
 
     while !shutdown.load(Ordering::Acquire) {
-        // Resolve the target first: which token may be sent depends on where it is going.
+        // Resolve & parse the target once per attempt so proof, WS connect, and schema fetch
+        // all talk to the exact same pinned SocketAddr (no DNS-rebinding TOCTOU).
         let active_ws_url = resolve_ws_url(&config, &chunk.snapshot());
+        let Ok((active_host, active_port)) = parse_ws_host_port(&active_ws_url) else {
+            mappings.set_connected(false);
+            let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: false });
+            sleep_interruptible(backoff, &shutdown);
+            backoff = (backoff * 2).min(config.reconnect_max);
+            continue;
+        };
+
         let token_from_file = config.explicit_token.is_none();
+        let using_local_hub_token = token_from_file && is_loopback_host(&active_host);
         let token = config.explicit_token.clone().or_else(|| {
             config
                 .token_path
@@ -750,10 +1001,16 @@ fn run_ws_loop(
             continue;
         };
 
-        // A token read from disk is the user's real Hub secret: only present it to a listener
-        // that has just proved it already knows it. (`explicit_token` is the in-process test
-        // hook and is never a real secret.)
-        if token_from_file && !verify_hub_proof_sync(&active_ws_url, &token, &shutdown) {
+        let Ok(pinned_addr) = resolve_socket_addr_fast(&active_host, active_port, &shutdown) else {
+            mappings.set_connected(false);
+            let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: false });
+            sleep_interruptible(backoff, &shutdown);
+            backoff = (backoff * 2).min(config.reconnect_max);
+            continue;
+        };
+
+        // Never send the local `hub.token` unless the resolved peer IP is actually loopback.
+        if using_local_hub_token && !pinned_addr.ip().is_loopback() {
             mappings.set_connected(false);
             let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: false });
             sleep_interruptible(backoff, &shutdown);
@@ -761,8 +1018,23 @@ fn run_ws_loop(
             continue;
         }
 
-        let mut ws = match connect_ws_sync(
-            &active_ws_url,
+        // A token read from disk is the user's real Hub secret: only present it to a listener
+        // that has just proved it already knows it. (`explicit_token` is the in-process test
+        // hook and is never a real secret.)
+        if token_from_file
+            && !verify_hub_proof_at_addr(&active_host, active_port, pinned_addr, &token, &shutdown)
+        {
+            mappings.set_connected(false);
+            let _ = ws_tx.push(WsToAudioEvent::ConnectionState { connected: false });
+            sleep_interruptible(backoff, &shutdown);
+            backoff = (backoff * 2).min(config.reconnect_max);
+            continue;
+        }
+
+        let mut ws = match connect_ws_at_addr(
+            &active_host,
+            active_port,
+            pinned_addr,
             config.io_poll_timeout,
             &shutdown,
             &active_stream,
@@ -957,7 +1229,9 @@ fn run_ws_loop(
                             mappings.set_inst_slot_all(matched.inst_slot);
                             hydrate_macros_for_instrument(
                                 &config,
-                                &active_ws_url,
+                                &active_host,
+                                active_port,
+                                pinned_addr,
                                 &session_token,
                                 matched,
                                 &chunk,
@@ -1026,7 +1300,9 @@ fn run_ws_loop(
                                     mappings.set_inst_slot_all(inst.inst_slot);
                                     hydrate_macros_for_instrument(
                                         &config,
-                                        &active_ws_url,
+                                        &active_host,
+                                        active_port,
+                                        pinned_addr,
                                         &session_token,
                                         inst,
                                         &chunk,
@@ -1064,7 +1340,7 @@ fn run_ws_loop(
                                             c.parts.iter_mut().find(|p| p.part == part)
                                         {
                                             existing
-                                        } else {
+                                        } else if c.parts.len() < MAX_CHUNK_PARTS {
                                             c.parts.push(RecallPartState {
                                                 part,
                                                 bank_cc0: None,
@@ -1074,9 +1350,15 @@ fn run_ws_loop(
                                                 deep_blob_sha256: None,
                                             });
                                             c.parts.last_mut().expect("just pushed RecallPartState")
+                                        } else {
+                                            continue;
                                         };
                                         for (param_key, val) in params {
-                                            ps.values.insert(param_key.clone(), val.clone());
+                                            if ps.values.contains_key(&param_key)
+                                                || ps.values.len() < MAX_CHUNK_PART_VALUES
+                                            {
+                                                ps.values.insert(param_key.clone(), val.clone());
+                                            }
                                             if let (Ok(param_index), Some(raw_i64)) =
                                                 (param_key.parse::<u16>(), val.as_i64())
                                                 && let Ok(raw) = i32::try_from(raw_i64)
@@ -1087,16 +1369,15 @@ fn run_ws_loop(
                                                         param_index,
                                                     )
                                             {
-                                                let normalized = raw_to_normalized(
-                                                    raw,
-                                                    target.min,
-                                                    target.max,
+                                                let normalized = sanitize_unit_f32(
+                                                    raw_to_normalized(
+                                                        raw,
+                                                        target.min,
+                                                        target.max,
+                                                    ),
                                                 );
                                                 mappings.set_remote_norm(slot, normalized);
-                                                c.slot_values.insert(
-                                                    slot as u16,
-                                                    normalized.clamp(0.0, 1.0),
-                                                );
+                                                c.slot_values.insert(slot as u16, normalized);
                                                 let _ = ws_tx.push(
                                                     WsToAudioEvent::RemoteParamValue {
                                                         slot: slot as u16,
@@ -1112,12 +1393,18 @@ fn run_ws_loop(
                                     }
                                 });
                             }
-                            WireMessage::AutomationMapUpdate { slots, .. } => {
+                            WireMessage::AutomationMapUpdate { mut slots, .. } => {
+                                slots.retain(|s| (s.slot as usize) < SLOT_COUNT);
+                                if slots.len() > SLOT_COUNT {
+                                    slots.truncate(SLOT_COUNT);
+                                }
                                 if !active_profile_id.is_empty()
                                     && !schema_cache.contains_key(&active_profile_id)
                                     && !active_inst_id.is_empty()
-                                    && let Some(fetched) = fetch_compiled_schema_sync(
-                                        &active_ws_url,
+                                    && let Some(fetched) = fetch_compiled_schema_at_addr(
+                                        &active_host,
+                                        active_port,
+                                        pinned_addr,
                                         &active_inst_id,
                                         &session_token,
                                         &shutdown,

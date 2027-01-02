@@ -18,12 +18,13 @@ pub mod state;
 pub mod ws_thread;
 
 use std::cell::{Cell, RefCell};
-use std::cmp;
 use std::ffi::{c_char, c_void, CStr};
 use std::mem;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use atomic_float::AtomicF32;
 use nih_plug::prelude::*;
 use nih_plug::wrapper::clap::{
     clap_host, clap_plugin, clap_plugin_descriptor, clap_plugin_entry, clap_plugin_factory,
@@ -32,11 +33,14 @@ use nih_plug::wrapper::clap::{
 
 use crate::params::{slot_clap_id, PatchScreenParams, SLOT_COUNT};
 use crate::rt_queue::{
-    normalized_to_raw, AudioToWsEvent, HostOutParamEvent, RtQueuePair, SlotMappingTable,
-    WsToAudioEvent, RT_QUEUE_CAPACITY,
+    normalized_to_raw, sanitize_unit_f32, AudioToWsEvent, HostOutParamEvent, RtQueuePair,
+    SlotMappingTable, WsToAudioEvent, RT_QUEUE_CAPACITY,
 };
 use crate::state::{new_default_chunk, BridgeChunkField, PluginChunkV1};
 use crate::ws_thread::{BridgeWsConfig, WsThreadHandle};
+
+/// Maximum serialized CLAP state payload accepted by `clap.state.load` (4 MiB).
+pub const MAX_CLAP_STATE_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Number of unchanged audio blocks before an auto-started parameter gesture releases its Hub lease.
 pub const GESTURE_RELEASE_BLOCKS: u16 = 8;
@@ -45,6 +49,13 @@ pub const GESTURE_RELEASE_BLOCKS: u16 = 8;
 pub struct BridgeHostShared {
     pub params: Arc<PatchScreenParams>,
     host_out_rx: Mutex<rtrb::Consumer<HostOutParamEvent>>,
+    pending_state_sync_mask: Box<[AtomicBool; SLOT_COUNT]>,
+    pending_state_sync_val: Box<[AtomicF32; SLOT_COUNT]>,
+}
+
+#[inline]
+fn ffi_guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    panic::catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
 }
 
 thread_local! {
@@ -112,6 +123,8 @@ impl PatchScreenBridge {
         let host_shared = Arc::new(BridgeHostShared {
             params: Arc::clone(&params),
             host_out_rx: Mutex::new(host_out_rx),
+            pending_state_sync_mask: Box::new(std::array::from_fn(|_| AtomicBool::new(false))),
+            pending_state_sync_val: Box::new(std::array::from_fn(|_| AtomicF32::new(0.0))),
         });
         CAPTURING_CLAP_CREATE.with(|capturing| {
             if capturing.get() {
@@ -271,7 +284,7 @@ impl PatchScreenBridge {
                 } => {
                     let idx = slot as usize;
                     if idx < SLOT_COUNT {
-                        let clamped = normalized.clamp(0.0, 1.0);
+                        let clamped = sanitize_unit_f32(normalized);
                         self.mappings.set_remote_norm(idx, clamped);
                         // Prevent echo & DAW-lease clobbering during active DAW gesture / 8-block tail.
                         if self.active_gestures[idx] && !self.params.is_remote_gesture_active(idx) {
@@ -316,7 +329,7 @@ impl PatchScreenBridge {
                 WsToAudioEvent::GestureEnd { slot, normalized } => {
                     let idx = slot as usize;
                     if idx < SLOT_COUNT {
-                        let clamped = normalized.clamp(0.0, 1.0);
+                        let clamped = sanitize_unit_f32(normalized);
                         self.params.set_remote_gesture_atomic(idx, false);
                         self.mappings.set_remote_gesture(idx, false);
                         self.mappings.set_remote_norm(idx, clamped);
@@ -629,6 +642,83 @@ pub struct RawClapPluginParams {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+struct RawClapIStream {
+    ctx: *mut c_void,
+    read: Option<unsafe extern "C" fn(*const RawClapIStream, *mut c_void, u64) -> i64>,
+}
+
+struct BoundedIStreamCtx {
+    inner: *const RawClapIStream,
+    header: [u8; 8],
+    header_pos: usize,
+    payload_remaining: u64,
+}
+
+unsafe extern "C" fn bounded_istream_read(
+    stream: *const RawClapIStream,
+    buf: *mut c_void,
+    size: u64,
+) -> i64 {
+    ffi_guard(-1, || {
+        if stream.is_null() || buf.is_null() {
+            return -1;
+        }
+        if size == 0 {
+            return 0;
+        }
+        let ctx = unsafe { &mut *((*stream).ctx as *mut BoundedIStreamCtx) };
+        if ctx.header_pos < ctx.header.len() {
+            let avail = ctx.header.len() - ctx.header_pos;
+            let to_copy = avail.min(size as usize);
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    ctx.header.as_ptr().add(ctx.header_pos),
+                    buf as *mut u8,
+                    to_copy,
+                );
+            }
+            ctx.header_pos += to_copy;
+            return to_copy as i64;
+        }
+        if ctx.payload_remaining == 0 {
+            return 0;
+        }
+        let allowed = size.min(ctx.payload_remaining);
+        let Some(inner_read) = (unsafe { (*ctx.inner).read }) else {
+            return -1;
+        };
+        let n = unsafe { inner_read(ctx.inner, buf, allowed) };
+        if n <= 0 {
+            return n;
+        }
+        let got = (n as u64).min(allowed);
+        ctx.payload_remaining = ctx.payload_remaining.saturating_sub(got);
+        got as i64
+    })
+}
+
+unsafe fn read_exact_clap_istream(stream: *const RawClapIStream, out: &mut [u8]) -> bool {
+    if stream.is_null() {
+        return false;
+    }
+    let Some(read_fn) = (unsafe { (*stream).read }) else {
+        return false;
+    };
+    let mut pos = 0usize;
+    while pos < out.len() {
+        let remaining = (out.len() - pos) as u64;
+        let n = unsafe { read_fn(stream, out.as_mut_ptr().add(pos) as *mut c_void, remaining) };
+        if n <= 0 {
+            return false;
+        }
+        let got = (n as usize).min(out.len() - pos);
+        pos += got;
+    }
+    true
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct RawClapPluginState {
     save: Option<unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool>,
     load: Option<unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool>,
@@ -653,6 +743,7 @@ struct BridgeClapInstance {
     state_vtable: RawClapPluginState,
     params_vtable: RawClapPluginParams,
     initialized: AtomicBool,
+    active: AtomicBool,
     values_rescan_pending: AtomicBool,
     shared: Option<Arc<BridgeHostShared>>,
 }
@@ -674,13 +765,26 @@ impl SendClapHost {
     }
 }
 
-fn copy_str_to_clap_name(dest: &mut [c_char; CLAP_NAME_SIZE], src: &str) {
-    let bytes = src.as_bytes();
-    let n = cmp::min(dest.len() - 1, bytes.len());
-    for (i, &b) in bytes[..n].iter().enumerate() {
-        dest[i] = b as c_char;
+/// Copies `src` into a fixed-size CLAP UTF-8 C-string buffer, stripping embedded NULs and
+/// truncating cleanly on a UTF-8 scalar boundary with guaranteed trailing NUL termination.
+pub fn copy_str_to_clap_name(dest: &mut [c_char; CLAP_NAME_SIZE], src: &str) {
+    let max_bytes = dest.len() - 1;
+    let mut written = 0usize;
+    for ch in src.chars() {
+        if ch == '\0' {
+            continue;
+        }
+        let mut buf = [0u8; 4];
+        let encoded = ch.encode_utf8(&mut buf).as_bytes();
+        if written + encoded.len() > max_bytes {
+            break;
+        }
+        for &b in encoded {
+            dest[written] = b as c_char;
+            written += 1;
+        }
     }
-    dest[n] = 0;
+    dest[written] = 0;
 }
 
 unsafe extern "C" fn single_event_size(_list: *const RawClapInputEvents) -> u32 {
@@ -691,15 +795,20 @@ unsafe extern "C" fn single_event_get(
     list: *const RawClapInputEvents,
     index: u32,
 ) -> *const RawClapEventHeader {
-    if list.is_null() || index != 0 {
-        std::ptr::null()
-    } else {
-        unsafe { (*list).ctx as *const RawClapEventHeader }
-    }
+    ffi_guard(std::ptr::null(), || {
+        if list.is_null() || index != 0 {
+            std::ptr::null()
+        } else {
+            unsafe { (*list).ctx as *const RawClapEventHeader }
+        }
+    })
 }
 
 /// Flushes a single normalized `[0.0, 1.0]` parameter value into `nih_plug`'s `FloatParam` via
 /// its native RT-safe `clap.params.flush` entrypoint (zero locks, zero allocations).
+///
+/// SAFETY: Must only be called on the audio thread while active, or on the main thread when
+/// deactivated (per the CLAP `clap_plugin_params::flush` threading contract).
 unsafe fn sync_inner_float_param(inst: &BridgeClapInstance, slot: usize, normalized: f32) {
     if slot >= SLOT_COUNT {
         return;
@@ -711,7 +820,7 @@ unsafe fn sync_inner_float_param(inst: &BridgeClapInstance, slot: usize, normali
     let Some(flush_fn) = (unsafe { (*params_ptr).flush }) else {
         return;
     };
-    let clamped = normalized.clamp(0.0, 1.0);
+    let clamped = sanitize_unit_f32(normalized);
     let mut ev = RawClapEventParamValue {
         header: RawClapEventHeader {
             size: mem::size_of::<RawClapEventParamValue>() as u32,
@@ -742,12 +851,21 @@ unsafe fn sync_inner_float_param(inst: &BridgeClapInstance, slot: usize, normali
     }
 }
 
-/// Drains queued `HostOutParamEvent`s, updating `nih_plug`'s `FloatParam` and pushing live
-/// gesture/value events onto the host's `clap_output_events` stream for DAW `Touch`/`Latch` recording.
+/// Drains deferred state-load `FloatParam` syncs and queued `HostOutParamEvent`s, updating
+/// `nih_plug`'s `FloatParam` and pushing live gesture/value events onto the host's
+/// `clap_output_events` stream for DAW `Touch`/`Latch` recording.
 unsafe fn drain_host_out_events(inst: &BridgeClapInstance, out_events: *const RawClapOutputEvents) {
     let Some(shared) = &inst.shared else {
         return;
     };
+    for slot in 0..SLOT_COUNT {
+        if shared.pending_state_sync_mask[slot].swap(false, Ordering::AcqRel) {
+            let val = sanitize_unit_f32(shared.pending_state_sync_val[slot].load(Ordering::Acquire));
+            unsafe {
+                sync_inner_float_param(inst, slot, val);
+            }
+        }
+    }
     let Ok(mut rx) = shared.host_out_rx.try_lock() else {
         return;
     };
@@ -785,7 +903,7 @@ unsafe fn drain_host_out_events(inst: &BridgeClapInstance, out_events: *const Ra
             HostOutParamEvent::SetValue { slot, normalized } => {
                 let idx = slot as usize;
                 if idx < SLOT_COUNT {
-                    let clamped = normalized.clamp(0.0, 1.0);
+                    let clamped = sanitize_unit_f32(normalized);
                     unsafe {
                         sync_inner_float_param(inst, idx, clamped);
                     }
@@ -863,99 +981,133 @@ unsafe fn instance_ref<'a>(plugin: *const clap_plugin) -> Option<&'a BridgeClapI
 }
 
 unsafe extern "C" fn wrapped_state_save(plugin: *const clap_plugin, stream: *const c_void) -> bool {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return false;
-    };
-    let state_ptr = inst.inner_state.load(Ordering::Acquire);
-    if state_ptr.is_null() {
-        return false;
-    }
-    unsafe {
-        match (*state_ptr).save {
-            Some(save) => save(inst.inner_plugin, stream),
-            None => false,
+    ffi_guard(false, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return false;
+        };
+        if stream.is_null() {
+            return false;
         }
-    }
+        let state_ptr = inst.inner_state.load(Ordering::Acquire);
+        if state_ptr.is_null() {
+            return false;
+        }
+        unsafe {
+            match (*state_ptr).save {
+                Some(save) => save(inst.inner_plugin, stream),
+                None => false,
+            }
+        }
+    })
 }
 
 unsafe extern "C" fn wrapped_state_load(plugin: *const clap_plugin, stream: *const c_void) -> bool {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return false;
-    };
-    let state_ptr = inst.inner_state.load(Ordering::Acquire);
-    if state_ptr.is_null() {
-        return false;
-    }
-    let ok = unsafe {
-        match (*state_ptr).load {
-            Some(load) => load(inst.inner_plugin, stream),
-            None => false,
+    ffi_guard(false, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return false;
+        };
+        if stream.is_null() {
+            return false;
         }
-    };
-    if ok {
-        // Synchronize persisted `chunk.slot_values` <-> `FloatParam` + `live_norm` so project
-        // recall never diverges between DAW automation lanes and hardware snapshot state.
-        if let Some(shared) = &inst.shared {
-            let snap = shared.params.chunk.snapshot();
-            for slot in 0..SLOT_COUNT {
-                if let Some(&saved_norm) = snap.slot_values.get(&(slot as u16)) {
-                    let clamped = saved_norm.clamp(0.0, 1.0);
-                    unsafe {
-                        sync_inner_float_param(inst, slot, clamped);
+        let state_ptr = inst.inner_state.load(Ordering::Acquire);
+        if state_ptr.is_null() {
+            return false;
+        }
+        let Some(load) = (unsafe { (*state_ptr).load }) else {
+            return false;
+        };
+
+        // Pre-validate the 8-byte little-endian length prefix before `nih_plug` allocates
+        // `Vec::with_capacity(length)`, capping total state bytes at `MAX_CLAP_STATE_BYTES`.
+        let raw_stream = stream as *const RawClapIStream;
+        let mut header = [0u8; 8];
+        if !unsafe { read_exact_clap_istream(raw_stream, &mut header) } {
+            return false;
+        }
+        let declared_len = u64::from_le_bytes(header);
+        if declared_len > MAX_CLAP_STATE_BYTES {
+            return false;
+        }
+        let mut ctx = BoundedIStreamCtx {
+            inner: raw_stream,
+            header,
+            header_pos: 0,
+            payload_remaining: declared_len,
+        };
+        let bounded = RawClapIStream {
+            ctx: &mut ctx as *mut BoundedIStreamCtx as *mut c_void,
+            read: Some(bounded_istream_read),
+        };
+        let ok = unsafe { load(inst.inner_plugin, &bounded as *const RawClapIStream as *const c_void) };
+        if ok {
+            // Synchronize persisted `chunk.slot_values` <-> `FloatParam` + `live_norm` so project
+            // recall never diverges between DAW automation lanes and hardware snapshot state.
+            // Never call `inner_params.flush` on `[main-thread]` while active (CLAP contract +
+            // avoids colliding with `nih_plug::Wrapper::process`'s `input_events.borrow_mut()`).
+            if let Some(shared) = &inst.shared {
+                let snap = shared.params.chunk.snapshot();
+                let is_active = inst.active.load(Ordering::Acquire);
+                for slot in 0..SLOT_COUNT {
+                    if let Some(&saved_norm) = snap.slot_values.get(&(slot as u16)) {
+                        let clamped = sanitize_unit_f32(saved_norm);
+                        shared.params.set_slot_normalized_atomic(slot, clamped);
+                        if is_active {
+                            shared.pending_state_sync_val[slot].store(clamped, Ordering::Release);
+                            shared.pending_state_sync_mask[slot].store(true, Ordering::Release);
+                        } else {
+                            unsafe {
+                                sync_inner_float_param(inst, slot, clamped);
+                            }
+                        }
+                    } else {
+                        let host_norm = shared.params.host_slot_normalized(slot);
+                        shared.params.set_slot_normalized_atomic(slot, host_norm);
+                        shared.params.record_host_param_synced(slot, host_norm);
                     }
-                    shared.params.set_slot_normalized_atomic(slot, clamped);
-                } else {
-                    let host_norm = shared.params.host_slot_normalized(slot);
-                    shared.params.set_slot_normalized_atomic(slot, host_norm);
-                    shared.params.record_host_param_synced(slot, host_norm);
                 }
+                shared.params.chunk.mark_state_sync_needed();
             }
-            shared.params.chunk.mark_state_sync_needed();
-        }
 
-        let mut flags = CLAP_PARAM_RESCAN_VALUES;
-        if let Some(shared) = &inst.shared
-            && shared.params.chunk.take_info_rescan_needed()
-        {
-            flags |= CLAP_PARAM_RESCAN_INFO;
-        }
-
-        if inst.initialized.load(Ordering::Acquire) {
-            unsafe { trigger_host_param_rescan(inst.host, flags) };
-        } else {
-            inst.values_rescan_pending.store(true, Ordering::Release);
-            if let Some(shared) = &inst.shared
-                && (flags & CLAP_PARAM_RESCAN_INFO) != 0
-            {
-                // Keep info rescan pending until post-init `wrapped_on_main_thread`.
-                shared.params.chunk.refresh_slot_labels();
-            }
-            unsafe {
-                if !inst.host.is_null()
-                    && let Some(req_cb) = (*inst.host).request_callback
+            if inst.initialized.load(Ordering::Acquire) {
+                let mut flags = CLAP_PARAM_RESCAN_VALUES;
+                if let Some(shared) = &inst.shared
+                    && shared.params.chunk.take_info_rescan_needed()
                 {
-                    req_cb(inst.host);
+                    flags |= CLAP_PARAM_RESCAN_INFO;
+                }
+                unsafe { trigger_host_param_rescan(inst.host, flags) };
+            } else {
+                // Keep `info_rescan_needed` intact (do NOT consume it) until post-init `on_main_thread`.
+                inst.values_rescan_pending.store(true, Ordering::Release);
+                unsafe {
+                    if !inst.host.is_null()
+                        && let Some(req_cb) = (*inst.host).request_callback
+                    {
+                        req_cb(inst.host);
+                    }
                 }
             }
         }
-    }
-    ok
+        ok
+    })
 }
 
 unsafe extern "C" fn wrapped_params_count(plugin: *const clap_plugin) -> u32 {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return 0;
-    };
-    let params_ptr = inst.inner_params.load(Ordering::Acquire);
-    if params_ptr.is_null() {
-        return 0;
-    }
-    unsafe {
-        match (*params_ptr).count {
-            Some(f) => f(inst.inner_plugin),
-            None => 0,
+    ffi_guard(0, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return 0;
+        };
+        let params_ptr = inst.inner_params.load(Ordering::Acquire);
+        if params_ptr.is_null() {
+            return 0;
         }
-    }
+        unsafe {
+            match (*params_ptr).count {
+                Some(f) => f(inst.inner_plugin),
+                None => 0,
+            }
+        }
+    })
 }
 
 unsafe extern "C" fn wrapped_params_get_info(
@@ -963,32 +1115,34 @@ unsafe extern "C" fn wrapped_params_get_info(
     param_index: u32,
     param_info: *mut RawClapParamInfo,
 ) -> bool {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return false;
-    };
-    if param_info.is_null() {
-        return false;
-    }
-    let params_ptr = inst.inner_params.load(Ordering::Acquire);
-    if params_ptr.is_null() {
-        return false;
-    }
-    let ok = unsafe {
-        match (*params_ptr).get_info {
-            Some(f) => f(inst.inner_plugin, param_index, param_info),
-            None => false,
+    ffi_guard(false, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return false;
+        };
+        if param_info.is_null() || (param_index as usize) >= SLOT_COUNT {
+            return false;
         }
-    };
-    if ok
-        && let Some(shared) = &inst.shared
-        && let Some(label) = shared.params.chunk.slot_label(param_index as usize)
-        && !label.is_empty()
-    {
-        unsafe {
-            copy_str_to_clap_name(&mut (*param_info).name, &label);
+        let params_ptr = inst.inner_params.load(Ordering::Acquire);
+        if params_ptr.is_null() {
+            return false;
         }
-    }
-    ok
+        let ok = unsafe {
+            match (*params_ptr).get_info {
+                Some(f) => f(inst.inner_plugin, param_index, param_info),
+                None => false,
+            }
+        };
+        if ok
+            && let Some(shared) = &inst.shared
+            && let Some(label) = shared.params.chunk.slot_label(param_index as usize)
+            && !label.is_empty()
+        {
+            unsafe {
+                copy_str_to_clap_name(&mut (*param_info).name, &label);
+            }
+        }
+        ok
+    })
 }
 
 unsafe extern "C" fn wrapped_params_get_value(
@@ -996,19 +1150,24 @@ unsafe extern "C" fn wrapped_params_get_value(
     param_id: u32,
     out_value: *mut f64,
 ) -> bool {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return false;
-    };
-    let params_ptr = inst.inner_params.load(Ordering::Acquire);
-    if params_ptr.is_null() {
-        return false;
-    }
-    unsafe {
-        match (*params_ptr).get_value {
-            Some(f) => f(inst.inner_plugin, param_id, out_value),
-            None => false,
+    ffi_guard(false, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return false;
+        };
+        if out_value.is_null() {
+            return false;
         }
-    }
+        let params_ptr = inst.inner_params.load(Ordering::Acquire);
+        if params_ptr.is_null() {
+            return false;
+        }
+        unsafe {
+            match (*params_ptr).get_value {
+                Some(f) => f(inst.inner_plugin, param_id, out_value),
+                None => false,
+            }
+        }
+    })
 }
 
 unsafe extern "C" fn wrapped_params_value_to_text(
@@ -1018,19 +1177,24 @@ unsafe extern "C" fn wrapped_params_value_to_text(
     out_buf: *mut c_char,
     out_cap: u32,
 ) -> bool {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return false;
-    };
-    let params_ptr = inst.inner_params.load(Ordering::Acquire);
-    if params_ptr.is_null() {
-        return false;
-    }
-    unsafe {
-        match (*params_ptr).value_to_text {
-            Some(f) => f(inst.inner_plugin, param_id, value, out_buf, out_cap),
-            None => false,
+    ffi_guard(false, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return false;
+        };
+        if out_buf.is_null() || out_cap == 0 {
+            return false;
         }
-    }
+        let params_ptr = inst.inner_params.load(Ordering::Acquire);
+        if params_ptr.is_null() {
+            return false;
+        }
+        unsafe {
+            match (*params_ptr).value_to_text {
+                Some(f) => f(inst.inner_plugin, param_id, value, out_buf, out_cap),
+                None => false,
+            }
+        }
+    })
 }
 
 unsafe extern "C" fn wrapped_params_text_to_value(
@@ -1039,19 +1203,24 @@ unsafe extern "C" fn wrapped_params_text_to_value(
     text: *const c_char,
     out_value: *mut f64,
 ) -> bool {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return false;
-    };
-    let params_ptr = inst.inner_params.load(Ordering::Acquire);
-    if params_ptr.is_null() {
-        return false;
-    }
-    unsafe {
-        match (*params_ptr).text_to_value {
-            Some(f) => f(inst.inner_plugin, param_id, text, out_value),
-            None => false,
+    ffi_guard(false, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return false;
+        };
+        if text.is_null() || out_value.is_null() {
+            return false;
         }
-    }
+        let params_ptr = inst.inner_params.load(Ordering::Acquire);
+        if params_ptr.is_null() {
+            return false;
+        }
+        unsafe {
+            match (*params_ptr).text_to_value {
+                Some(f) => f(inst.inner_plugin, param_id, text, out_value),
+                None => false,
+            }
+        }
+    })
 }
 
 unsafe extern "C" fn wrapped_params_flush(
@@ -1059,155 +1228,199 @@ unsafe extern "C" fn wrapped_params_flush(
     in_events: *const RawClapInputEvents,
     out_events: *const RawClapOutputEvents,
 ) {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return;
-    };
-    let params_ptr = inst.inner_params.load(Ordering::Acquire);
-    if !params_ptr.is_null()
-        && let Some(flush) = unsafe { (*params_ptr).flush }
-    {
-        unsafe {
-            flush(inst.inner_plugin, in_events, out_events);
+    ffi_guard((), || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return;
+        };
+        let params_ptr = inst.inner_params.load(Ordering::Acquire);
+        if !params_ptr.is_null()
+            && let Some(flush) = unsafe { (*params_ptr).flush }
+        {
+            unsafe {
+                flush(inst.inner_plugin, in_events, out_events);
+            }
         }
-    }
-    unsafe {
-        drain_host_out_events(inst, out_events);
-    }
+        unsafe {
+            drain_host_out_events(inst, out_events);
+        }
+    });
+}
+
+unsafe extern "C" fn wrapped_activate(
+    plugin: *const clap_plugin,
+    sample_rate: f64,
+    min_frames_count: u32,
+    max_frames_count: u32,
+) -> bool {
+    ffi_guard(false, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return false;
+        };
+        let ok = unsafe {
+            match (*inst.inner_plugin).activate {
+                Some(f) => f(inst.inner_plugin, sample_rate, min_frames_count, max_frames_count),
+                None => false,
+            }
+        };
+        if ok {
+            inst.active.store(true, Ordering::Release);
+        }
+        ok
+    })
+}
+
+unsafe extern "C" fn wrapped_deactivate(plugin: *const clap_plugin) {
+    ffi_guard((), || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return;
+        };
+        inst.active.store(false, Ordering::Release);
+        unsafe {
+            if let Some(f) = (*inst.inner_plugin).deactivate {
+                f(inst.inner_plugin);
+            }
+        }
+    });
 }
 
 unsafe extern "C" fn wrapped_process<Proc>(
     plugin: *const clap_plugin,
     process: *const Proc,
 ) -> i32 {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return CLAP_PROCESS_ERROR;
-    };
-    if process.is_null() {
-        return CLAP_PROCESS_ERROR;
-    }
-    let status = match unsafe { (*inst.inner_plugin).process } {
-        Some(proc_fn) => unsafe { proc_fn(inst.inner_plugin, process as *const _) },
-        None => return CLAP_PROCESS_ERROR,
-    };
-    let raw_proc = process as *const RawClapProcess;
-    unsafe {
-        drain_host_out_events(inst, (*raw_proc).out_events);
-    }
-    status
+    ffi_guard(CLAP_PROCESS_ERROR, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return CLAP_PROCESS_ERROR;
+        };
+        if process.is_null() {
+            return CLAP_PROCESS_ERROR;
+        }
+        let status = match unsafe { (*inst.inner_plugin).process } {
+            Some(proc_fn) => unsafe { proc_fn(inst.inner_plugin, process as *const _) },
+            None => return CLAP_PROCESS_ERROR,
+        };
+        let raw_proc = process as *const RawClapProcess;
+        unsafe {
+            drain_host_out_events(inst, (*raw_proc).out_events);
+        }
+        status
+    })
 }
 
 unsafe extern "C" fn wrapped_init(plugin: *const clap_plugin) -> bool {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return false;
-    };
-    let ok = unsafe {
-        match (*inst.inner_plugin).init {
-            Some(f) => f(inst.inner_plugin),
-            None => false,
-        }
-    };
-    if ok {
-        inst.initialized.store(true, Ordering::Release);
-        let need_cb = inst.values_rescan_pending.load(Ordering::Acquire)
-            || inst
-                .shared
-                .as_ref()
-                .is_some_and(|s| s.params.chunk.take_info_rescan_needed());
-        if need_cb {
-            // Re-mark info rescan if we consumed it during the check above.
-            if let Some(shared) = &inst.shared
-                && !inst.values_rescan_pending.load(Ordering::Acquire)
-            {
-                shared.params.chunk.refresh_slot_labels();
+    ffi_guard(false, || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return false;
+        };
+        let ok = unsafe {
+            match (*inst.inner_plugin).init {
+                Some(f) => f(inst.inner_plugin),
+                None => false,
             }
-            unsafe {
-                if !inst.host.is_null()
-                    && let Some(req_cb) = (*inst.host).request_callback
-                {
-                    req_cb(inst.host);
+        };
+        if ok {
+            inst.initialized.store(true, Ordering::Release);
+            let need_cb = inst.values_rescan_pending.load(Ordering::Acquire)
+                || inst
+                    .shared
+                    .as_ref()
+                    .is_some_and(|s| s.params.chunk.has_info_rescan_needed());
+            if need_cb {
+                unsafe {
+                    if !inst.host.is_null()
+                        && let Some(req_cb) = (*inst.host).request_callback
+                    {
+                        req_cb(inst.host);
+                    }
                 }
             }
         }
-    }
-    ok
+        ok
+    })
 }
 
 unsafe extern "C" fn wrapped_destroy(plugin: *const clap_plugin) {
-    if plugin.is_null() {
-        return;
-    }
-    unsafe {
-        let inst = Box::from_raw(plugin as *mut BridgeClapInstance);
-        if let Some(shared) = &inst.shared {
-            shared.params.chunk.set_host_waker(None);
+    ffi_guard((), || {
+        if plugin.is_null() {
+            return;
         }
-        if !inst.inner_plugin.is_null()
-            && let Some(destroy) = (*inst.inner_plugin).destroy
-        {
-            // `nih_plug`'s `Wrapper::destroy` reclaims the single `Arc` from `Arc::into_raw`.
-            destroy(inst.inner_plugin);
+        unsafe {
+            let inst = Box::from_raw(plugin as *mut BridgeClapInstance);
+            inst.active.store(false, Ordering::Release);
+            if let Some(shared) = &inst.shared {
+                shared.params.chunk.set_host_waker(None);
+            }
+            if !inst.inner_plugin.is_null()
+                && let Some(destroy) = (*inst.inner_plugin).destroy
+            {
+                // `nih_plug`'s `Wrapper::destroy` reclaims the single `Arc` from `Arc::into_raw`.
+                destroy(inst.inner_plugin);
+            }
         }
-    }
+    });
 }
 
 unsafe extern "C" fn wrapped_get_extension(
     plugin: *const clap_plugin,
     id: *const c_char,
 ) -> *const c_void {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return std::ptr::null();
-    };
-    if id.is_null() {
-        return std::ptr::null();
-    }
-    unsafe {
-        let inner_get = match (*inst.inner_plugin).get_extension {
-            Some(f) => f,
-            None => return std::ptr::null(),
+    ffi_guard(std::ptr::null(), || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return std::ptr::null();
         };
-        let ext = inner_get(inst.inner_plugin, id);
-        if ext.is_null() {
+        if id.is_null() {
             return std::ptr::null();
         }
-        let ext_id = CStr::from_ptr(id);
-        if ext_id == CLAP_EXT_STATE_C {
-            inst.inner_state
-                .store(ext as *mut RawClapPluginState, Ordering::Release);
-            return &inst.state_vtable as *const RawClapPluginState as *const c_void;
+        unsafe {
+            let inner_get = match (*inst.inner_plugin).get_extension {
+                Some(f) => f,
+                None => return std::ptr::null(),
+            };
+            let ext = inner_get(inst.inner_plugin, id);
+            if ext.is_null() {
+                return std::ptr::null();
+            }
+            let ext_id = CStr::from_ptr(id);
+            if ext_id == CLAP_EXT_STATE_C {
+                inst.inner_state
+                    .store(ext as *mut RawClapPluginState, Ordering::Release);
+                return &inst.state_vtable as *const RawClapPluginState as *const c_void;
+            }
+            if ext_id == CLAP_EXT_PARAMS_C {
+                inst.inner_params
+                    .store(ext as *mut RawClapPluginParams, Ordering::Release);
+                return &inst.params_vtable as *const RawClapPluginParams as *const c_void;
+            }
+            ext
         }
-        if ext_id == CLAP_EXT_PARAMS_C {
-            inst.inner_params
-                .store(ext as *mut RawClapPluginParams, Ordering::Release);
-            return &inst.params_vtable as *const RawClapPluginParams as *const c_void;
-        }
-        ext
-    }
+    })
 }
 
 unsafe extern "C" fn wrapped_on_main_thread(plugin: *const clap_plugin) {
-    let Some(inst) = (unsafe { instance_ref(plugin) }) else {
-        return;
-    };
-    unsafe {
-        if let Some(f) = (*inst.inner_plugin).on_main_thread {
-            f(inst.inner_plugin);
+    ffi_guard((), || {
+        let Some(inst) = (unsafe { instance_ref(plugin) }) else {
+            return;
+        };
+        unsafe {
+            if let Some(f) = (*inst.inner_plugin).on_main_thread {
+                f(inst.inner_plugin);
+            }
         }
-    }
-    if !inst.initialized.load(Ordering::Acquire) {
-        return;
-    }
-    let mut flags = 0u32;
-    if inst.values_rescan_pending.swap(false, Ordering::AcqRel) {
-        flags |= CLAP_PARAM_RESCAN_VALUES;
-    }
-    if let Some(shared) = &inst.shared
-        && shared.params.chunk.take_info_rescan_needed()
-    {
-        flags |= CLAP_PARAM_RESCAN_INFO;
-    }
-    if flags != 0 {
-        unsafe { trigger_host_param_rescan(inst.host, flags) };
-    }
+        if !inst.initialized.load(Ordering::Acquire) {
+            return;
+        }
+        let mut flags = 0u32;
+        if inst.values_rescan_pending.swap(false, Ordering::AcqRel) {
+            flags |= CLAP_PARAM_RESCAN_VALUES;
+        }
+        if let Some(shared) = &inst.shared
+            && shared.params.chunk.take_info_rescan_needed()
+        {
+            flags |= CLAP_PARAM_RESCAN_INFO;
+        }
+        if flags != 0 {
+            unsafe { trigger_host_param_rescan(inst.host, flags) };
+        }
+    });
 }
 
 mod clap_export {
@@ -1225,19 +1438,34 @@ mod clap_export {
         DESCRIPTOR.get_or_init(PluginDescriptor::for_plugin::<PatchScreenBridge>)
     }
 
+    struct CaptureClapCreateGuard;
+    impl CaptureClapCreateGuard {
+        fn enter() -> Self {
+            CAPTURING_CLAP_CREATE.with(|c| c.set(true));
+            Self
+        }
+    }
+    impl Drop for CaptureClapCreateGuard {
+        fn drop(&mut self) {
+            CAPTURING_CLAP_CREATE.with(|c| c.set(false));
+        }
+    }
+
     unsafe extern "C" fn get_plugin_count(_factory: *const clap_plugin_factory) -> u32 {
-        1
+        ffi_guard(0, || 1)
     }
 
     unsafe extern "C" fn get_plugin_descriptor(
         _factory: *const clap_plugin_factory,
         index: u32,
     ) -> *const clap_plugin_descriptor {
-        if index == 0 {
-            descriptor().clap_plugin_descriptor()
-        } else {
-            std::ptr::null()
-        }
+        ffi_guard(std::ptr::null(), || {
+            if index == 0 {
+                descriptor().clap_plugin_descriptor()
+            } else {
+                std::ptr::null()
+            }
+        })
     }
 
     unsafe extern "C" fn create_plugin(
@@ -1245,85 +1473,96 @@ mod clap_export {
         host: *const clap_host,
         plugin_id: *const c_char,
     ) -> *const clap_plugin {
-        if plugin_id.is_null() || host.is_null() {
-            return std::ptr::null();
-        }
-        unsafe {
-            if CStr::from_ptr(plugin_id) != descriptor().clap_id() {
+        ffi_guard(std::ptr::null(), || {
+            if plugin_id.is_null() || host.is_null() {
                 return std::ptr::null();
             }
+            unsafe {
+                if CStr::from_ptr(plugin_id) != descriptor().clap_id() {
+                    return std::ptr::null();
+                }
 
-            CAPTURING_CLAP_CREATE.with(|c| c.set(true));
-            // SAFETY: Transfer the single `Arc` ownership to `inner_plugin.destroy()`.
-            let inner_plugin = (*Arc::into_raw(Wrapper::<PatchScreenBridge>::new(host)))
-                .clap_plugin
-                .as_ptr() as *const clap_plugin;
-            CAPTURING_CLAP_CREATE.with(|c| c.set(false));
-            let shared = CAPTURED_HOST_SHARED.with(|slot| slot.borrow_mut().take());
+                let inner_plugin = {
+                    let _capture_guard = CaptureClapCreateGuard::enter();
+                    // SAFETY: Transfer the single `Arc` ownership to `inner_plugin.destroy()`.
+                    (*Arc::into_raw(Wrapper::<PatchScreenBridge>::new(host)))
+                        .clap_plugin
+                        .as_ptr() as *const clap_plugin
+                };
+                let shared = CAPTURED_HOST_SHARED.with(|slot| slot.borrow_mut().take());
 
-            let (pre_state, pre_params) = match (*inner_plugin).get_extension {
-                Some(get_ext) => (
-                    get_ext(inner_plugin, CLAP_EXT_STATE_C.as_ptr()) as *mut RawClapPluginState,
-                    get_ext(inner_plugin, CLAP_EXT_PARAMS_C.as_ptr()) as *mut RawClapPluginParams,
-                ),
-                None => (std::ptr::null_mut(), std::ptr::null_mut()),
-            };
+                let (pre_state, pre_params) = match (*inner_plugin).get_extension {
+                    Some(get_ext) => (
+                        get_ext(inner_plugin, CLAP_EXT_STATE_C.as_ptr()) as *mut RawClapPluginState,
+                        get_ext(inner_plugin, CLAP_EXT_PARAMS_C.as_ptr()) as *mut RawClapPluginParams,
+                    ),
+                    None => (std::ptr::null_mut(), std::ptr::null_mut()),
+                };
 
-            if let Some(ref s) = shared {
-                let send_host = SendClapHost(host);
-                s.params.chunk.set_host_waker(Some(Arc::new(move || {
-                    send_host.request_callback();
-                })));
+                if let Some(ref s) = shared {
+                    let send_host = SendClapHost(host);
+                    s.params.chunk.set_host_waker(Some(Arc::new(move || {
+                        send_host.request_callback();
+                    })));
+                }
+
+                let mut public = *inner_plugin;
+                public.init = Some(wrapped_init);
+                public.destroy = Some(wrapped_destroy);
+                public.activate = Some(wrapped_activate);
+                public.deactivate = Some(wrapped_deactivate);
+                public.process = Some(wrapped_process);
+                public.get_extension = Some(wrapped_get_extension);
+                public.on_main_thread = Some(wrapped_on_main_thread);
+
+                let instance = Box::new(BridgeClapInstance {
+                    plugin: public,
+                    inner_plugin,
+                    host,
+                    inner_state: AtomicPtr::new(pre_state),
+                    inner_params: AtomicPtr::new(pre_params),
+                    state_vtable: RawClapPluginState {
+                        save: Some(wrapped_state_save),
+                        load: Some(wrapped_state_load),
+                    },
+                    params_vtable: RawClapPluginParams {
+                        count: Some(wrapped_params_count),
+                        get_info: Some(wrapped_params_get_info),
+                        get_value: Some(wrapped_params_get_value),
+                        value_to_text: Some(wrapped_params_value_to_text),
+                        text_to_value: Some(wrapped_params_text_to_value),
+                        flush: Some(wrapped_params_flush),
+                    },
+                    initialized: AtomicBool::new(false),
+                    active: AtomicBool::new(false),
+                    values_rescan_pending: AtomicBool::new(false),
+                    shared,
+                });
+
+                // `plugin` is field 0 of `#[repr(C)] BridgeClapInstance`.
+                Box::into_raw(instance) as *const clap_plugin
             }
-
-            let mut public = *inner_plugin;
-            public.init = Some(wrapped_init);
-            public.destroy = Some(wrapped_destroy);
-            public.process = Some(wrapped_process);
-            public.get_extension = Some(wrapped_get_extension);
-            public.on_main_thread = Some(wrapped_on_main_thread);
-
-            let instance = Box::new(BridgeClapInstance {
-                plugin: public,
-                inner_plugin,
-                host,
-                inner_state: AtomicPtr::new(pre_state),
-                inner_params: AtomicPtr::new(pre_params),
-                state_vtable: RawClapPluginState {
-                    save: Some(wrapped_state_save),
-                    load: Some(wrapped_state_load),
-                },
-                params_vtable: RawClapPluginParams {
-                    count: Some(wrapped_params_count),
-                    get_info: Some(wrapped_params_get_info),
-                    get_value: Some(wrapped_params_get_value),
-                    value_to_text: Some(wrapped_params_value_to_text),
-                    text_to_value: Some(wrapped_params_text_to_value),
-                    flush: Some(wrapped_params_flush),
-                },
-                initialized: AtomicBool::new(false),
-                values_rescan_pending: AtomicBool::new(false),
-                shared,
-            });
-
-            // `plugin` is field 0 of `#[repr(C)] BridgeClapInstance`.
-            Box::into_raw(instance) as *const clap_plugin
-        }
+        })
     }
 
     pub extern "C" fn init(_plugin_path: *const c_char) -> bool {
-        true
+        ffi_guard(false, || true)
     }
 
-    pub extern "C" fn deinit() {}
+    pub extern "C" fn deinit() {
+        ffi_guard((), || {});
+    }
 
     pub extern "C" fn get_factory(factory_id: *const c_char) -> *const c_void {
-        if !factory_id.is_null() && unsafe { CStr::from_ptr(factory_id) } == CLAP_PLUGIN_FACTORY_ID
-        {
-            &CLAP_PLUGIN_FACTORY as *const _ as *const c_void
-        } else {
-            std::ptr::null()
-        }
+        ffi_guard(std::ptr::null(), || {
+            if !factory_id.is_null()
+                && unsafe { CStr::from_ptr(factory_id) } == CLAP_PLUGIN_FACTORY_ID
+            {
+                &CLAP_PLUGIN_FACTORY as *const _ as *const c_void
+            } else {
+                std::ptr::null()
+            }
+        })
     }
 }
 

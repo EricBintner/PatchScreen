@@ -319,10 +319,18 @@ pub fn decode_value(hook: &str, bytes: &[u8]) -> Result<i32, HookError> {
 
 /// Dispatch unsigned hardware parameter ID encoding by profile `id_encoding`.
 pub fn encode_id(hook: &str, id: u32) -> Result<Vec<u8>, HookError> {
+    let as_i32 = |h: &str, max: i64| -> Result<i32, HookError> {
+        i32::try_from(id).map_err(|_| HookError::ValueOutOfRange {
+            hook: h.into(),
+            value: id as i64,
+            min: 0,
+            max,
+        })
+    };
     match hook {
-        "u7" => encode_u7(id as i32).map(|b| b.to_vec()),
-        "u14_le" => encode_u14_le(id as i32).map(|b| b.to_vec()),
-        "u14_be" => encode_u14_be(id as i32).map(|b| b.to_vec()),
+        "u7" => encode_u7(as_i32("u7", 127)?).map(|b| b.to_vec()),
+        "u14_le" => encode_u14_le(as_i32("u14_le", 16_383)?).map(|b| b.to_vec()),
+        "u14_be" => encode_u14_be(as_i32("u14_be", 16_383)?).map(|b| b.to_vec()),
         "u28_le" => encode_u28_le(id).map(|b| b.to_vec()),
         other => Err(HookError::UnknownHook(other.to_string())),
     }
@@ -369,7 +377,9 @@ pub fn unpack_7to8_lsb(packed: &[u8]) -> Result<Vec<u8>, HookError> {
     ensure_7bit("packed_7to8_lsb", packed)?;
     let mut out = Vec::with_capacity((packed.len() / 8) * 7 + 7);
     for group in packed.chunks(8) {
-        let (&high_bits, bytes) = group.split_first().expect("chunks are never empty");
+        let Some((&high_bits, bytes)) = group.split_first() else {
+            continue;
+        };
         if bytes.is_empty() {
             return Err(HookError::InvalidLength {
                 hook: "packed_7to8_lsb".into(),
@@ -412,7 +422,9 @@ pub fn unpack_7to8_msb(packed: &[u8]) -> Result<Vec<u8>, HookError> {
     ensure_7bit("packed_7to8_msb", packed)?;
     let mut out = Vec::with_capacity((packed.len() / 8) * 7 + 7);
     for group in packed.chunks(8) {
-        let (&high_bits, bytes) = group.split_first().expect("chunks are never empty");
+        let Some((&high_bits, bytes)) = group.split_first() else {
+            continue;
+        };
         if bytes.is_empty() {
             return Err(HookError::InvalidLength {
                 hook: "packed_7to8_msb".into(),
@@ -588,7 +600,7 @@ pub fn write_bitfield(
 /// `(~(sum & 0x7F)) & 0x7F` (equivalent to `0x7F - (sum & 0x7F)`).
 /// Edge cases: `(sum & 0x7F) == 0x00` -> `0x7F`; `(sum & 0x7F) == 0x7F` -> `0x00`.
 pub fn emu_ones_comp_7f_skip(bytes: &[u8]) -> u8 {
-    let sum: u32 = bytes.iter().map(|&b| b as u32).sum();
+    let sum: u64 = bytes.iter().map(|&b| b as u64).sum();
     (!(sum & 0x7F) & 0x7F) as u8
 }
 
@@ -602,7 +614,7 @@ pub fn verify_emu_ones_comp_7f_skip(bytes: &[u8], rx: u8) -> bool {
 
 /// Roland mod-128 checksum: `(128 - (sum % 128)) & 0x7F`.
 pub fn roland_mod128_checksum(bytes: &[u8]) -> u8 {
-    let sum: u32 = bytes.iter().map(|&b| b as u32).sum();
+    let sum: u64 = bytes.iter().map(|&b| b as u64).sum();
     ((128 - (sum % 128)) & 0x7F) as u8
 }
 
@@ -611,14 +623,14 @@ pub fn verify_roland_mod128_checksum(bytes: &[u8], rx: u8) -> bool {
     if rx > 0x7F {
         return false;
     }
-    let sum: u32 = bytes.iter().map(|&b| b as u32).sum();
-    (sum + rx as u32).is_multiple_of(128)
+    let sum: u64 = bytes.iter().map(|&b| b as u64).sum();
+    (sum + rx as u64).is_multiple_of(128)
 }
 
 /// Yamaha 7-bit 2's complement checksum: `(-sum) & 0x7F`.
 pub fn yamaha_twos_comp_7bit(bytes: &[u8]) -> u8 {
-    let sum: i64 = bytes.iter().map(|&b| b as i64).sum();
-    ((-sum) & 0x7F) as u8
+    let sum: u64 = bytes.iter().map(|&b| b as u64).sum();
+    ((128 - (sum & 0x7F)) & 0x7F) as u8
 }
 
 /// RX validator for `yamaha_twos_comp_7bit`.
@@ -626,13 +638,13 @@ pub fn verify_yamaha_twos_comp_7bit(bytes: &[u8], rx: u8) -> bool {
     if rx > 0x7F {
         return false;
     }
-    let sum: u32 = bytes.iter().map(|&b| b as u32).sum();
-    (sum + rx as u32) & 0x7F == 0
+    let sum: u64 = bytes.iter().map(|&b| b as u64).sum();
+    (sum + rx as u64) & 0x7F == 0
 }
 
 /// Arithmetic sum modulo 128 (`sum & 0x7F`).
 pub fn sum_mod128(bytes: &[u8]) -> u8 {
-    let sum: u32 = bytes.iter().map(|&b| b as u32).sum();
+    let sum: u64 = bytes.iter().map(|&b| b as u64).sum();
     (sum & 0x7F) as u8
 }
 
@@ -681,7 +693,7 @@ pub fn parse_hex_bytes(input: &str) -> Result<Vec<u8>, HookError> {
             .strip_prefix("0x")
             .or_else(|| raw.strip_prefix("0X"))
             .unwrap_or(raw);
-        if tok.is_empty() || tok.len() % 2 != 0 {
+        if tok.is_empty() || !tok.is_ascii() || !tok.len().is_multiple_of(2) {
             return Err(HookError::InvalidHex {
                 token: raw.to_string(),
             });

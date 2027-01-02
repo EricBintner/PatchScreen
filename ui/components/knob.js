@@ -241,14 +241,37 @@
     return THEME_KNOB_STYLE[norm] || THEME_KNOB_STYLE.hardware;
   }
 
+  function normalizeRole(role) {
+    var r = String(role || '').toLowerCase();
+    if (r === 'tone' || r === 'mod' || r === 'space' || r === 'neutral') {
+      return r;
+    }
+    return 'tone';
+  }
+
+  function sanitizeColor(colorVal, fallback) {
+    if (colorVal !== null && colorVal !== undefined) {
+      var s = String(colorVal).replace(/^\s+|\s+$/g, '');
+      if (
+        /^#[0-9a-f]{3,8}$/i.test(s) ||
+        /^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(s) ||
+        /^hsla?\(\s*\d{1,3}\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(s) ||
+        /^[a-z]{3,24}$/i.test(s)
+      ) {
+        return s;
+      }
+    }
+    return fallback;
+  }
+
   function getAccentColor(themeId, role, explicitAccent) {
+    var fallback = Components.getRoleColor
+      ? Components.getRoleColor(themeId, normalizeRole(role))
+      : getKnobStyle(themeId).accent;
     if (explicitAccent) {
-      return explicitAccent;
+      return sanitizeColor(explicitAccent, fallback);
     }
-    if (Components.getRoleColor) {
-      return Components.getRoleColor(themeId, role || 'tone');
-    }
-    return getKnobStyle(themeId).accent;
+    return fallback;
   }
 
   function renderTicks(cx, cy, size, style, isVector, opts) {
@@ -338,28 +361,37 @@
   }
 
   function renderPointerShape(cx, cy, capR, valDeg, knobStyle, strokeColor, size, isVector) {
+    var safeStroke = escapeHtml(sanitizeColor(strokeColor, '#FAF8F5'));
     if (knobStyle === 'pointer') {
       var tip = polar(cx, cy, Math.max(3, capR - 0.5), valDeg);
       var baseL = polar(cx, cy, Math.max(1.5, capR * 0.2), valDeg - 26);
       var baseR = polar(cx, cy, Math.max(1.5, capR * 0.2), valDeg + 26);
       return '<polygon points="' + fmt(tip.x) + ',' + fmt(tip.y) + ' ' + fmt(baseL.x) + ',' + fmt(baseL.y) + ' ' + fmt(baseR.x) + ',' + fmt(baseR.y) + '" ' +
-        'fill="' + (isVector ? 'none' : strokeColor) + '" stroke="' + strokeColor + '" stroke-width="' + (isVector ? '1.3' : '0.6') + '" stroke-linejoin="round" />';
+        'fill="' + (isVector ? 'none' : safeStroke) + '" stroke="' + safeStroke + '" stroke-width="' + (isVector ? '1.3' : '0.6') + '" stroke-linejoin="round" />';
     }
     if (knobStyle === 'encoder') {
       var dimple = polar(cx, cy, Math.max(2.5, capR * 0.58), valDeg);
       return '<circle cx="' + fmt(dimple.x) + '" cy="' + fmt(dimple.y) + '" r="' + fmt(Math.max(1.8, size * 0.055)) + '" ' +
-        'fill="' + (isVector ? 'none' : strokeColor) + '" stroke="' + strokeColor + '" stroke-width="' + (isVector ? '1.2' : '0.8') + '" />';
+        'fill="' + (isVector ? 'none' : safeStroke) + '" stroke="' + safeStroke + '" stroke-width="' + (isVector ? '1.2' : '0.8') + '" />';
     }
     if (knobStyle === 'miniknob') {
       var mp0 = polar(cx, cy, Math.max(1.2, capR * 0.25), valDeg);
       var mp1 = polar(cx, cy, Math.max(2.5, capR - 0.8), valDeg);
       return '<line x1="' + fmt(mp0.x) + '" y1="' + fmt(mp0.y) + '" x2="' + fmt(mp1.x) + '" y2="' + fmt(mp1.y) + '" ' +
-        'stroke="' + strokeColor + '" stroke-width="1.6" stroke-linecap="round" />';
+        'stroke="' + safeStroke + '" stroke-width="1.6" stroke-linecap="round" />';
     }
     var pInner = polar(cx, cy, Math.max(1.5, capR * 0.28), valDeg);
     var pOuter = polar(cx, cy, Math.max(3, capR - 1.1), valDeg);
     return '<line x1="' + fmt(pInner.x) + '" y1="' + fmt(pInner.y) + '" x2="' + fmt(pOuter.x) + '" y2="' + fmt(pOuter.y) + '" ' +
-      'stroke="' + strokeColor + '" stroke-width="' + (size <= 54 ? '1.9' : '2.3') + '" stroke-linecap="round" />';
+      'stroke="' + safeStroke + '" stroke-width="' + (size <= 54 ? '1.9' : '2.3') + '" stroke-linecap="round" />';
+  }
+
+  function resolveStrokeWidth(rawStroke, themeNorm, knobStyle, size) {
+    var n = Number(rawStroke);
+    if (!isNaN(n) && isFinite(n) && n > 0 && n <= 20) {
+      return n;
+    }
+    return themeNorm === 'vector' ? 1.6 : (knobStyle === 'miniknob' ? 2.6 : (size <= 54 ? 3.2 : 3.8));
   }
 
   function renderKnobSvg(val, opts) {
@@ -371,8 +403,8 @@
     var mode = normalizeMode(o.mode);
     var themeNorm = normalizeTheme(o.themeId);
     var style = getKnobStyle(themeNorm);
-    var stroke = o.stroke || (themeNorm === 'vector' ? 1.6 : (knobStyle === 'miniknob' ? 2.6 : (size <= 54 ? 3.2 : 3.8)));
-    var accent = themeNorm === 'vector' ? style.accent : getAccentColor(themeNorm, o.role || 'tone', o.accent);
+    var stroke = resolveStrokeWidth(o.stroke, themeNorm, knobStyle, size);
+    var accent = escapeHtml(themeNorm === 'vector' ? style.accent : getAccentColor(themeNorm, o.role || 'tone', o.accent));
     var modAmt = Number(o.modAmt || 0);
     var ghostVal = (o.ghostVal === null || o.ghostVal === undefined) ? null : Number(o.ghostVal);
     var savedVal = (o.savedVal === null || o.savedVal === undefined) ? null : Number(o.savedVal);
@@ -583,7 +615,7 @@
     var range = getRange(o);
     var value = clampVal(o.value, range.min, range.max);
     var addr = o.addr ? String(o.addr) : '';
-    var role = o.role || 'tone';
+    var role = normalizeRole(o.role);
     var knobStyle = normalizeStyle(o.style);
     var mode = normalizeMode(o.mode);
     var unit = o.unit ? String(o.unit) : '';
@@ -596,7 +628,7 @@
     var themeId = o.themeId || 'hardware';
     var themeNorm = normalizeTheme(themeId);
     var size = resolveKnobSizePx(o.size, o.sizePx);
-    var stroke = o.stroke || (themeNorm === 'vector' ? 1.6 : (knobStyle === 'miniknob' ? 2.6 : (size <= 54 ? 3.2 : 3.8)));
+    var stroke = resolveStrokeWidth(o.stroke, themeNorm, knobStyle, size);
     var isEditing = Boolean(o.isEditing);
     var boundCC = (o.boundCC === null || o.boundCC === undefined || o.boundCC === '') ? null : Number(o.boundCC);
     var isLearnActive = Boolean(o.isLearnActive);
@@ -687,7 +719,7 @@
     var stopLabelsAttr = stopLabels ? ' data-sm-stop-labels="' + escapeHtml(JSON.stringify(stopLabels)) + '"' : '';
 
     return '' +
-      '<div class="' + cardClasses.join(' ') + '" ' +
+      '<div class="' + escapeHtml(cardClasses.join(' ')) + '" ' +
       'data-sm-knob-card="' + index + '" ' +
       'data-sm-role="' + escapeHtml(role) + '" ' +
       'data-sm-theme="' + escapeHtml(themeId) + '" ' +

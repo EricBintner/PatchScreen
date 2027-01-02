@@ -20,6 +20,25 @@ use crate::hooks::{
 };
 use crate::profile::{FrameToken, Profile, ProfileError};
 
+/// Maximum allowed unpacked storage buffer length (`4 MiB`).
+pub const MAX_STORAGE_UNPACKED_BYTES: usize = 4 * 1024 * 1024;
+/// Maximum allowed patch name byte length (`256 B`).
+pub const MAX_STORAGE_NAME_LEN: usize = 256;
+/// Maximum allowed byte offset inside storage frames/buffers (`4 MiB`).
+pub const MAX_STORAGE_OFFSET: usize = 4 * 1024 * 1024;
+
+fn is_forbidden_broadcast_sysex(frame: &[u8]) -> bool {
+    if frame.len() < 4 || frame[0] != 0xF0 || *frame.last().unwrap_or(&0) != 0xF7 {
+        return false;
+    }
+    if frame == [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7] {
+        return false;
+    }
+    // E-MU broadcast 0x7F or Universal Non-Realtime / Realtime 0x7F broadcast
+    (frame[1] == 0x18 && frame[2] == 0x0F && frame[3] == 0x7F)
+        || (matches!(frame[1], 0x7E | 0x7F) && frame[2] == 0x7F)
+}
+
 /// Errors produced by declarative storage validation, dump packing/unpacking, or field mapping.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum StorageError {
@@ -475,14 +494,15 @@ impl NameFormatSpec {
     /// Encodes `name` into a fixed-length byte slice applying `uppercase`, `ascii_offset`,
     /// and `fixed_chars` overrides.
     pub fn format_name(&self, name: &str) -> Vec<u8> {
+        let len = self.length.min(MAX_STORAGE_NAME_LEN);
         let space = ((b' ' as i16) + (self.ascii_offset as i16)).clamp(0, 127) as u8;
-        let mut out = vec![space; self.length];
+        let mut out = vec![space; len];
         let src = if self.uppercase {
             name.to_ascii_uppercase()
         } else {
             name.to_string()
         };
-        for (i, ch) in src.chars().take(self.length).enumerate() {
+        for (i, ch) in src.chars().take(len).enumerate() {
             let base = if ch.is_ascii() && (0x20..=0x7E).contains(&(ch as u8)) {
                 ch as u8
             } else {
@@ -491,7 +511,7 @@ impl NameFormatSpec {
             out[i] = ((base as i16) + (self.ascii_offset as i16)).clamp(0, 127) as u8;
         }
         for (&idx, &ch) in &self.fixed_chars {
-            if idx < self.length {
+            if idx < len {
                 let base = if ch.is_ascii() { ch as u8 } else { b' ' };
                 out[idx] = ((base as i16) + (self.ascii_offset as i16)).clamp(0, 127) as u8;
             }
@@ -719,6 +739,60 @@ impl StorageSpec {
                     )));
                 }
             }
+            if let Some(sel) = &bank.select_sysex
+                && !sel.is_empty()
+            {
+                if sel.len() < 3 || sel[0] != 0xF0 || sel[sel.len() - 1] != 0xF7 {
+                    return Err(StorageError::Validation(format!(
+                        "storage bank '{}' select_sysex must be a complete F0..F7 SysEx frame",
+                        bank.id
+                    )));
+                }
+                ensure_all_7bit(
+                    &format!("bank '{}' select_sysex", bank.id),
+                    &sel[1..sel.len() - 1],
+                )?;
+                if is_forbidden_broadcast_sysex(sel) {
+                    return Err(StorageError::BroadcastIdRefused);
+                }
+            }
+        }
+
+        if self.packing.unpacked_len > MAX_STORAGE_UNPACKED_BYTES {
+            return Err(StorageError::Validation(format!(
+                "storage packing.unpacked_len {} exceeds max {MAX_STORAGE_UNPACKED_BYTES}",
+                self.packing.unpacked_len
+            )));
+        }
+        if self.packing.payload_offset > MAX_STORAGE_OFFSET {
+            return Err(StorageError::Validation(format!(
+                "storage packing.payload_offset {} exceeds max {MAX_STORAGE_OFFSET}",
+                self.packing.payload_offset
+            )));
+        }
+        if self.checksum.start_offset > MAX_STORAGE_OFFSET
+            || self.checksum.end_offset_from_end > MAX_STORAGE_OFFSET
+        {
+            return Err(StorageError::Validation(format!(
+                "storage checksum offsets ({}, {}) exceed max {MAX_STORAGE_OFFSET}",
+                self.checksum.start_offset, self.checksum.end_offset_from_end
+            )));
+        }
+        if self.name_format.length > MAX_STORAGE_NAME_LEN
+            || self.name_format.offset > MAX_STORAGE_OFFSET
+        {
+            return Err(StorageError::Validation(format!(
+                "storage name_format (offset={}, length={}) exceeds allowed bounds",
+                self.name_format.offset, self.name_format.length
+            )));
+        }
+        if let Some(nq) = &self.name_query
+            && (nq.name_offset > MAX_STORAGE_OFFSET || nq.name_len > MAX_STORAGE_NAME_LEN)
+        {
+            return Err(StorageError::Validation(format!(
+                "storage name_query (offset={}, len={}) exceeds allowed bounds",
+                nq.name_offset, nq.name_len
+            )));
         }
 
         // Validate checksum hook name
@@ -805,6 +879,19 @@ impl StorageSpec {
                 return Err(StorageError::Validation(
                     "bank_container slots_per_bank and slot_stride_bytes must be > 0".into(),
                 ));
+            }
+            let total_bank_bytes = bc
+                .slots_per_bank
+                .checked_mul(bc.slot_stride_bytes)
+                .and_then(|n| n.checked_add(bc.header_bytes))
+                .and_then(|n| n.checked_add(bc.footer_bytes))
+                .ok_or_else(|| {
+                    StorageError::Validation("bank_container byte dimensions overflow".into())
+                })?;
+            if total_bank_bytes > MAX_STORAGE_UNPACKED_BYTES {
+                return Err(StorageError::Validation(format!(
+                    "bank_container total size {total_bank_bytes} exceeds max {MAX_STORAGE_UNPACKED_BYTES}"
+                )));
             }
         }
 
@@ -897,10 +984,20 @@ impl StorageSpec {
                 ensure_all_7bit("write_header_frame", &hdr[1..hdr.len() - 1])?;
             }
             if wire_cksum && frame_has_checksum_token(&self.transfer.write_header_frame) {
-                if hdr.len() <= self.checksum.start_offset + end_off {
+                let min_len = self
+                    .checksum
+                    .start_offset
+                    .checked_add(end_off)
+                    .and_then(|n| n.checked_add(1))
+                    .ok_or_else(|| StorageError::InvalidLength {
+                        context: "write_header_frame checksum".into(),
+                        expected: usize::MAX,
+                        actual: hdr.len(),
+                    })?;
+                if hdr.len() < min_len {
                     return Err(StorageError::InvalidLength {
                         context: "write_header_frame checksum".into(),
-                        expected: self.checksum.start_offset + end_off + 1,
+                        expected: min_len,
                         actual: hdr.len(),
                     });
                 }
@@ -924,10 +1021,20 @@ impl StorageSpec {
         let mut unpacked_to_wire_rx: Option<u8> = None;
         for (idx, msg) in data_messages.iter().enumerate() {
             if wire_cksum {
-                if msg.len() <= self.checksum.start_offset + end_off {
+                let min_len = self
+                    .checksum
+                    .start_offset
+                    .checked_add(end_off)
+                    .and_then(|n| n.checked_add(1))
+                    .ok_or_else(|| StorageError::InvalidLength {
+                        context: format!("message[{idx}] checksum frame"),
+                        expected: usize::MAX,
+                        actual: msg.len(),
+                    })?;
+                if msg.len() < min_len {
                     return Err(StorageError::InvalidLength {
                         context: format!("message[{idx}] checksum frame"),
-                        expected: self.checksum.start_offset + end_off + 1,
+                        expected: min_len,
                         actual: msg.len(),
                     });
                 }
@@ -938,7 +1045,7 @@ impl StorageSpec {
                 if msg.len() <= end_off {
                     return Err(StorageError::InvalidLength {
                         context: format!("message[{idx}] unpacked_to_wire checksum frame"),
-                        expected: end_off + 1,
+                        expected: end_off.saturating_add(1),
                         actual: msg.len(),
                     });
                 }
@@ -962,10 +1069,17 @@ impl StorageSpec {
                 0
             };
 
-            if msg.len() < payload_start + trailing {
+            let min_payload_frame = payload_start.checked_add(trailing).ok_or_else(|| {
+                StorageError::InvalidLength {
+                    context: format!("message[{idx}] payload"),
+                    expected: usize::MAX,
+                    actual: msg.len(),
+                }
+            })?;
+            if msg.len() < min_payload_frame {
                 return Err(StorageError::InvalidLength {
                     context: format!("message[{idx}] payload"),
-                    expected: payload_start + trailing,
+                    expected: min_payload_frame,
                     actual: msg.len(),
                 });
             }
@@ -1004,10 +1118,20 @@ impl StorageSpec {
 
         if self.checksum.hook != "none" && self.checksum.over == ChecksumOver::Unpacked {
             let ck_end = self.checksum.effective_end_offset();
-            if unpacked.len() <= self.checksum.start_offset + ck_end {
+            let min_len = self
+                .checksum
+                .start_offset
+                .checked_add(ck_end)
+                .and_then(|n| n.checked_add(1))
+                .ok_or_else(|| StorageError::InvalidLength {
+                    context: "unpacked checksum".into(),
+                    expected: usize::MAX,
+                    actual: unpacked.len(),
+                })?;
+            if unpacked.len() < min_len {
                 return Err(StorageError::InvalidLength {
                     context: "unpacked checksum".into(),
-                    expected: self.checksum.start_offset + ck_end + 1,
+                    expected: min_len,
                     actual: unpacked.len(),
                 });
             }
@@ -1043,7 +1167,15 @@ impl StorageSpec {
         unpacked: &[u8],
     ) -> Result<(String, BTreeMap<String, i32>), StorageError> {
         let name = if self.name_format.length > 0 {
-            let end = self.name_format.offset.saturating_add(self.name_format.length);
+            let end = self
+                .name_format
+                .offset
+                .checked_add(self.name_format.length)
+                .ok_or_else(|| StorageError::InvalidLength {
+                    context: "name_format".into(),
+                    expected: usize::MAX,
+                    actual: unpacked.len(),
+                })?;
             if end > unpacked.len() {
                 return Err(StorageError::InvalidLength {
                     context: "name_format".into(),
@@ -1061,14 +1193,25 @@ impl StorageSpec {
         for field in &self.field_map {
             let raw = read_field_raw(unpacked, field)?;
             let val = if let Some(table) = &field.value_table {
-                let idx = raw as usize;
+                let idx = usize::try_from(raw).map_err(|_| StorageError::InvalidLength {
+                    context: format!("value_table index for '{}'", field.param_id),
+                    expected: table.len(),
+                    actual: 0,
+                })?;
                 *table.get(idx).ok_or_else(|| StorageError::InvalidLength {
                     context: format!("value_table index for '{}'", field.param_id),
                     expected: table.len(),
                     actual: idx.saturating_add(1),
                 })?
             } else {
-                raw + field.value_offset
+                raw.checked_add(field.value_offset).ok_or_else(|| {
+                    HookError::ValueOutOfRange {
+                        hook: format!("field '{}'", field.param_id),
+                        value: raw as i64 + field.value_offset as i64,
+                        min: i32::MIN as i64,
+                        max: i32::MAX as i64,
+                    }
+                })?
             };
             params.insert(field.param_id.clone(), val);
         }
@@ -1095,7 +1238,16 @@ impl StorageSpec {
         if let Some(new_name) = name
             && self.name_format.length > 0
         {
-            let end = self.name_format.offset.saturating_add(self.name_format.length);
+            let name_len = self.name_format.length.min(MAX_STORAGE_NAME_LEN);
+            let end = self
+                .name_format
+                .offset
+                .checked_add(name_len)
+                .ok_or_else(|| StorageError::InvalidLength {
+                    context: "name_format".into(),
+                    expected: usize::MAX,
+                    actual: out.len(),
+                })?;
             if end > out.len() {
                 return Err(StorageError::InvalidLength {
                     context: "name_format".into(),
@@ -1122,7 +1274,14 @@ impl StorageSpec {
                         value: val,
                     })? as i32
             } else {
-                val - field.value_offset
+                val.checked_sub(field.value_offset).ok_or_else(|| {
+                    HookError::ValueOutOfRange {
+                        hook: format!("field '{param_id}'"),
+                        value: val as i64 - field.value_offset as i64,
+                        min: i32::MIN as i64,
+                        max: i32::MAX as i64,
+                    }
+                })?
             };
             write_field_raw(&mut out, field, raw)?;
         }
@@ -1151,10 +1310,20 @@ impl StorageSpec {
         let mut unpacked_to_wire_ck: Option<u8> = None;
         if self.checksum.hook != "none" && self.checksum.over == ChecksumOver::Unpacked {
             let ck_end = self.checksum.effective_end_offset();
-            if buf.len() <= self.checksum.start_offset + ck_end {
+            let min_len = self
+                .checksum
+                .start_offset
+                .checked_add(ck_end)
+                .and_then(|n| n.checked_add(1))
+                .ok_or_else(|| StorageError::InvalidLength {
+                    context: "unpacked checksum".into(),
+                    expected: usize::MAX,
+                    actual: buf.len(),
+                })?;
+            if buf.len() < min_len {
                 return Err(StorageError::InvalidLength {
                     context: "unpacked checksum".into(),
-                    expected: self.checksum.start_offset + ck_end + 1,
+                    expected: min_len,
                     actual: buf.len(),
                 });
             }
@@ -1370,10 +1539,20 @@ impl StorageSpec {
         let mut finalized = Vec::with_capacity(frames.len());
         for (mut frame, apply_ck) in frames {
             if apply_ck && wire_cksum {
-                if frame.len() <= self.checksum.start_offset + end_off {
+                let min_len = self
+                    .checksum
+                    .start_offset
+                    .checked_add(end_off)
+                    .and_then(|n| n.checked_add(1))
+                    .ok_or_else(|| StorageError::InvalidLength {
+                        context: "encoded frame checksum".into(),
+                        expected: usize::MAX,
+                        actual: frame.len(),
+                    })?;
+                if frame.len() < min_len {
                     return Err(StorageError::InvalidLength {
                         context: "encoded frame checksum".into(),
-                        expected: self.checksum.start_offset + end_off + 1,
+                        expected: min_len,
                         actual: frame.len(),
                     });
                 }
@@ -1386,7 +1565,7 @@ impl StorageSpec {
                 if frame.len() <= end_off {
                     return Err(StorageError::InvalidLength {
                         context: "encoded frame unpacked_to_wire checksum".into(),
-                        expected: end_off + 1,
+                        expected: end_off.saturating_add(1),
                         actual: frame.len(),
                     });
                 }
@@ -1419,12 +1598,25 @@ impl StorageSpec {
                 slot,
             });
         }
-        let start = bc.header_bytes + slot_idx * bc.slot_stride_bytes;
-        let end = start + bc.slot_stride_bytes;
+        let start = slot_idx
+            .checked_mul(bc.slot_stride_bytes)
+            .and_then(|off| bc.header_bytes.checked_add(off))
+            .ok_or_else(|| StorageError::InvalidLength {
+                context: format!("bank_container extract slot {slot}"),
+                expected: usize::MAX,
+                actual: bank_unpacked.len(),
+            })?;
+        let end = start
+            .checked_add(bc.slot_stride_bytes)
+            .ok_or_else(|| StorageError::InvalidLength {
+                context: format!("bank_container extract slot {slot}"),
+                expected: usize::MAX,
+                actual: bank_unpacked.len(),
+            })?;
         if end > bank_unpacked.len() {
             return Err(StorageError::InvalidLength {
                 context: format!("bank_container extract slot {slot}"),
-                expected: end + bc.footer_bytes,
+                expected: end.saturating_add(bc.footer_bytes),
                 actual: bank_unpacked.len(),
             });
         }
@@ -1456,12 +1648,25 @@ impl StorageSpec {
                 actual: slot_unpacked.len(),
             });
         }
-        let start = bc.header_bytes + slot_idx * bc.slot_stride_bytes;
-        let end = start + bc.slot_stride_bytes;
+        let start = slot_idx
+            .checked_mul(bc.slot_stride_bytes)
+            .and_then(|off| bc.header_bytes.checked_add(off))
+            .ok_or_else(|| StorageError::InvalidLength {
+                context: format!("bank_container splice slot {slot}"),
+                expected: usize::MAX,
+                actual: bank_unpacked.len(),
+            })?;
+        let end = start
+            .checked_add(bc.slot_stride_bytes)
+            .ok_or_else(|| StorageError::InvalidLength {
+                context: format!("bank_container splice slot {slot}"),
+                expected: usize::MAX,
+                actual: bank_unpacked.len(),
+            })?;
         if end > bank_unpacked.len() {
             return Err(StorageError::InvalidLength {
                 context: format!("bank_container splice slot {slot}"),
-                expected: end + bc.footer_bytes,
+                expected: end.saturating_add(bc.footer_bytes),
                 actual: bank_unpacked.len(),
             });
         }
@@ -1563,7 +1768,12 @@ impl StorageSpec {
             && frame_has_checksum_token(&self.transfer.request_frame)
         {
             let end_off = self.checksum.effective_end_offset();
-            if frame.len() > self.checksum.start_offset + end_off {
+            if self
+                .checksum
+                .start_offset
+                .checked_add(end_off)
+                .is_some_and(|need| frame.len() > need)
+            {
                 let ck_idx = frame.len() - end_off;
                 let ck = self
                     .checksum
@@ -1588,7 +1798,8 @@ impl StorageSpec {
             self.packing.unpacked_len
         } else {
             64
-        };
+        }
+        .min(MAX_STORAGE_UNPACKED_BYTES);
         let base = vec![0u8; len];
         let mut defaults = BTreeMap::new();
         for field in &self.field_map {
@@ -1623,7 +1834,8 @@ impl StorageSpec {
         }
 
         // 1. If `raw_blob` is already an explicit wire SysEx dump (`0xF0 .. 0xF7`) and no parameter
-        //    mutations need re-packing onto a missing `edit_buffer.write`, emit it directly.
+        //    mutations need re-packing onto a missing `edit_buffer.write`, emit it directly after
+        //    verifying 7-bit interior MIDI safety and non-broadcast device ID.
         if let Some(blob) = raw_blob
             && blob.len() >= 6
             && blob.first() == Some(&0xF0)
@@ -1634,6 +1846,10 @@ impl StorageSpec {
                 .and_then(|eb| eb.write.as_ref())
                 .is_none()
         {
+            ensure_all_7bit("edit_buffer_raw_blob", &blob[1..blob.len() - 1])?;
+            if is_forbidden_broadcast_sysex(blob) {
+                return Err(StorageError::BroadcastIdRefused);
+            }
             let covered: BTreeSet<String> =
                 self.field_map.iter().map(|f| f.param_id.clone()).collect();
             return Ok(Some((vec![blob.to_vec()], covered)));
@@ -1806,7 +2022,12 @@ impl StorageSpec {
         let mut unpacked_to_wire_ck: Option<u8> = None;
         if self.checksum.hook != "none" && self.checksum.over == ChecksumOver::Unpacked {
             let ck_end = self.checksum.effective_end_offset();
-            if buf.len() > self.checksum.start_offset + ck_end {
+            if self
+                .checksum
+                .start_offset
+                .checked_add(ck_end)
+                .is_some_and(|need| buf.len() > need)
+            {
                 let ck_idx = buf.len() - ck_end;
                 buf[ck_idx] = self
                     .checksum
@@ -1854,7 +2075,11 @@ impl StorageSpec {
         if frame_has_checksum_token(write_tokens) {
             if self.checksum.hook != "none"
                 && self.checksum.over == ChecksumOver::Wire
-                && frame.len() > self.checksum.start_offset + end_off
+                && self
+                    .checksum
+                    .start_offset
+                    .checked_add(end_off)
+                    .is_some_and(|need| frame.len() > need)
             {
                 let ck_idx = frame.len() - end_off;
                 frame[ck_idx] = self
@@ -1913,7 +2138,12 @@ impl StorageSpec {
                 .any(|t| matches!(t, FrameToken::Var(v) if v == "$checksum"))
         {
             let end_off = self.checksum.effective_end_offset();
-            if frame.len() > self.checksum.start_offset + end_off {
+            if self
+                .checksum
+                .start_offset
+                .checked_add(end_off)
+                .is_some_and(|need| frame.len() > need)
+            {
                 let ck_idx = frame.len() - end_off;
                 let ck = self
                     .checksum
@@ -2128,7 +2358,7 @@ fn read_field_raw(data: &[u8], field: &StorageFieldMap) -> Result<i32, StorageEr
     if off.checked_add(need).is_none_or(|end| end > data.len()) {
         return Err(StorageError::InvalidLength {
             context: format!("field '{}'", field.param_id),
-            expected: off + need,
+            expected: off.saturating_add(need),
             actual: data.len(),
         });
     }
@@ -2156,7 +2386,7 @@ fn write_field_raw(data: &mut [u8], field: &StorageFieldMap, raw: i32) -> Result
     if off.checked_add(need).is_none_or(|end| end > data.len()) {
         return Err(StorageError::InvalidLength {
             context: format!("field '{}'", field.param_id),
-            expected: off + need,
+            expected: off.saturating_add(need),
             actual: data.len(),
         });
     }

@@ -557,7 +557,7 @@ impl Q2Serializer {
                     let is_signed_14 = param.range[0] < 0
                         || codec.val_encoding.as_deref() == Some("i14_offset8192");
                     let raw_14 = if is_signed_14 {
-                        (clamped + 8_192).clamp(0, 16_383) as u16
+                        clamped.saturating_add(8_192).clamp(0, 16_383) as u16
                     } else {
                         clamped.clamp(0, 16_383) as u16
                     };
@@ -774,8 +774,11 @@ impl Q2Serializer {
             let _ = idx;
         }
 
-        let dev = cur_device.unwrap();
-        let codec_name = cur_codec.unwrap();
+        let (Some(dev), Some(codec_name)) = (cur_device, cur_codec) else {
+            self.contexts = saved_contexts;
+            self.all_layers_engaged = saved_all_layers;
+            return Ok(None);
+        };
         let bytes = match profile.encode_param_edit(&codec_name, dev, &cur_pairs) {
             Ok(b) => b,
             Err(err) => {
@@ -1030,7 +1033,7 @@ fn try_decode_addressed_frame(
 
     // Support Roland Performance Temp Patch per-part addresses (`0x02 <part_idx> a2 a3` -> `0x03 0x00 a2 a3`).
     if matched.is_none() && addr_4b[0] == 0x02 && addr_4b[1] < 16 {
-        let part = addr_4b[1] + base_part;
+        let part = addr_4b[1].saturating_add(base_part);
         matched = profile
             .parameters
             .iter()
@@ -1185,7 +1188,8 @@ fn try_decode_single_param_template(
                     {
                         rx_part = profile.addressing.part_base_offset.max(1);
                     } else {
-                        rx_part = (frame[pos] + profile.addressing.part_base_offset)
+                        rx_part = frame[pos]
+                            .saturating_add(profile.addressing.part_base_offset)
                             .clamp(1, max_parts);
                     }
                     pos += 1;
@@ -1199,7 +1203,9 @@ fn try_decode_single_param_template(
                     if b == 0x40 {
                         rx_part = profile.addressing.part_base_offset.max(1);
                     } else if b <= 0x0F {
-                        rx_part = (b + profile.addressing.part_base_offset).clamp(1, max_parts);
+                        rx_part = b
+                            .saturating_add(profile.addressing.part_base_offset)
+                            .clamp(1, max_parts);
                     } else {
                         return Ok(None);
                     }
@@ -1253,8 +1259,24 @@ fn try_decode_single_param_template(
             .map(|c| c.hook_name())
             .unwrap_or("none");
         let mut payload = Vec::with_capacity(p_bytes.len() + v_bytes.len());
-        payload.extend_from_slice(p_bytes);
-        payload.extend_from_slice(v_bytes);
+        if let Some(ChecksumSpec::Config { range, .. }) = &codec.checksum
+            && !range.is_empty()
+        {
+            for r in range {
+                match r.as_str() {
+                    "$param_id" | "$param_num" | "$param" | "$id" => {
+                        payload.extend_from_slice(p_bytes);
+                    }
+                    "$value" | "$val_7bit" | "$data" => {
+                        payload.extend_from_slice(v_bytes);
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            payload.extend_from_slice(p_bytes);
+            payload.extend_from_slice(v_bytes);
+        }
         let ok = verify_checksum(hook, &payload, ck)
             .map_err(|e| EngineError::InvalidMessage(e.to_string()))?;
         if !ok {

@@ -1,0 +1,530 @@
+/* PatchScreen chrome kit
+ *
+ * The controls of the app shell: everything that is not a synth panel control. Each has
+ * one job. Reach for these before writing a new class; a screen adds layout hooks only.
+ *
+ *   .sm-btn          Does something once: Undo, Save, Browse, Connect.
+ *     .sm-btn-primary  The one filled action of a region. At most one per region.
+ *     .sm-btn-danger   Destroys or silences: Panic, Delete.
+ *     .sm-btn-ghost    Quiet tertiary: Cancel, Close, a strip's own title.
+ *     .sm-btn-icon     Square, icon only. Needs an aria-label.
+ *     .is-active       The panel or menu it opens is open.
+ *   .sm-key          Holds a state until pressed again: Audition, Mute, Solo, Hold.
+ *     .sm-key-led      Its LED, first child. Lit by .is-active on the key.
+ *     .sm-key-red / .sm-key-green   LED colour. Default is the accent.
+ *   .sm-seg          One choice of a few: A | B, Essential | All.
+ *     .sm-seg-btn      A segment. .is-active is the chosen one.
+ *   .sm-tabs         Switches the view below it: Standard | Hardware | Mixer.
+ *     .sm-tab          A tab. .is-active is the shown one.
+ *   .sm-select       Picks one value from a list.
+ *   .sm-text-input   Takes typed text or a number.
+ *   .sm-check        Turns one option on or off. A label holding a .sm-check-box.
+ *   .sm-icon-btn     Quiet square icon button: Setup, previous, next.
+ *   .sm-display      LCD readout. A .sm-select or .sm-icon-btn inside it becomes part of it.
+ *   .sm-status       Read-only state: an .sm-led and a legend. As a <button> it opens detail.
+ *     .is-ok / .is-warn / .is-busy   LED colour. Default is off.
+ *
+ * Three surfaces carry the meaning:
+ *   key      raised keycap    you press it          .sm-btn .sm-key, the chosen .sm-seg-btn
+ *   well     recessed         it holds a value      .sm-select .sm-text-input .sm-seg
+ *   display  LCD glass        the synth reports     .sm-display
+ *
+ * Sizes and type come from the scale tokens in shell/tokens.css; colour and material from
+ * the skin tokens. There are no per-skin rules below except where a skin has no bevel to
+ * show a state with. Safari 12: no flex gap, no :where(), no :focus-visible on its own.
+ */
+
+/* ---------- Key surface: .sm-btn and .sm-key ---------- */
+.sm-btn,
+.sm-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--sm-ctl-h);
+  min-height: var(--sm-ctl-h);
+  margin: 0;
+  padding: 0 var(--sm-ctl-pad);
+  border: 1px solid var(--sm-line-strong);
+  border-radius: var(--sm-radius);
+  background: linear-gradient(180deg, var(--sm-key-top) 0%, var(--sm-key-bot) 100%);
+  box-shadow: inset 0 1px 0 var(--sm-bevel-hi), 0 1px 2px rgba(0, 0, 0, 0.25);
+  color: var(--sm-ink);
+  font-family: inherit;
+  font-size: var(--sm-text-label);
+  font-weight: var(--sm-weight-label);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 120ms ease, color 120ms ease, box-shadow 80ms ease;
+}
+.sm-btn:hover,
+.sm-key:hover {
+  border-color: var(--sm-ink);
+}
+.sm-btn:active,
+.sm-key:active {
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
+  transform: translateY(1px);
+}
+.sm-btn:disabled,
+.sm-key:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  border-color: var(--sm-line-strong);
+  box-shadow: none;
+  transform: none;
+}
+.sm-btn svg,
+.sm-key svg,
+.sm-icon-btn svg {
+  display: block;
+  flex-shrink: 0;
+  width: var(--sm-icon-size);
+  height: var(--sm-icon-size);
+  pointer-events: none;
+}
+
+/* The panel or menu this button opens is open. */
+.sm-btn.is-active {
+  background: var(--sm-accent-soft);
+  border-color: var(--sm-accent);
+}
+
+.sm-btn-primary {
+  background: var(--sm-accent);
+  border-color: var(--sm-accent);
+  color: var(--sm-accent-ink);
+}
+.sm-btn-primary.is-active {
+  background: var(--sm-accent);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+
+.sm-btn-danger {
+  background: transparent;
+  border-color: var(--sm-led-red);
+  color: var(--sm-led-red);
+  box-shadow: none;
+}
+.sm-btn-danger:hover {
+  background: var(--sm-led-red);
+  border-color: var(--sm-led-red);
+  color: var(--sm-accent-ink);
+}
+
+.sm-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--sm-muted);
+}
+.sm-btn-ghost:hover {
+  background: var(--sm-accent-soft);
+  border-color: transparent;
+  color: var(--sm-ink);
+}
+
+.sm-btn-icon {
+  width: var(--sm-ctl-h);
+  padding: 0;
+}
+
+/* ---------- Latching key ---------- */
+.sm-key {
+  color: var(--sm-muted);
+}
+.sm-key-led,
+.sm-led {
+  display: inline-block;
+  flex-shrink: 0;
+  width: var(--sm-led-size);
+  height: var(--sm-led-size);
+  border-radius: 50%;
+  background: var(--sm-led-off);
+}
+.sm-key-led {
+  margin-right: var(--sm-gap-2);
+  transition: background-color 80ms ease;
+}
+.sm-key.is-active {
+  border-color: var(--sm-accent);
+  color: var(--sm-ink);
+}
+.sm-key.is-active .sm-key-led {
+  background: var(--sm-accent);
+}
+.sm-key-red.is-active {
+  border-color: var(--sm-led-red);
+}
+.sm-key-red.is-active .sm-key-led {
+  background: var(--sm-led-red);
+}
+.sm-key-green.is-active {
+  border-color: var(--sm-led-green);
+}
+.sm-key-green.is-active .sm-key-led {
+  background: var(--sm-led-green);
+}
+
+/* ---------- Segmented choice ---------- */
+.sm-seg {
+  display: inline-flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  height: var(--sm-ctl-h);
+  padding: var(--sm-ctl-inset);
+  border: 1px solid var(--sm-line-strong);
+  border-radius: var(--sm-radius);
+  background: var(--sm-well);
+  box-shadow: var(--sm-well-shadow);
+}
+.sm-seg-btn {
+  position: relative;
+  box-sizing: border-box;
+  min-width: var(--sm-ctl-h);
+  margin: 0;
+  padding: 0 var(--sm-ctl-pad-tight);
+  border: 1px solid transparent;
+  border-radius: calc(var(--sm-radius) - 2px);
+  background: transparent;
+  color: var(--sm-muted);
+  font-family: inherit;
+  font-size: var(--sm-text-label);
+  font-weight: var(--sm-weight-label);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+/* The segment is shorter than the well; this gives it the well's full height to hit. */
+.sm-seg-btn::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(-1px - var(--sm-ctl-inset));
+  bottom: calc(-1px - var(--sm-ctl-inset));
+}
+.sm-seg-btn:hover {
+  color: var(--sm-ink);
+}
+.sm-seg-btn.is-active {
+  border-color: var(--sm-line-strong);
+  background: linear-gradient(180deg, var(--sm-key-top) 0%, var(--sm-key-bot) 100%);
+  box-shadow: inset 0 1px 0 var(--sm-bevel-hi), 0 1px 2px rgba(0, 0, 0, 0.25);
+  color: var(--sm-ink);
+}
+.sm-seg-btn:disabled,
+.sm-seg-btn.is-disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* ---------- Tabs ---------- */
+.sm-tabs {
+  display: inline-flex;
+  align-items: stretch;
+}
+.sm-tab {
+  box-sizing: border-box;
+  min-height: var(--sm-ctl-h);
+  margin: 0;
+  padding: 0 var(--sm-gap-3);
+  border: 0;
+  border-top: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sm-muted);
+  font-family: inherit;
+  font-size: var(--sm-text-body);
+  font-weight: var(--sm-weight-label);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+.sm-tab:hover {
+  color: var(--sm-ink);
+}
+.sm-tab.is-active {
+  border-bottom-color: var(--sm-accent);
+  color: var(--sm-ink);
+}
+
+/* ---------- Well surface: .sm-select and .sm-text-input ---------- */
+.sm-select,
+.sm-text-input {
+  box-sizing: border-box;
+  height: var(--sm-ctl-h);
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 var(--sm-ctl-pad-tight);
+  border: 1px solid var(--sm-line-strong);
+  border-radius: var(--sm-radius);
+  background-color: var(--sm-well);
+  box-shadow: var(--sm-well-shadow);
+  color: var(--sm-ink);
+  font-family: inherit;
+  font-size: var(--sm-text-body);
+  font-weight: var(--sm-weight-label);
+  caret-color: var(--sm-accent);
+}
+.sm-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  padding-right: 30px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  /* Drawn caret in the control's own ink, so it follows every skin. */
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) 50%,
+    calc(100% - 10px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.sm-select:hover,
+.sm-text-input:hover {
+  border-color: var(--sm-ink);
+}
+.sm-select:disabled,
+.sm-text-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.sm-text-input {
+  font-weight: 400;
+}
+.sm-text-input::-webkit-input-placeholder {
+  color: var(--sm-muted);
+}
+.sm-text-input::placeholder {
+  color: var(--sm-muted);
+  opacity: 1;
+}
+textarea.sm-text-input {
+  height: auto;
+  min-height: calc(var(--sm-ctl-h) * 2);
+  padding: var(--sm-gap-2) var(--sm-ctl-pad-tight);
+  line-height: 1.4;
+  resize: vertical;
+}
+
+/* ---------- Check: one option, on or off ---------- */
+/* The label is the 44px target; the box is a small well that lights when on. */
+.sm-check {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--sm-ctl-h);
+  color: var(--sm-ink);
+  font-size: var(--sm-text-body);
+  font-weight: var(--sm-weight-label);
+  cursor: pointer;
+}
+.sm-check-box {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: var(--sm-check-size);
+  height: var(--sm-check-size);
+  margin: 0 var(--sm-gap-2) 0 0;
+  border: 1px solid var(--sm-line-strong);
+  border-radius: 3px;
+  background-color: var(--sm-well);
+  box-shadow: var(--sm-well-shadow);
+  vertical-align: middle;
+  cursor: pointer;
+}
+.sm-check-box:hover {
+  border-color: var(--sm-ink);
+}
+.sm-check-box:checked {
+  border-color: var(--sm-accent);
+  background-color: var(--sm-accent);
+  box-shadow: inset 0 0 0 4px var(--sm-well);
+}
+.sm-check-box:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------- Icon button ---------- */
+.sm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: var(--sm-ctl-h);
+  min-height: var(--sm-ctl-h);
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--sm-radius);
+  background: transparent;
+  color: var(--sm-muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+.sm-icon-btn:hover {
+  background: var(--sm-accent-soft);
+  color: var(--sm-ink);
+}
+.sm-icon-btn.is-active {
+  background: var(--sm-accent-soft);
+  border-color: var(--sm-accent);
+  color: var(--sm-ink);
+}
+.sm-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+/* ---------- Display ---------- */
+.sm-display {
+  display: flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  min-height: var(--sm-ctl-h);
+  overflow: hidden;
+  border: 1px solid var(--sm-lcd-border);
+  border-radius: var(--sm-radius);
+  background: var(--sm-lcd-bg);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  color: var(--sm-lcd-ink);
+  font-variant-numeric: tabular-nums;
+}
+/* Parts of a display lose their own surface and take the glass and its ink. */
+.sm-display .sm-select,
+.sm-display .sm-icon-btn {
+  height: auto;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--sm-lcd-ink);
+  outline-offset: -2px;
+}
+.sm-display .sm-select {
+  flex: 1 1 0;
+}
+.sm-display .sm-select option {
+  background: var(--sm-lcd-bg);
+  color: var(--sm-lcd-ink);
+}
+.sm-display .sm-icon-btn:first-child {
+  border-right: 1px solid var(--sm-lcd-border);
+}
+.sm-display .sm-icon-btn:last-child {
+  border-left: 1px solid var(--sm-lcd-border);
+}
+.sm-display .sm-icon-btn:hover,
+.sm-display .sm-select:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+.sm-display .sm-icon-btn:disabled {
+  color: var(--sm-lcd-muted);
+  background-color: transparent;
+}
+
+/* ---------- Status: LED and legend ---------- */
+.sm-status {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sm-muted);
+  font-family: inherit;
+  font-size: var(--sm-text-legend);
+  font-weight: var(--sm-weight-strong);
+  line-height: 1;
+  letter-spacing: var(--sm-track-legend);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.sm-status .sm-led {
+  margin-right: var(--sm-gap-2);
+}
+.sm-status.is-ok .sm-led {
+  background: var(--sm-led-green);
+}
+.sm-status.is-warn {
+  color: var(--sm-ink);
+}
+.sm-status.is-warn .sm-led {
+  background: var(--sm-led-amber);
+}
+.sm-status.is-busy .sm-led {
+  background: var(--sm-ghost);
+}
+button.sm-status {
+  min-height: var(--sm-ctl-h);
+  padding: 0 var(--sm-gap-1);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+button.sm-status:hover {
+  color: var(--sm-ink);
+}
+
+/* ---------- Browser surfaces ---------- */
+::selection {
+  background: var(--sm-accent);
+  color: var(--sm-accent-ink);
+}
+/* Where the browser can tell a pointer from a keyboard, only the keyboard shows the ring.
+   Safari 12 drops this whole rule and keeps the ring on every focus. */
+button:focus:not(:focus-visible),
+select:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* ---------- Retro Vector: no bevels, so states are drawn with fills ---------- */
+[data-theme="vector"] .sm-btn:hover,
+[data-theme="vector"] .sm-key:hover {
+  background: var(--sm-accent-soft);
+}
+[data-theme="vector"] .sm-btn-primary:hover {
+  background: var(--sm-sync);
+  border-color: var(--sm-sync);
+}
+[data-theme="vector"] .sm-btn-danger:hover {
+  background: var(--sm-led-red);
+}
+[data-theme="vector"] .sm-key.is-active {
+  background: var(--sm-accent-soft);
+  border-color: var(--sm-sync);
+}
+[data-theme="vector"] .sm-seg,
+[data-theme="vector"] .sm-select,
+[data-theme="vector"] .sm-text-input {
+  border-color: var(--sm-line);
+}
+[data-theme="vector"] .sm-seg-btn.is-active {
+  background: var(--sm-accent-soft);
+}

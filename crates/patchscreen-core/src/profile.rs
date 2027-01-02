@@ -10,7 +10,10 @@ use thiserror::Error;
 
 use crate::csv_table::{CsvParamRow, ParamScope, load_param_table_csv, parse_param_table_csv};
 use crate::golden::{GoldenTest, run_golden_tests};
-use crate::hooks::{HookError, compute_checksum, decode_id, decode_value, encode_id, encode_value};
+use crate::hooks::{
+    HookError, compute_checksum, decode_id, decode_value, encode_id, encode_value, verify_checksum,
+};
+use crate::hygiene::{MAX_PROFILE_BYTES, read_to_string_bounded, scan_json_hygiene};
 use crate::storage::{
     CompiledStorageSummary, StorageGoldenTest, StorageSpec, StorageTier, VerificationTier,
     run_storage_golden_tests,
@@ -468,8 +471,8 @@ impl ParameterDef {
         let [min, max] = self.range;
         let val = raw_value.clamp(min, max);
         if !self.cc_value_table.is_empty() {
-            let max_idx = (self.cc_value_table.len() as i32 - 1).max(0);
-            let idx = (val - min).clamp(0, max_idx) as usize;
+            let max_idx = (self.cc_value_table.len() - 1) as i64;
+            let idx = (val as i64 - min as i64).clamp(0, max_idx) as usize;
             return self.cc_value_table[idx] & 0x7F;
         }
         match self.effective_cc_wire_mode() {
@@ -481,7 +484,7 @@ impl ParameterDef {
                     0
                 }
             }
-            CcWireMode::Offset64 => (val + 64).clamp(0, 127) as u8,
+            CcWireMode::Offset64 => val.saturating_add(64).clamp(0, 127) as u8,
             CcWireMode::Linear127 => {
                 let span = (max as i64 - min as i64).max(1);
                 let num = (val as i64 - min as i64) * 127 + (span / 2);
@@ -512,7 +515,9 @@ impl ParameterDef {
                     best_entry = entry;
                 }
             }
-            return (min + best_idx as i32).clamp(min, max);
+            return min
+                .saturating_add(i32::try_from(best_idx).unwrap_or(i32::MAX))
+                .clamp(min, max);
         }
         match self.effective_cc_wire_mode() {
             CcWireMode::Direct => wire.clamp(min, max),
@@ -633,10 +638,11 @@ impl Profile {
     /// Loads a `.synth.yaml` file (plus adjacent `param_table_csv` if declared),
     /// validates every invariant, computes `schema_hash`, and runs all `golden_tests[]`.
     pub fn load_from_path(path: &Path) -> Result<Self, ProfileError> {
-        let yaml_text = std::fs::read_to_string(path).map_err(|e| ProfileError::Io {
-            path: path.display().to_string(),
-            source: e,
-        })?;
+        let yaml_text =
+            read_to_string_bounded(path, MAX_PROFILE_BYTES).map_err(|e| ProfileError::Io {
+                path: path.display().to_string(),
+                source: e,
+            })?;
         let profile_dir = path.parent().unwrap_or_else(|| Path::new("."));
         let mut profile: Profile =
             yaml_serde::from_str(&yaml_text).map_err(|e| ProfileError::Yaml {
@@ -675,6 +681,15 @@ impl Profile {
 
     /// Loads a profile directly from YAML and optional CSV strings (for tests).
     pub fn load_from_str(yaml_text: &str, csv_text: Option<&str>) -> Result<Self, ProfileError> {
+        if yaml_text.len() > MAX_PROFILE_BYTES {
+            return Err(ProfileError::Yaml {
+                path: "<memory>".into(),
+                message: format!(
+                    "profile exceeds maximum allowed size of {MAX_PROFILE_BYTES} bytes ({} bytes)",
+                    yaml_text.len()
+                ),
+            });
+        }
         let mut profile: Profile =
             yaml_serde::from_str(yaml_text).map_err(|e| ProfileError::Yaml {
                 path: "<memory>".into(),
@@ -734,6 +749,12 @@ impl Profile {
             return Err(ProfileError::Validation(
                 "allow_broadcast_dump_requests must be false".into(),
             ));
+        }
+        if self.addressing.part_base_offset > 16 {
+            return Err(ProfileError::Validation(format!(
+                "addressing.part_base_offset {} exceeds maximum allowed (16)",
+                self.addressing.part_base_offset
+            )));
         }
 
         let block_ids: BTreeSet<&str> = self
@@ -868,8 +889,19 @@ impl Profile {
         }
 
         // Compute deterministic schema_hash from compiled schema (excluding hash itself)
+        // and enforce XSS/URL/injection hygiene across every compiled UI-facing string.
         self.schema_hash = String::new();
         let compiled_without_hash = self.to_compiled_schema();
+        let compiled_json = serde_json::to_value(&compiled_without_hash)
+            .map_err(|e| ProfileError::Validation(format!("schema JSON projection failed: {e}")))?;
+        let mut hygiene_violations = Vec::new();
+        scan_json_hygiene(&compiled_json, "", &mut hygiene_violations);
+        if let Some(first) = hygiene_violations.into_iter().next() {
+            return Err(ProfileError::Validation(format!(
+                "profile hygiene violation at {}: {}",
+                first.path, first.reason
+            )));
+        }
         let canonical = serde_json::to_vec(&compiled_without_hash)
             .map_err(|e| ProfileError::Validation(e.to_string()))?;
         let digest = Sha256::digest(&canonical);
@@ -977,7 +1009,7 @@ impl Profile {
         codec_forces_14
             || param.range[1] > 127
             || param.range[0] < -64
-            || (param.range[1] - param.range[0]) > 127
+            || (param.range[1] as i64 - param.range[0] as i64) > 127
     }
 
     fn check_unicast_device_id(&self, device_id: u8) -> Result<(), ProfileError> {
@@ -1155,14 +1187,13 @@ impl Profile {
                     .unwrap_or(*raw_val);
                 let is_14bit = codec_14
                     || matched_param.is_some_and(|p| self.param_uses_14bit_nrpn(p))
-                    || val > 127
-                    || val < -64;
+                    || !(-64..=127).contains(&val);
                 if is_14bit {
                     let signed = codec.val_encoding.as_deref() == Some("i14_offset8192")
                         || matched_param.is_some_and(|p| p.range[0] < 0)
                         || val < 0;
                     let raw_14 = if signed {
-                        (val + 8_192).clamp(0, 16_383) as u16
+                        val.saturating_add(8_192).clamp(0, 16_383) as u16
                     } else {
                         val.clamp(0, 16_383) as u16
                     };
@@ -1184,7 +1215,7 @@ impl Profile {
                     let data_msb = if let Some(p) = matched_param {
                         p.encode_cc_wire(val)
                     } else if val < 0 {
-                        (val + 64).clamp(0, 127) as u8
+                        val.saturating_add(64).clamp(0, 127) as u8
                     } else {
                         val.clamp(0, 127) as u8
                     };
@@ -1366,7 +1397,15 @@ impl Profile {
                 FrameToken::Byte(b) => out.push(*b),
                 FrameToken::Var(name) => match name.as_str() {
                     "$device_id" => out.push(device_id & 0x7F),
-                    "$id_count" => out.push((ids.len() & 0x7F) as u8),
+                    "$id_count" => {
+                        if ids.len() > 0x7F {
+                            return Err(ProfileError::InvalidFrame(format!(
+                                "too many parameter request IDs ({}) for 7-bit count",
+                                ids.len()
+                            )));
+                        }
+                        out.push(ids.len() as u8);
+                    }
                     "$ids" => {
                         for id_wire in ids {
                             out.extend_from_slice(id_wire);
@@ -1590,7 +1629,21 @@ impl Profile {
                     continue;
                 }
                 let part = match ctx.active_channel {
-                    Some(ch) => (ch + self.addressing.part_base_offset as i32).max(0) as u8,
+                    Some(ch) => {
+                        let Some(p_i32) = ch.checked_add(self.addressing.part_base_offset as i32) else {
+                            report.warnings.push(format!(
+                                "active_channel {ch} overflowed part calculation; skipping"
+                            ));
+                            continue;
+                        };
+                        let Ok(p_u8) = u8::try_from(p_i32) else {
+                            report.warnings.push(format!(
+                                "active_channel {ch} out of part range; skipping"
+                            ));
+                            continue;
+                        };
+                        p_u8
+                    }
                     None => 0,
                 };
                 if active_layer == self.addressing.all_layers_value.unwrap_or(-1) {
@@ -1606,15 +1659,17 @@ impl Profile {
                             });
                         }
                     }
-                } else if let Some(p) = matching
-                    .iter()
-                    .find(|p| p.layer_context == Some(active_layer as i8))
+                } else if let Ok(layer_i8) = i8::try_from(active_layer)
+                    && let Ok(layer_u8) = u8::try_from(active_layer)
+                    && let Some(p) = matching
+                        .iter()
+                        .find(|p| p.layer_context == Some(layer_i8))
                 {
                     report.values.push(DecodedParamValue {
                         param_id: p.id.clone(),
                         param_index: p.index,
                         part,
-                        layer_scope: LayerScope::Single(active_layer as u8),
+                        layer_scope: LayerScope::Single(layer_u8),
                         value,
                     });
                 } else {
@@ -1636,7 +1691,20 @@ impl Profile {
                         ));
                         continue;
                     };
-                    let part = (ch + self.addressing.part_base_offset as i32).max(0) as u8;
+                    let Some(p_i32) = ch.checked_add(self.addressing.part_base_offset as i32) else {
+                        report.warnings.push(format!(
+                            "channel-scoped param '{}' has out-of-range active_channel {ch}; skipping",
+                            p.id
+                        ));
+                        continue;
+                    };
+                    let Ok(part) = u8::try_from(p_i32) else {
+                        report.warnings.push(format!(
+                            "channel-scoped param '{}' has out-of-range part {p_i32}; skipping",
+                            p.id
+                        ));
+                        continue;
+                    };
                     report.values.push(DecodedParamValue {
                         param_id: p.id.clone(),
                         param_index: p.index,
@@ -1750,7 +1818,7 @@ impl Profile {
                                 matched_tpl = false;
                                 break;
                             }
-                            rx_part = frame[pos] + self.addressing.part_base_offset;
+                            rx_part = frame[pos].saturating_add(self.addressing.part_base_offset);
                             pos += 1;
                         }
                         "$virus_part" | "$virus_single_or_part" => {
@@ -1762,7 +1830,7 @@ impl Profile {
                             if b == 0x40 {
                                 rx_part = self.addressing.part_base_offset.max(1);
                             } else if b <= 0x0F {
-                                rx_part = b + self.addressing.part_base_offset;
+                                rx_part = b.saturating_add(self.addressing.part_base_offset);
                             } else {
                                 matched_tpl = false;
                                 break;
@@ -1814,12 +1882,27 @@ impl Profile {
                     .unwrap_or("none");
                 if hook != "none" {
                     let mut payload = Vec::with_capacity(pb.len() + vb.len());
-                    payload.extend_from_slice(pb);
-                    payload.extend_from_slice(vb);
-                    let exp = compute_checksum(hook, &payload)?;
-                    if exp != ck {
+                    if let Some(ChecksumSpec::Config { range, .. }) = &codec.checksum
+                        && !range.is_empty()
+                    {
+                        for r in range {
+                            match r.as_str() {
+                                "$param_id" | "$param_num" | "$param" | "$id" => {
+                                    payload.extend_from_slice(pb);
+                                }
+                                "$value" | "$val_7bit" | "$data" => {
+                                    payload.extend_from_slice(vb);
+                                }
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        payload.extend_from_slice(pb);
+                        payload.extend_from_slice(vb);
+                    }
+                    if !verify_checksum(hook, &payload, ck)? {
                         return Err(ProfileError::InvalidFrame(format!(
-                            "SysEx checksum mismatch: expected 0x{exp:02X}, got 0x{ck:02X}"
+                            "SysEx checksum mismatch: rx 0x{ck:02X}"
                         )));
                     }
                 }
@@ -1844,6 +1927,11 @@ impl Profile {
             if let Some(param) = param_opt {
                 let val_enc = codec.val_encoding.as_deref().unwrap_or("u7");
                 let value = if val_enc == "i7_twos_comp" {
+                    if vb.len() != 1 || vb[0] > 0x7F {
+                        return Err(ProfileError::InvalidFrame(
+                            "invalid i7_twos_comp MIDI data byte (> 0x7F)".into(),
+                        ));
+                    }
                     let raw = vb[0] as i32;
                     if raw >= 64 { raw - 128 } else { raw }
                 } else {

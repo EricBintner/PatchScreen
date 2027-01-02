@@ -1,3 +1,5 @@
 #!/bin/sh
-killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
+PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH
+/usr/bin/killall -TERM AudioComponentRegistrar >/dev/null 2>&1 || true
 exit 0
