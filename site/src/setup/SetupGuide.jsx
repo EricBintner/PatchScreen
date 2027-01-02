@@ -6,6 +6,7 @@ import { SceneStaticFallback } from '../scene/SceneStaticFallback';
 import { getLenis } from '../lib/useSmoothScroll';
 import { DOWNLOAD_URL, GITHUB_URL, SYNTHS_URL } from '../components/links';
 import { CtaRow } from '../components/CtaRow';
+import { WhatYouNeed } from './WhatYouNeed';
 
 const PILL_BAR =
   'pointer-events-auto inline-flex items-center rounded-[4px] border border-hairline-strong/85 bg-canvas/95 p-0.5 shadow-[0_1px_0_rgba(255,255,255,0.5)] shrink-0';
@@ -293,6 +294,8 @@ export function SetupGuide() {
               );
             })}
           </ul>
+
+          <WhatYouNeed />
 
           <section className="mt-8 rounded-[6px] border border-hairline-strong bg-raised p-6 sm:p-7">
             <p className="eyebrow">Get PatchScreen</p>

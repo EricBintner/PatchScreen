@@ -55,7 +55,7 @@ export const SECTIONS = [
     shortLabel: 'One synth',
     title: 'A full screen for your classic synth.',
     description:
-      'Everything behind the two-line display, laid out on one screen. One MIDI cable to your computer.',
+      'Everything behind the two-line display, laid out on one screen. One connection to your computer: USB, or a MIDI interface.',
     ariaLabel: 'A classic keyboard synth with its own full screen on a laptop',
   },
   {

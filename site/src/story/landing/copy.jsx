@@ -3,7 +3,7 @@ export const COPY = {
   hero: {
     eyebrow: '',
     title: 'A dedicated screen for your classic synth.',
-    body: 'Connect your synth to your computer with a MIDI cable and control the whole instrument on screen—no more paging through a tiny display.',
+    body: 'Connect your synth to your computer over USB or through a MIDI interface, and control the whole instrument on screen—no more paging through a tiny display.',
     note: 'Free and open source. Available for Mac today; Windows and Linux installers are on the way.',
   },
   sync: {

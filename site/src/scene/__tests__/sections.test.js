@@ -374,6 +374,13 @@ describe('scenario × detail scene model', () => {
     expect(getSectionAriaLabel(undefined)).toBe(SECTIONS[0].ariaLabel);
   });
 
+  // A computer has no MIDI socket: a synth reaches it over USB, or through a MIDI interface.
+  it('says how one synth really connects to a computer', () => {
+    const { description } = getSectionById('one-synth');
+    expect(description).toContain('USB, or a MIDI interface');
+    expect(description).not.toMatch(/MIDI cable/i);
+  });
+
   it('gives each detail level one screen-reader clause, shared by the canvas and the fallback', () => {
     expect(DETAIL_LEVELS.map((l) => l.ariaClause)).toEqual([
       'showing the idea',

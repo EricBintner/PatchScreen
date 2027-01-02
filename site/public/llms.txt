@@ -3,7 +3,7 @@
 > PatchScreen gives classic MIDI hardware synthesizers a modern visual control screen on your computer or wirelessly on a tablet.
 
 ## What it does
-- Connects to classic MIDI hardware synthesizers through a standard 5-pin DIN MIDI interface on your computer.
+- Connects to classic MIDI hardware synthesizers over USB, or through a standard 5-pin DIN MIDI interface on your computer.
 - Displays filters, envelopes, modulation, and multi-part mixers on one tactile screen instead of a tiny front-panel LCD.
 - Keeps physical synth knobs and on-screen controls in sync.
 - Runs directly on macOS, Windows, and Linux, and can use a tablet as a wireless screen over local Wi-Fi.

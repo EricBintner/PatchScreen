@@ -42,6 +42,17 @@ describe('patchscreen.app share and search metadata', () => {
     expect(meta(html, 'name', 'twitter:image')).toBe(SHARE_IMAGE);
   });
 
+  // A computer has no MIDI socket: a synth reaches it over USB, or through a MIDI interface.
+  it.each(['index.html', 'setup/index.html', 'public/llms.txt'])(
+    '%s never says a MIDI cable alone reaches the computer',
+    (file) => {
+      const text = read(file);
+      expect(text).not.toMatch(/MIDI cable/i);
+      expect(text).toMatch(/USB/);
+      expect(text).toMatch(/MIDI interface/);
+    },
+  );
+
   it('marks 404.html as noindex so error pages stay out of search results', () => {
     const html = read('404.html');
     expect(meta(html, 'name', 'robots')).toBe('noindex');
