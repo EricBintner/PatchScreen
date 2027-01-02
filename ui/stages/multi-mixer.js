@@ -285,7 +285,7 @@
     function setToggle(el, on) {
       if (!el) { return; }
       el.setAttribute('aria-pressed', on ? 'true' : 'false');
-      if (on) { el.classList.add('is-on'); } else { el.classList.remove('is-on'); }
+      if (on) { el.classList.add('is-active'); } else { el.classList.remove('is-active'); }
     }
 
     function syncInPlace(store, synth) {
@@ -605,9 +605,9 @@
       /* On dual-port synths the bank tabs name the port; the strip only carries it as a hook and tooltip. */
       var portAttr = opts.partCount > 16 ? (' data-sm-mixer-port="' + port + '"') : '';
       var editTitle = 'Edit ' + label + (opts.partCount > 16 ? (' \u00b7 MIDI Port ' + port) : '');
-      html += '<button type="button" class="sm-mixer-part-btn" data-sm-mixer-edit="' + ch + '"' + portAttr + ' aria-label="' + editTitle + '" title="' + editTitle + '">' + pad2(ch) + '</button>';
+      html += '<button type="button" class="sm-btn sm-btn-ghost sm-mixer-part-btn" data-sm-mixer-edit="' + ch + '"' + portAttr + ' aria-label="' + editTitle + '" title="' + editTitle + '">' + pad2(ch) + '</button>';
 
-      html += '<div class="sm-mixer-lcd">';
+      html += '<div class="sm-display sm-mixer-lcd">';
       html += '<span class="sm-mixer-lcd-text" aria-hidden="true">' + esc(chPatchName || 'Default Patch') + '</span>';
       html += '<select class="sm-mixer-patch-select" data-sm-mixer-patch="' + ch + '" aria-label="' + label + ' Patch">';
       html += renderPatchOptionsHtml(opts.patches, chPatchName, isAct, opts.activePatchId);
@@ -632,10 +632,10 @@
       html += '<span class="sm-mixer-val" data-sm-mixer-vol-val="' + ch + '">' + vol + '</span>';
       html += '</div>';
 
-      html += '<button type="button" class="sm-mixer-toggle sm-mixer-mute-btn' + (muted ? ' is-on' : '') + '" data-sm-mixer-mute="' + ch + '" aria-pressed="' + (muted ? 'true' : 'false') + '" aria-label="Mute ' + label + '" title="Mute">';
-      html += '<span class="sm-mixer-led" aria-hidden="true"></span>M</button>';
-      html += '<button type="button" class="sm-mixer-toggle sm-mixer-solo-btn' + (soloed ? ' is-on' : '') + '" data-sm-mixer-solo="' + ch + '" aria-pressed="' + (soloed ? 'true' : 'false') + '" aria-label="Solo ' + label + '" title="Solo">';
-      html += '<span class="sm-mixer-led" aria-hidden="true"></span>S</button>';
+      html += '<button type="button" class="sm-key sm-key-red sm-mixer-mute-btn' + (muted ? ' is-active' : '') + '" data-sm-mixer-mute="' + ch + '" aria-pressed="' + (muted ? 'true' : 'false') + '" aria-label="Mute ' + label + '" title="Mute">';
+      html += '<span class="sm-key-led" aria-hidden="true"></span>M</button>';
+      html += '<button type="button" class="sm-key sm-key-green sm-mixer-solo-btn' + (soloed ? ' is-active' : '') + '" data-sm-mixer-solo="' + ch + '" aria-pressed="' + (soloed ? 'true' : 'false') + '" aria-label="Solo ' + label + '" title="Solo">';
+      html += '<span class="sm-key-led" aria-hidden="true"></span>S</button>';
 
       html += '</div>';
       return html;
@@ -713,10 +713,10 @@
       html += '<div class="sm-mixer-bankrow">';
       html += '<span class="sm-mixer-count">' + parts.length + ' Parts</span>';
       if (bankCount > 1) {
-        html += '<div class="sm-mixer-banks" role="tablist" aria-label="Part bank">';
+        html += '<div class="sm-tabs sm-mixer-banks" role="tablist" aria-label="Part bank">';
         for (i = 0; i < bankCount; i++) {
           var on = i === currentBank;
-          html += '<button type="button" role="tab" class="sm-mixer-bank-tab' + (on ? ' is-active' : '') + '" data-sm-mixer-bank="' + i + '" aria-selected="' + (on ? 'true' : 'false') + '">' + esc(bankLabel(i, bankSize, parts.length)) + '</button>';
+          html += '<button type="button" role="tab" class="sm-tab' + (on ? ' is-active' : '') + '" data-sm-mixer-bank="' + i + '" aria-selected="' + (on ? 'true' : 'false') + '">' + esc(bankLabel(i, bankSize, parts.length)) + '</button>';
         }
         html += '</div>';
       }

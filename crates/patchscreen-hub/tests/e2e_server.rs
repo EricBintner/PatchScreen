@@ -825,7 +825,7 @@ async fn ui_shell_live_wiring_e2e() {
         .expect("GET /shell must include Location header");
     assert_eq!(shell_loc, "/shell/");
 
-    // 2. Verify /shell/ and /screen/xl7-main return 200 and ALL 3 CSS + 15 JS assets resolve.
+    // 2. Verify /shell/ and /screen/xl7-main return 200 and ALL 4 CSS + 21 JS assets resolve.
     for entry in ["/shell/", "/screen/xl7-main"] {
         let (code, headers, html) = srv.raw_http_get(entry, &[]).await;
         assert_eq!(code, 200, "entry route {entry} must return 200");
@@ -836,10 +836,22 @@ async fn ui_shell_live_wiring_e2e() {
         let js_refs: Vec<&String> = refs.iter().filter(|r| r.ends_with(".js")).collect();
         assert_eq!(
             css_refs.len(),
-            3,
-            "expected 3 CSS stylesheets referenced by ui/shell/index.html, got {:?}",
+            4,
+            "expected 4 CSS stylesheets referenced by ui/shell/index.html, got {:?}",
             css_refs
         );
+        for expected_css in [
+            "./tokens.css",
+            "../components/chrome.css",
+            "./shell.css",
+            "../components/components.css",
+        ] {
+            assert!(
+                css_refs.iter().any(|r| r.as_str() == expected_css),
+                "expected stylesheet {expected_css} in ui/shell/index.html, got {:?}",
+                css_refs
+            );
+        }
         assert!(
             js_refs.len() >= 15 && js_refs.len() <= 22,
             "expected 15..=22 JS files referenced by ui/shell/index.html, got {} ({:?})",

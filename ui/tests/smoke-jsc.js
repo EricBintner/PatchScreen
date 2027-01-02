@@ -252,9 +252,9 @@ assert(SM.QrCode && typeof SM.QrCode.encodeMatrix === 'function' && typeof SM.Qr
 assertEq(loadOrder.length, 21, '21 scripts loaded matching index.html');
 var hdrHtml = docElements['sm-header'].innerHTML;
 assert(hdrHtml.indexOf('data-sm-synth-select') !== -1, 'app.js renders synth select');
-assert(hdrHtml.indexOf('sm-status-pill') !== -1, 'app.js renders status pill');
-assert(hdrHtml.indexOf('sm-console-tabs') !== -1, 'app.js renders flat console tabs for xl7');
-assert(hdrHtml.indexOf('sm-console-tab') !== -1, 'app.js renders .sm-console-tab buttons');
+assert(hdrHtml.indexOf('class="sm-status') !== -1, 'app.js renders connection status');
+assert(hdrHtml.indexOf('class="sm-tabs"') !== -1, 'app.js renders view tabs for xl7');
+assert(hdrHtml.indexOf('class="sm-tab') !== -1, 'app.js renders .sm-tab buttons');
 assert(hdrHtml.indexOf('>Standard<') !== -1, 'app.js renders Standard tab');
 assert(hdrHtml.indexOf('>Hardware<') !== -1, 'app.js renders Hardware tab');
 assert(hdrHtml.indexOf('>Mixer<') !== -1, 'app.js renders Mixer tab');
@@ -263,16 +263,16 @@ assert(hdrHtml.indexOf('aria-label="Setup"') !== -1, 'app.js renders standalone 
 /* Header auto-hide behavior across xl7, ms2000, p2000, m1000 */
 SM._store.selectSynth('ms2000');
 var msHdr = docElements['sm-header'].innerHTML;
-assert(msHdr.indexOf('sm-console-tabs') !== -1, 'ms2000 renders .sm-console-tabs');
+assert(msHdr.indexOf('class="sm-tabs"') !== -1, 'ms2000 renders view tabs');
 assert(msHdr.indexOf('>Standard<') !== -1 && msHdr.indexOf('>Hardware<') !== -1 && msHdr.indexOf('>Mixer<') !== -1, 'ms2000 shows Standard, Hardware, Mixer');
 assert(msHdr.indexOf('aria-label="Setup"') !== -1, 'ms2000 renders Setup gear button');
 SM._store.selectSynth('p2000');
 var p2kHdr = docElements['sm-header'].innerHTML;
-assert(p2kHdr.indexOf('sm-console-tabs') !== -1, 'p2000 renders .sm-console-tabs');
+assert(p2kHdr.indexOf('class="sm-tabs"') !== -1, 'p2000 renders view tabs');
 assert(p2kHdr.indexOf('>Standard<') !== -1 && p2kHdr.indexOf('>Hardware<') !== -1 && p2kHdr.indexOf('>Mixer<') !== -1, 'p2000 shows Standard, Hardware, and Mixer');
 SM._store.selectSynth('m1000');
 var m1kHdr = docElements['sm-header'].innerHTML;
-assert(m1kHdr.indexOf('sm-console-tabs') === -1, 'm1000 omits .sm-console-tabs completely');
+assert(m1kHdr.indexOf('class="sm-tabs"') === -1, 'm1000 omits the view tabs completely');
 assert(m1kHdr.indexOf('aria-label="Setup"') !== -1, 'm1000 still renders standalone Setup gear button');
 SM._store.selectSynth('xl7');
 
@@ -3277,6 +3277,16 @@ fetch = undefined;
   load('ui/showcase/showcase.js');
   assert(Boolean(SM._workbenchStore), 'showcase.js booted and created _workbenchStore');
   assert(docElements['sm-wb-root'].innerHTML.indexOf('Patch Safety Bar') !== -1, 'showcase.js rendered Control Catalog');
+  var wbKit = docElements['sm-wb-root'].innerHTML;
+  assert(wbKit.indexOf('Chrome Kit') !== -1 && wbKit.indexOf('Chrome Kit') < wbKit.indexOf('Patch Safety Bar'), 'showcase opens with the Chrome Kit catalog');
+  var wbKitParts = ['sm-btn"', 'sm-btn is-active', 'sm-btn sm-btn-primary', 'sm-btn sm-btn-danger', 'sm-btn sm-btn-ghost', 'sm-btn sm-btn-icon',
+    'sm-key"', 'sm-key is-active', 'sm-key sm-key-red is-active', 'sm-key sm-key-green is-active', 'class="sm-seg"', 'sm-seg-btn is-active',
+    'class="sm-tabs"', 'sm-tab is-active', 'class="sm-select"', 'class="sm-text-input"', 'class="sm-icon-btn"', 'sm-icon-btn is-active',
+    'class="sm-display', 'sm-status is-ok', 'sm-status is-warn', 'sm-status is-busy', 'class="sm-check"', 'class="sm-check-box"'];
+  for (var wki = 0; wki < wbKitParts.length; wki++) {
+    assert(wbKit.indexOf(wbKitParts[wki]) !== -1, 'Chrome Kit catalog shows ' + wbKitParts[wki].replace(/"/g, ''));
+  }
+  assert((wbKit.match(/ disabled="disabled"/g) || []).length >= 5, 'Chrome Kit catalog shows the disabled state of each control');
   assert(docElements['sm-wb-root'].innerHTML.indexOf('HW -1') === -1, 'showcase.js has zero phantom HW -1 badges');
   delete docElements['sm-wb-header'];
   delete docElements['sm-wb-root'];
@@ -3679,13 +3689,234 @@ for (var ji = 0; ji < jsFiles.length; ji++) {
   assert(!/https?:\/\/(?!(?:127\.0\.0\.1|localhost)(?:[:\/]|$))[a-z0-9.-]+/i.test(code), jsFiles[ji] + ' has no external CDN URL');
 }
 
-var cssFiles = ['ui/shell/tokens.css', 'ui/shell/shell.css', 'ui/components/components.css'];
+var cssFiles = ['ui/shell/tokens.css', 'ui/components/chrome.css', 'ui/shell/shell.css', 'ui/components/components.css'];
 for (var ci = 0; ci < cssFiles.length; ci++) {
   var css = stripComments(readFile(cssFiles[ci]));
   assert(!/:where\s*\(/.test(css), cssFiles[ci] + ' has no :where()');
   assert(!/display\s*:\s*flex[^}]*(^|[;\s])gap\s*:/mi.test(css), cssFiles[ci] + ' has no flexbox gap');
   assert(!/url\s*\(\s*['"]?https?:/i.test(css), cssFiles[ci] + ' has no external font/asset URL');
 }
+
+/* Hard-coded control heights left in shell.css and components.css. Lower it as screens migrate. */
+var LEGACY_LITERAL_HEIGHTS = 10;
+/* ---------- 18. Chrome kit: one set of chrome controls, sized and typed by tokens ---------- */
+(function () {
+  var tokensCss = stripComments(readFile('ui/shell/tokens.css'));
+  var kitCss = stripComments(readFile('ui/components/chrome.css'));
+  var shellCss = stripComments(readFile('ui/shell/shell.css'));
+  var compCss = stripComments(readFile('ui/components/components.css'));
+  var legacyCss = shellCss + '\n' + compCss;
+
+  /* Tokens: sizes, spacing and type live in tokens.css, once, for every skin. */
+  var sizeTokens = ['--sm-ctl-h', '--sm-ctl-inset', '--sm-ctl-pad', '--sm-gap-1', '--sm-gap-2', '--sm-gap-3', '--sm-gap-4',
+    '--sm-text-legend', '--sm-text-label', '--sm-text-body', '--sm-text-title', '--sm-weight-label', '--sm-weight-strong'];
+  for (var ti = 0; ti < sizeTokens.length; ti++) {
+    assert(tokensCss.indexOf(sizeTokens[ti] + ':') !== -1, 'tokens.css defines ' + sizeTokens[ti]);
+  }
+  assert(/--sm-ctl-h:\s*44px/.test(tokensCss), 'the control height token is the 44px touch floor');
+
+  /* The kit loads after the tokens and before the legacy sheets, in both entry pages. */
+  var pages = ['ui/shell/index.html', 'ui/showcase/index.html'];
+  for (var pi = 0; pi < pages.length; pi++) {
+    var html = readFile(pages[pi]);
+    var iTok = html.indexOf('tokens.css');
+    var iKit = html.indexOf('components/chrome.css');
+    var iShell = html.indexOf('shell.css');
+    assert(iKit !== -1, pages[pi] + ' links chrome.css');
+    assert(iTok < iKit && iKit < iShell, pages[pi] + ' loads chrome.css between tokens.css and shell.css');
+  }
+
+  /* The kit defines each component once. */
+  var kitClasses = ['.sm-btn', '.sm-btn-primary', '.sm-btn-danger', '.sm-btn-ghost', '.sm-key', '.sm-key-led', '.sm-seg', '.sm-seg-btn',
+    '.sm-tabs', '.sm-tab', '.sm-select', '.sm-text-input', '.sm-icon-btn', '.sm-display', '.sm-status', '.sm-led', '.sm-check'];
+  for (var ki = 0; ki < kitClasses.length; ki++) {
+    var esc = kitClasses[ki].replace(/[.\-]/g, '\\$&');
+    assert(new RegExp('(^|[\\s,}])' + esc + '\\s*[{,]').test(kitCss), 'chrome.css defines ' + kitClasses[ki]);
+    assert(!new RegExp('(^|\\n)' + esc + '\\s*\\{').test(legacyCss), 'legacy sheets no longer carry a base rule for ' + kitClasses[ki]);
+  }
+
+  /* Inside the kit, control sizes and type sizes come from tokens, never literals. */
+  var kitHeights = kitCss.match(/(?:^|[\s;{])(?:min-)?height:\s*[^;}]+/g) || [];
+  for (var hi = 0; hi < kitHeights.length; hi++) {
+    var hm = /(\d+)px/.exec(kitHeights[hi]);
+    assert(!hm || Number(hm[1]) < 24 || kitHeights[hi].indexOf('var(') !== -1,
+      'chrome.css control height uses a token, not a literal: ' + kitHeights[hi].replace(/\s+/g, ' '));
+  }
+  var kitFonts = kitCss.match(/font-size:\s*[^;}]+/g) || [];
+  assert(kitFonts.length > 0, 'chrome.css sets type sizes');
+  for (var fi = 0; fi < kitFonts.length; fi++) {
+    assert(kitFonts[fi].indexOf('var(--sm-text-') !== -1, 'chrome.css type size uses a token: ' + kitFonts[fi]);
+  }
+  assert(!/border-radius:\s*(99|999|9999)px/.test(kitCss), 'chrome.css draws no pill shapes');
+
+  /* No button, tab, select or toggle family outside the kit. Two things may carry such a
+     name: a synth-panel primitive (the hardware control system, listed here and closed), and
+     a layout hook that sits on a kit control and paints nothing of its own. */
+  var PANEL_PRIMITIVES = [
+    'sm-hw-btn-step', 'sm-hw-cycle-btn', 'sm-hw-label-btn', 'sm-hw-seg-btn', 'sm-hw-tab-body', 'sm-hw-tab-btn', 'sm-hw-tab-group',
+    'sm-hw-tab-head', 'sm-hw-tab-panel', 'sm-hw-tab-strip', 'sm-hw-toggle-hit', 'sm-hw-toggle-tri', 'sm-knob-label-btn',
+    'sm-pr-tab-sections', 'sm-rename-reset-btn'
+  ];
+  var KIT_NAMES = ['sm-btn', 'sm-btn-primary', 'sm-btn-danger', 'sm-btn-ghost', 'sm-btn-icon', 'sm-icon-btn', 'sm-seg-btn', 'sm-select', 'sm-tab', 'sm-tabs'];
+  var famRe = /\.(sm-(?:[a-z0-9]+-)*(?:btn|btns|tab|tabs|select|toggle)(?:-[a-z0-9]+)*)(?![a-z0-9-])/g;
+  var seen = {};
+  var fm;
+  while ((fm = famRe.exec(legacyCss + '\n' + kitCss)) !== null) { seen[fm[1]] = true; }
+  var names = Object.keys(seen).sort();
+  for (var ni = 0; ni < names.length; ni++) {
+    var nm = names[ni];
+    if (KIT_NAMES.indexOf(nm) !== -1 || PANEL_PRIMITIVES.indexOf(nm) !== -1) { continue; }
+    assert(!new RegExp('\\.' + nm + '(?![a-z0-9-])[^{}]*\\{[^}]*(background|border-radius|box-shadow)[a-z-]*\\s*:').test(legacyCss),
+      'control family "' + nm + '" paints its own surface — build it from the chrome kit (ui/components/chrome.css) instead');
+  }
+  for (var li = 0; li < PANEL_PRIMITIVES.length; li++) {
+    assert(seen[PANEL_PRIMITIVES[li]] === true, 'PANEL_PRIMITIVES entry "' + PANEL_PRIMITIVES[li] + '" is gone from the CSS — delete it from the list');
+  }
+
+  /* Ratchet 2: hard-coded control heights in the legacy sheets only go down. */
+  var literalHeights = (legacyCss.match(/(?:min-)?height:\s*(?:28|30|32|34|36|40|44)px/g) || []).length;
+  assert(literalHeights <= LEGACY_LITERAL_HEIGHTS,
+    'hard-coded control heights grew to ' + literalHeights + ' (budget ' + LEGACY_LITERAL_HEIGHTS + ') — use var(--sm-ctl-h)');
+
+  /* Every screen is on the kit: the families they used to own are gone everywhere. */
+  var retired = ['sm-console-tab', 'sm-header-select', 'sm-patch-step-btn', 'sm-patch-browse-btn', 'sm-patch-oled-window', 'sm-ab-caret',
+    'sm-ab-group', 'sm-seg-group', 'sm-dirty-pill', 'sm-status-pill', 'sm-mixer-toggle', 'sm-mixer-bank-tab', 'sm-mixer-led',
+    'sm-btn-sm', 'sm-btn-sync', 'sm-hw-switch', 'sm-cg-btn', 'sm-cg-select', 'sm-cg-seg', 'sm-ps-btn', 'sm-ps-select', 'sm-ps-seg',
+    'sm-ps-ch-led', 'sm-ml-btn', 'sm-xl7-btn', 'sm-xl7-seg', 'sm-pe-btn', 'sm-pe-select', 'sm-pe-input', 'sm-track-btn',
+    'sm-led-btn', 'sm-header-toggle', 'sm-util-tab', 'sm-utility-tabs', 'sm-cc-select', 'sm-save-hw-toggle', 'sm-settings-exp-toggle',
+    'sm-hdr-badge', 'sm-update-pill', 'sm-toast-action', 'sm-toast-close', 'sm-bc-dismiss', 'class="sm-input', '.sm-input'];
+  var allSrc = legacyCss + '\n' + kitCss + '\n' + readFile('ui/showcase/showcase.js');
+  for (var si = 0; si < loadOrder.length; si++) { allSrc += '\n' + readFile(loadOrder[si]); }
+  /* A data-sm-* hook may keep an old name; only classes are retired. */
+  allSrc = allSrc.replace(/data-sm-/g, 'data-');
+  for (var ri = 0; ri < retired.length; ri++) {
+    assert(allSrc.indexOf(retired[ri]) === -1, 'retired class "' + retired[ri] + '" is gone from the CSS and scripts');
+  }
+  var chromeScripts = ['ui/shell/app.js', 'ui/components/patch-bar.js', 'ui/components/part-strip.js', 'ui/components/midi-learn.js',
+    'ui/components/broadcast-bar.js', 'ui/components/utility-tabs.js', 'ui/stages/custom-grid.js', 'ui/stages/multi-mixer.js',
+    'ui/stages/xl7-hardware-map.js', 'ui/stages/panel-renderer.js', 'ui/stages/panel-editor.js', 'ui/showcase/showcase.js'];
+  for (var qi = 0; qi < chromeScripts.length; qi++) {
+    var src = readFile(chromeScripts[qi]);
+    assert(!/&#9662;|&lt;<\/button>|&gt;<\/button>|&times;<\/button>/.test(src), chromeScripts[qi] + ' draws icons instead of text glyphs');
+    assert(!/<input type="checkbox"(?![^>]*class="sm-check-box")/.test(src), chromeScripts[qi] + ' draws every checkbox with the kit');
+  }
+
+  /* Header. */
+  assert(hdrHtml.indexOf('class="sm-tabs"') !== -1 && hdrHtml.indexOf('class="sm-tab') !== -1, 'header view switch is kit tabs');
+  assert(/<select class="sm-select sm-synth-select"/.test(hdrHtml), 'header synth picker is a kit select');
+  assert(/class="sm-status[ "]/.test(hdrHtml) && hdrHtml.indexOf('class="sm-led"') !== -1, 'header connection state is an LED and legend');
+  assert(/class="sm-icon-btn[ "]/.test(hdrHtml), 'header Setup is a kit icon button');
+
+  /* Patch bar. */
+  var kitStore = SM.createStore();
+  kitStore.selectSynth('xl7');
+  var bar = SM.Components.renderPatchBarHtml(kitStore, {});
+  assert(/class="sm-display sm-patch-display"/.test(bar), 'patch readout is a kit display');
+  assert(/<button type="button" class="sm-icon-btn" data-sm-patch-prev="1"[^>]*>\s*<svg/.test(bar), 'previous-patch is a drawn icon button');
+  assert(/<button type="button" class="sm-icon-btn" data-sm-patch-next="1"[^>]*>\s*<svg/.test(bar), 'next-patch is a drawn icon button');
+  assert(/<select class="sm-select" data-sm-patch-select="1"/.test(bar), 'patch picker is a kit select');
+  assert(/<button type="button" class="sm-btn[ "][^>]*data-sm-patch-browse="1"/.test(bar), 'Browse is a kit button outside the display');
+  assert(/<button type="button" class="sm-btn"[^>]*data-sm-patch-undo="1"/.test(bar), 'Undo is a plain kit button');
+  assert(/<div class="sm-seg"[^>]*aria-label="A\/B Compare">\s*<button type="button" class="sm-seg-btn is-active" data-sm-ab="A"[^>]*>A<\/button>\s*<button type="button" class="sm-seg-btn" data-sm-ab="B"[^>]*>B<\/button>\s*<\/div>/.test(bar),
+    'A/B is a two-segment kit choice with no LEDs and no menu segment');
+  assert(/<button type="button" class="sm-btn sm-btn-icon[ "][^>]*data-sm-ab-menu-toggle="1"[^>]*>\s*<svg/.test(bar), 'the patch actions menu is its own icon button');
+  assert(/<button type="button" class="sm-key[ "][^>]*data-sm-audition-toggle="1"[^>]*>\s*<span class="sm-key-led"/.test(bar), 'Audition is a latching key with an LED');
+  assert(/class="sm-status is-ok"/.test(bar) && bar.indexOf('>Saved<') !== -1, 'saved state is an LED and legend');
+  assert(/class="sm-btn"[^>]*data-sm-patch-save-toggle="1"/.test(bar), 'Save Patch is a plain key while nothing is edited');
+  kitStore.setParam(1, 0, 99);
+  var barDirty = SM.Components.renderPatchBarHtml(kitStore, {});
+  assert(/class="sm-btn sm-btn-primary"[^>]*data-sm-patch-save-toggle="1"/.test(barDirty), 'Save Patch becomes the one primary once the patch is edited');
+  assert(/class="sm-status is-warn"/.test(barDirty) && barDirty.indexOf('>Edited<') !== -1, 'edited state lights the LED');
+  assertEq((barDirty.match(/sm-btn-primary/g) || []).length, 1, 'the patch bar has exactly one primary button');
+
+  /* Mixer. */
+  kitStore.setLayout('multi_mixer');
+  var kitMixHost = makeEl('div');
+  kitMixHost.clientWidth = 600;
+  var kitMixStage = SM.Stages.get('multi_mixer')();
+  kitMixStage.mount(kitMixHost, kitStore);
+  var mix = kitMixHost.innerHTML;
+  kitStore.setChannelMuted(2, true);
+  kitStore.setChannelSoloed(3, true);
+  kitMixStage.update(kitStore);
+  var mix2 = kitMixHost.innerHTML;
+  kitStore.setChannelMuted(2, false);
+  kitStore.setChannelSoloed(3, false);
+  kitMixStage.unmount();
+  assert(/<button type="button" class="sm-key sm-key-red sm-mixer-mute-btn" data-sm-mixer-mute="1"[^>]*>\s*<span class="sm-key-led"/.test(mix), 'Mute is a kit latching key with a red LED');
+  assert(/<button type="button" class="sm-key sm-key-green sm-mixer-solo-btn" data-sm-mixer-solo="1"[^>]*>\s*<span class="sm-key-led"/.test(mix), 'Solo is a kit latching key with a green LED');
+  assert(/class="sm-key sm-key-red sm-mixer-mute-btn is-active" data-sm-mixer-mute="2"/.test(mix2), 'a muted part lights its key with is-active');
+  assert(/class="sm-key sm-key-green sm-mixer-solo-btn is-active" data-sm-mixer-solo="3"/.test(mix2), 'a soloed part lights its key with is-active');
+  assert(/<div class="sm-tabs sm-mixer-banks" role="tablist"/.test(mix) && /class="sm-tab is-active" data-sm-mixer-bank="0"/.test(mix), 'bank switch is kit tabs');
+  assert(/<button type="button" class="sm-btn sm-btn-ghost sm-mixer-part-btn"/.test(mix), 'part number is a quiet kit button');
+  assert(/<div class="sm-display sm-mixer-lcd">/.test(mix), 'strip patch readout is a kit display');
+
+  /* Standard: part strip and grid toolbar. */
+  kitStore.setLayout('custom_grid');
+  var strip = SM.Components.renderPartStripHtml(kitStore, { mode: 'compact', showLayers: true });
+  assert(/<div class="sm-seg"[^>]*aria-label="Part selector">\s*<button type="button" class="sm-seg-btn[ "]/.test(strip), 'part choice is a kit segmented control');
+  assert(/<div class="sm-seg"[^>]*aria-label="Layer selector"/.test(strip), 'layer choice is a kit segmented control');
+  assert(/<select class="sm-select" data-sm-ps-part-select="1"/.test(strip), 'part picker is a kit select');
+  assert(/<button type="button" class="sm-btn" data-sm-ps-push="1"/.test(strip), 'Send Sound is a kit button');
+  var tracks = SM.Components.renderPartStripHtml(kitStore, { mode: 'tracks' });
+  assert(/<button type="button" class="sm-key sm-ps-ch-pad[ "][^>]*>\s*<span class="sm-key-led"/.test(tracks), 'a part pad is a kit latching key');
+  var kitGridHost = makeEl('div');
+  var kitGridStage = SM.Stages.get('custom_grid')();
+  kitGridStage.mount(kitGridHost, kitStore);
+  var grid = kitGridHost.innerHTML;
+  kitGridStage.unmount();
+  assert(/<div class="sm-seg"[^>]*aria-label="Controls shown">\s*<button type="button" class="sm-seg-btn[ "]/.test(grid), 'Essential | All is a kit segmented control');
+  assert(/<button type="button" class="sm-key[ "][^>]*data-sm-learn-toggle="1"[^>]*>\s*<span class="sm-key-led"/.test(grid), 'MIDI Learn is a kit latching key');
+
+  /* Hardware: XL-7 map toolbars. */
+  var kitXlHost = makeEl('div');
+  var kitXlStage = SM.Stages.get('xl7_hardware_map')();
+  kitXlStage.mount(kitXlHost, kitStore);
+  var xl = kitXlHost.innerHTML;
+  kitXlStage.unmount();
+  assert(/<div class="sm-seg"[^>]*aria-label="Knob mode">\s*<button type="button" class="sm-seg-btn[ "]/.test(xl), 'knob mode is a kit segmented control');
+  assert(/<div class="sm-tabs"[^>]*aria-label="Display view tabs">\s*<button type="button" role="tab" class="sm-tab[ "]/.test(xl), 'display view switch is kit tabs');
+
+  /* Setup. */
+  kitStore.setUtilityTab('setup');
+  var setup = SM.Components.renderUtilityHtml(kitStore, {});
+  assert(/<div class="sm-tabs sm-util-nav" role="tablist"/.test(setup) && /role="tab" class="sm-tab is-active" data-sm-util-tab="setup"/.test(setup), 'Setup sections are kit tabs');
+  assert(/<label class="sm-check[ "][^>]*>\s*<input type="checkbox" class="sm-check-box"/.test(setup), 'Setup checkboxes are kit checks');
+  assert(setup.indexOf('sm-btn sm-btn-primary') !== -1, 'Setup still has its primary action');
+  assert(/class="sm-key[^"]*" data-sm-bc-toggle="1"[^>]*>\s*<span class="sm-key-led"/.test(setup), 'Label Sync is a latching key');
+  assert(/class="sm-key[^"]*" data-sm-toggle-open-device=/.test(setup), 'In Switcher is a latching key');
+  assert(!/class="sm-btn sm-btn-primary" data-sm-util-synth=/.test(setup), 'the synth list repeats no filled primary');
+  assert(!/class="sm-btn is-active"/.test(setup), 'Setup shows no on/off state on a plain button');
+
+  /* Panel editor: its controls are kit controls, and its stylesheet and script agree on names. */
+  var peSrc = readFile('ui/stages/panel-editor.js');
+  assert(/class="sm-btn sm-pe-palette-chip"/.test(peSrc), 'a palette entry is a kit button');
+  assert(/class="sm-btn sm-pe-ctrl-tile' \+ \(isCtrlSel \? ' is-active'/.test(peSrc), 'a canvas tile is a kit button that latches with is-active');
+  assert(/class="sm-btn sm-btn-ghost sm-pe-sec-sel-btn' \+ \(isSecSel \? ' is-active'/.test(peSrc), 'a section title is a kit ghost button');
+  assert(/class="sm-status ' \+ \(report\.valid \? 'is-ok' : 'is-warn'\)/.test(peSrc), 'blueprint validity is a kit status');
+  var peRules = compCss.match(/\.sm-pe-[a-z0-9-]+/g) || [];
+  for (var pri = 0; pri < peRules.length; pri++) {
+    assert(peSrc.indexOf(peRules[pri].slice(1)) !== -1, 'panel-editor rule ' + peRules[pri] + ' styles a class the editor emits');
+  }
+  var peNeeds = ['sm-pe-shell', 'sm-pe-sec', 'sm-pe-sec-head', 'sm-pe-ctrl-tile', 'sm-pe-ctrl-type', 'sm-pe-ctrl-param', 'sm-pe-actions',
+    'sm-pe-row-2', 'sm-pe-insp-group', 'sm-pe-status', 'sm-pe-import-drawer', 'sm-pe-trace-drawer', 'sm-pe-tabgroup-note'];
+  for (var pni = 0; pni < peNeeds.length; pni++) {
+    assert(new RegExp('\\.' + peNeeds[pni] + '(?![a-z0-9-])').test(compCss), 'the editor class ' + peNeeds[pni] + ' has a rule');
+  }
+
+  /* Patch library drawer. */
+  var utilSrc = readFile('ui/components/utility-tabs.js');
+  assert(/<div class="sm-tabs sm-patch-subtabs" role="tablist"/.test(utilSrc) && /role="tab" class="sm-tab' \+ \(subTab === 'software'/.test(utilSrc), 'Library | Synth Memory is kit tabs');
+  assert(!/\.sm-patch-subtabs[^{]*\{[^}]*(background|border|padding)\s*:/.test(compCss), 'the drawer tabs have no surface of their own');
+  assert(!/sm-btn-primary[^>]*data-sm-(util-load|util-audition|hw-push)=/.test(utilSrc), 'a row in a list repeats no filled primary');
+
+  /* Header extras and transient chrome. */
+  var appSrc = readFile('ui/shell/app.js');
+  assert(/class="sm-status is-ok" data-sm-open-synths="1"/.test(appSrc), 'the mapped-controls count is a kit status');
+  assert(/class="sm-status is-warn" data-sm-reload-ui="1"/.test(appSrc), 'the update notice is a kit status');
+  assert(/class="sm-icon-btn" data-sm-toast-close/.test(appSrc), 'toast dismiss is a kit icon button');
+  assert(/class="sm-icon-btn" data-sm-bc-dismiss="1"/.test(readFile('ui/components/broadcast-bar.js')), 'label-sync dismiss is a kit icon button');
+})();
 
 var indexHtml = readFile('ui/shell/index.html');
 assert(!/https?:\/\//i.test(indexHtml), 'ui/shell/index.html has no external URLs');
@@ -3727,6 +3958,553 @@ assert(showcaseHtml.indexOf('panel-renderer.js') !== -1, 'ui/showcase/index.html
     'file: page ignores a foreign ?ws= target and stays offline');
   assertEq(autoWs('file:', '', '', '?ws=ws://localhost:48100/v1/ws'), 'ws://localhost:48100/v1/ws',
     'file: page may target the local Hub');
+})();
+
+/* ---------- Security & Safety Audit Regressions (UI-01 through UI-12) ---------- */
+(function () {
+  var C = SM.Components;
+  var P = SM.Panels;
+  var D = SM.Dom;
+
+  /* [UI-01] Non-numeric / injection grid coords rejected by validatePanel & coerced on render */
+  var badGridPanel = {
+    schema: 'patchscreen.panel/v1',
+    id: 'test.badgrid',
+    profile_id: 'korg.ms2000',
+    name: 'Bad Grid',
+    chassis: { columns: '12;background:red' },
+    sections: [{
+      id: 's1',
+      title: 'S1',
+      col: '1" onclick="x',
+      row: 1,
+      colSpan: '6;background:url(x)',
+      rowSpan: '2;color:red',
+      grid: { cols: '4;evil:1', rows: 1 },
+      controls: [{
+        type: 'knob',
+        style: 'pointer',
+        col: '1;bad:1',
+        row: '1" onmouseover="x',
+        colSpan: '2;x:1',
+        rowSpan: '1;y:1',
+        param: 'timbre1.filter.cutoff',
+        label: 'Cut'
+      }]
+    }]
+  };
+  var bgRep = P.validatePanel(badGridPanel, null);
+  assertEq(bgRep.valid, false, 'UI-01 validatePanel rejects string/injection grid coords');
+  var hasGridErr = false;
+  for (var gi = 0; gi < bgRep.errors.length; gi++) {
+    if (bgRep.errors[gi].code === 'INVALID_GRID_COORD') {
+      hasGridErr = true;
+      break;
+    }
+  }
+  assertEq(hasGridErr, true, 'UI-01 emits INVALID_GRID_COORD error code');
+
+  var safeFrameHtml = C.renderSectionFrameHtml(badGridPanel.sections[0], '');
+  assert(safeFrameHtml.indexOf('url(') === -1 && safeFrameHtml.indexOf('onclick=') === -1 && safeFrameHtml.indexOf('evil:') === -1,
+    'UI-01 renderSectionFrameHtml coerces non-numeric grid coords safely');
+
+  var peStageStore = SM.createStore();
+  peStageStore.selectSynth('ms2000');
+  var peEdHost = makeEl('div');
+  var peEd = SM.PanelEditor.createEditor();
+  peEd.mount(peEdHost, peStageStore, badGridPanel);
+  var peStyles = peEdHost.innerHTML.match(/style="[^"]*"/g) || [];
+  assert(peStyles.length > 0, 'UI-01 panel-editor rendered grid style attributes');
+  var peStylesJoined = peStyles.join(' ');
+  assert(peStylesJoined.indexOf('url(') === -1 && peStylesJoined.indexOf('evil') === -1 && peStylesJoined.indexOf('bad') === -1 && peStylesJoined.indexOf('red') === -1,
+    'UI-01 panel-editor coerces non-numeric grid coords safely in style attributes');
+  assert(!/\sonclick=|\sonmouseover=/.test(peEdHost.innerHTML),
+    'UI-01 panel-editor emits no unescaped event handler attributes');
+  peEd.unmount();
+
+  /* [UI-02] Secondary HTML/SVG/CSS/attribute injection sinks */
+  var xssKnob = C.renderKnobCardHtml({
+    index: 0,
+    label: 'Cutoff',
+    value: 64,
+    role: 'filter" onclick="alert(1)',
+    accent: 'red;background:url(x)',
+    stroke: 'blue" onload="alert(1)'
+  });
+  assert(xssKnob.indexOf('onclick=') === -1 && xssKnob.indexOf('onload=') === -1 && xssKnob.indexOf('url(x)') === -1 && xssKnob.indexOf('background:') === -1,
+    'UI-02 knob.js neutralizes crafted role/accent/stroke');
+
+  var xssFader = C.renderFaderCardHtml({ index: 0, label: 'Lvl', value: 64, role: 'amp" onmouseover="x' }, { value: 64 });
+  var xssSel = C.renderSelectorCardHtml({ index: 0, label: 'Wave', value: 0, role: 'osc" onclick="x', options: ['Saw', 'Sqr'] }, { value: 0 });
+  var xssTog = C.renderToggleCardHtml({ index: 0, label: 'Sync', value: 0, role: 'mod" onclick="x' }, { value: 0 });
+  var xssBtn = C.renderButtonCardHtml({ index: 0, label: 'Trig', value: 0, role: 'util" onclick="x' }, { value: 0 });
+  var xssWhl = C.renderWheelCardHtml({ index: 0, label: 'Mod', value: 64, role: 'fx" onclick="x' }, { value: 64 });
+  var allBasicXss = xssFader + xssSel + xssTog + xssBtn + xssWhl;
+  assert(allBasicXss.indexOf('onclick=') === -1 && allBasicXss.indexOf('onmouseover=') === -1,
+    'UI-02 controls-basic.js neutralizes crafted role classes');
+
+  var xssGapFrame = C.renderSectionFrameHtml({ id: 'g', colSpan: 6, grid: { cols: 2, gap: '8px;background:red' } }, '');
+  assert(xssGapFrame.indexOf('background:red') === -1, 'UI-02 controls-display sanitizes grid gap CSS');
+  var xssBay = C.renderPatchBayHtml({ id: 'pb', jacks: [{ label: 'CV', role: 'mod" onclick="x', dir: 'in' }] }, {});
+  assert(xssBay.indexOf('onclick=') === -1, 'UI-02 patch bay allowlists jack role');
+
+  var xssEnv = C.renderEnvSvg({ a: 20, d: 40, s: 80, r: 30 }, { mode: 'adsr" onload="alert(1)' });
+  assert(xssEnv.indexOf('onload=') === -1 && xssEnv.indexOf('data-sm-env-mode="adsr"') !== -1,
+    'UI-02 curves.js allowlists env mode');
+
+  var pbStoreMock = SM.createStore();
+  pbStoreMock.selectSynth('xl7');
+  var origGetHwBanks = pbStoreMock.getHwBanks;
+  pbStoreMock.getHwBanks = function () {
+    return [{ id: 'user_bad', name: 'User', writable: true, slot_start: '0" onclick="x', slot_end: '127<img src=x>' }];
+  };
+  var xssPbHtml = C.renderPatchBarHtml(pbStoreMock, { saveOpen: true, saveToHw: true, saveHwBankId: 'user_bad', saveHwSlot: 0 });
+  pbStoreMock.getHwBanks = origGetHwBanks;
+  assert(xssPbHtml.indexOf('onclick=') === -1 && xssPbHtml.indexOf('<img') === -1,
+    'UI-02 patch-bar.js coerces slot_start/slot_end integers');
+
+  var xssPartHtml = C.renderPartStripHtml({
+    getSynth: function () { return { id: 'xl7', name: 'XL-7', parts: ['1" onclick="x', 2] }; },
+    getActivePart: function () { return '1" onmouseover="x'; },
+    getActiveLayer: function () { return 0; },
+    isMultiTimbral: function () { return true; },
+    getPartSummary: function () { return { name: 'Init', dirty: false }; }
+  }, { mode: 'tracks' });
+  assert(xssPartHtml.indexOf('onclick=') === -1 && xssPartHtml.indexOf('onmouseover=') === -1,
+    'UI-02 part-strip.js coerces part numbers to integers');
+
+  /* [UI-03] Trace photo overlay rejects SVG/remote/CSS breakout, uses <img>, clamps numeric opts */
+  var trHost = makeEl('div');
+  var trEd = SM.PanelEditor.createEditor();
+  trEd.mount(trHost, peStageStore, SM.PANELS.ms2000);
+  assertEq(trEd.setTracePhoto('data:image/svg+xml;base64,PHN2Zz4='), false, 'UI-03 rejects SVG data URL');
+  assertEq(trEd.setTracePhoto('https://evil.example/trace.png'), false, 'UI-03 rejects remote URL');
+  assertEq(trEd.setTracePhoto('data:image/png;base64,AAAA")};background:url(x)'), false, 'UI-03 rejects CSS breakout in data URL');
+  assertEq(trEd.getTraceState().hasImage, false, 'UI-03 rejected trace leaves hasImage false');
+  assertEq(trEd.setTracePhoto('data:image/png;base64,AAAA', { opacity: 5, scale: 9000, offsetX: -9999, offsetY: 9999 }), true, 'UI-03 accepts valid raster PNG data URL');
+  var trState = trEd.getTraceState();
+  assertEq(trState.opacity, 0.8, 'UI-03 clamps opacity max to 0.8');
+  assertEq(trState.scale, 200, 'UI-03 clamps scale max to 200');
+  assertEq(trState.offsetX, -2000, 'UI-03 clamps offsetX min to -2000');
+  assertEq(trState.offsetY, 2000, 'UI-03 clamps offsetY max to 2000');
+  assert(trHost.innerHTML.indexOf('<img alt="" src="data:image/png;base64,AAAA"') !== -1, 'UI-03 renders trace overlay via <img>');
+  assert(trHost.innerHTML.indexOf('background-image:url(') === -1, 'UI-03 does not use CSS background-image:url()');
+  trEd.unmount();
+
+  /* [UI-04] Prototype pollution & Object.prototype lookup hardening */
+  var protoThrewJson = false;
+  try { P.parseSimplePanelText('{"__proto__":{"ui04Polluted":true}}'); } catch (e1) { protoThrewJson = true; }
+  assertEq(protoThrewJson, true, 'UI-04 parseSimplePanelText rejects __proto__ in JSON');
+  var protoThrewCtor = false;
+  try { P.parseSimplePanelText('{"constructor":{"prototype":{"ui04Polluted":true}}}'); } catch (e2) { protoThrewCtor = true; }
+  assertEq(protoThrewCtor, true, 'UI-04 parseSimplePanelText rejects constructor in JSON');
+  var protoThrewYaml = false;
+  try { P.parseSimplePanelText('schema: patchscreen.panel/v1\n__proto__:\n  ui04Polluted: true\n'); } catch (e3) { protoThrewYaml = true; }
+  assertEq(protoThrewYaml, true, 'UI-04 parseSimplePanelText rejects __proto__ in YAML');
+  assertEq(({}).ui04Polluted, undefined, 'UI-04 Object.prototype remains unpolluted');
+
+  assertEq(D.iconSvg('toString'), '', 'UI-04 Dom.iconSvg rejects Object.prototype.toString');
+  assertEq(D.iconSvg('constructor'), '', 'UI-04 Dom.iconSvg rejects Object.prototype.constructor');
+  assertEq(C._renderControlIconSvg('toString'), '', 'UI-04 controls-basic icon lookup rejects toString');
+  assertEq(C._renderControlIconSvg('__proto__'), '', 'UI-04 controls-basic icon lookup rejects __proto__');
+  var tgProtoHtml = C.renderTabGroupHtml({ id: 'tg04', colSpan: 6, tabs: [{ id: 'toString', title: 'Safe' }] }, 'toString', {});
+  assert(tgProtoHtml.indexOf('function toString') === -1, 'UI-04 renderTabGroupHtml ignores prototype property on bodies');
+
+  /* [UI-05] Broadened panel hygiene & store/import enforcement */
+  var hygienePayloads = [
+    '<img src=x>',
+    'Cut onfocus=alert(1)',
+    'Cut srcdoc=x',
+    'vbscript:msgbox(1)',
+    'data:text/html,hi',
+    'data:image/svg+xml,hi',
+    'file:///etc/passwd',
+    'blob:http://127.0.0.1/abc',
+    'expression(alert(1))',
+    'url(http://evil)',
+    '@import x',
+    '//evil.example/a',
+    'Bad\u0007Bell',
+    'Bidi\u202EOverride'
+  ];
+  for (var hpi = 0; hpi < hygienePayloads.length; hpi++) {
+    var hpPanel = {
+      schema: 'patchscreen.panel/v1',
+      id: 'test.hygiene.' + hpi,
+      profile_id: 'korg.ms2000',
+      name: hygienePayloads[hpi],
+      chassis: { columns: 12 },
+      sections: [{
+        id: 's1', title: 'S1', col: 1, row: 1, colSpan: 6, grid: { cols: 2, rows: 1 },
+        controls: [{ type: 'knob', col: 1, row: 1, param: 'timbre1.filter.cutoff', label: 'Cut' }]
+      }]
+    };
+    var hpRep = P.validatePanel(hpPanel, null);
+    assertEq(hpRep.valid, false, 'UI-05 hygiene rejects payload #' + hpi);
+  }
+  var badSaveStore = SM.createStore();
+  badSaveStore.selectSynth('ms2000');
+  var badSaveRes = badSaveStore.saveUserPanel('ms2000', {
+    schema: 'patchscreen.panel/v1', id: 'bad.xss', profile_id: 'korg.ms2000', name: '<img src=x>',
+    chassis: { columns: 12 }, sections: []
+  });
+  assertEq(badSaveRes.ok, false, 'UI-05 store.saveUserPanel rejects invalid/XSS panel');
+
+  var badImpEd = SM.PanelEditor.createEditor();
+  badImpEd.mount(makeEl('div'), badSaveStore, SM.PANELS.ms2000);
+  var badYamlImp = badImpEd.importYaml('schema: patchscreen.panel/v1\nid: bad.y\nprofile_id: korg.ms2000\nname: "<img src=x>"\nchassis:\n  columns: 12\nsections:\n  - id: s1\n    col: 1\n    row: 1\n    colSpan: 6\n    grid:\n      cols: 2\n      rows: 1\n    controls:\n      - type: knob\n        col: 1\n        row: 1\n        param: timbre1.filter.cutoff\n        label: Cut\n');
+  assertEq(badYamlImp.ok, false, 'UI-05 editor.importYaml rejects panel failing validatePanel');
+  badImpEd.unmount();
+
+  var backupWithBadView = JSON.stringify({
+    schema: 'patchscreen.backup/v1',
+    views: [{
+      inst_id: 'ms2000',
+      panel: {
+        schema: 'patchscreen.panel/v1', id: 'evil.view', profile_id: 'korg.ms2000', name: 'url(http://evil)',
+        chassis: { columns: 12 }, sections: []
+      }
+    }]
+  });
+  badSaveStore.importBackup(backupWithBadView);
+  var listedAfterBad = badSaveStore.listPanels('ms2000');
+  var foundEvilView = false;
+  for (var lvi = 0; lvi < listedAfterBad.length; lvi++) {
+    if (listedAfterBad[lvi].id === 'evil.view') foundEvilView = true;
+  }
+  assertEq(foundEvilView, false, 'UI-05 importBackup drops invalid/XSS views');
+
+  /* [UI-06] YAML serializer quotes dangerous keys and values */
+  var ySpecial = P.serializePanelToYaml({
+    schema: 'patchscreen.panel/v1',
+    id: 'yaml.quote.test',
+    profile_id: 'korg.ms2000',
+    name: 'true',
+    notes: 'line1\ninjected: yes',
+    'bad:key\n#x': 'on',
+    chassis: { columns: 12 },
+    sections: [{
+      id: 's1', title: 'null', col: 1, row: 1, colSpan: 6, grid: { cols: 1, rows: 1 },
+      controls: [{ type: 'knob', col: 1, row: 1, param: 'timbre1.filter.cutoff', label: '123' }]
+    }]
+  });
+  assert(ySpecial.indexOf('name: "true"') !== -1, 'UI-06 YAML quotes boolean-like scalar');
+  assert(ySpecial.indexOf('title: "null"') !== -1, 'UI-06 YAML quotes null scalar');
+  assert(ySpecial.indexOf('label: "123"') !== -1, 'UI-06 YAML quotes numeric-like string');
+  assert(ySpecial.indexOf('notes: "line1\\ninjected: yes"') !== -1, 'UI-06 YAML escapes newlines in values');
+  assert(ySpecial.indexOf('"bad:key\\n#x": "on"') !== -1, 'UI-06 YAML quotes dangerous keys and YAML 1.1 bools');
+
+  /* [UI-07] Fragment token fallback clearing, clearPairingToken disconnect, and draft wipe */
+  var savedHist = window.history;
+  var savedLoc07 = window.location;
+  try {
+    window.history = { replaceState: function () { throw new Error('SecurityError'); } };
+    window.location = { protocol: 'http:', host: '127.0.0.1:48100', pathname: '/shell/', search: '', hash: '#token=fallback-tok-1' };
+    var extractedTok = SM.Transport.extractFragmentToken();
+    assertEq(extractedTok, 'fallback-tok-1', 'UI-07 extracts fragment token even when replaceState throws');
+    assertEq(window.location.hash, '', 'UI-07 clears window.location.hash via fallback when replaceState throws');
+
+    window.location = { protocol: 'http:', host: '127.0.0.1:48100', pathname: '/shell/', search: '', hash: '#token=%E0%A4%A' };
+    var badPctTok = SM.Transport.extractFragmentToken();
+    assertEq(badPctTok, 'fallback-tok-1', 'UI-07 malformed percent token does not overwrite existing token');
+    assertEq(window.location.hash, '', 'UI-07 malformed percent token still clears location.hash');
+  } finally {
+    window.history = savedHist;
+    window.location = savedLoc07;
+  }
+
+  /* clearPairingToken disconnects active WS and wipes pairingInfo */
+  wsInstances = [];
+  var tokStore = SM.createStore();
+  tokStore.connectHub('ws://127.0.0.1:48100/v1/ws', 'tok-active-1');
+  assertEq(wsInstances.length, 1, 'UI-07 connectHub opened mock WS');
+  wsInstances[0]._open();
+  wsInstances[0]._recvJson({
+    v: '0.1', type: 'welcome', hub_id: 'h-tok', client_id: 'c-tok',
+    ui_bundle_hash: 'sha256:t', soft_thru: 'auto', instruments: []
+  });
+  assertEq(tokStore.hasToken(), true, 'UI-07 token active before clearPairingToken');
+  assertEq(tokStore.getDiagnostics().wsStatus, 'connected', 'UI-07 connected before clearPairingToken');
+  tokStore.clearPairingToken();
+  assertEq(tokStore.hasToken(), false, 'UI-07 clearPairingToken clears token');
+  assertEq(tokStore.getPairingInfo(), null, 'UI-07 clearPairingToken wipes pairingInfo');
+  assertEq(tokStore.getDiagnostics().wsStatus, 'offline', 'UI-07 clearPairingToken disconnects active Hub WS');
+
+  /* utility-tabs Save Code clears hubTokenDraft and input.value */
+  var uState07 = { hubTokenDraft: 'secret-draft' };
+  var tokInput07 = makeEl('input');
+  tokInput07.value = 'secret-draft';
+  var saveTokBtn07 = makeEl('button');
+  var uRoot07 = makeEl('div');
+  uRoot07.querySelector = function (sel) {
+    if (sel === '[data-sm-diag-hub-token]') return tokInput07;
+    if (sel === '[data-sm-diag-save-token]') return saveTokBtn07;
+    return null;
+  };
+  C.bindUtility(uRoot07, tokStore, uState07, function () {});
+  assert(typeof saveTokBtn07.listeners.click === 'function', 'UI-07 save token click handler bound');
+  saveTokBtn07.listeners.click();
+  assertEq(uState07.hubTokenDraft, '', 'UI-07 Save Code clears state.hubTokenDraft');
+  assertEq(tokInput07.value, '', 'UI-07 Save Code clears input.value');
+  tokStore.clearPairingToken();
+
+  /* [UI-08] importBackup cannot flip experimental_hw_write from false to true */
+  var hwStore = SM.createStore();
+  hwStore.selectSynth('xl7');
+  assertEq(hwStore.getSynthSettings().experimental_hw_write, false, 'UI-08 starts with experimental_hw_write=false');
+  var hwEscBackup = JSON.stringify({
+    schema: 'patchscreen.backup/v1',
+    settings: [
+      { inst_id: 'xl7', sysex_device_id: 7, experimental_hw_write: true, tier2b_enabled: true }
+    ]
+  });
+  var hwImpRes = hwStore.importBackup(hwEscBackup);
+  assertEq(hwImpRes.ok, true, 'UI-08 importBackup completes for safe settings');
+  assertEq(hwStore.getSynthSettings().sysex_device_id, 7, 'UI-08 safe setting sysex_device_id imported');
+  assertEq(hwStore.getSynthSettings().experimental_hw_write, false, 'UI-08 importBackup refuses to enable experimental_hw_write');
+
+  /* [UI-09] custom_grid.updateLive passes 3 args (card, idx, val) to updateKnobCardLive */
+  var cg09Store = SM.createStore();
+  cg09Store.selectSynth('xl7');
+  cg09Store.setParam(null, 0, 77);
+  var fakeCard09 = makeEl('div');
+  fakeCard09.setAttribute('data-sm-knob-card', '0');
+  var cgHost09 = makeEl('div');
+  cgHost09.querySelectorAll = function (sel) {
+    if (sel === '[data-sm-knob-card]') return [fakeCard09];
+    return [];
+  };
+  var cgStage09 = SM.Stages.get('custom_grid')();
+  cgStage09.mount(cgHost09, cg09Store);
+  var origUpdateKnobLive = C.updateKnobCardLive;
+  var captured09 = [];
+  C.updateKnobCardLive = function (card, idx, val) {
+    captured09.push({ argc: arguments.length, card: card, idx: idx, val: val });
+  };
+  try {
+    cgStage09.updateLive(cg09Store);
+  } finally {
+    C.updateKnobCardLive = origUpdateKnobLive;
+    cgStage09.unmount();
+  }
+  assertEq(captured09.length, 1, 'UI-09 custom_grid.updateLive invoked updateKnobCardLive');
+  assertEq(captured09[0].argc, 3, 'UI-09 passed 3 arguments');
+  assertEq(captured09[0].card, fakeCard09, 'UI-09 arg 1 is card element');
+  assertEq(captured09[0].idx, 0, 'UI-09 arg 2 is param index');
+  assertEq(captured09[0].val, 77, 'UI-09 arg 3 is live param value');
+
+  /* [UI-10] Async synth-switch race guard on settings, patches, and schema */
+  function makeDeferred() {
+    var resolveFn = null;
+    var resolved = false;
+    var resolvedVal = null;
+    var waiters = [];
+    var p = {
+      then: function (onOk) {
+        var child = makeDeferred();
+        var run = function (v) {
+          var next = typeof onOk === 'function' ? onOk(v) : v;
+          if (next && typeof next.then === 'function') {
+            next.then(function (nv) { child.resolve(nv); });
+          } else {
+            child.resolve(next);
+          }
+        };
+        if (resolved) {
+          run(resolvedVal);
+        } else {
+          waiters.push(run);
+        }
+        return child.promise;
+      },
+      'catch': function () { return p; }
+    };
+    return {
+      promise: p,
+      resolve: function (v) {
+        if (resolved) return;
+        resolved = true;
+        resolvedVal = v;
+        for (var wi = 0; wi < waiters.length; wi++) waiters[wi](v);
+        waiters = [];
+      }
+    };
+  }
+
+  var deferredByPath = {};
+  var origFetch10 = window.fetch;
+  var origGlobalFetch10 = typeof fetch !== 'undefined' ? fetch : undefined;
+  var mockDeferredFetch = function (url) {
+    var d = makeDeferred();
+    deferredByPath[String(url)] = d;
+    return d.promise;
+  };
+  window.fetch = mockDeferredFetch;
+  fetch = mockDeferredFetch;
+  wsInstances = [];
+  var raceStore = SM.createStore();
+  try {
+    raceStore.connectHub('ws://127.0.0.1:48100/v1/ws', 'tok-race');
+    var rSock = wsInstances[0];
+    rSock._open();
+    rSock._recvJson({
+      v: '0.1',
+      type: 'welcome',
+      hub_id: 'hub-race',
+      client_id: 'c-race',
+      ui_bundle_hash: 'sha256:r',
+      soft_thru: 'auto',
+      instruments: [
+        { inst_id: 'xl7', inst_slot: 0, profile_id: 'emu.xl7_command_station', schema_hash: 's1', display_name: 'XL-7', two_way: true, online: true },
+        { inst_id: 'p2000', inst_slot: 1, profile_id: 'emu.proteus_2000', schema_hash: 's2', display_name: 'P2000', two_way: true, online: true }
+      ]
+    });
+    var xl7SettingsKey = 'http://127.0.0.1:48100/v1/instruments/xl7/settings';
+    var xl7PatchesKey = 'http://127.0.0.1:48100/v1/instruments/xl7/patches';
+    var xl7SchemaKey = 'http://127.0.0.1:48100/v1/instruments/xl7/schema';
+    assert(Boolean(deferredByPath[xl7SettingsKey]), 'UI-10 captured pending xl7 settings request');
+    assert(Boolean(deferredByPath[xl7PatchesKey]), 'UI-10 captured pending xl7 patches request');
+    assert(Boolean(deferredByPath[xl7SchemaKey]), 'UI-10 captured pending xl7 schema request');
+
+    /* Switch active synth to p2000 BEFORE xl7 responses arrive */
+    raceStore.selectSynth('p2000');
+    assertEq(raceStore.getSynth().id, 'p2000', 'UI-10 switched to p2000 before xl7 fetch resolved');
+    var p2kDeviceBefore = raceStore.getSynthSettings().sysex_device_id;
+    var p2kPatchesBefore = raceStore.getPatchState().patches.length;
+
+    /* Resolve stale xl7 responses while p2000 is active */
+    deferredByPath[xl7SettingsKey].resolve({
+      ok: true, status: 200,
+      json: function () { return makeSyncPromise({ sysex_device_id: 99, soft_thru: 'off' }, false); }
+    });
+    deferredByPath[xl7PatchesKey].resolve({
+      ok: true, status: 200,
+      json: function () {
+        return makeSyncPromise({
+          patches: [{ preset_id: 'stale-xl7-p1', name: 'Stale XL7 Patch', params: {} }]
+        }, false);
+      }
+    });
+    deferredByPath[xl7SchemaKey].resolve({
+      ok: true, status: 200,
+      json: function () {
+        return makeSyncPromise({
+          profile_id: 'emu.xl7_command_station',
+          parameters: [{ id: 'stale.xl7.param', index: 0, label: 'STALE_XL7', min: 0, max: 127, default_val: 0 }]
+        }, false);
+      }
+    });
+
+    assertEq(raceStore.getSynth().id, 'p2000', 'UI-10 active synth remains p2000');
+    assertEq(raceStore.getSynthSettings().sysex_device_id, p2kDeviceBefore, 'UI-10 stale xl7 settings did NOT overwrite p2000 settings');
+    assertEq(raceStore.getSoftThru(), 'auto', 'UI-10 stale xl7 soft_thru did NOT overwrite active synth softThru');
+    assertEq(raceStore.getPatchState().patches.length, p2kPatchesBefore, 'UI-10 stale xl7 patches did NOT leak into p2000');
+    assert(raceStore.getEffectiveControls()[0].label !== 'STALE_XL7', 'UI-10 stale xl7 schema did NOT bind onto p2000');
+
+    /* Switching back to xl7 confirms xl7 still received its own settings & patches cleanly */
+    raceStore.selectSynth('xl7');
+    assertEq(raceStore.getSynthSettings().sysex_device_id, 99, 'UI-10 xl7 received its own settings');
+    var foundStaleOnXl7 = false;
+    var xl7Patches = raceStore.getPatchState().patches;
+    for (var xpi = 0; xpi < xl7Patches.length; xpi++) {
+      if (xl7Patches[xpi].id === 'stale-xl7-p1') foundStaleOnXl7 = true;
+    }
+    assertEq(foundStaleOnXl7, true, 'UI-10 xl7 received its own patches');
+    raceStore.disconnectHub();
+  } finally {
+    if (origFetch10 === undefined) {
+      delete window.fetch;
+    } else {
+      window.fetch = origFetch10;
+    }
+    fetch = origGlobalFetch10;
+  }
+
+  /* [UI-11] Momentary button listener cleanup + live part + transport disconnect gesture clear */
+  var origWinAdd = window.addEventListener;
+  var origWinRem = window.removeEventListener;
+  var winAdded = [];
+  var winRemoved = [];
+  window.addEventListener = function (ev, fn) { winAdded.push({ ev: ev, fn: fn }); };
+  window.removeEventListener = function (ev, fn) { winRemoved.push({ ev: ev, fn: fn }); };
+  try {
+    var gestureLog11 = [];
+    var mockStore11 = {
+      activePart: 1,
+      getParamValue: function () { return 0; },
+      setParam: function () {},
+      beginGesture: function (p, idx) { gestureLog11.push(['begin', p, idx]); },
+      endGesture: function (p, idx, v) { gestureLog11.push(['end', p, idx, v]); }
+    };
+    var keyEl11 = makeEl('button');
+    var cardEl11 = makeEl('div');
+    cardEl11.setAttribute('data-sm-hw-control', '1');
+    cardEl11.setAttribute('data-sm-control-type', 'button');
+    cardEl11.setAttribute('data-sm-style', 'momentary');
+    cardEl11.setAttribute('data-sm-param-index', '3');
+    cardEl11.setAttribute('data-sm-min', '0');
+    cardEl11.setAttribute('data-sm-max', '127');
+    cardEl11.setAttribute('data-sm-active-value', '127');
+    cardEl11.setAttribute('data-sm-inactive-value', '0');
+    cardEl11.querySelector = function (sel) {
+      if (sel === '[data-sm-button-hit="3"]') return keyEl11;
+      return null;
+    };
+    var root11 = makeEl('div');
+    root11.querySelectorAll = function (sel) {
+      if (sel === '[data-sm-hw-control="1"]') return [cardEl11];
+      return [];
+    };
+    var cleanup11 = C.bindBasicControls(root11, mockStore11, {});
+    keyEl11.listeners.mousedown({ button: 0 });
+    assertEq(winAdded.length, 1, 'UI-11 momentary mousedown registers 1 window mouseup listener');
+    winAdded[0].fn();
+    var removedSameFn = false;
+    for (var ri = 0; ri < winRemoved.length; ri++) {
+      if (winRemoved[ri].ev === 'mouseup' && winRemoved[ri].fn === winAdded[0].fn) {
+        removedSameFn = true;
+      }
+    }
+    assertEq(removedSameFn, true, 'UI-11 momentary release detaches window mouseup listener');
+    mockStore11.activePart = 5;
+    keyEl11.listeners.mousedown({ button: 0 });
+    winAdded[winAdded.length - 1].fn();
+    assertEq(gestureLog11[0][1], 1, 'UI-11 first press used part 1');
+    assertEq(gestureLog11[2][1], 5, 'UI-11 second press read updated live part 5');
+    assertEq(gestureLog11[3][1], 5, 'UI-11 second release ended gesture on updated part 5');
+    cleanup11();
+  } finally {
+    window.addEventListener = origWinAdd;
+    window.removeEventListener = origWinRem;
+  }
+
+  var tr11 = SM.Transport.createTransport({});
+  tr11.connect({ mode: 'hub', hubUrl: 'http://127.0.0.1:48100', token: 'tok-11' });
+  tr11.sendGestureBegin(0, 4);
+  assertEq(tr11.hasActiveDrag(), true, 'UI-11 active gesture tracked before disconnect');
+  tr11.disconnect();
+  assertEq(tr11.hasActiveDrag(), false, 'UI-11 transport.disconnect clears activeGestures');
+
+  /* [UI-12] renderSevenSegHtml NaN guard, dead renderSynthsTabHtml removal, app.js guards */
+  var segNanHtml = C.renderSevenSegHtml(42, { digits: 'bogus' });
+  assert(segNanHtml.indexOf('NaN') === -1 && segNanHtml.indexOf('<svg') !== -1,
+    'UI-12 renderSevenSegHtml guards NaN digits cleanly');
+  var utilSrc12 = readFile('ui/components/utility-tabs.js');
+  assert(utilSrc12.indexOf('function renderSynthsTabHtml') === -1,
+    'UI-12 dead renderSynthsTabHtml removed from utility-tabs.js');
+  var appSrc12 = readFile('ui/shell/app.js');
+  assert(appSrc12.indexOf('store.hasHardwarePanel(curSynth.id)') !== -1,
+    'UI-12 app.js checks store.hasHardwarePanel for hardware layout tab');
+  assert(appSrc12.indexOf('[data-sm-panel-editor="1"]') !== -1,
+    'UI-12 app.js defers Cmd/Ctrl+Z when panel editor is mounted');
+
+  /* [UI-16] /showcase/ sandbox refuses live preview on HYGIENE_VIOLATION / INVALID_GRID_COORD */
+  var wbSrc16 = readFile('ui/showcase/showcase.js');
+  assert(
+    wbSrc16.indexOf("bCode === 'HYGIENE_VIOLATION' || bCode === 'INVALID_GRID_COORD'") !== -1 &&
+      wbSrc16.indexOf('Preview blocked until security/grid validation errors above are resolved.') !== -1,
+    'UI-16 showcase.js blocks sandbox preview on hygiene/grid errors'
+  );
 })();
 
 Date.now = origDateNow;

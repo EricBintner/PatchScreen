@@ -4,6 +4,39 @@
  * Zero neon halos, zero purple gradients, crisp contrast across all 3 skins.
  */
 
+/* Scale tokens: the same in every skin. A skin changes colour and material, never
+ * the size of a control or the size of its label.
+ *
+ *   --sm-ctl-h        Height of every standalone control. 44px is the touch floor.
+ *   --sm-ctl-inset    Padding of a well that holds inset parts (segments).
+ *   --sm-ctl-pad      Side padding of a control that carries a text label.
+ *   --sm-ctl-pad-tight  Side padding where the control holds a value (select, field, segment).
+ *   --sm-gap-1..5     Spacing steps: inside a control, between controls, between groups, sections.
+ *   --sm-text-*       legend = uppercase silkscreen and status legends; label = control labels;
+ *                     body = values and readouts; title = strip and section titles.
+ */
+:root {
+  --sm-ctl-h: 44px;
+  --sm-ctl-inset: 3px;
+  --sm-ctl-pad: 14px;
+  --sm-ctl-pad-tight: 10px;
+  --sm-gap-1: 4px;
+  --sm-gap-2: 8px;
+  --sm-gap-3: 12px;
+  --sm-gap-4: 16px;
+  --sm-gap-5: 24px;
+  --sm-text-legend: 11px;
+  --sm-text-label: 12px;
+  --sm-text-body: 13px;
+  --sm-text-title: 15px;
+  --sm-weight-label: 600;
+  --sm-weight-strong: 700;
+  --sm-track-legend: 0.08em;
+  --sm-led-size: 7px;
+  --sm-check-size: 22px;
+  --sm-icon-size: 16px;
+}
+
 :root,
 [data-theme="hardware"] {
   /* Core UI tokens */

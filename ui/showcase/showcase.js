@@ -217,6 +217,18 @@
       }
     }
 
+    function cleanupCatalogListeners() {
+      if (!rootEl) return;
+      if (typeof rootEl._smKnobCleanup === 'function') {
+        rootEl._smKnobCleanup();
+        rootEl._smKnobCleanup = null;
+      }
+      if (typeof rootEl._smBasicCleanup === 'function') {
+        rootEl._smBasicCleanup();
+        rootEl._smBasicCleanup = null;
+      }
+    }
+
     function unmountSandboxStage() {
       if (sandboxStage && typeof sandboxStage.unmount === 'function') {
         try { sandboxStage.unmount(); } catch (err) { /* ignore */ }
@@ -259,7 +271,7 @@
           '<div class="sm-seg" role="group" aria-label="Theme">' + themeBtns + '</div>' +
         '</div>' +
         '<div class="sm-header-group sm-header-right">' +
-          '<a class="sm-btn sm-btn-sm" href="../shell/" style="text-decoration:none;">Open App Shell</a>' +
+          '<a class="sm-btn" href="../shell/" style="text-decoration:none;">Open App Shell</a>' +
         '</div>';
 
       var vBtns = headerEl.querySelectorAll('[data-wb-view]');
@@ -316,8 +328,97 @@
       }
     }
 
+    /* 0. Chrome kit: every shell control, in each of its states. Static specimens; keys,
+       segments and tabs respond to a click so their states can be tried in every skin. */
+    function renderChromeKitHtml() {
+      var icon = (SM.Dom && SM.Dom.iconSvg) ? SM.Dom.iconSvg : function () { return ''; };
+      function row(name, use, body) {
+        return '<div class="sm-wb-kit-row">' +
+          '<div class="sm-wb-kit-name"><strong>' + esc(name) + '</strong><span>' + esc(use) + '</span></div>' +
+          '<div class="sm-wb-kit-specimens">' + body + '</div>' +
+        '</div>';
+      }
+      var led = '<span class="sm-key-led" aria-hidden="true"></span>';
+      var buttons =
+        '<button type="button" class="sm-btn">Undo</button>' +
+        '<button type="button" class="sm-btn is-active" aria-expanded="true">Browse&hellip;</button>' +
+        '<button type="button" class="sm-btn sm-btn-primary">Save Patch</button>' +
+        '<button type="button" class="sm-btn sm-btn-danger">Panic</button>' +
+        '<button type="button" class="sm-btn sm-btn-ghost">Cancel</button>' +
+        '<button type="button" class="sm-btn sm-btn-icon" aria-label="More actions">' + icon('chevron-down') + '</button>' +
+        '<button type="button" class="sm-btn" disabled="disabled">Undo</button>';
+      var keys =
+        '<button type="button" class="sm-key" data-wb-kit-toggle="1" aria-pressed="false">' + led + 'Audition</button>' +
+        '<button type="button" class="sm-key is-active" data-wb-kit-toggle="1" aria-pressed="true">' + led + 'Hold</button>' +
+        '<button type="button" class="sm-key sm-key-red is-active" data-wb-kit-toggle="1" aria-pressed="true">' + led + 'Mute</button>' +
+        '<button type="button" class="sm-key sm-key-green is-active" data-wb-kit-toggle="1" aria-pressed="true">' + led + 'Solo</button>' +
+        '<button type="button" class="sm-key" disabled="disabled">' + led + 'Hold</button>';
+      var segs =
+        '<div class="sm-seg" role="group" aria-label="A/B Compare" data-wb-kit-pick="1">' +
+          '<button type="button" class="sm-seg-btn is-active" aria-pressed="true">A</button>' +
+          '<button type="button" class="sm-seg-btn" aria-pressed="false">B</button>' +
+        '</div>' +
+        '<div class="sm-seg" role="group" aria-label="View Follow Mode" data-wb-kit-pick="1">' +
+          '<button type="button" class="sm-seg-btn" aria-pressed="false">Lock View</button>' +
+          '<button type="button" class="sm-seg-btn is-active" aria-pressed="true">Auto-Follow</button>' +
+          '<button type="button" class="sm-seg-btn" disabled="disabled">Off</button>' +
+        '</div>';
+      var tabs =
+        '<div class="sm-tabs" role="tablist" aria-label="View" data-wb-kit-pick="1">' +
+          '<button type="button" role="tab" class="sm-tab" aria-selected="false">Standard</button>' +
+          '<button type="button" role="tab" class="sm-tab" aria-selected="false">Hardware</button>' +
+          '<button type="button" role="tab" class="sm-tab is-active" aria-selected="true">Mixer</button>' +
+        '</div>';
+      var selects =
+        '<select class="sm-select" aria-label="Active synth"><option>E-MU XL-7 Command Station</option><option>Proteus 2000</option></select>' +
+        '<select class="sm-select" aria-label="Bank" disabled="disabled"><option>User A</option></select>';
+      var fields =
+        '<input type="text" class="sm-text-input" aria-label="Patch name" value="Z-Plane Acid Line" />' +
+        '<input type="text" class="sm-text-input" aria-label="Pairing code" placeholder="Pairing code" />' +
+        '<input type="text" class="sm-text-input" aria-label="Slot" value="112" disabled="disabled" />';
+      var checks =
+        '<label class="sm-check"><input type="checkbox" class="sm-check-box" />Follow the synth</label>' +
+        '<label class="sm-check"><input type="checkbox" class="sm-check-box" checked="checked" />Write to synth memory</label>' +
+        '<label class="sm-check"><input type="checkbox" class="sm-check-box" disabled="disabled" />Unavailable</label>';
+      var icons =
+        '<button type="button" class="sm-icon-btn" aria-label="Setup">' + icon('gear') + '</button>' +
+        '<button type="button" class="sm-icon-btn is-active" aria-label="Setup, open" aria-pressed="true">' + icon('gear') + '</button>' +
+        '<button type="button" class="sm-icon-btn" aria-label="Previous">' + icon('chevron-left') + '</button>' +
+        '<button type="button" class="sm-icon-btn" aria-label="Dismiss">' + icon('close') + '</button>' +
+        '<button type="button" class="sm-icon-btn" aria-label="Next" disabled="disabled">' + icon('chevron-right') + '</button>';
+      var displays =
+        '<div class="sm-display sm-wb-kit-display">' +
+          '<button type="button" class="sm-icon-btn" aria-label="Previous patch">' + icon('chevron-left') + '</button>' +
+          '<select class="sm-select" aria-label="Patch"><option>User A &middot; 001 &middot; Z-Plane Acid Line</option><option>User A &middot; 002 &middot; Hollow Brass Pad</option></select>' +
+          '<button type="button" class="sm-icon-btn" aria-label="Next patch">' + icon('chevron-right') + '</button>' +
+        '</div>';
+      var dot = '<span class="sm-led" aria-hidden="true"></span>';
+      var statuses =
+        '<span class="sm-status">' + dot + 'Unlinked</span>' +
+        '<span class="sm-status is-ok">' + dot + 'Saved</span>' +
+        '<span class="sm-status is-warn">' + dot + 'Edited</span>' +
+        '<span class="sm-status is-busy">' + dot + 'Reconnecting</span>' +
+        '<button type="button" class="sm-status">' + dot + 'Demo</button>';
+
+      return '' +
+        '<section class="sm-wb-section" data-wb-kit="1">' +
+          '<div class="sm-wb-head"><h2 class="sm-wb-title">Chrome Kit</h2><span class="sm-wb-sub">Every shell control &middot; one 44px height &middot; three surfaces: key, well, display</span></div>' +
+          row('Button', 'Does something once', buttons) +
+          row('Latching key', 'Holds a state; the LED shows it', keys) +
+          row('Segmented', 'One choice of a few', segs) +
+          row('Tabs', 'Switches the view below', tabs) +
+          row('Select', 'Picks one value from a list', selects) +
+          row('Text field', 'Takes typed text or a number', fields) +
+          row('Check', 'Turns one option on or off', checks) +
+          row('Icon button', 'Quiet, icon only', icons) +
+          row('Display', 'The synth reports; its parts join the glass', displays) +
+          row('Status', 'Read-only state: LED and legend', statuses) +
+        '</section>';
+    }
+
     function renderCatalog() {
       unmountSandboxStage();
+      cleanupCatalogListeners();
       var C = SM.Components || {};
       var synth = store.getSynth();
       var theme = store.getTheme();
@@ -474,6 +575,8 @@
       var ctrlTableHtml = C.renderControllerTableHtml ? C.renderControllerTableHtml(store) : '';
 
       rootEl.innerHTML =
+        renderChromeKitHtml() +
+
         '<section class="sm-wb-section">' +
           '<div class="sm-wb-head"><h2 class="sm-wb-title">1. Patch Safety Bar</h2><span class="sm-wb-sub">Undo · A/B · Mutate ±15% · Save/Copy with mood tags</span></div>' +
           patchBarHtml +
@@ -519,15 +622,43 @@
         '</section>' +
 
         '<section class="sm-wb-section">' +
-          '<div class="sm-wb-head"><h2 class="sm-wb-title">7. MIDI-Learn Banner &amp; Controller Table</h2><button type="button" class="sm-btn sm-btn-sm" data-wb-toggle-learn="1">' + (store.isLearnMode() ? 'Exit Learn Mode' : 'Preview Learn Mode') + '</button></div>' +
+          '<div class="sm-wb-head"><h2 class="sm-wb-title">7. MIDI-Learn Banner &amp; Controller Table</h2><button type="button" class="sm-btn" data-wb-toggle-learn="1">' + (store.isLearnMode() ? 'Exit Learn Mode' : 'Preview Learn Mode') + '</button></div>' +
           '<div class="sm-wb-stack">' + learnBannerHtml + ctrlTableHtml + '</div>' +
         '</section>';
 
       bindCatalog();
     }
 
+    function bindChromeKit() {
+      var kit = typeof rootEl.querySelector === 'function' ? rootEl.querySelector('[data-wb-kit]') : null;
+      if (!kit) { return; }
+      kit.addEventListener('click', function (e) {
+        var el = e.target;
+        while (el && el !== kit && el.tagName !== 'BUTTON') { el = el.parentNode; }
+        if (!el || el === kit || el.disabled) { return; }
+        if (el.getAttribute('data-wb-kit-toggle')) {
+          var on = !el.classList.contains('is-active');
+          if (on) { el.classList.add('is-active'); } else { el.classList.remove('is-active'); }
+          el.setAttribute('aria-pressed', on ? 'true' : 'false');
+          return;
+        }
+        var group = el.parentNode;
+        if (group && group.getAttribute('data-wb-kit-pick')) {
+          var sibs = group.children;
+          var attr = el.getAttribute('role') === 'tab' ? 'aria-selected' : 'aria-pressed';
+          for (var i = 0; i < sibs.length; i++) {
+            sibs[i].classList.remove('is-active');
+            sibs[i].setAttribute(attr, 'false');
+          }
+          el.classList.add('is-active');
+          el.setAttribute(attr, 'true');
+        }
+      });
+    }
+
     function bindCatalog() {
       var C = SM.Components || {};
+      bindChromeKit();
       if (C.bindPatchBar) C.bindPatchBar(rootEl, store, patchUiState, renderCatalog);
       if (C.bindKnobCards) {
         C.bindKnobCards(rootEl, store, {
@@ -643,6 +774,15 @@
         mountEl.innerHTML = '<div class="sm-wb-sub">Fix parse errors above to preview faceplate.</div>';
         return;
       }
+      if (sandboxLastReport && Array.isArray(sandboxLastReport.errors)) {
+        for (var bei = 0; bei < sandboxLastReport.errors.length; bei++) {
+          var bCode = sandboxLastReport.errors[bei] && sandboxLastReport.errors[bei].code;
+          if (bCode === 'HYGIENE_VIOLATION' || bCode === 'INVALID_GRID_COORD') {
+            mountEl.innerHTML = '<div class="sm-wb-sub">Preview blocked until security/grid validation errors above are resolved.</div>';
+            return;
+          }
+        }
+      }
       var matchedSynth = matchSynthForPanel(sandboxParsedPanel, store.getSynth());
       if (matchedSynth && store.getSynth().id !== matchedSynth.id) {
         suppressSandboxSync = true;
@@ -660,6 +800,7 @@
     }
 
     function renderSandbox() {
+      cleanupCatalogListeners();
       if (!sandboxParsedPanel && !sandboxParseError) {
         runSandboxValidation();
       }
@@ -677,16 +818,16 @@
             '<h2 class="sm-wb-title">Panel Blueprint Sandbox (Zero-Install Validator)</h2>' +
             '<div style="display:flex;align-items:center;flex-wrap:wrap;">' +
               '<select class="sm-select" data-wb-sb-load-select="1" aria-label="Load shipped faceplate blueprint" style="margin-right:6px;">' + bpOptionsHtml + '</select>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="xl7" style="margin-right:6px;">XL-7</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="ms2000" style="margin-right:6px;">MS2000</button>' +
-              (SM.PANELS && SM.PANELS.dx7 ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="dx7" style="margin-right:6px;">DX7</button>' : '') +
-              (SM.PANELS && SM.PANELS.virus ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="virus" style="margin-right:6px;">Virus C</button>' : '') +
-              (SM.PANELS && SM.PANELS.nord_lead_2x ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="nord_lead_2x" style="margin-right:6px;">Nord 2X</button>' : '') +
-              (SM.PANELS && SM.PANELS.waldorf_q ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="waldorf_q" style="margin-right:6px;">Waldorf Q</button>' : '') +
-              (SM.PANELS && SM.PANELS.sub37 ? '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-load="sub37" style="margin-right:6px;">Sub 37</button>' : '') +
-              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-edit="1" style="margin-right:6px;">Edit Visually</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm" data-wb-sb-export="1" style="margin-right:6px;">Export YAML</button>' +
-              '<button type="button" class="sm-btn sm-btn-sm sm-btn-primary" data-wb-sb-run="1">Validate &amp; Render</button>' +
+              '<button type="button" class="sm-btn" data-wb-sb-load="xl7" style="margin-right:6px;">XL-7</button>' +
+              '<button type="button" class="sm-btn" data-wb-sb-load="ms2000" style="margin-right:6px;">MS2000</button>' +
+              (SM.PANELS && SM.PANELS.dx7 ? '<button type="button" class="sm-btn" data-wb-sb-load="dx7" style="margin-right:6px;">DX7</button>' : '') +
+              (SM.PANELS && SM.PANELS.virus ? '<button type="button" class="sm-btn" data-wb-sb-load="virus" style="margin-right:6px;">Virus C</button>' : '') +
+              (SM.PANELS && SM.PANELS.nord_lead_2x ? '<button type="button" class="sm-btn" data-wb-sb-load="nord_lead_2x" style="margin-right:6px;">Nord 2X</button>' : '') +
+              (SM.PANELS && SM.PANELS.waldorf_q ? '<button type="button" class="sm-btn" data-wb-sb-load="waldorf_q" style="margin-right:6px;">Waldorf Q</button>' : '') +
+              (SM.PANELS && SM.PANELS.sub37 ? '<button type="button" class="sm-btn" data-wb-sb-load="sub37" style="margin-right:6px;">Sub 37</button>' : '') +
+              '<button type="button" class="sm-btn" data-wb-sb-edit="1" style="margin-right:6px;">Edit Visually</button>' +
+              '<button type="button" class="sm-btn" data-wb-sb-export="1" style="margin-right:6px;">Export YAML</button>' +
+              '<button type="button" class="sm-btn sm-btn-primary" data-wb-sb-run="1">Validate &amp; Render</button>' +
             '</div>' +
           '</div>' +
           '<p class="sm-wb-sub" style="margin:0 0 8px 0;">Paste or drag-and-drop any <code>*.panel.yaml</code> or <code>*.panel.json</code> file below. Zero Rust or Git required.</p>' +
@@ -718,14 +859,23 @@
         });
         textarea.addEventListener('drop', function (ev) {
           ev.preventDefault();
-          if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0] && typeof FileReader === 'function') {
+          var droppedFile = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+          if (droppedFile && typeof FileReader === 'function') {
+            var MAX_DROP_BYTES = 2 * 1024 * 1024;
+            if (typeof droppedFile.size === 'number' && droppedFile.size > MAX_DROP_BYTES) {
+              sandboxParseError = 'Dropped file exceeds 2 MB sandbox limit.';
+              sandboxLastReport = null;
+              sandboxParsedPanel = null;
+              renderSandbox();
+              return;
+            }
             var reader = new FileReader();
             reader.onload = function () {
               sandboxText = String(reader.result || '');
               runSandboxValidation();
               renderSandbox();
             };
-            reader.readAsText(ev.dataTransfer.files[0]);
+            reader.readAsText(droppedFile);
           }
         });
       }
@@ -815,14 +965,24 @@
                 var blob = new Blob([yaml], { type: 'text/yaml;charset=utf-8' });
                 var url = URL.createObjectURL(blob);
                 var a = document.createElement('a');
+                var safeFileId = String(sandboxParsedPanel.id || 'panel')
+                  .toLowerCase()
+                  .replace(/[^a-z0-9._-]+/g, '_')
+                  .replace(/^_+|_+$/g, '') || 'panel';
                 a.href = url;
-                a.download = (sandboxParsedPanel.id || 'panel') + '.panel.yaml';
+                a.download = safeFileId + '.panel.yaml';
                 if (document.body && typeof document.body.appendChild === 'function') {
                   document.body.appendChild(a);
                   a.click();
                   document.body.removeChild(a);
                 }
-                if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+                if (typeof URL.revokeObjectURL === 'function') {
+                  if (typeof setTimeout === 'function') {
+                    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+                  } else {
+                    URL.revokeObjectURL(url);
+                  }
+                }
               }
             } catch (err) { /* ignore download fallback */ }
             runSandboxValidation();

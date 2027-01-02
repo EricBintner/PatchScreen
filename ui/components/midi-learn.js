@@ -68,9 +68,9 @@
     html += '</div>';
     html += '<div class="sm-ml-controls">';
     if (hasTarget && existingCC !== null && typeof store.clearControllerBinding === 'function') {
-      html += '<button type="button" class="sm-ml-btn" data-sm-ml-clear="1">Clear</button>';
+      html += '<button type="button" class="sm-btn" data-sm-ml-clear="1">Clear</button>';
     }
-    html += '<button type="button" class="sm-ml-btn sm-ml-btn-primary" data-sm-ml-done="1">Done</button>';
+    html += '<button type="button" class="sm-btn sm-btn-primary" data-sm-ml-done="1">Done</button>';
     html += '</div>';
     html += '</div>';
     return html;
@@ -241,13 +241,13 @@
       var isArmedRow = learnOn && learnIdx === c.index;
       var pageCellHtml = hasMapBuilder
         ? ('<td class="sm-td-bind">' +
-            '<select class="sm-cc-select" data-sm-cmap-control="' + c.index + '" data-sm-cmap-param="' + esc(paramId) + '" aria-label="Page ' + esc(mapCfg.activePage) + ' control for ' + esc(curLabel) + '">' +
+            '<select class="sm-select" data-sm-cmap-control="' + c.index + '" data-sm-cmap-param="' + esc(paramId) + '" aria-label="Page ' + esc(mapCfg.activePage) + ' control for ' + esc(curLabel) + '">' +
             renderTemplateControlOptionsHtml(tmplControls, boundCtrlId) +
             '</select>' +
             '</td>')
         : '';
       var armBtnHtml = hasMapBuilder
-        ? ('<button type="button" class="sm-btn sm-btn-sm' + (isArmedRow ? ' sm-btn-primary' : '') + '" data-sm-cc-arm="' + c.index + '">' +
+        ? ('<button type="button" class="sm-btn' + (isArmedRow ? ' sm-btn-primary' : '') + '" data-sm-cc-arm="' + c.index + '">' +
             (isArmedRow ? 'Listening…' : 'Learn') +
             '</button> ')
         : '';
@@ -258,13 +258,13 @@
         '<td class="sm-td-mono">' + esc(c.addr || ('CC ' + c.cc)) + '</td>' +
         pageCellHtml +
         '<td class="sm-td-bind">' +
-        '<select class="sm-cc-select" data-sm-cc-select="' + c.index + '" aria-label="Controller CC for ' + esc(curLabel) + '">' +
+        '<select class="sm-select" data-sm-cc-select="' + c.index + '" aria-label="Controller CC for ' + esc(curLabel) + '">' +
         renderCCOptionsHtml(boundCC) +
         '</select>' +
         '</td>' +
         '<td class="sm-td-actions">' +
         armBtnHtml +
-        '<button type="button" class="sm-btn sm-btn-sm sm-btn-ghost" data-sm-cc-clear="' + c.index + '"' +
+        '<button type="button" class="sm-btn sm-btn-ghost" data-sm-cc-clear="' + c.index + '"' +
         (boundCC === null && !boundCtrlId ? ' disabled="disabled"' : '') + '>Clear</button>' +
         '</td>' +
         '</tr>';

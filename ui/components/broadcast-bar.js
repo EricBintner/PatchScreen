@@ -102,7 +102,7 @@
       '<span class="sm-broadcast-chip"><span class="sm-bc-k">External Sync</span> <span class="sm-bc-v">' + esc(oscText) + '</span></span>' +
       '<span class="sm-broadcast-chip is-oled"><span class="sm-bc-k">Controller Screen</span> <span class="sm-bc-v sm-oled-text">' + esc(oledText) + '</span></span>' +
       '</div>' +
-      '<button type="button" class="sm-bc-dismiss" data-sm-bc-dismiss="1" data-sm-bc-ts="' + esc(tsKey) + '" aria-label="Dismiss Label Sync notice" title="Dismiss">&times;</button>' +
+      '<button type="button" class="sm-icon-btn" data-sm-bc-dismiss="1" data-sm-bc-ts="' + esc(tsKey) + '" aria-label="Dismiss Label Sync notice" title="Dismiss">' + Dom.iconSvg('close') + '</button>' +
       '</footer>';
   }
 

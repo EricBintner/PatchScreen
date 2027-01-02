@@ -198,11 +198,11 @@
       var isLearn = store.isLearnMode ? !!store.isLearnMode() : false;
       var html = '';
 
-      html += '<div class="sm-cg-seg" role="group" aria-label="Controls shown">';
-      html += '<button type="button" class="sm-cg-btn' + (complexity !== 'deep' ? ' is-active' : '') + '" data-sm-complexity="simple" aria-pressed="' + (complexity !== 'deep' ? 'true' : 'false') + '">Essential (8)</button>';
-      html += '<button type="button" class="sm-cg-btn' + (complexity === 'deep' ? ' is-active' : '') + '" data-sm-complexity="deep" aria-pressed="' + (complexity === 'deep' ? 'true' : 'false') + '">All (16)</button>';
+      html += '<div class="sm-seg" role="group" aria-label="Controls shown">';
+      html += '<button type="button" class="sm-seg-btn' + (complexity !== 'deep' ? ' is-active' : '') + '" data-sm-complexity="simple" aria-pressed="' + (complexity !== 'deep' ? 'true' : 'false') + '">Essential (8)</button>';
+      html += '<button type="button" class="sm-seg-btn' + (complexity === 'deep' ? ' is-active' : '') + '" data-sm-complexity="deep" aria-pressed="' + (complexity === 'deep' ? 'true' : 'false') + '">All (16)</button>';
       html += '</div>';
-      html += '<button type="button" class="sm-cg-btn' + (isLearn ? ' is-active' : '') + '" data-sm-learn-toggle="1" aria-pressed="' + (isLearn ? 'true' : 'false') + '">MIDI Learn</button>';
+      html += '<button type="button" class="sm-key' + (isLearn ? ' is-active' : '') + '" data-sm-learn-toggle="1" aria-pressed="' + (isLearn ? 'true' : 'false') + '"><span class="sm-key-led" aria-hidden="true"></span>MIDI Learn</button>';
 
       return html;
     }
@@ -454,7 +454,7 @@
         if (card.classList && card.classList.contains('is-dragging')) continue;
         var idx = parseInt(card.getAttribute('data-sm-knob-card'), 10);
         if (!isNaN(idx) && C.updateKnobCardLive) {
-          C.updateKnobCardLive(card, store.getParamValue(idx));
+          C.updateKnobCardLive(card, idx, store.getParamValue(idx));
         }
       }
       updateCurvesLive();
