@@ -175,12 +175,24 @@
     flt_hpf: 'HPF'
   };
 
+  function normalizeRole(raw, fallback) {
+    var r = String(raw || '').toLowerCase();
+    if (r === 'tone' || r === 'mod' || r === 'space' || r === 'neutral') {
+      return r;
+    }
+    return fallback || 'tone';
+  }
+
   function renderIconSvg(iconId, cls) {
-    var body = ICON_PATHS[String(iconId || '')];
+    var key = String(iconId || '');
+    if (!Object.prototype.hasOwnProperty.call(ICON_PATHS, key)) {
+      return '';
+    }
+    var body = ICON_PATHS[key];
     if (!body) {
       return '';
     }
-    return '<svg class="sm-hw-icon' + (cls ? ' ' + cls : '') + '" width="18" height="16" viewBox="0 0 16 16" aria-hidden="true">' + body + '</svg>';
+    return '<svg class="sm-hw-icon' + (cls ? ' ' + esc(cls) : '') + '" width="18" height="16" viewBox="0 0 16 16" aria-hidden="true">' + body + '</svg>';
   }
 
   function resolveSelectorOptions(spec, liveState, range) {
@@ -198,8 +210,8 @@
     } else if (Array.isArray(s.iconSet) && s.iconSet.length > 0) {
       rawOpts = [];
       for (var ii = 0; ii < s.iconSet.length; ii++) {
-        var ik = s.iconSet[ii];
-        rawOpts.push(ICON_LABELS[ik] || String(ik).toUpperCase());
+        var ik = String(s.iconSet[ii]);
+        rawOpts.push(Object.prototype.hasOwnProperty.call(ICON_LABELS, ik) ? ICON_LABELS[ik] : ik.toUpperCase());
       }
     } else {
       rawOpts = [];
@@ -303,7 +315,7 @@
     var orientation = isHoriz ? 'horizontal' : 'vertical';
     var mode = (s.mode === 'bipolar' || (s.mode === undefined && range.min < 0)) ? 'bipolar' : 'unipolar';
     var capStyle = s.capStyle === 'led_slit' ? 'led_slit' : 'bar';
-    var role = s.role || 'tone';
+    var role = normalizeRole(s.role, 'tone');
     var unit = s.unit ? String(s.unit) : '';
     var showValue = s.showValue === undefined ? true : Boolean(s.showValue);
     var label = getLabel(s, ls, index);
@@ -345,7 +357,7 @@
     if (ls.unconfirmed) { cardCls.push('is-unconfirmed'); }
 
     return '' +
-      '<div class="' + cardCls.join(' ') + '" ' +
+      '<div class="' + esc(cardCls.join(' ')) + '" ' +
       'data-sm-hw-control="1" ' +
       'data-sm-control-type="fader" ' +
       'data-sm-param-index="' + index + '" ' +
@@ -428,7 +440,7 @@
     var range = getRange(s, ls);
     var val = clampNum(ls.value !== undefined ? ls.value : range.min, range.min, range.max);
     var selStyle = (s.style === 'segmented' || s.style === 'led_cycle') ? s.style : 'rotary_detent';
-    var role = s.role || 'tone';
+    var role = normalizeRole(s.role, 'tone');
     var orientation = s.orientation === 'vertical' ? 'vertical' : 'horizontal';
     var label = getLabel(s, ls, index);
     var defaultLabel = getDefaultLabel(s, ls, label);
@@ -501,7 +513,7 @@
     var optsMeta = esc(JSON.stringify(opts));
 
     return '' +
-      '<div class="' + cardCls.join(' ') + '" ' +
+      '<div class="' + esc(cardCls.join(' ')) + '" ' +
       'data-sm-hw-control="1" ' +
       'data-sm-control-type="selector" ' +
       'data-sm-param-index="' + index + '" ' +
@@ -565,7 +577,7 @@
     var val = clampNum(ls.value !== undefined ? ls.value : range.min, range.min, range.max);
     var pos = getTogglePos(val, range, positions);
     var togStyle = (s.style === 'rocker' || s.style === 'slide_switch') ? s.style : 'bat_vertical';
-    var role = s.role || 'neutral';
+    var role = normalizeRole(s.role, 'neutral');
     var label = getLabel(s, ls, index);
     var defaultLabel = getDefaultLabel(s, ls, label);
     var isRenamed = label !== defaultLabel;
@@ -624,7 +636,7 @@
     }
 
     return '' +
-      '<div class="' + cardCls.join(' ') + '" ' +
+      '<div class="' + esc(cardCls.join(' ')) + '" ' +
       'data-sm-hw-control="1" ' +
       'data-sm-control-type="toggle" ' +
       'data-sm-param-index="' + index + '" ' +
@@ -675,7 +687,7 @@
     var pressAttr = btnStyle === 'momentary' ? '' : (' aria-pressed="' + (isActive ? 'true' : 'false') + '"');
 
     return '' +
-      '<div class="' + cardCls.join(' ') + '" ' +
+      '<div class="' + esc(cardCls.join(' ')) + '" ' +
       'data-sm-hw-control="1" ' +
       'data-sm-control-type="button" ' +
       'data-sm-param-index="' + index + '" ' +
@@ -725,7 +737,7 @@
     var springReturn = (typeof s.springReturn === 'boolean')
       ? s.springReturn
       : (wheelStyle === 'pitch_wheel' || wheelStyle === 'joystick');
-    var role = s.role || (wheelStyle === 'pitch_wheel' ? 'tone' : 'mod');
+    var role = normalizeRole(s.role, wheelStyle === 'pitch_wheel' ? 'tone' : 'mod');
     var unit = s.unit ? String(s.unit) : '';
     var label = getLabel(s, ls, index);
     var defaultLabel = getDefaultLabel(s, ls, label);
@@ -835,7 +847,7 @@
       : '';
 
     return '' +
-      '<div class="' + cardCls.join(' ') + '" ' +
+      '<div class="' + esc(cardCls.join(' ')) + '" ' +
       'data-sm-hw-control="1" ' +
       'data-sm-control-type="wheel" ' +
       'data-sm-param-index="' + index + '" ' +
@@ -1276,6 +1288,9 @@
           var isHoriz = cardEl.getAttribute('data-sm-orientation') === 'horizontal';
           if (hitEl) {
             var activeDragCleanup = null;
+            registerCleanup(function () {
+              if (activeDragCleanup) { activeDragCleanup(); }
+            });
             var startFaderDrag = function (startX, startY, isTouch) {
               if (activeDragCleanup) { activeDragCleanup(); }
               var part = getPart();
@@ -1355,7 +1370,6 @@
               };
 
               activeDragCleanup = cleanup;
-              registerCleanup(cleanup);
               if (isTouch) {
                 window.addEventListener('touchmove', onMove, { passive: false });
                 window.addEventListener('touchend', finish);
@@ -1507,15 +1521,23 @@
           if (btnStyle === 'momentary') {
             var isPressed = false;
             var pressPart = getPart();
+            var detachWindowRelease = function () {
+              window.removeEventListener('mouseup', releaseOnWindow);
+              window.removeEventListener('touchend', releaseOnWindow);
+              window.removeEventListener('touchcancel', releaseOnWindow);
+              window.removeEventListener('pointercancel', releaseOnWindow);
+            };
             var pressDown = function () {
               if (isPressed) { return; }
               isPressed = true;
+              pressPart = getPart();
               if (typeof store.beginGesture === 'function') {
                 store.beginGesture(pressPart, index);
               }
               emitValue(index, activeVal, false);
             };
             var pressRelease = function () {
+              detachWindowRelease();
               if (!isPressed) { return; }
               isPressed = false;
               emitValue(index, inactiveVal, false);
@@ -1525,10 +1547,6 @@
             };
             var releaseOnWindow = function () { pressRelease(); };
             registerCleanup(function () {
-              window.removeEventListener('mouseup', releaseOnWindow);
-              window.removeEventListener('touchend', releaseOnWindow);
-              window.removeEventListener('touchcancel', releaseOnWindow);
-              window.removeEventListener('pointercancel', releaseOnWindow);
               pressRelease();
             });
             keyEl.addEventListener('mousedown', function (ev) {
@@ -1589,6 +1607,9 @@
           if (!wHit) { return; }
 
           var activeWheelCleanup = null;
+          registerCleanup(function () {
+            if (activeWheelCleanup) { activeWheelCleanup(); }
+          });
           var emitWheelPair = function (nx, ny) {
             emitValue(index, nx, false);
             if (is2DW && indexY >= 0) {
@@ -1722,7 +1743,6 @@
             };
 
             activeWheelCleanup = cleanup;
-            registerCleanup(cleanup);
             if (isTouch) {
               window.addEventListener('touchmove', onMove, { passive: false });
               window.addEventListener('touchend', finish);

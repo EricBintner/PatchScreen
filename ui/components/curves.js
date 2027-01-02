@@ -265,11 +265,34 @@
     return (v - mid) / half;
   }
 
+  function escapeHtml(val) {
+    if (typeof Dom.escapeHtml === 'function') {
+      return Dom.escapeHtml(val);
+    }
+    if (val === null || val === undefined) {
+      return '';
+    }
+    return String(val)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function normalizeEnvMode(raw) {
+    var m = String(raw || '').toLowerCase();
+    if (m === 'dahdsr' || m === 'adstr' || m === 'ads1ds2r' || m === 'fm_4rate') {
+      return m;
+    }
+    return 'adsr';
+  }
+
   function renderEnvSvg(attack, decay, sustain, release, themeId, compact, envOpts) {
     var p = getPalette(themeId);
     var opts = envOpts || {};
     var ranges = opts.ranges || {};
-    var mode = opts.mode || 'adsr'; /* 'adsr' | 'dahdsr' | 'adstr' | 'fm_4rate' */
+    var mode = normalizeEnvMode(opts.mode); /* 'adsr' | 'dahdsr' | 'adstr' | 'ads1ds2r' | 'fm_4rate' */
     var isCompact = Boolean(compact);
     var isVec = p.isVector;
 
@@ -517,9 +540,9 @@
 
     return '' +
       '<svg class="sm-curve-svg sm-env-svg' + (isCompact ? ' is-compact' : '') + (isVec ? ' is-vector' : '') + '" ' +
-      'data-sm-env-mode="' + mode + '" ' +
+      'data-sm-env-mode="' + escapeHtml(mode) + '" ' +
       'viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="xMidYMid meet" ' +
-      'role="img" aria-label="' + ariaDesc + '">' +
+      'role="img" aria-label="' + escapeHtml(ariaDesc) + '">' +
       defsHtml +
       screenBgHtml +
       gridHtml +

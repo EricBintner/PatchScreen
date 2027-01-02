@@ -785,20 +785,20 @@ impl ControllerRouter {
                     return min_val;
                 }
                 // Map [0..=lo_end] -> [min_val..=-1]
-                let span = (-1 - min_val) as i64;
+                let span = -1i64 - min_val as i64;
                 let v = min_val as i64 + (r as i64 * span + (lo_end as i64 / 2)) / (lo_end as i64);
-                return (v as i32).clamp(min_val, -1);
+                return v.clamp(min_val as i64, -1) as i32;
             }
-            let hi_span_raw = (max_raw - hi_start).max(1) as i64;
-            let hi_pos = (r - hi_start) as i64;
-            let span = (max_val - 1) as i64;
+            let hi_span_raw = (max_raw as i64 - hi_start as i64).max(1);
+            let hi_pos = r as i64 - hi_start as i64;
+            let span = max_val as i64 - 1;
             let v = 1 + (hi_pos * span + (hi_span_raw / 2)) / hi_span_raw;
-            return (v as i32).clamp(1, max_val);
+            return v.clamp(1, max_val as i64) as i32;
         }
 
-        let span = (max_val - min_val) as i64;
+        let span = max_val as i64 - min_val as i64;
         let v = min_val as i64 + (r as i64 * span + (max_raw as i64 / 2)) / (max_raw as i64);
-        (v as i32).clamp(min_val, max_val)
+        v.clamp(min_val as i64, max_val as i64) as i32
     }
 
     /// Quantizes an authoritative parameter value `[min_val, max_val]` back into `0..=max_out`
@@ -835,8 +835,8 @@ impl ControllerRouter {
                 if min_val >= -1 {
                     return 0;
                 }
-                let neg_span = (-1 - min_val) as i64;
-                let pos = (clamped - min_val) as i64;
+                let neg_span = -1i64 - min_val as i64;
+                let pos = clamped as i64 - min_val as i64;
                 let v = (pos * max_lo + (neg_span / 2)) / neg_span;
                 return (v.clamp(0, max_lo)) as u16;
             }
@@ -844,13 +844,13 @@ impl ControllerRouter {
             if max_val <= 1 {
                 return max_out;
             }
-            let pos_span = (max_val - 1) as i64;
+            let pos_span = max_val as i64 - 1;
             let hi_out_span = (max_out as i64 - min_hi).max(0);
             let v = min_hi + ((clamped as i64 - 1) * hi_out_span + (pos_span / 2)) / pos_span;
             return (v.clamp(min_hi, max_out as i64)) as u16;
         }
-        let num = (clamped - min_val) as i64 * (max_out as i64);
-        let den = (max_val - min_val) as i64;
+        let num = (clamped as i64 - min_val as i64) * (max_out as i64);
+        let den = max_val as i64 - min_val as i64;
         (((num + den / 2) / den).clamp(0, max_out as i64)) as u16
     }
 
@@ -1064,7 +1064,7 @@ impl ControllerRouter {
             let is_binary_param = self
                 .bound_param_for(controller_id, &ctrl.id, profile)
                 .is_none_or(|p| {
-                    p.value_type == ValueType::Bool || (p.range[1] - p.range[0]) <= 1
+                    p.value_type == ValueType::Bool || (p.range[1] as i64 - p.range[0] as i64) <= 1
                 });
             let note_raw = if is_note_on {
                 if is_binary_param { 127 } else { d2 as i32 }
@@ -1103,7 +1103,9 @@ impl ControllerRouter {
             });
         if has_nrpn_controls && matches!(d1, 99 | 98 | 6 | 38 | 101 | 100) {
             let nrpn_hit = {
-                let dev = self.devices.get_mut(controller_id).unwrap();
+                let Some(dev) = self.devices.get_mut(controller_id) else {
+                    return outcome;
+                };
                 let asm = &mut dev.nrpn_by_ch[wire_ch as usize];
                 match d1 {
                     99 => {
@@ -1177,7 +1179,7 @@ impl ControllerRouter {
                     // Determine whether bound parameter uses 14-bit range (> 127): if 14-bit and this
                     // is only CC 6 MSB, wait for CC 38 LSB; if 7-bit range, apply immediately on CC 6!
                     let param_needs_14bit = self.bound_param_for(controller_id, &ctrl_id, profile)
-                        .is_some_and(|p| p.range[1] > 127 || p.range[0] < -64 || (p.range[1] - p.range[0]) > 127);
+                        .is_some_and(|p| p.range[1] > 127 || p.range[0] < -64 || (p.range[1] as i64 - p.range[0] as i64) > 127);
                     if is_14bit {
                         self.apply_resolved_control_event(
                             controller_id,
@@ -1510,7 +1512,7 @@ impl ControllerRouter {
                 while st.rel_accum.abs() >= thresh {
                     let step = if st.rel_accum > 0.0 { 1 } else { -1 };
                     st.rel_accum -= (step as f64) * thresh;
-                    next = (next + step).clamp(min_val, max_val);
+                    next = next.saturating_add(step).clamp(min_val, max_val);
                 }
                 if next != current_target {
                     Some(next)
@@ -1527,7 +1529,7 @@ impl ControllerRouter {
                 let whole = st.rel_accum.trunc() as i32;
                 if whole != 0 {
                     st.rel_accum -= whole as f64;
-                    Some((current_target + whole).clamp(min_val, max_val))
+                    Some(current_target.saturating_add(whole).clamp(min_val, max_val))
                 } else {
                     None
                 }
@@ -1606,18 +1608,18 @@ impl ControllerRouter {
                         } else if mapped > prev && prev < max_val {
                             // Clear initial touch ghost during active Scaled interpolation (`#45 P1-11`).
                             shadow.hw_ghost_values.remove(&(part, param.index));
-                            let frac = (mapped - prev) as f64 / (max_val - prev) as f64;
+                            let frac = (mapped as f64 - prev as f64) / (max_val as f64 - prev as f64);
                             let scaled = (current_target as f64
-                                + frac * (max_val - current_target) as f64)
-                                .round() as i32;
-                            Some(scaled.clamp(min_val, max_val))
+                                + frac * (max_val as f64 - current_target as f64))
+                                .round() as i64;
+                            Some(scaled.clamp(min_val as i64, max_val as i64) as i32)
                         } else if mapped < prev && prev > min_val {
                             shadow.hw_ghost_values.remove(&(part, param.index));
-                            let frac = (prev - mapped) as f64 / (prev - min_val) as f64;
+                            let frac = (prev as f64 - mapped as f64) / (prev as f64 - min_val as f64);
                             let scaled = (current_target as f64
-                                - frac * (current_target - min_val) as f64)
-                                .round() as i32;
-                            Some(scaled.clamp(min_val, max_val))
+                                - frac * (current_target as f64 - min_val as f64))
+                                .round() as i64;
+                            Some(scaled.clamp(min_val as i64, max_val as i64) as i32)
                         } else {
                             None
                         }
@@ -1666,7 +1668,7 @@ impl ControllerRouter {
                 param_index: param.index,
                 param_id: param.id.clone(),
                 last_value: next_val,
-                expires_at_ms: now_ms + lease_ms,
+                expires_at_ms: now_ms.saturating_add(lease_ms),
             },
         );
 

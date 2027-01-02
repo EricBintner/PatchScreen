@@ -371,7 +371,7 @@ from xml.sax.saxutils import escape
 
 src, dst, ver = sys.argv[1:4]
 text = Path(src).read_text(encoding="utf-8")
-text = text.replace("__APP_VERSION__", escape(ver))
+text = text.replace("__APP_VERSION__", escape(ver, {'"': "&quot;", "'": "&apos;"}))
 Path(dst).write_text(text, encoding="utf-8")
 PYEOF
 
@@ -400,15 +400,19 @@ fi
 # Step 5: Notarize & staple (when NOTARIZE != 0)
 # ---------------------------------------------------------------------------
 if [[ "${NOTARIZE}" != "0" ]]; then
+  NOTARY_KEYCHAIN_ARGS=()
+  if [[ -n "${SIGN_KEYCHAIN_PATH:-}" ]]; then
+    NOTARY_KEYCHAIN_ARGS+=(--keychain "${SIGN_KEYCHAIN_PATH}")
+  fi
   echo "==> Checking Apple notary service credentials (profile: ${NOTARY_PROFILE}) ..."
-  if NOTARY_CHECK="$("${XCRUN_BIN}" notarytool history --keychain-profile "${NOTARY_PROFILE}" 2>&1)"; then
+  if NOTARY_CHECK="$("${XCRUN_BIN}" notarytool history --keychain-profile "${NOTARY_PROFILE}" "${NOTARY_KEYCHAIN_ARGS[@]}" 2>&1)"; then
     TARGETS_TO_NOTARIZE=()
     if [[ "${BUILD_DMG}" -eq 1 ]]; then TARGETS_TO_NOTARIZE+=("${DMG_PATH}"); fi
     if [[ "${BUILD_PKG}" -eq 1 ]]; then TARGETS_TO_NOTARIZE+=("${PKG_PATH}"); fi
 
     for artifact in "${TARGETS_TO_NOTARIZE[@]}"; do
       echo "==> Submitting $(basename "${artifact}") for notarization (2-5 min) ..."
-      if "${XCRUN_BIN}" notarytool submit "${artifact}" --keychain-profile "${NOTARY_PROFILE}" --wait; then
+      if "${XCRUN_BIN}" notarytool submit "${artifact}" --keychain-profile "${NOTARY_PROFILE}" "${NOTARY_KEYCHAIN_ARGS[@]}" --wait; then
         echo "==> Stapling notarization ticket to $(basename "${artifact}") ..."
         "${XCRUN_BIN}" stapler staple "${artifact}"
         "${XCRUN_BIN}" stapler validate "${artifact}"

@@ -122,9 +122,9 @@ build_target_slice() {
   local triple="$1"
   echo "[build-universal-macos] Compiling patchscreen-hub + patchscreen-bridge for ${triple} (MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET}) ..."
   if [[ -n "${PROFILE_FLAG}" ]]; then
-    "${CARGO_BIN}" build -p patchscreen-hub -p patchscreen-bridge "${PROFILE_FLAG}" --target "${triple}" --target-dir "${TARGET_DIR}"
+    "${CARGO_BIN}" build --locked -p patchscreen-hub -p patchscreen-bridge "${PROFILE_FLAG}" --target "${triple}" --target-dir "${TARGET_DIR}"
   else
-    "${CARGO_BIN}" build -p patchscreen-hub -p patchscreen-bridge --target "${triple}" --target-dir "${TARGET_DIR}"
+    "${CARGO_BIN}" build --locked -p patchscreen-hub -p patchscreen-bridge --target "${triple}" --target-dir "${TARGET_DIR}"
   fi
 }
 
@@ -197,32 +197,39 @@ chmod +x "${MERGED_HUB}"
 write_generic_plist() {
   local dest="$1"
   local bundle_id="$2"
-  cat > "${dest}" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
+  python3 - "${dest}" "${bundle_id}" "${APP_VERSION}" "${APP_BUILD}" "${MACOSX_DEPLOYMENT_TARGET}" <<'PYEOF'
+import sys
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+dest, bundle_id, app_ver, app_build, min_os = sys.argv[1:6]
+plist = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
   <dict>
     <key>CFBundleExecutable</key>
     <string>PatchScreenBridge</string>
     <key>CFBundleIdentifier</key>
-    <string>${bundle_id}</string>
+    <string>{escape(bundle_id)}</string>
     <key>CFBundleName</key>
     <string>PatchScreen Bridge</string>
     <key>CFBundlePackageType</key>
     <string>BNDL</string>
     <key>CFBundleShortVersionString</key>
-    <string>${APP_VERSION}</string>
+    <string>{escape(app_ver)}</string>
     <key>CFBundleVersion</key>
-    <string>${APP_BUILD}</string>
+    <string>{escape(app_build)}</string>
     <key>CFBundleSupportedPlatforms</key>
     <array>
       <string>MacOSX</string>
     </array>
     <key>LSMinimumSystemVersion</key>
-    <string>${MACOSX_DEPLOYMENT_TARGET}</string>
+    <string>{escape(min_os)}</string>
   </dict>
 </plist>
-PLIST
+"""
+Path(dest).write_text(plist, encoding="utf-8")
+PYEOF
 }
 
 CLAP_DIR="${OUT_DIR}/PatchScreenBridge.clap"
@@ -244,6 +251,21 @@ cp "${PLIST_SRC}" "${AU_DIR}/Contents/Info.plist"
 "${PLUTIL_BIN}" -replace CFBundleShortVersionString -string "${APP_VERSION}" "${AU_DIR}/Contents/Info.plist"
 "${PLUTIL_BIN}" -replace CFBundleVersion -string "${APP_BUILD}" "${AU_DIR}/Contents/Info.plist"
 "${PLUTIL_BIN}" -replace LSMinimumSystemVersion -string "${MACOSX_DEPLOYMENT_TARGET}" "${AU_DIR}/Contents/Info.plist"
+AU_VERSION_INT="$(python3 - "${APP_VERSION}" <<'PYEOF'
+import re, sys
+raw = sys.argv[1].split("-", 1)[0].split("+", 1)[0]
+m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", raw)
+if not m:
+    print(65536)
+else:
+    maj, min_, pat = (int(x) for x in m.groups())
+    if 0 <= maj <= 255 and 0 <= min_ <= 255 and 0 <= pat <= 255 and (maj or min_ or pat):
+        print((maj << 16) | (min_ << 8) | pat)
+    else:
+        print(65536)
+PYEOF
+)"
+"${PLUTIL_BIN}" -replace AudioComponents.0.version -integer "${AU_VERSION_INT}" "${AU_DIR}/Contents/Info.plist"
 printf "BNDL????" > "${AU_DIR}/Contents/PkgInfo"
 
 for bundle in "${CLAP_DIR}" "${VST3_DIR}" "${AU_DIR}"; do

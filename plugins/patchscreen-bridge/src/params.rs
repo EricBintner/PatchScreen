@@ -10,7 +10,8 @@ use nih_plug::params::internals::ParamPtr;
 use nih_plug::params::persist::PersistentField;
 use nih_plug::prelude::*;
 
-use crate::state::{BridgeChunkField, PluginChunkV1};
+use crate::rt_queue::sanitize_unit_f32;
+use crate::state::{BridgeChunkField, PluginChunkV1, MAX_CHUNK_JSON_BYTES};
 
 pub const FIXED_MACRO_COUNT: usize = 32;
 pub const USER_MACRO_COUNT: usize = 96;
@@ -136,14 +137,22 @@ impl PatchScreenParams {
     /// Reads the host-side `FloatParam` unmodulated normalized value (`[0.0, 1.0]`).
     #[inline]
     pub fn host_slot_normalized(&self, slot: usize) -> f32 {
-        self.slots[slot].unmodulated_normalized_value()
+        if slot < SLOT_COUNT {
+            sanitize_unit_f32(self.slots[slot].unmodulated_normalized_value())
+        } else {
+            0.0
+        }
     }
 
     /// Reads the authoritative wait-free normalized value (`[0.0, 1.0]`) for `slot`,
     /// reflecting both DAW host automation and inbound HW/Web `WsToAudioEvent` write-backs.
     #[inline]
     pub fn slot_normalized(&self, slot: usize) -> f32 {
-        self.live_norm[slot].load(Ordering::Acquire)
+        if slot < SLOT_COUNT {
+            sanitize_unit_f32(self.live_norm[slot].load(Ordering::Acquire))
+        } else {
+            0.0
+        }
     }
 
     /// Wait-free, zero-alloc atomic slot write used by `process()` for inbound `WsToAudioEvent`
@@ -151,7 +160,7 @@ impl PatchScreenParams {
     #[inline]
     pub fn set_slot_normalized_atomic(&self, slot: usize, normalized: f32) {
         if slot < SLOT_COUNT {
-            self.live_norm[slot].store(normalized.clamp(0.0, 1.0), Ordering::Release);
+            self.live_norm[slot].store(sanitize_unit_f32(normalized), Ordering::Release);
         }
     }
 
@@ -177,7 +186,7 @@ impl PatchScreenParams {
     #[inline]
     pub fn record_host_param_synced(&self, slot: usize, normalized: f32) {
         if slot < SLOT_COUNT {
-            self.host_synced_norm[slot].store(normalized.clamp(0.0, 1.0), Ordering::Release);
+            self.host_synced_norm[slot].store(sanitize_unit_f32(normalized), Ordering::Release);
             self.host_synced_flag[slot].store(true, Ordering::Release);
         }
     }
@@ -221,6 +230,7 @@ unsafe impl Params for PatchScreenParams {
 
     fn deserialize_fields(&self, serialized: &BTreeMap<String, String>) {
         if let Some(json) = serialized.get(PERSIST_CHUNK_KEY)
+            && json.len() <= MAX_CHUNK_JSON_BYTES
             && let Ok(chunk) = serde_json::from_str::<PluginChunkV1>(json)
         {
             self.chunk.set(chunk);

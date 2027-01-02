@@ -36,6 +36,7 @@ Categorized guide to PatchScreen's user docs, specifications, packaging referenc
 ## Reviews, Curation & Design Investigations
 
 - [Adversarial Review](ADVERSARIAL-REVIEW.md) — Code-verified adversarial review and `R0 → R4` hardening gates
+- [Security & Architecture Audit](SECURITY-AND-ARCHITECTURE-AUDIT.md) — Pass 3 defensive security audit, applied fixes, and open architectural review items
 - [Feature Roadmap & UX Curation](feature-roadmap-and-ux-curation.md) — 9-feature wire-math triage, 6 Anti-Clutter UX Laws, and placement wireframes
 - [UX Review](ux-review/README.md) — Categorized UX, terminology, declutter, workflow, bug, and layout-type review of `ui/`
 - [Dedicated Controller Programmer Investigation](DEDICATED-CONTROLLER-PROGRAMMER-INVESTIGATION.md) — Using any MIDI knob/fader box with PatchScreen as a portable synth programmer

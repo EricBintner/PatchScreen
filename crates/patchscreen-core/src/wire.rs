@@ -352,7 +352,7 @@ impl WireEnvelope {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WireMessage {
     Hello {
@@ -521,6 +521,296 @@ pub enum WireMessage {
         message: String,
         recoverable: bool,
     },
+}
+
+impl std::fmt::Debug for WireMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Hello {
+                client_kind,
+                client_name,
+                token: _,
+            } => f
+                .debug_struct("Hello")
+                .field("client_kind", client_kind)
+                .field("client_name", client_name)
+                .field("token", &"[REDACTED]")
+                .finish(),
+            Self::Welcome {
+                hub_id,
+                client_id,
+                ui_bundle_hash,
+                instruments,
+            } => f
+                .debug_struct("Welcome")
+                .field("hub_id", hub_id)
+                .field("client_id", client_id)
+                .field("ui_bundle_hash", ui_bundle_hash)
+                .field("instruments", instruments)
+                .finish(),
+            Self::Subscribe {
+                inst_id,
+                parts,
+                follow_hw_touch,
+            } => f
+                .debug_struct("Subscribe")
+                .field("inst_id", inst_id)
+                .field("parts", parts)
+                .field("follow_hw_touch", follow_hw_touch)
+                .finish(),
+            Self::StateSnapshot {
+                inst_id,
+                inst_slot,
+                schema_hash,
+                rev,
+                confirmed,
+                transport_playing,
+                active_presets,
+                daw_ownership,
+                values,
+                hw_ghost_values,
+            } => f
+                .debug_struct("StateSnapshot")
+                .field("inst_id", inst_id)
+                .field("inst_slot", inst_slot)
+                .field("schema_hash", schema_hash)
+                .field("rev", rev)
+                .field("confirmed", confirmed)
+                .field("transport_playing", transport_playing)
+                .field("active_presets", active_presets)
+                .field("daw_ownership", daw_ownership)
+                .field("values", values)
+                .field("hw_ghost_values", hw_ghost_values)
+                .finish(),
+            Self::GestureBegin {
+                inst_id,
+                part,
+                param_id,
+            } => f
+                .debug_struct("GestureBegin")
+                .field("inst_id", inst_id)
+                .field("part", part)
+                .field("param_id", param_id)
+                .finish(),
+            Self::GestureEnd {
+                inst_id,
+                part,
+                param_id,
+                final_value,
+            } => f
+                .debug_struct("GestureEnd")
+                .field("inst_id", inst_id)
+                .field("part", part)
+                .field("param_id", param_id)
+                .field("final_value", final_value)
+                .finish(),
+            Self::ParamSet {
+                inst_id,
+                part,
+                changes,
+            } => f
+                .debug_struct("ParamSet")
+                .field("inst_id", inst_id)
+                .field("part", part)
+                .field("changes", changes)
+                .finish(),
+            Self::PresetSearch {
+                inst_id,
+                query,
+                category,
+                limit,
+            } => f
+                .debug_struct("PresetSearch")
+                .field("inst_id", inst_id)
+                .field("query", query)
+                .field("category", category)
+                .field("limit", limit)
+                .finish(),
+            Self::PresetResults { hits } => f
+                .debug_struct("PresetResults")
+                .field("hits", hits)
+                .finish(),
+            Self::PresetAudition {
+                inst_id,
+                part,
+                preset_id,
+            } => f
+                .debug_struct("PresetAudition")
+                .field("inst_id", inst_id)
+                .field("part", part)
+                .field("preset_id", preset_id)
+                .finish(),
+            Self::SnapshotPush { inst_id, part } => f
+                .debug_struct("SnapshotPush")
+                .field("inst_id", inst_id)
+                .field("part", part)
+                .finish(),
+            Self::HwActivity {
+                inst_id,
+                inst_slot,
+                part,
+                kind,
+                param_id,
+                ts_ms,
+            } => f
+                .debug_struct("HwActivity")
+                .field("inst_id", inst_id)
+                .field("inst_slot", inst_slot)
+                .field("part", part)
+                .field("kind", kind)
+                .field("param_id", param_id)
+                .field("ts_ms", ts_ms)
+                .finish(),
+            Self::ControlRename {
+                inst_id,
+                part,
+                param_id,
+                label,
+            } => f
+                .debug_struct("ControlRename")
+                .field("inst_id", inst_id)
+                .field("part", part)
+                .field("param_id", param_id)
+                .field("label", label)
+                .finish(),
+            Self::PartClaim {
+                inst_id,
+                mode,
+                part,
+                project_key,
+                bridge_label,
+                force,
+            } => f
+                .debug_struct("PartClaim")
+                .field("inst_id", inst_id)
+                .field("mode", mode)
+                .field("part", part)
+                .field("project_key", project_key)
+                .field("bridge_label", bridge_label)
+                .field("force", force)
+                .finish(),
+            Self::PartClaimAck {
+                inst_id,
+                accepted,
+                mode,
+                part,
+                project_key,
+                active_owner,
+                conflict_owner,
+            } => f
+                .debug_struct("PartClaimAck")
+                .field("inst_id", inst_id)
+                .field("accepted", accepted)
+                .field("mode", mode)
+                .field("part", part)
+                .field("project_key", project_key)
+                .field("active_owner", active_owner)
+                .field("conflict_owner", conflict_owner)
+                .finish(),
+            Self::RecallSnapshot {
+                inst_id,
+                project_key,
+                tier,
+                parts,
+                focused_edit_part,
+                allow_flash_writes,
+            } => f
+                .debug_struct("RecallSnapshot")
+                .field("inst_id", inst_id)
+                .field("project_key", project_key)
+                .field("tier", tier)
+                .field("parts", parts)
+                .field("focused_edit_part", focused_edit_part)
+                .field("allow_flash_writes", allow_flash_writes)
+                .finish(),
+            Self::RecallProgress {
+                inst_id,
+                tier,
+                parts_done,
+                parts_total,
+                bytes_sent,
+                eta_ms,
+                cancelable,
+            } => f
+                .debug_struct("RecallProgress")
+                .field("inst_id", inst_id)
+                .field("tier", tier)
+                .field("parts_done", parts_done)
+                .field("parts_total", parts_total)
+                .field("bytes_sent", bytes_sent)
+                .field("eta_ms", eta_ms)
+                .field("cancelable", cancelable)
+                .finish(),
+            Self::RecallCancel {
+                inst_id,
+                target_seq,
+            } => f
+                .debug_struct("RecallCancel")
+                .field("inst_id", inst_id)
+                .field("target_seq", target_seq)
+                .finish(),
+            Self::RecallResult {
+                inst_id,
+                project_key,
+                tier,
+                status,
+                bytes_sent,
+                elapsed_ms,
+                flash_writes_count,
+                cache_hits,
+                skipped_parts,
+                warnings,
+            } => f
+                .debug_struct("RecallResult")
+                .field("inst_id", inst_id)
+                .field("project_key", project_key)
+                .field("tier", tier)
+                .field("status", status)
+                .field("bytes_sent", bytes_sent)
+                .field("elapsed_ms", elapsed_ms)
+                .field("flash_writes_count", flash_writes_count)
+                .field("cache_hits", cache_hits)
+                .field("skipped_parts", skipped_parts)
+                .field("warnings", warnings)
+                .finish(),
+            Self::TransportState {
+                inst_id,
+                playing,
+                bpm,
+                source,
+            } => f
+                .debug_struct("TransportState")
+                .field("inst_id", inst_id)
+                .field("playing", playing)
+                .field("bpm", bpm)
+                .field("source", source)
+                .finish(),
+            Self::AutomationMapUpdate {
+                inst_id,
+                project_key,
+                mode,
+                part,
+                slots,
+            } => f
+                .debug_struct("AutomationMapUpdate")
+                .field("inst_id", inst_id)
+                .field("project_key", project_key)
+                .field("mode", mode)
+                .field("part", part)
+                .field("slots", slots)
+                .finish(),
+            Self::Error {
+                code,
+                message,
+                recoverable,
+            } => f
+                .debug_struct("Error")
+                .field("code", code)
+                .field("message", message)
+                .field("recoverable", recoverable)
+                .finish(),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

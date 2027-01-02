@@ -71,10 +71,11 @@ pub use storage_sim::{
     splice_container_slot,
 };
 pub use sysex_asm::{
-    AssembledEvent, SYSEX_END, SYSEX_START, SysexAssembler, is_emu_sysex, is_sysex_frame,
-    is_universal_identity_inquiry, validate_sysex_device_id, validate_unicast_device_id,
+    AssembledEvent, DEFAULT_MAX_SYSEX_FRAME_BYTES, SYSEX_END, SYSEX_START, SysexAssembler,
+    is_emu_sysex, is_sysex_frame, is_universal_identity_inquiry, validate_sysex_device_id,
+    validate_sysex_frame_bytes, validate_unicast_device_id,
 };
 pub use vault::{
-    VaultBankCaptureResult, VaultBlobRecord, VaultCaptureSlotResult, VaultEngine, VaultEntryRecord,
-    VaultStats,
+    MAX_VAULT_BLOB_BYTES, VaultBankCaptureResult, VaultBlobRecord, VaultCaptureSlotResult,
+    VaultEngine, VaultEntryRecord, VaultStats,
 };

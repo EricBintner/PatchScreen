@@ -17,7 +17,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use patchscreen_core::profile::Profile;
-use patchscreen_core::storage::{StorageBank, StorageSpec, TransferKind};
+use patchscreen_core::storage::{MAX_STORAGE_UNPACKED_BYTES, StorageBank, StorageSpec, TransferKind};
 use patchscreen_core::wire::{
     DryRunWriteResult, HwLinkDto, HwSlotDto, HwSyncState, LiveWriteResult, PatchDto,
 };
@@ -28,6 +28,7 @@ use crate::mux::build_channel_unlock_footer;
 use crate::storage_sim::{
     HwTransport, extract_container_slot, render_all_request_frames, splice_container_slot,
 };
+use crate::sysex_asm::validate_sysex_frame_bytes;
 
 fn now_iso() -> String {
     let ms = SystemTime::now()
@@ -145,6 +146,7 @@ impl LibrarianEngine {
         if let Some(sel) = &bank.select_sysex
             && !sel.is_empty()
         {
+            validate_sysex_frame_bytes(sel)?;
             out.push(sel.clone());
         }
         out.extend(render_all_request_frames(storage, device_id, bank, slot)?);
@@ -165,6 +167,7 @@ impl LibrarianEngine {
         if let Some(sel) = &bank.select_sysex
             && !sel.is_empty()
         {
+            validate_sysex_frame_bytes(sel)?;
             out.push(sel.clone());
         }
         out.extend(storage.encode_dump(device_id, bank, slot, payload)?);
@@ -655,7 +658,7 @@ impl LibrarianEngine {
             hw_name,
             bytes_sent,
             elapsed_ms: start.elapsed().as_millis() as u64,
-            verified: true,
+            verified: false,
             warnings,
         })
     }
@@ -685,11 +688,52 @@ impl LibrarianEngine {
                 "backup '{backup_id}' does not belong to instrument '{inst_id}'"
             )));
         }
+        let actual_sha = sha256_hex(&backup.raw_blob);
+        if !actual_sha.eq_ignore_ascii_case(&backup.sha256) {
+            return Err(EngineError::InvalidDump(format!(
+                "backup '{}' SHA-256 integrity mismatch: expected {}, got {actual_sha}",
+                backup.backup_id, backup.sha256
+            )));
+        }
         let bank = storage.check_slot_writable(&backup.bank_id, backup.slot)?;
+
+        // Capture a pre-restore safety backup of the current hardware slot before overwriting.
+        transport.select_bank(profile, device_id, bank)?;
+        let cur_frames = transport.request_dump(profile, device_id, bank, backup.slot)?;
+        let cur_full_unpacked = storage.unpack_dump(&cur_frames)?;
+        let cur_slot_unpacked = if storage.transfer.kind == TransferKind::BankContainer {
+            let bc = storage
+                .transfer
+                .bank_container
+                .as_ref()
+                .ok_or_else(|| EngineError::StorageUnsupported("missing bank_container".into()))?;
+            extract_container_slot(storage, bc, &cur_full_unpacked, backup.slot)?
+        } else {
+            cur_full_unpacked.clone()
+        };
+        let (cur_name, _) = storage
+            .decode_params(&cur_slot_unpacked)
+            .unwrap_or_else(|_| (String::new(), BTreeMap::new()));
+        let now = now_iso();
+        db.insert_hw_backup(&HwSlotBackupRecord {
+            backup_id: next_backup_id(inst_id, &bank.id, backup.slot),
+            inst_id: inst_id.to_string(),
+            bank_id: bank.id.clone(),
+            slot: backup.slot,
+            rom_id: bank.rom_id,
+            name: if cur_name.is_empty() {
+                None
+            } else {
+                Some(cur_name)
+            },
+            raw_blob: cur_full_unpacked.clone(),
+            sha256: sha256_hex(&cur_full_unpacked),
+            reason: format!("pre-restore {}", backup.backup_id),
+            created_at: now.clone(),
+        })?;
 
         let frames = storage.encode_dump(device_id, bank, backup.slot, &backup.raw_blob)?;
         let bytes_sent: usize = frames.iter().map(|f| f.len()).sum();
-        transport.select_bank(profile, device_id, bank)?;
         transport.write_dump(profile, device_id, bank, backup.slot, &frames)?;
         transport.post_write_for_part(
             profile,
@@ -699,6 +743,42 @@ impl LibrarianEngine {
             Some(1),
             storage.quirks.post_write_action,
         )?;
+
+        let restored_slot_unpacked = if storage.transfer.kind == TransferKind::BankContainer {
+            let bc = storage
+                .transfer
+                .bank_container
+                .as_ref()
+                .ok_or_else(|| EngineError::StorageUnsupported("missing bank_container".into()))?;
+            extract_container_slot(storage, bc, &backup.raw_blob, backup.slot)?
+        } else {
+            backup.raw_blob.clone()
+        };
+        let (restored_raw_name, _) = storage
+            .decode_params(&restored_slot_unpacked)
+            .unwrap_or_else(|_| (backup.name.clone().unwrap_or_default(), BTreeMap::new()));
+        let sep = storage
+            .name_query
+            .as_ref()
+            .and_then(|nq| nq.category_separator.as_deref());
+        let (clean_name, category) = split_name_category(&restored_raw_name, sep);
+        db.upsert_hw_slot(&HwSlotRecord {
+            inst_id: inst_id.to_string(),
+            bank_id: bank.id.clone(),
+            slot: backup.slot,
+            rom_id: bank.rom_id,
+            name: if clean_name.is_empty() {
+                backup.name.clone()
+            } else {
+                Some(clean_name)
+            },
+            category,
+            writable: bank.is_slot_writable(backup.slot),
+            reserved: bank.is_slot_reserved(backup.slot),
+            raw_blob: Some(restored_slot_unpacked.clone()),
+            sha256: Some(sha256_hex(&restored_slot_unpacked)),
+            scanned_at: now,
+        })?;
 
         Ok(RestoreBackupResult {
             restored: true,
@@ -724,8 +804,8 @@ impl LibrarianEngine {
                 continue;
             }
             if let Some(jv) = patch.params.get(&field.param_id) {
-                if let Some(n) = jv.as_i64() {
-                    out.insert(field.param_id.clone(), n as i32);
+                if let Some(n) = jv.as_i64().and_then(|n| i32::try_from(n).ok()) {
+                    out.insert(field.param_id.clone(), n);
                 } else if let Some(b) = jv.as_bool() {
                     out.insert(field.param_id.clone(), if b { 1 } else { 0 });
                 }
@@ -768,12 +848,20 @@ impl LibrarianEngine {
         if let Some(bak) = db.list_hw_backups(inst_id, Some(&bank.id), None)?.into_iter().next() {
             return Ok(bak.raw_blob);
         }
-        let payload_len = bc.slots_per_bank * bc.slot_stride_bytes;
+        let payload_len = bc
+            .slots_per_bank
+            .checked_mul(bc.slot_stride_bytes)
+            .ok_or_else(|| EngineError::InvalidDump("bank_container byte size overflow".into()))?;
         let len = if storage.packing.unpacked_len > 0 {
             storage.packing.unpacked_len
         } else {
             payload_len
         };
+        if len > MAX_STORAGE_UNPACKED_BYTES {
+            return Err(EngineError::InvalidDump(format!(
+                "bank_container size {len} exceeds max {MAX_STORAGE_UNPACKED_BYTES}"
+            )));
+        }
         let mut bank_buf = vec![0u8; len];
         let default_slot = storage.build_default_unpacked_slot(profile);
         if default_slot.len() == bc.slot_stride_bytes {

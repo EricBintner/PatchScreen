@@ -902,6 +902,11 @@ fn file_token_is_sent_only_after_the_listener_proves_it_is_the_hub() {
     let token_path = dir.join("hub.token");
     let real_token = "5ec2e7".repeat(10);
     std::fs::write(&token_path, format!("{real_token}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
 
     let start_bridge = |ws_url: String| {
         let queues = RtQueuePair::new(RT_QUEUE_CAPACITY);
@@ -2116,4 +2121,472 @@ fn welcome_instrument_selection_persists_non_xl7_profile_and_adopts_primary_slot
     )
     .unwrap();
     assert_eq!(explicit_xl7.inst_id, "xl7");
+}
+
+#[test]
+fn ws_url_parser_rejects_authority_differential_userinfo_and_non_ws_paths() {
+    use std::io::ErrorKind;
+    use patchscreen_bridge::ws_thread::{is_valid_inst_id, parse_ws_host_port};
+
+    // Valid URLs (case-insensitive ws://, exact /v1/ws path, valid IPv6 / hostname / port).
+    assert_eq!(
+        parse_ws_host_port("WS://127.0.0.1:48100/v1/ws").unwrap(),
+        ("127.0.0.1".to_string(), 48100)
+    );
+    assert_eq!(
+        parse_ws_host_port("ws://[::1]:48100/v1/ws").unwrap(),
+        ("::1".to_string(), 48100)
+    );
+    assert_eq!(
+        parse_ws_host_port("ws://[::1]/v1/ws").unwrap(),
+        ("::1".to_string(), 80)
+    );
+
+    // Case-insensitive wss:// rejection.
+    assert_eq!(
+        parse_ws_host_port("WSS://127.0.0.1:48100/v1/ws")
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unsupported
+    );
+
+    // Authority differential, userinfo, trailing junk after ']', bad paths, query/fragment, CRLF, port 0.
+    for bad in [
+        "ws://[::1]@attacker.example:48100/v1/ws",
+        "ws://[::1]garbage/v1/ws",
+        "ws://user@127.0.0.1:48100/v1/ws",
+        "ws://127.0.0.1:48100/other",
+        "ws://127.0.0.1:48100",
+        "ws://127.0.0.1:48100/v1/ws?foo=bar",
+        "ws://127.0.0.1:48100/v1/ws#frag",
+        "ws://127.0.0.1:0/v1/ws",
+        "ws://127.0.0.1:48100/v1/ws\r\nX-Test: 1",
+        "ws://127.0.0.1\\@evil/v1/ws",
+        "ws://[not-ipv6]:48100/v1/ws",
+    ] {
+        assert!(
+            parse_ws_host_port(bad).is_err(),
+            "malformed ws_url {bad:?} must be rejected"
+        );
+    }
+
+    // Instrument ID validation blocks HTTP/path injection.
+    assert!(is_valid_inst_id("xl7"));
+    assert!(is_valid_inst_id("korg_ms2000-1.0"));
+    for bad_id in [
+        "",
+        "../presets",
+        "xl7/schema",
+        "xl7 HTTP/1.1\r\nHost: evil",
+        "xl7?x=1",
+        "xl7#frag",
+        &"a".repeat(65),
+    ] {
+        assert!(
+            !is_valid_inst_id(bad_id),
+            "malicious inst_id {bad_id:?} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn read_hub_token_rejects_symlinks_insecure_mode_oversized_and_malformed_tokens() {
+    use patchscreen_bridge::ws_thread::read_hub_token;
+
+    let dir = std::env::temp_dir().join(format!(
+        "patchscreen-bridge-token-hardening-{}-{:?}",
+        std::process::id(),
+        thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let valid_token = "a1b2c3d4".repeat(8); // 64 hex chars
+    let valid_path = dir.join("valid.token");
+    std::fs::write(&valid_path, format!("{valid_token}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&valid_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert_eq!(read_hub_token(&valid_path).as_deref(), Some(valid_token.as_str()));
+
+    // Symlink to a valid 0600 file must be rejected.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let link_path = dir.join("link.token");
+        std::os::unix::fs::symlink(&valid_path, &link_path).unwrap();
+        assert_eq!(read_hub_token(&link_path), None, "symlink token file must be rejected");
+
+        // Group/world-readable permissions must be rejected.
+        let loose_path = dir.join("loose.token");
+        std::fs::write(&loose_path, format!("{valid_token}\n")).unwrap();
+        std::fs::set_permissions(&loose_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(read_hub_token(&loose_path), None, "0644 token file must be rejected");
+        std::fs::set_permissions(&loose_path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        assert_eq!(read_hub_token(&loose_path), None, "0640 token file must be rejected");
+    }
+
+    // Too-short, whitespace/CRLF-bearing, and oversized files must be rejected.
+    for (name, content) in [
+        ("short.token", "too-short-token\n".to_string()),
+        ("crlf.token", format!("{}bad\r\nX-Injected: 1\n", "a".repeat(32))),
+        ("space.token", format!("{} with space\n", "a".repeat(32))),
+        ("huge.token", "a".repeat(5000)),
+    ] {
+        let p = dir.join(name);
+        std::fs::write(&p, content).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(read_hub_token(&p), None, "malformed token file {name} must be rejected");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clap_ffi_bounds_null_utf8_oversized_state_and_active_load_safety() {
+    use std::ffi::{c_char, c_void, CStr};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use nih_plug::wrapper::clap::{
+        clap_host, clap_plugin, clap_plugin_factory, CLAP_PLUGIN_FACTORY_ID, CLAP_VERSION,
+    };
+    use patchscreen_bridge::params::slot_clap_id;
+    use patchscreen_bridge::state::MAX_CHUNK_PARTS;
+    use patchscreen_bridge::{
+        clap_entry, copy_str_to_clap_name, RawClapEventHeader, RawClapInputEvents,
+        RawClapOutputEvents, RawClapParamInfo, RawClapPluginParams, RawClapProcess,
+        CLAP_NAME_SIZE, CLAP_PARAM_RESCAN_INFO, CLAP_PARAM_RESCAN_VALUES, MAX_CLAP_STATE_BYTES,
+    };
+
+    // 1. UTF-8 boundary truncation & interior NUL stripping in `copy_str_to_clap_name`.
+    let mut name_buf = [0 as c_char; CLAP_NAME_SIZE];
+    let payload = format!("{}\0{}—trailing", "a".repeat(250), "b".repeat(4));
+    copy_str_to_clap_name(&mut name_buf, &payload);
+    let copied = unsafe { CStr::from_ptr(name_buf.as_ptr()) }
+        .to_str()
+        .expect("clap param name must always be valid UTF-8");
+    assert_eq!(copied.len(), 254, "3-byte em-dash must not be split at byte 255");
+    assert!(!copied.contains('\0'));
+
+    // 2. Chunk sanitization: caps parts, drops slot >= 128, maps NaN/Inf to 0.0.
+    let mut dirty = new_default_chunk();
+    for p in 0..(MAX_CHUNK_PARTS + 20) {
+        dirty.parts.push(RecallPartState {
+            part: (p % 16) as u8,
+            bank_cc0: None,
+            bank_cc32: None,
+            program: None,
+            values: BTreeMap::new(),
+            deep_blob_sha256: None,
+        });
+    }
+    dirty.slot_values.insert(0, f32::NAN);
+    dirty.slot_values.insert(1, f32::INFINITY);
+    dirty.slot_values.insert(200, 0.5);
+    let field = BridgeChunkField::new(dirty);
+    let clean = field.snapshot();
+    assert_eq!(clean.parts.len(), MAX_CHUNK_PARTS);
+    assert_eq!(clean.slot_values[&0], 0.0);
+    assert_eq!(clean.slot_values[&1], 0.0);
+    assert!(!clean.slot_values.contains_key(&200));
+
+    // 3. CLAP FFI null/bounds/zero-cap, oversized state.load, pre-init RESCAN_INFO, and active state.load.
+    #[repr(C)]
+    struct MockHostParams {
+        rescan: Option<unsafe extern "C" fn(*const clap_host, u32)>,
+        clear: Option<unsafe extern "C" fn(*const clap_host, u32, u32)>,
+        request_flush: Option<unsafe extern "C" fn(*const clap_host)>,
+    }
+    #[repr(C)]
+    struct MockPluginState {
+        save: Option<unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool>,
+        load: Option<unsafe extern "C" fn(*const clap_plugin, *const c_void) -> bool>,
+    }
+    #[repr(C)]
+    struct VecOStream {
+        ctx: *mut c_void,
+        write: Option<unsafe extern "C" fn(*const VecOStream, *const c_void, u64) -> i64>,
+    }
+    #[repr(C)]
+    struct SliceIStream {
+        ctx: *mut c_void,
+        read: Option<unsafe extern "C" fn(*const SliceIStream, *mut c_void, u64) -> i64>,
+    }
+    #[repr(C)]
+    struct RawClapAudioBuffer {
+        data32: *mut *mut f32,
+        data64: *mut *mut f64,
+        channel_count: u32,
+        latency: u32,
+        constant_mask: u64,
+    }
+    unsafe extern "C" fn vec_write(stream: *const VecOStream, buf: *const c_void, size: u64) -> i64 {
+        unsafe {
+            let v = &mut *((*stream).ctx as *mut Vec<u8>);
+            v.extend_from_slice(std::slice::from_raw_parts(buf as *const u8, size as usize));
+            size as i64
+        }
+    }
+    struct Cursor<'a> {
+        data: &'a [u8],
+        pos: usize,
+    }
+    unsafe extern "C" fn slice_read(stream: *const SliceIStream, buf: *mut c_void, size: u64) -> i64 {
+        unsafe {
+            let cur = &mut *((*stream).ctx as *mut Cursor<'_>);
+            let n = cur.data.len().saturating_sub(cur.pos).min(size as usize);
+            if n > 0 {
+                std::ptr::copy_nonoverlapping(cur.data.as_ptr().add(cur.pos), buf as *mut u8, n);
+                cur.pos += n;
+            }
+            n as i64
+        }
+    }
+    unsafe extern "C" fn empty_in_size(_list: *const RawClapInputEvents) -> u32 { 0 }
+    unsafe extern "C" fn empty_in_get(_list: *const RawClapInputEvents, _idx: u32) -> *const RawClapEventHeader {
+        std::ptr::null()
+    }
+    unsafe extern "C" fn noop_out_push(_list: *const RawClapOutputEvents, _hdr: *const RawClapEventHeader) -> bool {
+        true
+    }
+
+    static RESCAN_FLAGS_BP: AtomicU32 = AtomicU32::new(0);
+    unsafe extern "C" fn mock_rescan(_host: *const clap_host, flags: u32) {
+        RESCAN_FLAGS_BP.fetch_or(flags, Ordering::SeqCst);
+    }
+    unsafe extern "C" fn mock_get_ext(_host: *const clap_host, id: *const c_char) -> *const c_void {
+        static HP: MockHostParams = MockHostParams {
+            rescan: Some(mock_rescan),
+            clear: None,
+            request_flush: None,
+        };
+        if !id.is_null() && unsafe { CStr::from_ptr(id) } == c"clap.params" {
+            &HP as *const MockHostParams as *const c_void
+        } else {
+            std::ptr::null()
+        }
+    }
+    unsafe extern "C" fn mock_req_cb(_host: *const clap_host) {}
+
+    let host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: std::ptr::null_mut(),
+        name: c"Mock Hardening Host".as_ptr(),
+        vendor: c"Test".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"1.0".as_ptr(),
+        get_extension: Some(mock_get_ext),
+        request_restart: None,
+        request_process: None,
+        request_callback: Some(mock_req_cb),
+    };
+
+    RESCAN_FLAGS_BP.store(0, Ordering::SeqCst);
+
+    unsafe {
+        let factory = (clap_entry.get_factory.unwrap())(CLAP_PLUGIN_FACTORY_ID.as_ptr())
+            as *const clap_plugin_factory;
+        let desc = ((*factory).get_plugin_descriptor.unwrap())(factory, 0);
+        let plugin = patchscreen_bridge::with_default_explicit_token(
+            "clap-hardening-test-token-0123456789",
+            || ((*factory).create_plugin.unwrap())(factory, &host, (*desc).id),
+        );
+        assert!(!plugin.is_null());
+
+        let params_ext = ((*plugin).get_extension.unwrap())(plugin, c"clap.params".as_ptr())
+            as *const RawClapPluginParams;
+        let state_ext = ((*plugin).get_extension.unwrap())(plugin, c"clap.state".as_ptr())
+            as *const MockPluginState;
+
+        // Bounds & null/zero-cap checks.
+        let mut info: RawClapParamInfo = std::mem::zeroed();
+        assert!(!((*params_ext).get_info.unwrap())(plugin, SLOT_COUNT as u32, &mut info));
+        assert!(!((*params_ext).get_info.unwrap())(plugin, 0, std::ptr::null_mut()));
+        assert!(!((*params_ext).get_value.unwrap())(plugin, slot_clap_id(0), std::ptr::null_mut()));
+        let mut txt = [0 as c_char; 8];
+        assert!(!((*params_ext).value_to_text.unwrap())(plugin, slot_clap_id(0), 0.5, txt.as_mut_ptr(), 0));
+        assert!(!((*params_ext).value_to_text.unwrap())(plugin, slot_clap_id(0), 0.5, std::ptr::null_mut(), 8));
+        let mut out_val = 0.0f64;
+        assert!(!((*params_ext).text_to_value.unwrap())(plugin, slot_clap_id(0), std::ptr::null(), &mut out_val));
+        assert!(!((*params_ext).text_to_value.unwrap())(plugin, slot_clap_id(0), c"50%".as_ptr(), std::ptr::null_mut()));
+
+        // Oversized state.load length prefix (> MAX_CLAP_STATE_BYTES) must fail closed without OOM.
+        let huge_prefix = (MAX_CLAP_STATE_BYTES + 1).to_le_bytes();
+        let mut huge_cur = Cursor { data: &huge_prefix, pos: 0 };
+        let huge_istream = SliceIStream {
+            ctx: &mut huge_cur as *mut Cursor<'_> as *mut c_void,
+            read: Some(slice_read),
+        };
+        assert!(!((*state_ext).load.unwrap())(plugin, &huge_istream as *const _ as *const c_void));
+
+        // Save state, set custom slot 0 label & slot_values[0] = 0.75, load BEFORE init(),
+        // and verify BOTH RESCAN_VALUES and RESCAN_INFO fire on post-init on_main_thread!
+        let mut blob: Vec<u8> = Vec::new();
+        let ostream = VecOStream {
+            ctx: &mut blob as *mut Vec<u8> as *mut c_void,
+            write: Some(vec_write),
+        };
+        assert!(((*state_ext).save.unwrap())(plugin, &ostream as *const _ as *const c_void));
+        let json_len = u64::from_le_bytes(blob[..8].try_into().unwrap()) as usize;
+        let mut state_val: serde_json::Value = serde_json::from_slice(&blob[8..8 + json_len]).unwrap();
+        let chunk_str = state_val["fields"][PERSIST_CHUNK_KEY].as_str().unwrap();
+        let mut chunk_obj: PluginChunkV1 = serde_json::from_str(chunk_str).unwrap();
+        chunk_obj.automation_map[0].host_label = "Custom PreInit Cutoff".to_string();
+        chunk_obj.slot_values.insert(0, 0.25);
+        state_val["fields"][PERSIST_CHUNK_KEY] =
+            serde_json::Value::String(serde_json::to_string(&chunk_obj).unwrap());
+        let patched_json = serde_json::to_vec(&state_val).unwrap();
+        let mut pre_blob = (patched_json.len() as u64).to_le_bytes().to_vec();
+        pre_blob.extend_from_slice(&patched_json);
+
+        let mut pre_cur = Cursor { data: &pre_blob, pos: 0 };
+        let pre_istream = SliceIStream {
+            ctx: &mut pre_cur as *mut Cursor<'_> as *mut c_void,
+            read: Some(slice_read),
+        };
+        assert!(((*state_ext).load.unwrap())(plugin, &pre_istream as *const _ as *const c_void));
+        assert!(((*plugin).init.unwrap())(plugin));
+        ((*plugin).on_main_thread.unwrap())(plugin);
+        let mask = RESCAN_FLAGS_BP.load(Ordering::SeqCst);
+        assert_eq!(mask & CLAP_PARAM_RESCAN_VALUES, CLAP_PARAM_RESCAN_VALUES);
+        assert_eq!(
+            mask & CLAP_PARAM_RESCAN_INFO,
+            CLAP_PARAM_RESCAN_INFO,
+            "pre-init state load must preserve CLAP_PARAM_RESCAN_INFO until post-init on_main_thread"
+        );
+
+        // Activate plugin, then load new slot_values[0] = 0.75 while active: must defer FloatParam sync
+        // to the audio thread (`process`) instead of calling `inner_params.flush` on `[main-thread]`.
+        assert!(((*plugin).activate.unwrap())(plugin, 48_000.0, 1, 64));
+        assert!(((*plugin).start_processing.unwrap())(plugin));
+
+        chunk_obj.slot_values.insert(0, 0.75);
+        state_val["fields"][PERSIST_CHUNK_KEY] =
+            serde_json::Value::String(serde_json::to_string(&chunk_obj).unwrap());
+        let active_json = serde_json::to_vec(&state_val).unwrap();
+        let mut active_blob = (active_json.len() as u64).to_le_bytes().to_vec();
+        active_blob.extend_from_slice(&active_json);
+
+        let mut active_cur = Cursor { data: &active_blob, pos: 0 };
+        let active_istream = SliceIStream {
+            ctx: &mut active_cur as *mut Cursor<'_> as *mut c_void,
+            read: Some(slice_read),
+        };
+        assert!(((*state_ext).load.unwrap())(plugin, &active_istream as *const _ as *const c_void));
+
+        // Run one audio block so deferred sync flushes cleanly on the audio thread.
+        let mut in_l = [0.0f32; 8];
+        let mut in_r = [0.0f32; 8];
+        let mut out_l = [0.0f32; 8];
+        let mut out_r = [0.0f32; 8];
+        let mut in_ptrs = [in_l.as_mut_ptr(), in_r.as_mut_ptr()];
+        let mut out_ptrs = [out_l.as_mut_ptr(), out_r.as_mut_ptr()];
+        let in_buf = RawClapAudioBuffer {
+            data32: in_ptrs.as_mut_ptr(),
+            data64: std::ptr::null_mut(),
+            channel_count: 2,
+            latency: 0,
+            constant_mask: 0,
+        };
+        let mut out_buf = RawClapAudioBuffer {
+            data32: out_ptrs.as_mut_ptr(),
+            data64: std::ptr::null_mut(),
+            channel_count: 2,
+            latency: 0,
+            constant_mask: 0,
+        };
+        let empty_in = RawClapInputEvents {
+            ctx: std::ptr::null_mut(),
+            size: Some(empty_in_size),
+            get: Some(empty_in_get),
+        };
+        let out_events = RawClapOutputEvents {
+            ctx: std::ptr::null_mut(),
+            try_push: Some(noop_out_push),
+        };
+        let proc_data = RawClapProcess {
+            steady_time: 0,
+            frames_count: 8,
+            transport: std::ptr::null(),
+            audio_inputs: &in_buf as *const _ as *const c_void,
+            audio_outputs: &mut out_buf as *mut _ as *mut c_void,
+            audio_inputs_count: 1,
+            audio_outputs_count: 1,
+            in_events: &empty_in,
+            out_events: &out_events,
+        };
+        assert_eq!(
+            ((*plugin).process.unwrap())(plugin, &proc_data as *const RawClapProcess as *const _),
+            1
+        );
+        let mut synced_val = 0.0f64;
+        assert!(((*params_ext).get_value.unwrap())(plugin, slot_clap_id(0), &mut synced_val));
+        assert!(
+            (synced_val - 0.75).abs() < 1e-5,
+            "deferred active state load should sync FloatParam on audio thread, got {synced_val}"
+        );
+
+        ((*plugin).stop_processing.unwrap())(plugin);
+        ((*plugin).deactivate.unwrap())(plugin);
+        ((*plugin).destroy.unwrap())(plugin);
+    }
+}
+
+#[test]
+fn slot_mapping_table_bounds_and_concurrent_seqlock_no_torn_reads() {
+    use patchscreen_bridge::rt_queue::SlotTarget;
+
+    let table = Arc::new(SlotMappingTable::new());
+    let params = PatchScreenParams::default();
+
+    // Out-of-bounds getters return safe defaults instead of panicking.
+    assert!(!table.get(SLOT_COUNT).mapped);
+    assert!(!table.get(9999).mapped);
+    assert_eq!(params.host_slot_normalized(SLOT_COUNT), 0.0);
+    assert_eq!(params.slot_normalized(SLOT_COUNT), 0.0);
+
+    let a = SlotTarget {
+        mapped: true,
+        signed: false,
+        inst_slot: 1,
+        part: 1,
+        param_index: 10,
+        min: 0,
+        max: 255,
+    };
+    let b = SlotTarget {
+        mapped: true,
+        signed: true,
+        inst_slot: 2,
+        part: 3,
+        param_index: 122,
+        min: -64,
+        max: 63,
+    };
+    table.set(0, a);
+
+    let writer_table = Arc::clone(&table);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let writer_stop = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        let mut flip = false;
+        while !writer_stop.load(std::sync::atomic::Ordering::Acquire) {
+            writer_table.set(0, if flip { b } else { a });
+            flip = !flip;
+        }
+    });
+
+    for _ in 0..50_000 {
+        let got = table.get(0);
+        assert!(
+            got == a || got == b || !got.mapped,
+            "torn SlotTarget observed under concurrent remap: {got:?}"
+        );
+    }
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    writer.join().unwrap();
 }

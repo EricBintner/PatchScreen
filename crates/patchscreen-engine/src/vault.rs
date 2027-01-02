@@ -15,6 +15,9 @@ use crate::db::{EngineDb, sha256_hex};
 use crate::error::EngineError;
 use crate::storage_sim::{HwTransport, extract_container_slot};
 
+/// Maximum single `.syx` dump blob stored into the vault (`4 MiB`).
+pub const MAX_VAULT_BLOB_BYTES: usize = 4 * 1024 * 1024;
+
 fn next_vault_id(prefix: &str, inst_id: &str, now_ms: i64) -> String {
     static SEQ: AtomicU64 = AtomicU64::new(1);
     format!(
@@ -96,6 +99,39 @@ impl VaultEngine {
         raw_syx: &[u8],
         now_ms: i64,
     ) -> Result<VaultCaptureSlotResult, EngineError> {
+        Self::store_slot_syx_inner(
+            db,
+            inst_id,
+            inst_profile_id,
+            run_id,
+            bank_id,
+            slot,
+            patch_name,
+            raw_syx,
+            now_ms,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn store_slot_syx_inner(
+        db: &EngineDb,
+        inst_id: &str,
+        inst_profile_id: &str,
+        run_id: &str,
+        bank_id: &str,
+        slot: u16,
+        patch_name: Option<&str>,
+        raw_syx: &[u8],
+        now_ms: i64,
+        is_container: bool,
+    ) -> Result<VaultCaptureSlotResult, EngineError> {
+        if raw_syx.len() > MAX_VAULT_BLOB_BYTES {
+            return Err(EngineError::Validation(format!(
+                "vault dump size {} exceeds max {MAX_VAULT_BLOB_BYTES} bytes",
+                raw_syx.len()
+            )));
+        }
         db.with_immediate_tx(|| {
             let sha = sha256_hex(raw_syx);
             let byte_size = raw_syx.len();
@@ -117,8 +153,8 @@ impl VaultEngine {
             db.conn().execute(
                 "INSERT INTO vault_entries (
                     entry_id, run_id, inst_id, inst_profile_id, bank_id, slot,
-                    patch_name, blob_sha256, byte_size, captured_at
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                    patch_name, blob_sha256, byte_size, captured_at, is_container
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     entry_id,
                     effective_run,
@@ -130,6 +166,7 @@ impl VaultEngine {
                     sha,
                     byte_size as i64,
                     now_ms,
+                    is_container as i64,
                 ],
             )?;
 
@@ -184,8 +221,9 @@ impl VaultEngine {
 
         // Collect all wire dumps first so transport errors never write partial DB state and
         // slow 5-pin DIN transfers never hold an open SQLite write transaction.
+        let is_container = storage.transfer.kind == TransferKind::BankContainer;
         let mut pulled_slots: Vec<(u16, Option<String>, Vec<u8>)> = Vec::new();
-        if storage.transfer.kind == TransferKind::BankContainer {
+        if is_container {
             let frames = transport.request_dump(profile, device_id, bank, bank.slot_start)?;
             let mut raw_syx = Vec::new();
             for f in &frames {
@@ -194,9 +232,10 @@ impl VaultEngine {
             if let Ok(unpacked) = storage.unpack_dump(&frames)
                 && let Some(bc) = &storage.transfer.bank_container
             {
+                let slots_u16 = u16::try_from(bc.slots_per_bank).unwrap_or(u16::MAX);
                 let max_container_end = bank
                     .slot_start
-                    .saturating_add((bc.slots_per_bank as u16).saturating_sub(1));
+                    .saturating_add(slots_u16.saturating_sub(1));
                 let effective_end = cap_end.min(max_container_end);
                 for slot in bank.slot_start..=effective_end {
                     let container_idx = slot.saturating_sub(bank.slot_start);
@@ -236,7 +275,7 @@ impl VaultEngine {
             let mut stored_new_bytes = 0usize;
 
             for (slot, patch_name, raw_syx) in &pulled_slots {
-                let res = Self::store_slot_syx(
+                let res = Self::store_slot_syx_inner(
                     db,
                     inst_id,
                     &profile.meta.id,
@@ -246,6 +285,7 @@ impl VaultEngine {
                     patch_name.as_deref(),
                     raw_syx,
                     now_ms,
+                    is_container,
                 )?;
                 slots_captured += 1;
                 logical_bytes += raw_syx.len();
@@ -360,7 +400,7 @@ impl VaultEngine {
         let mut seen_container_runs = std::collections::BTreeSet::<(String, String)>::new();
         if let Some(rid) = run_id {
             let mut stmt = db.conn().prepare(
-                "SELECT e.run_id, e.blob_sha256, b.raw_syx
+                "SELECT e.run_id, e.blob_sha256, b.raw_syx, e.is_container
                  FROM vault_entries e
                  JOIN vault_blobs b ON b.sha256 = e.blob_sha256
                  WHERE e.inst_id = ?1 AND e.bank_id = ?2 AND e.run_id = ?3
@@ -371,18 +411,19 @@ impl VaultEngine {
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, Vec<u8>>(2)?,
+                    r.get::<_, i64>(3)? != 0,
                 ))
             })?;
             for r in rows {
-                let (entry_run, sha, raw) = r?;
-                if raw.len() > 1024 && !seen_container_runs.insert((entry_run, sha)) {
+                let (entry_run, sha, raw, is_container) = r?;
+                if is_container && !seen_container_runs.insert((entry_run, sha)) {
                     continue;
                 }
                 syx.extend_from_slice(&raw);
             }
         } else {
             let mut stmt = db.conn().prepare(
-                "SELECT e.run_id, e.blob_sha256, b.raw_syx
+                "SELECT e.run_id, e.blob_sha256, b.raw_syx, e.is_container
                  FROM vault_entries e
                  JOIN vault_blobs b ON b.sha256 = e.blob_sha256
                  WHERE e.rowid IN (
@@ -398,11 +439,12 @@ impl VaultEngine {
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, Vec<u8>>(2)?,
+                    r.get::<_, i64>(3)? != 0,
                 ))
             })?;
             for r in rows {
-                let (entry_run, sha, raw) = r?;
-                if raw.len() > 1024 && !seen_container_runs.insert((entry_run, sha)) {
+                let (entry_run, sha, raw, is_container) = r?;
+                if is_container && !seen_container_runs.insert((entry_run, sha)) {
                     continue;
                 }
                 syx.extend_from_slice(&raw);

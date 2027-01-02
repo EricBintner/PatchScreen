@@ -1,3 +1,4 @@
+#define __STDC_WANT_LIB_EXT1__ 1
 #import <Cocoa/Cocoa.h>
 #ifdef PATCHSCREEN_USE_SPARKLE
 #import <Sparkle/Sparkle.h>
@@ -22,9 +23,15 @@
 
 extern char **environ;
 
+@class PatchScreenAppDelegate;
+
 static volatile sig_atomic_t g_child_pid = 0;
 static volatile sig_atomic_t g_stop_requested = 0;
 static char g_patchscreen_bin[PATH_MAX];
+static PatchScreenAppDelegate *g_app_delegate = nil;
+static dispatch_source_t g_sigint_src = nil;
+static dispatch_source_t g_sigterm_src = nil;
+static dispatch_source_t g_proc_src = nil;
 
 static int hub_port_is_listening(unsigned short port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -50,7 +57,10 @@ static void get_log_dir_path(char *out_dir, size_t out_cap) {
     if (!home || !home[0]) {
         return;
     }
-    snprintf(out_dir, out_cap, "%s/Library/Logs/PatchScreen", home);
+    int n = snprintf(out_dir, out_cap, "%s/Library/Logs/PatchScreen", home);
+    if (n < 0 || (size_t)n >= out_cap) {
+        out_dir[0] = '\0';
+    }
 }
 
 static void redirect_logs_if_gui_launch(void) {
@@ -63,9 +73,12 @@ static void redirect_logs_if_gui_launch(void) {
     if (!log_dir[0]) {
         return;
     }
-    mkdir(log_dir, 0700);
-    snprintf(log_file, sizeof(log_file), "%s/hub.log", log_dir);
-    int fd = open(log_file, O_CREAT | O_WRONLY | O_APPEND, 0600);
+    (void)mkdir(log_dir, 0700);
+    int n = snprintf(log_file, sizeof(log_file), "%s/hub.log", log_dir);
+    if (n < 0 || (size_t)n >= sizeof(log_file)) {
+        return;
+    }
+    int fd = open(log_file, O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd >= 0) {
         dup2(fd, STDOUT_FILENO);
         dup2(fd, STDERR_FILENO);
@@ -143,10 +156,37 @@ static int capture_pairing_url(const char *patchscreen_bin, char *out_url, size_
     return (total > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
-/* Spawns `/usr/bin/open <url>` directly via posix_spawn (ZERO /bin/sh). */
+static int is_valid_local_pairing_url(const char *url) {
+    static const char prefix[] = "http://127.0.0.1:48100/";
+    if (!url || strncmp(url, prefix, sizeof(prefix) - 1) != 0) {
+        return 0;
+    }
+    for (const unsigned char *p = (const unsigned char *)url; *p != '\0'; ++p) {
+        if (*p <= 0x20 || *p == 0x7F) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Opens a verified local pairing URL via NSWorkspace in GUI mode (avoiding exposing the
+ * `#token=` secret in `/usr/bin/open` argv), falling back to `/usr/bin/open` only in headless
+ * TTY mode. */
 static void open_browser_url(const char *url) {
-    if (!url || !url[0]) {
+    if (!is_valid_local_pairing_url(url)) {
+        fprintf(stderr, "[PatchScreen] refusing to open unexpected pairing URL\n");
         return;
+    }
+    const char *no_gui = getenv("PATCHSCREEN_LAUNCHER_NO_GUI");
+    int headless = (isatty(STDERR_FILENO) || (no_gui && no_gui[0] == '1'));
+    if (!headless) {
+        @autoreleasepool {
+            NSString *urlStr = [NSString stringWithUTF8String:url];
+            NSURL *nsUrl = urlStr ? [NSURL URLWithString:urlStr] : nil;
+            if (nsUrl && [[NSWorkspace sharedWorkspace] openURL:nsUrl]) {
+                return;
+            }
+        }
     }
     char *open_argv[] = {
         "/usr/bin/open",
@@ -192,8 +232,13 @@ static void warn_hub_not_verified(void) {
  * page was opened. */
 static int open_authenticated_hub_in_browser(const char *patchscreen_bin) {
     char url[1024];
-    if (capture_pairing_url(patchscreen_bin, url, sizeof(url))) {
+    int ok = 0;
+    if (capture_pairing_url(patchscreen_bin, url, sizeof(url)) && is_valid_local_pairing_url(url)) {
         open_browser_url(url);
+        ok = 1;
+    }
+    (void)memset_s(url, sizeof(url), 0, sizeof(url));
+    if (ok) {
         return 1;
     }
     warn_hub_not_verified();
@@ -239,11 +284,9 @@ static void terminate_hub_child(void) {
 
 static void tty_signal_handler(int sig) {
     (void)sig;
+    /* Only set the async-signal-safe flag; `waitpid` (installed without SA_RESTART) returns EINTR
+     * immediately and the main loop calls `terminate_hub_child()` safely without a PID-reuse race. */
     g_stop_requested = 1;
-    pid_t pid = (pid_t)g_child_pid;
-    if (pid > 0) {
-        kill(pid, SIGINT);
-    }
 }
 
 #ifdef PATCHSCREEN_USE_SPARKLE
@@ -561,10 +604,20 @@ int main(int argc, char **argv) {
     char resources_dir[PATH_MAX];
     char ui_dir[PATH_MAX];
     char profiles_dir[PATH_MAX];
-    snprintf(g_patchscreen_bin, sizeof(g_patchscreen_bin), "%s/patchscreen-hub", macos_dir);
-    snprintf(resources_dir, sizeof(resources_dir), "%s/../Resources", macos_dir);
-    snprintf(ui_dir, sizeof(ui_dir), "%s/ui", resources_dir);
-    snprintf(profiles_dir, sizeof(profiles_dir), "%s/profiles", resources_dir);
+    int n_bin = snprintf(g_patchscreen_bin, sizeof(g_patchscreen_bin), "%s/patchscreen-hub", macos_dir);
+    int n_res = snprintf(resources_dir, sizeof(resources_dir), "%s/../Resources", macos_dir);
+    if (n_bin < 0 || (size_t)n_bin >= sizeof(g_patchscreen_bin) ||
+        n_res < 0 || (size_t)n_res >= sizeof(resources_dir)) {
+        fprintf(stderr, "[PatchScreen] bundle path exceeds PATH_MAX\n");
+        return 1;
+    }
+    int n_ui = snprintf(ui_dir, sizeof(ui_dir), "%s/ui", resources_dir);
+    int n_prof = snprintf(profiles_dir, sizeof(profiles_dir), "%s/profiles", resources_dir);
+    if (n_ui < 0 || (size_t)n_ui >= sizeof(ui_dir) ||
+        n_prof < 0 || (size_t)n_prof >= sizeof(profiles_dir)) {
+        fprintf(stderr, "[PatchScreen] resource path exceeds PATH_MAX\n");
+        return 1;
+    }
 
     /* Ignore macOS LaunchServices legacy `-psn_*` argument; forward genuine CLI subcommands. */
     int has_cli_args = (argc > 1 && !(argc == 2 && strncmp(argv[1], "-psn_", 5) == 0));
@@ -616,63 +669,105 @@ int main(int argc, char **argv) {
         memset(&sa, 0, sizeof(sa));
         sa.sa_handler = tty_signal_handler;
         sigemptyset(&sa.sa_mask);
+        sa.sa_flags = 0;
         sigaction(SIGINT, &sa, NULL);
         sigaction(SIGTERM, &sa, NULL);
 
+        sigset_t term_mask;
+        sigemptyset(&term_mask);
+        sigaddset(&term_mask, SIGINT);
+        sigaddset(&term_mask, SIGTERM);
+
         int status = 0;
-        while (waitpid(child, &status, 0) < 0) {
-            if (errno == EINTR) {
-                if (g_stop_requested) {
-                    terminate_hub_child();
-                    return 0;
-                }
-                continue;
+        for (;;) {
+            if (g_stop_requested) {
+                sigprocmask(SIG_BLOCK, &term_mask, NULL);
+                terminate_hub_child();
+                sigprocmask(SIG_UNBLOCK, &term_mask, NULL);
+                return 0;
             }
-            break;
+            pid_t w = waitpid(child, &status, 0);
+            if (w < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                break;
+            }
+            sigprocmask(SIG_BLOCK, &term_mask, NULL);
+            g_child_pid = 0;
+            sigprocmask(SIG_UNBLOCK, &term_mask, NULL);
+            return WIFEXITED(status) ? WEXITSTATUS(status) : 0;
         }
+        sigprocmask(SIG_BLOCK, &term_mask, NULL);
         g_child_pid = 0;
-        return WIFEXITED(status) ? WEXITSTATUS(status) : 0;
+        sigprocmask(SIG_UNBLOCK, &term_mask, NULL);
+        return 0;
     }
 
     @autoreleasepool {
         NSApplication *app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
-        PatchScreenAppDelegate *delegate = [[PatchScreenAppDelegate alloc] init];
-        [app setDelegate:delegate];
+        /* Retain delegate and dispatch sources in static globals so `-O2 -fobjc-arc` never
+         * releases weak `app.delegate` or active dispatch sources before `[app run]` completes. */
+        g_app_delegate = [[PatchScreenAppDelegate alloc] init];
+        [app setDelegate:g_app_delegate];
 
         signal(SIGINT, SIG_IGN);
         signal(SIGTERM, SIG_IGN);
         dispatch_queue_t main_q = dispatch_get_main_queue();
 
-        dispatch_source_t sigint_src =
-            dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGINT, 0, main_q);
-        dispatch_source_set_event_handler(sigint_src, ^{
-            terminate_hub_child();
-            [app terminate:nil];
-        });
-        dispatch_resume(sigint_src);
+        g_sigint_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGINT, 0, main_q);
+        if (g_sigint_src) {
+            dispatch_source_set_event_handler(g_sigint_src, ^{
+                terminate_hub_child();
+                [app terminate:nil];
+            });
+            dispatch_resume(g_sigint_src);
+        }
 
-        dispatch_source_t sigterm_src =
-            dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, main_q);
-        dispatch_source_set_event_handler(sigterm_src, ^{
-            terminate_hub_child();
-            [app terminate:nil];
-        });
-        dispatch_resume(sigterm_src);
+        g_sigterm_src = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, main_q);
+        if (g_sigterm_src) {
+            dispatch_source_set_event_handler(g_sigterm_src, ^{
+                terminate_hub_child();
+                [app terminate:nil];
+            });
+            dispatch_resume(g_sigterm_src);
+        }
 
-        dispatch_source_t proc_src = dispatch_source_create(
+        g_proc_src = dispatch_source_create(
             DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)child, DISPATCH_PROC_EXIT, main_q);
-        if (proc_src) {
-            dispatch_source_set_event_handler(proc_src, ^{
+        if (g_proc_src) {
+            dispatch_source_set_event_handler(g_proc_src, ^{
                 int st = 0;
                 (void)waitpid(child, &st, WNOHANG);
                 g_child_pid = 0;
                 [app terminate:nil];
             });
-            dispatch_resume(proc_src);
+            dispatch_resume(g_proc_src);
+        }
+
+        /* Catch immediate child exit (or failed DISPATCH_SOURCE_TYPE_PROC creation) so the
+         * launcher does not stay alive as an orphaned menu-bar icon with a dead Hub. */
+        int early_st = 0;
+        pid_t early_r = waitpid(child, &early_st, WNOHANG);
+        if (!g_proc_src || early_r == child || (early_r < 0 && errno == ECHILD)) {
+            if (early_r == child || (early_r < 0 && errno == ECHILD)) {
+                g_child_pid = 0;
+            }
+            if (g_sigint_src) { dispatch_source_cancel(g_sigint_src); g_sigint_src = nil; }
+            if (g_sigterm_src) { dispatch_source_cancel(g_sigterm_src); g_sigterm_src = nil; }
+            if (g_proc_src) { dispatch_source_cancel(g_proc_src); g_proc_src = nil; }
+            terminate_hub_child();
+            return (early_r == child && WIFEXITED(early_st)) ? WEXITSTATUS(early_st) : 1;
         }
 
         [app run];
+
+        if (g_sigint_src) { dispatch_source_cancel(g_sigint_src); g_sigint_src = nil; }
+        if (g_sigterm_src) { dispatch_source_cancel(g_sigterm_src); g_sigterm_src = nil; }
+        if (g_proc_src) { dispatch_source_cancel(g_proc_src); g_proc_src = nil; }
+        [app setDelegate:nil];
+        g_app_delegate = nil;
     }
     terminate_hub_child();
     return 0;

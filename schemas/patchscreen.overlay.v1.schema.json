@@ -423,6 +423,28 @@
           "minimum": 0,
           "maximum": 16383
         },
+        "cc_wire_mode": {
+          "type": "string",
+          "enum": [
+            "direct",
+            "bool_threshold64",
+            "bool_threshold_64",
+            "offset_64",
+            "offset64",
+            "linear_127",
+            "linear127",
+            "bucket_128",
+            "bucket128"
+          ]
+        },
+        "cc_value_table": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 127
+          }
+        },
         "scope": {
           "type": "string",
           "enum": ["global", "multi", "preset_common", "layer"]

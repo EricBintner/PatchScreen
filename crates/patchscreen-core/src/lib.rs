@@ -7,11 +7,17 @@ pub mod csv_table;
 pub mod golden;
 pub mod hooks;
 pub mod hub_proof;
+pub mod hygiene;
 pub mod overlay;
 pub mod panel;
 pub mod profile;
 pub mod storage;
 pub mod wire;
+
+pub use hygiene::{
+    HygieneViolation, MAX_CONTROLLER_BYTES, MAX_CSV_BYTES, MAX_OVERLAY_BYTES, MAX_PANEL_BYTES,
+    MAX_PROFILE_BYTES, check_hygiene_str, read_to_string_bounded, scan_json_hygiene,
+};
 
 pub use controller::{
     AccelCurve, BankButtonAction, BankButtonSpec, CONTROLLER_MAP_SCHEMA, CONTROLLER_SCHEMA,

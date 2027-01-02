@@ -100,7 +100,8 @@
 
   function renderSevenSegHtml(value, opts) {
     var o = opts || {};
-    var digits = Math.max(2, Math.min(5, Number(o.digits || 3)));
+    var parsedD = Number(o.digits);
+    var digits = (!isNaN(parsedD) && isFinite(parsedD) && parsedD > 0) ? Math.max(2, Math.min(5, Math.round(parsedD))) : 3;
     var ledColor = (o.ledColor === 'green' || o.ledColor === 'amber' || o.ledColor === 'accent') ? o.ledColor : 'red';
     var raw = String(value === null || value === undefined ? '0' : value);
     if (raw.length > digits) {
@@ -314,7 +315,7 @@
         var jk = jacks[ji] || {};
         var jId = String(jk.id || ('jack_' + ji));
         var jKind = jk.kind === 'out' ? 'out' : 'in';
-        var jRole = jk.role || 'neutral';
+        var jRole = (jk.role === 'tone' || jk.role === 'mod' || jk.role === 'space') ? jk.role : 'neutral';
         var jLabel = jk.label || jId;
         html += '<div class="sm-hw-jack-cell is-' + jKind + ' role-' + esc(jRole) + '" ' +
           'data-sm-jack-id="' + esc(jId) + '" data-sm-jack-kind="' + jKind + '">' +
@@ -437,7 +438,8 @@
       var rawSv = (s.params && s.params.value !== undefined)
         ? readRoleVal(byRole, 'value', ls.value !== undefined ? ls.value : 0)
         : (ls.value !== undefined ? ls.value : readRoleVal(byRole, 'value', 0));
-      var segDigits = Number(s.digits || 3);
+      var parsedSegD = Number(s.digits);
+      var segDigits = (!isNaN(parsedSegD) && isFinite(parsedSegD) && parsedSegD > 0) ? Math.max(2, Math.min(5, Math.round(parsedSegD))) : 3;
       var segSpec = specsByRole.value || lookupParamSpec(ls.store, s.params && s.params.value);
       var formattedSv = formatSevenSegValue(rawSv, s.params && s.params.value, segSpec, segDigits);
       return '<div class="sm-hw-disp sm-hw-disp-7seg" data-sm-display-type="seven_seg" data-sm-display-id="' + dispId + '" data-sm-display-params="' + paramsJson + '" data-sm-digits="' + segDigits + '" data-sm-led-color="' + esc(s.ledColor || 'red') + '" data-sm-title="' + esc(s.title || '') + '">' +
@@ -510,6 +512,26 @@
     return colSpan * 2 > total;
   }
 
+  function clampGridInt(val, min, max, fallback) {
+    var n = Math.floor(Number(val));
+    if (isNaN(n) || !isFinite(n)) {
+      return fallback;
+    }
+    if (n < min) { return min; }
+    if (n > max) { return max; }
+    return n;
+  }
+
+  function sanitizeCssGap(raw, fallback) {
+    if (raw !== null && raw !== undefined) {
+      var s = String(raw).replace(/^\s+|\s+$/g, '');
+      if (/^\d+(?:\.\d+)?(?:px|rem|em|%)$/.test(s)) {
+        return s;
+      }
+    }
+    return fallback || '8px';
+  }
+
   function renderSectionFrameHtml(sectionSpec, innerHtml, opts) {
     var s = sectionSpec || {};
     var o = opts || {};
@@ -517,24 +539,27 @@
     var title = s.title ? String(s.title) : '';
     var accent = (s.accent === 'tone' || s.accent === 'mod' || s.accent === 'space') ? s.accent : 'neutral';
     var grid = s.grid || {};
-    var cols = Math.max(1, Math.min(24, Number(grid.cols || 4)));
-    var colSpan = Math.max(1, Math.min(24, Number(s.colSpan || 4)));
-    var rowSpan = Math.max(1, Number(s.rowSpan || 1));
+    var cols = clampGridInt(grid.cols, 1, 24, 4);
+    var colSpan = clampGridInt(s.colSpan, 1, 24, 4);
+    var rowSpan = clampGridInt(s.rowSpan, 1, 24, 1);
 
     var outerStyle = '';
-    if (s.col && Number(s.col) >= 1) {
-      outerStyle += 'grid-column:' + Math.round(Number(s.col)) + ' / span ' + colSpan + ';';
+    var sCol = clampGridInt(s.col, 1, 24, 0);
+    if (sCol >= 1) {
+      outerStyle += 'grid-column:' + sCol + ' / span ' + colSpan + ';';
     } else {
       outerStyle += 'grid-column:span ' + colSpan + ';';
     }
-    if (s.row && Number(s.row) >= 1) {
-      outerStyle += 'grid-row:' + Math.round(Number(s.row)) + (rowSpan > 1 ? (' / span ' + rowSpan) : '') + ';';
+    var sRow = clampGridInt(s.row, 1, 24, 0);
+    if (sRow >= 1) {
+      outerStyle += 'grid-row:' + sRow + (rowSpan > 1 ? (' / span ' + rowSpan) : '') + ';';
     } else if (rowSpan > 1) {
       outerStyle += 'grid-row:span ' + rowSpan + ';';
     }
 
     /* --sm-sec-cols lets the phone reflow rule size a dense section from its column count. */
-    var bodyStyle = 'display:grid;grid-template-columns:repeat(' + cols + ', minmax(0, 1fr));grid-gap:' + (o.gridGap || '8px') + ';--sm-sec-cols:' + cols + ';';
+    var safeGap = sanitizeCssGap(o.gridGap, '8px');
+    var bodyStyle = 'display:grid;grid-template-columns:repeat(' + cols + ', minmax(0, 1fr));grid-gap:' + safeGap + ';--sm-sec-cols:' + cols + ';';
 
     var cls = 'sm-hw-section sm-hw-sec-accent-' + accent;
     if (isWideSpan(colSpan, o.parentCols)) {
@@ -559,18 +584,20 @@
     var tabs = Array.isArray(tg.tabs) ? tg.tabs : [];
     var bodies = tabBodiesMap || {};
     var active = activeTabId || (tabs[0] && tabs[0].id) || '';
-    var colSpan = Math.max(1, Math.min(24, Number(tg.colSpan || 12)));
+    var colSpan = clampGridInt(tg.colSpan, 1, 24, 12);
     var groupCls = 'sm-hw-tab-group' + (isWideSpan(colSpan, (opts || {}).parentCols) ? ' sm-hw-wide' : '');
-    var rowSpan = Math.max(1, Number(tg.rowSpan || 1));
+    var rowSpan = clampGridInt(tg.rowSpan, 1, 24, 1);
 
     var outerStyle = '';
-    if (tg.col && Number(tg.col) >= 1) {
-      outerStyle += 'grid-column:' + Math.round(Number(tg.col)) + ' / span ' + colSpan + ';';
+    var tgCol = clampGridInt(tg.col, 1, 24, 0);
+    if (tgCol >= 1) {
+      outerStyle += 'grid-column:' + tgCol + ' / span ' + colSpan + ';';
     } else {
       outerStyle += 'grid-column:span ' + colSpan + ';';
     }
-    if (tg.row && Number(tg.row) >= 1) {
-      outerStyle += 'grid-row:' + Math.round(Number(tg.row)) + (rowSpan > 1 ? (' / span ' + rowSpan) : '') + ';';
+    var tgRow = clampGridInt(tg.row, 1, 24, 0);
+    if (tgRow >= 1) {
+      outerStyle += 'grid-row:' + tgRow + (rowSpan > 1 ? (' / span ' + rowSpan) : '') + ';';
     } else if (rowSpan > 1) {
       outerStyle += 'grid-row:span ' + rowSpan + ';';
     }
@@ -581,6 +608,7 @@
       var tab = tabs[i] || {};
       var tid = String(tab.id || ('tab_' + i));
       var isSel = tid === active;
+      var bodyHtml = Object.prototype.hasOwnProperty.call(bodies, tid) ? bodies[tid] : '';
       stripHtml += '<button type="button" class="sm-hw-tab-btn' + (isSel ? ' is-active' : '') + '" ' +
         'role="tab" aria-selected="' + (isSel ? 'true' : 'false') + '" ' +
         'tabindex="' + (isSel ? '0' : '-1') + '" ' +
@@ -589,7 +617,7 @@
         '</button>';
       panelsHtml += '<div class="sm-hw-tab-panel' + (isSel ? ' is-active' : '') + '" ' +
         'role="tabpanel" data-sm-tab-panel="' + esc(tid) + '"' + (isSel ? '' : ' style="display:none;"') + '>' +
-        (bodies[tid] || '') +
+        (bodyHtml || '') +
         '</div>';
     }
     stripHtml += '</div>';

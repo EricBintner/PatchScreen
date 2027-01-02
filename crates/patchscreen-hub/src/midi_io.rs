@@ -319,6 +319,7 @@ pub enum MidiRxEvent {
 #[derive(Clone)]
 pub struct MidiBridge {
     inner: Arc<Mutex<MidiBridgeInner>>,
+    rebind_lock: Arc<Mutex<()>>,
     pub virtual_port_name: String,
 }
 
@@ -344,7 +345,8 @@ struct MidiBridgeInner {
     mock_din_out_log: Vec<Vec<u8>>,
     mock_daw_out_log: Vec<Vec<u8>>,
     /// Subscribers receiving every complete incoming physical DIN SysEx (`0xF0..0xF7`) frame.
-    sysex_taps: Vec<std_mpsc::Sender<Vec<u8>>>,
+    sysex_taps: Vec<(u64, std_mpsc::Sender<Vec<u8>>)>,
+    next_sysex_tap_id: u64,
 }
 
 impl MidiBridge {
@@ -369,7 +371,9 @@ impl MidiBridge {
                 mock_din_out_log: Vec::new(),
                 mock_daw_out_log: Vec::new(),
                 sysex_taps: Vec::new(),
+                next_sysex_tap_id: 1,
             })),
+            rebind_lock: Arc::new(Mutex::new(())),
             virtual_port_name: virtual_port_name.into(),
         }
     }
@@ -402,7 +406,9 @@ impl MidiBridge {
                 mock_din_out_log: Vec::new(),
                 mock_daw_out_log: Vec::new(),
                 sysex_taps: Vec::new(),
+                next_sysex_tap_id: 1,
             })),
+            rebind_lock: Arc::new(Mutex::new(())),
             virtual_port_name: virtual_port_name.into(),
         }
     }
@@ -428,7 +434,9 @@ impl MidiBridge {
                 mock_din_out_log: Vec::new(),
                 mock_daw_out_log: Vec::new(),
                 sysex_taps: Vec::new(),
+                next_sysex_tap_id: 1,
             })),
+            rebind_lock: Arc::new(Mutex::new(())),
             virtual_port_name: virtual_port_name.into(),
         }
     }
@@ -510,7 +518,9 @@ impl MidiBridge {
                 mock_din_out_log: Vec::new(),
                 mock_daw_out_log: Vec::new(),
                 sysex_taps: Vec::new(),
+                next_sysex_tap_id: 1,
             })),
+            rebind_lock: Arc::new(Mutex::new(())),
             virtual_port_name: virtual_port_name.to_string(),
         }
     }
@@ -536,9 +546,29 @@ impl MidiBridge {
 
     /// Subscribes a synchronous channel tap receiving every assembled physical DIN SysEx (`0xF0..0xF7`) frame.
     pub fn subscribe_sysex_tap(&self) -> std_mpsc::Receiver<Vec<u8>> {
+        self.subscribe_sysex_tap_with_id().1
+    }
+
+    /// Subscribes a keyed SysEx tap that can be deterministically removed via [`Self::unsubscribe_sysex_tap`].
+    pub fn subscribe_sysex_tap_with_id(&self) -> (u64, std_mpsc::Receiver<Vec<u8>>) {
         let (tx, rx) = std_mpsc::channel();
-        lock_unpoisoned(&self.inner).sysex_taps.push(tx);
-        rx
+        let mut guard = lock_unpoisoned(&self.inner);
+        let tap_id = guard.next_sysex_tap_id;
+        guard.next_sysex_tap_id = guard.next_sysex_tap_id.wrapping_add(1);
+        guard.sysex_taps.push((tap_id, tx));
+        (tap_id, rx)
+    }
+
+    /// Removes a previously subscribed SysEx tap by `tap_id`.
+    pub fn unsubscribe_sysex_tap(&self, tap_id: u64) {
+        lock_unpoisoned(&self.inner)
+            .sysex_taps
+            .retain(|(id, _)| *id != tap_id);
+    }
+
+    /// Returns the number of active SysEx taps (useful for diagnostics and tests).
+    pub fn sysex_tap_count(&self) -> usize {
+        lock_unpoisoned(&self.inner).sysex_taps.len()
     }
 
     pub fn hardware_in_port(&self) -> Option<String> {
@@ -578,6 +608,7 @@ impl MidiBridge {
         preferred_in: Option<&str>,
         preferred_out: Option<&str>,
     ) -> (Option<String>, Option<String>, bool) {
+        let _rebind_guard = lock_unpoisoned(&self.rebind_lock);
         let clean_in = preferred_in.map(str::trim).filter(|s| !s.is_empty());
         let clean_out = preferred_out.map(str::trim).filter(|s| !s.is_empty());
 
@@ -626,18 +657,24 @@ impl MidiBridge {
         let (hw_in_name, hw_in_conn, hw_out_name, hw_out_conn) =
             open_hardware_connections(&self.virtual_port_name, clean_in, clean_out, false, &tx);
 
-        let mut inner = lock_unpoisoned(&self.inner);
-        inner.mock_mode = false;
-        inner.hardware_in_port = hw_in_name;
-        inner.hardware_out_port = hw_out_name;
-        inner.hw_in_conn = hw_in_conn;
-        inner.hw_out_conn = hw_out_conn;
-
-        (
-            inner.hardware_in_port.clone(),
-            inner.hardware_out_port.clone(),
-            inner.mock_mode,
-        )
+        let (displaced_in, displaced_out, result) = {
+            let mut inner = lock_unpoisoned(&self.inner);
+            inner.mock_mode = false;
+            inner.hardware_in_port = hw_in_name;
+            inner.hardware_out_port = hw_out_name;
+            let prev_in = std::mem::replace(&mut inner.hw_in_conn, hw_in_conn);
+            let prev_out = std::mem::replace(&mut inner.hw_out_conn, hw_out_conn);
+            let res = (
+                inner.hardware_in_port.clone(),
+                inner.hardware_out_port.clone(),
+                inner.mock_mode,
+            );
+            (prev_in, prev_out, res)
+        };
+        // Never drop displaced OS connections while holding `self.inner.lock()`.
+        drop(displaced_in);
+        drop(displaced_out);
+        result
     }
 
     /// Sends raw wire bytes to the physical DIN Out (or records them in mock log).
@@ -689,7 +726,7 @@ impl MidiBridge {
             if msg.first() == Some(&0xF0) && !inner.sysex_taps.is_empty() {
                 inner
                     .sysex_taps
-                    .retain(|tx| tx.send(msg.clone()).is_ok());
+                    .retain(|(_, tx)| tx.send(msg.clone()).is_ok());
             }
             let route = inner.soft_thru.route_din_message(&msg, now_ms);
             if let Some(to_daw) = &route.to_daw_virtual_out {
@@ -769,6 +806,10 @@ pub fn now_epoch_ms() -> u64 {
 
 /// Default per-packet timeout for live 5-pin DIN SysEx requests/ACKs.
 pub const DEFAULT_LIVE_DIN_TIMEOUT_MS: u64 = 800;
+/// Maximum number of frames accepted during a single chunked SysEx dump transfer.
+pub const MAX_CHUNKED_DUMP_FRAMES: usize = 512;
+/// Maximum number of closed-loop `WAIT` handshakes accepted per dump/packet transfer.
+pub const MAX_CLOSED_LOOP_WAITS: usize = 32;
 
 /// Single-in-flight physical 5-pin DIN SysEx transport implementing [`HwTransport`].
 ///
@@ -779,9 +820,16 @@ pub const DEFAULT_LIVE_DIN_TIMEOUT_MS: u64 = 800;
 ///   bank-container, multi-block addressed (`RQ1`/`DT1`), and closed-loop multi-packet chunked transfers.
 pub struct LiveDinTransport {
     midi: MidiBridge,
+    tap_id: u64,
     rx: std_mpsc::Receiver<Vec<u8>>,
     timeout: Duration,
     retries: usize,
+}
+
+impl Drop for LiveDinTransport {
+    fn drop(&mut self) {
+        self.midi.unsubscribe_sysex_tap(self.tap_id);
+    }
 }
 
 impl LiveDinTransport {
@@ -794,9 +842,10 @@ impl LiveDinTransport {
     }
 
     pub fn with_timeout(midi: MidiBridge, timeout: Duration, retries: usize) -> Self {
-        let rx = midi.subscribe_sysex_tap();
+        let (tap_id, rx) = midi.subscribe_sysex_tap_with_id();
         Self {
             midi,
+            tap_id,
             rx,
             timeout,
             retries,
@@ -1170,9 +1219,23 @@ impl HwTransport for LiveDinTransport {
                     self.midi.send_din_out(&req_frames[0]);
                     let mut frames: Vec<Vec<u8>> = Vec::new();
                     let mut aborted = false;
+                    let mut wait_count: usize = 0;
+                    let mut ignored_frames: usize = 0;
+                    let overall_deadline = Instant::now()
+                        + dump_timeout
+                            .saturating_mul(16)
+                            .min(Duration::from_secs(120));
                     loop {
-                        let deadline = Instant::now() + dump_timeout;
-                        let rem = deadline.saturating_duration_since(Instant::now());
+                        let now = Instant::now();
+                        if now >= overall_deadline {
+                            return Err(EngineError::TransferFailed(format!(
+                                "chunked SysEx dump exceeded overall transfer deadline for bank '{}' slot {}",
+                                bank.id, slot
+                            )));
+                        }
+                        let rem = (now + dump_timeout)
+                            .min(overall_deadline)
+                            .saturating_duration_since(now);
                         let Ok(frame) = self.rx.recv_timeout(rem) else {
                             break;
                         };
@@ -1196,6 +1259,13 @@ impl HwTransport for LiveDinTransport {
                                 break;
                             }
                             if cmd == cl.wait {
+                                wait_count += 1;
+                                if wait_count > MAX_CLOSED_LOOP_WAITS {
+                                    return Err(EngineError::TransferFailed(format!(
+                                        "chunked SysEx dump exceeded max WAIT frames ({MAX_CLOSED_LOOP_WAITS}) for bank '{}' slot {}",
+                                        bank.id, slot
+                                    )));
+                                }
                                 continue;
                             }
                             if cmd == cl.cancel || cmd == cl.nak {
@@ -1205,7 +1275,20 @@ impl HwTransport for LiveDinTransport {
                         }
 
                         if frame.len() <= storage.packing.payload_offset + 1 {
+                            ignored_frames += 1;
+                            if ignored_frames > MAX_CHUNKED_DUMP_FRAMES {
+                                return Err(EngineError::TransferFailed(format!(
+                                    "chunked SysEx dump exceeded max ignored frames ({MAX_CHUNKED_DUMP_FRAMES}) for bank '{}' slot {}",
+                                    bank.id, slot
+                                )));
+                            }
                             continue;
+                        }
+                        if frames.len() >= MAX_CHUNKED_DUMP_FRAMES {
+                            return Err(EngineError::TransferFailed(format!(
+                                "chunked SysEx dump exceeded max frames ({MAX_CHUNKED_DUMP_FRAMES}) for bank '{}' slot {}",
+                                bank.id, slot
+                            )));
                         }
                         if let Some(cl) = storage.transfer.closed_loop
                             && frame.len() >= 6
@@ -1265,16 +1348,33 @@ impl HwTransport for LiveDinTransport {
                 for _attempt in 0..=self.retries {
                     self.drain_stale_rx();
                     self.midi.send_din_out(frame);
-                    let mut deadline = Instant::now() + self.timeout;
+                    let overall_deadline = Instant::now()
+                        + self
+                            .timeout
+                            .saturating_mul((MAX_CLOSED_LOOP_WAITS as u32) + 1)
+                            .min(Duration::from_secs(60));
+                    let mut deadline = (Instant::now() + self.timeout).min(overall_deadline);
+                    let mut wait_count: usize = 0;
                     while Instant::now() < deadline {
-                        let rem = deadline.saturating_duration_since(Instant::now());
+                        let rem = deadline
+                            .min(overall_deadline)
+                            .saturating_duration_since(Instant::now());
                         let Ok(resp) = self.rx.recv_timeout(rem) else {
                             break;
                         };
                         if resp.len() >= 7 && resp[0] == 0xF0 && resp.last() == Some(&0xF7) {
                             let code = resp[5];
                             if code == cl.wait {
-                                deadline = Instant::now() + self.timeout;
+                                wait_count += 1;
+                                if wait_count > MAX_CLOSED_LOOP_WAITS
+                                    || Instant::now() >= overall_deadline
+                                {
+                                    return Err(EngineError::TransferFailed(format!(
+                                        "closed-loop write packet {idx}/{} exceeded max WAIT frames ({MAX_CLOSED_LOOP_WAITS})",
+                                        frames.len()
+                                    )));
+                                }
+                                deadline = (Instant::now() + self.timeout).min(overall_deadline);
                                 continue;
                             }
                             if code == cl.ack {
@@ -1753,7 +1853,7 @@ impl MidiPortPool {
         };
 
         let port_b_live = out_b_conn.is_some() || port_b_sim_live;
-        {
+        let (displaced_a, displaced_b) = {
             let mut guard = lock_unpoisoned(&self.inner);
             let entry = guard
                 .instruments
@@ -1772,11 +1872,15 @@ impl MidiPortPool {
             entry.midi_in_port = clean_in.clone();
             entry.midi_out_port_a = resolved_a_name.clone();
             entry.midi_out_port_b = resolved_b_name.clone();
-            entry.out_a_conn = out_a_conn;
-            entry.out_b_conn = out_b_conn;
+            let prev_a = std::mem::replace(&mut entry.out_a_conn, out_a_conn);
+            let prev_b = std::mem::replace(&mut entry.out_b_conn, out_b_conn);
             entry.port_a_simulated_live = port_a_sim_live;
             entry.port_b_simulated_live = port_b_sim_live;
-        }
+            (prev_a, prev_b)
+        };
+        // Never drop displaced OS connections while holding `self.inner.lock()`.
+        drop(displaced_a);
+        drop(displaced_b);
 
         InstrumentPortSnapshot {
             inst_id: inst_id.to_string(),
@@ -2028,7 +2132,7 @@ impl MidiPortPool {
             resolved_in.is_some() || resolved_out.is_some()
         };
 
-        {
+        let displaced = {
             let mut guard = lock_unpoisoned(&self.inner);
             guard.controllers.insert(
                 controller_id.to_string(),
@@ -2040,8 +2144,10 @@ impl MidiPortPool {
                     simulated_live: sim_live,
                     mock_tx_log: Vec::new(),
                 },
-            );
-        }
+            )
+        };
+        // Never drop displaced OS connections while holding `self.inner.lock()`.
+        drop(displaced);
 
         ControllerPortSnapshot {
             controller_id: controller_id.to_string(),
@@ -2326,5 +2432,66 @@ mod tests {
         );
         assert!(pool.remove_controller_port("mft-main"));
         assert!(pool.list_controller_ports().is_empty());
+    }
+
+    #[test]
+    fn live_din_transport_drop_removes_sysex_tap_and_caps_closed_loop_waits() {
+        let bridge =
+            MidiBridge::live_loopback_for_test("PatchScreen XL-7", "Mock DIN In", "Mock DIN Out");
+        assert_eq!(bridge.sysex_tap_count(), 0);
+        {
+            let _t = LiveDinTransport::with_timeout(bridge.clone(), Duration::from_millis(20), 0);
+            assert_eq!(bridge.sysex_tap_count(), 1);
+        }
+        assert_eq!(
+            bridge.sysex_tap_count(),
+            0,
+            "dropping LiveDinTransport must unsubscribe sysex tap immediately"
+        );
+
+        // Verify closed-loop write_dump terminates on WAIT storm instead of looping forever.
+        let xl7_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("profiles/emu_xl7.synth.yaml");
+        let profile = Profile::load_from_path(&xl7_path).expect("xl7 profile");
+        let storage = profile.storage.as_ref().expect("xl7 storage");
+        let bank = storage
+            .banks
+            .iter()
+            .find(|b| b.writable)
+            .expect("writable bank");
+        let slot = (bank.slot_start..=bank.slot_end)
+            .find(|&s| bank.is_slot_writable(s))
+            .expect("writable slot");
+        let wait_code = storage
+            .transfer
+            .closed_loop
+            .expect("xl7 closed_loop")
+            .wait;
+
+        let mut transport =
+            LiveDinTransport::with_timeout(bridge.clone(), Duration::from_millis(80), 0);
+        let responder = bridge.clone();
+        let worker = std::thread::spawn(move || {
+            for i in 0..(MAX_CLOSED_LOOP_WAITS + 5) {
+                std::thread::sleep(Duration::from_millis(2));
+                responder.process_din_in(
+                    &[0xF0, 0x18, 0x0F, 0x00, 0x55, wait_code, 0xF7],
+                    100 + i as u64,
+                );
+            }
+        });
+        let dummy_frame = vec![0xF0, 0x18, 0x0F, 0x00, 0x55, 0x10, 0x01, 0xF7];
+        let err = transport
+            .write_dump(&profile, 0, bank, slot, &[dummy_frame])
+            .expect_err("WAIT storm must fail instead of looping forever");
+        worker.join().unwrap();
+        assert!(
+            err.to_string().contains("WAIT"),
+            "unexpected error for WAIT storm: {err}"
+        );
     }
 }

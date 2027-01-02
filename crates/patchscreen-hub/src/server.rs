@@ -1,17 +1,20 @@
 //! `axum` HTTP + WebSocket `:48100` broker, static UI hosting, and REST endpoints (`docs/SPEC.md` §3).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::io;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path as AxumPath, Query, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::routing::{delete, get, post, put};
@@ -25,6 +28,7 @@ use patchscreen_core::overlay::HardwareOverlay;
 use patchscreen_core::panel::{PanelSpec, validate_panel};
 use patchscreen_core::profile::{
     AddressingStrategy, BinaryEncoding, CodecKind, CompiledSchema, Profile, ProfileReadiness,
+    ValueType,
 };
 use patchscreen_core::storage::{
     PostWriteAction, StorageBank, StorageMedium, StorageTier, TransferKind, VerificationTier,
@@ -49,7 +53,8 @@ use patchscreen_engine::{
     encode_cc_wire_value, extract_container_slot, nrpn_addr_for_param, resolve_wire_channel,
     sha256_hex, splice_container_slot,
 };
-use tokio::sync::mpsc;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tower_http::services::ServeDir;
 
 use crate::auth::{
@@ -68,6 +73,23 @@ pub const WS_MAX_MESSAGE_BYTES: usize = 256 * 1024;
 pub const WS_MAX_FRAME_BYTES: usize = 64 * 1024;
 pub const DEFAULT_HTTP_BODY_LIMIT_BYTES: usize = 512 * 1024;
 pub const IMPORT_HTTP_BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_PENDING_WS_HANDSHAKES: usize = 32;
+pub const MAX_WS_CLIENTS: usize = 128;
+pub const WS_PING_INTERVAL_SECS: u64 = 30;
+pub const WS_PONG_TIMEOUT_SECS: u64 = 15;
+pub const MAX_HTTP_CONNECTIONS: usize = 256;
+pub const HTTP_HEADER_READ_TIMEOUT_SECS: u64 = 10;
+pub const MAX_IMPORT_PATCHES: usize = 10_000;
+pub const MAX_IMPORT_CONFIGS: usize = 2_000;
+pub const MAX_IMPORT_VIEWS: usize = 500;
+pub const MAX_IMPORT_SETTINGS: usize = 128;
+pub const MAX_AUDITION_NOTES: usize = 32;
+pub const MAX_CONTROLLER_MIDI_BYTES: usize = 4096;
+pub const MAX_ADHOC_CONTROLLERS: usize = 64;
+pub const MAX_VAULT_LIST_LIMIT: usize = 2000;
+pub const MAX_PRESET_SEARCH_LIMIT: u32 = 500;
+pub const MAX_DEFERRED_DIN_BATCHES: usize = 1024;
+pub const MAX_WS_STRING_BYTES: usize = 256;
 
 fn lock_unpoisoned<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -327,6 +349,7 @@ pub struct HubState {
     deferred_din_rx: Arc<Mutex<VecDeque<DeferredDinBatch>>>,
     din_tx_gate: Arc<tokio::sync::Mutex<()>>,
     din_tx_busy: Arc<AtomicBool>,
+    ws_handshake_sem: Arc<Semaphore>,
 }
 
 impl HubState {
@@ -524,6 +547,7 @@ impl HubState {
             deferred_din_rx: Arc::new(Mutex::new(VecDeque::new())),
             din_tx_gate: Arc::new(tokio::sync::Mutex::new(())),
             din_tx_busy: Arc::new(AtomicBool::new(false)),
+            ws_handshake_sem: Arc::new(Semaphore::new(MAX_PENDING_WS_HANDSHAKES)),
         }
     }
 
@@ -540,6 +564,7 @@ impl HubState {
             deferred_din_rx: self.deferred_din_rx.clone(),
             din_tx_gate: self.din_tx_gate.clone(),
             din_tx_busy: self.din_tx_busy.clone(),
+            ws_handshake_sem: self.ws_handshake_sem.clone(),
         }
     }
 
@@ -556,6 +581,7 @@ impl HubState {
             deferred_din_rx: self.deferred_din_rx.clone(),
             din_tx_gate: self.din_tx_gate.clone(),
             din_tx_busy: self.din_tx_busy.clone(),
+            ws_handshake_sem: self.ws_handshake_sem.clone(),
         }
     }
 
@@ -703,7 +729,11 @@ impl HubState {
                 self.flush_mux_tx(now_ms);
             }
             Err(std::sync::TryLockError::WouldBlock) => {
-                lock_unpoisoned(&self.deferred_din_rx).push_back((routed, now_ms, scope));
+                let mut q = lock_unpoisoned(&self.deferred_din_rx);
+                if q.len() >= MAX_DEFERRED_DIN_BATCHES {
+                    q.pop_front();
+                }
+                q.push_back((routed, now_ms, scope));
             }
             Err(std::sync::TryLockError::Poisoned(e)) => {
                 let mut guard = e.into_inner();
@@ -922,6 +952,16 @@ impl HubState {
         raw_bytes: &[u8],
         now_ms: u64,
     ) -> Result<ControllerEventResponse, (StatusCode, ErrorCode, String)> {
+        if raw_bytes.len() > MAX_CONTROLLER_MIDI_BYTES {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                ErrorCode::ValueOutOfRange,
+                format!(
+                    "controller MIDI payload exceeds limit ({} > {MAX_CONTROLLER_MIDI_BYTES} bytes)",
+                    raw_bytes.len()
+                ),
+            ));
+        }
         let din_busy = self.din_tx_busy.load(Ordering::Acquire);
         let mut synth_tx_packets = Vec::new();
         let led_packets: Vec<LedFeedbackPacket>;
@@ -931,6 +971,31 @@ impl HubState {
 
         let target_inst_id = {
             let mut guard = lock_unpoisoned(&self.inner);
+            let is_loaded_ctrl = guard
+                .loaded_controllers
+                .iter()
+                .any(|c| c.id == controller_id);
+            let is_existing_parser = guard.controller_parsers.contains_key(controller_id);
+            if !is_loaded_ctrl && !is_existing_parser {
+                let loaded_ids: BTreeSet<&str> = guard
+                    .loaded_controllers
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect();
+                let adhoc_count = guard
+                    .controller_parsers
+                    .keys()
+                    .filter(|id| !loaded_ids.contains(id.as_str()))
+                    .count();
+                if adhoc_count >= MAX_ADHOC_CONTROLLERS {
+                    return Err((
+                        StatusCode::TOO_MANY_REQUESTS,
+                        ErrorCode::QueueSaturated,
+                        format!("ad-hoc controller limit reached ({MAX_ADHOC_CONTROLLERS})"),
+                    ));
+                }
+            }
+
             let messages = if raw_bytes.is_empty() {
                 Vec::new()
             } else {
@@ -2402,6 +2467,168 @@ pub async fn bind_and_prepare(
     Ok((listener, local_addr, updated_state))
 }
 
+/// Hardened `axum::serve::Listener` wrapping `tokio::net::TcpListener` with:
+/// - a bounded concurrent TCP connection cap (`MAX_HTTP_CONNECTIONS`), and
+/// - an initial HTTP header-read deadline (`HTTP_HEADER_READ_TIMEOUT_SECS`) to drop Slowloris peers.
+pub struct HardenedTcpListener {
+    inner: tokio::net::TcpListener,
+    conn_sem: Arc<Semaphore>,
+    header_timeout: Duration,
+}
+
+impl HardenedTcpListener {
+    pub fn new(inner: tokio::net::TcpListener) -> Self {
+        Self::with_limits(
+            inner,
+            MAX_HTTP_CONNECTIONS,
+            Duration::from_secs(HTTP_HEADER_READ_TIMEOUT_SECS),
+        )
+    }
+
+    pub fn with_limits(
+        inner: tokio::net::TcpListener,
+        max_connections: usize,
+        header_timeout: Duration,
+    ) -> Self {
+        Self {
+            inner,
+            conn_sem: Arc::new(Semaphore::new(max_connections.max(1))),
+            header_timeout,
+        }
+    }
+}
+
+/// Accepted TCP stream bounded by a concurrency permit and an initial HTTP header deadline.
+pub struct HardenedTcpStream {
+    stream: tokio::net::TcpStream,
+    _permit: OwnedSemaphorePermit,
+    header_deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+    tail: [u8; 3],
+    tail_len: usize,
+}
+
+impl HardenedTcpStream {
+    fn new(
+        stream: tokio::net::TcpStream,
+        permit: OwnedSemaphorePermit,
+        header_timeout: Duration,
+    ) -> Self {
+        Self {
+            stream,
+            _permit: permit,
+            header_deadline: Some(Box::pin(tokio::time::sleep(header_timeout))),
+            tail: [0u8; 3],
+            tail_len: 0,
+        }
+    }
+
+    fn observe_header_bytes(&mut self, newly_read: &[u8]) -> bool {
+        if newly_read.is_empty() {
+            return false;
+        }
+        let mut combined = Vec::with_capacity(self.tail_len + newly_read.len());
+        combined.extend_from_slice(&self.tail[..self.tail_len]);
+        combined.extend_from_slice(newly_read);
+        if combined.windows(4).any(|w| w == b"\r\n\r\n") {
+            self.header_deadline = None;
+            self.tail_len = 0;
+            return true;
+        }
+        let keep = combined.len().min(3);
+        let start = combined.len() - keep;
+        self.tail[..keep].copy_from_slice(&combined[start..]);
+        self.tail_len = keep;
+        false
+    }
+}
+
+impl AsyncRead for HardenedTcpStream {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.as_mut().get_mut();
+        if this.header_deadline.is_none() {
+            return Pin::new(&mut this.stream).poll_read(cx, buf);
+        }
+        let before = buf.filled().len();
+        match Pin::new(&mut this.stream).poll_read(cx, buf) {
+            Poll::Ready(Ok(())) => {
+                let after = buf.filled().len();
+                if after > before {
+                    let _ = this.observe_header_bytes(&buf.filled()[before..after]);
+                }
+                Poll::Ready(Ok(()))
+            }
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Pending => {
+                if let Some(deadline) = this.header_deadline.as_mut()
+                    && deadline.as_mut().poll(cx).is_ready()
+                {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "HTTP header read timeout",
+                    )));
+                }
+                Poll::Pending
+            }
+        }
+    }
+}
+
+impl AsyncWrite for HardenedTcpStream {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
+impl axum::serve::Listener for HardenedTcpListener {
+    type Io = HardenedTcpStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let permit = match self.conn_sem.clone().acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    continue;
+                }
+            };
+            match self.inner.accept().await {
+                Ok((stream, addr)) => {
+                    let _ = stream.set_nodelay(true);
+                    return (
+                        HardenedTcpStream::new(stream, permit, self.header_timeout),
+                        addr,
+                    );
+                }
+                Err(_) => {
+                    drop(permit);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<Self::Addr> {
+        self.inner.local_addr()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Security Middleware & Headers
 // ---------------------------------------------------------------------------
@@ -2426,7 +2653,65 @@ fn attach_security_headers(headers: &mut HeaderMap) {
     // Never render inside another site's frame (clickjacking of destructive controls).
     // `frame-ancestors` covers current browsers; X-Frame-Options covers the Safari 12 target.
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
     headers.remove(header::ACCESS_CONTROL_ALLOW_ORIGIN);
+}
+
+fn is_static_ui_path(path: &str) -> bool {
+    path == "/shell"
+        || path.starts_with("/shell/")
+        || path.starts_with("/components/")
+        || path.starts_with("/stages/")
+        || path.starts_with("/showcase/")
+        || path.starts_with("/ui/")
+        || path.starts_with("/screen/")
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_segment(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn has_dotfile_path_segment(path: &str) -> bool {
+    path.split('/').any(|seg| {
+        if seg.is_empty() {
+            return false;
+        }
+        if seg.starts_with('.') {
+            return true;
+        }
+        let decoded = percent_decode_segment(seg);
+        decoded.starts_with('.') || decoded.contains('\0')
+    })
 }
 
 /// Content-Security-Policy sent with every Hub response. See [`attach_security_headers`].
@@ -2477,7 +2762,16 @@ async fn security_middleware(
         );
     }
 
-    if req.uri().path() == "/shell" {
+    let req_path = req.uri().path().to_string();
+    if is_static_ui_path(&req_path) && has_dotfile_path_segment(&req_path) {
+        return json_error_response(
+            StatusCode::NOT_FOUND,
+            ErrorCode::InvalidSchema,
+            "dotfiles are not served",
+        );
+    }
+
+    if req_path == "/shell" {
         let mut resp = Redirect::temporary("/shell/").into_response();
         attach_security_headers(resp.headers_mut());
         return resp;
@@ -2485,6 +2779,14 @@ async fn security_middleware(
 
     let mut resp = next.run(req).await;
     attach_security_headers(resp.headers_mut());
+    if req_path.starts_with("/v1/") && resp.status() != StatusCode::SWITCHING_PROTOCOLS {
+        resp.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        );
+        resp.headers_mut()
+            .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    }
     resp
 }
 
@@ -2512,15 +2814,21 @@ async fn redirect_to_shell() -> Redirect {
 }
 
 async fn serve_screen_index(State(state): State<HubState>) -> Response {
-    serve_ui_file(&state.ui_dir.join("shell").join("index.html"))
+    let shell_dir = state.ui_dir.join("shell");
+    serve_ui_file(&shell_dir, &shell_dir.join("index.html")).await
 }
 
 async fn serve_screen_or_shell_asset(
     State(state): State<HubState>,
     AxumPath(name): AxumPath<String>,
 ) -> Response {
-    // Reject path traversal attempts.
-    if name.contains("..") || name.contains('/') || name.contains('\\') || name.contains('\0') {
+    // Reject path traversal and dotfiles.
+    if name.starts_with('.')
+        || name.contains("..")
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
         return json_error_response(
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidSchema,
@@ -2528,29 +2836,50 @@ async fn serve_screen_or_shell_asset(
         );
     }
 
+    let shell_dir = state.ui_dir.join("shell");
     // Relative links from /screen/xl7 (e.g., ./tokens.css, ./store.js) request /screen/<file>.ext.
     if name.contains('.') {
-        let candidate = state.ui_dir.join("shell").join(&name);
-        if is_safe_child(&state.ui_dir, &candidate) && candidate.is_file() {
-            return serve_ui_file(&candidate);
+        let candidate = shell_dir.join(&name);
+        if is_safe_regular_child(&shell_dir, &candidate) {
+            return serve_ui_file(&shell_dir, &candidate).await;
         }
     }
 
     // Otherwise treat as /screen/<inst_id> and serve the HTML shell bootstrap.
-    serve_ui_file(&state.ui_dir.join("shell").join("index.html"))
+    serve_ui_file(&shell_dir, &shell_dir.join("index.html")).await
 }
 
-fn is_safe_child(base: &Path, candidate: &Path) -> bool {
+fn is_safe_regular_child(base: &Path, candidate: &Path) -> bool {
     for comp in candidate.components() {
         if matches!(comp, Component::ParentDir) {
             return false;
         }
     }
-    candidate.starts_with(base)
+    if !candidate.starts_with(base) {
+        return false;
+    }
+    let Ok(lmeta) = std::fs::symlink_metadata(candidate) else {
+        return false;
+    };
+    if lmeta.file_type().is_symlink() || !lmeta.file_type().is_file() {
+        return false;
+    }
+    let (Ok(canon_base), Ok(canon_cand)) = (std::fs::canonicalize(base), std::fs::canonicalize(candidate)) else {
+        return false;
+    };
+    canon_cand.starts_with(&canon_base)
 }
 
-fn serve_ui_file(path: &Path) -> Response {
-    match std::fs::read(path) {
+async fn serve_ui_file(base_dir: &Path, path: &Path) -> Response {
+    let base_owned = base_dir.to_path_buf();
+    let path_owned = path.to_path_buf();
+    let safe = tokio::task::spawn_blocking(move || is_safe_regular_child(&base_owned, &path_owned))
+        .await
+        .unwrap_or(false);
+    if !safe {
+        return (StatusCode::NOT_FOUND, "UI asset not found").into_response();
+    }
+    match tokio::fs::read(path).await {
         Ok(bytes) => {
             let mime = mime_for_path(path);
             Response::builder()
@@ -2705,7 +3034,10 @@ async fn get_midi_ports_handler(State(state): State<HubState>, headers: HeaderMa
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let (inputs, outputs) = state.midi.list_available_ports();
+    let midi = state.midi.clone();
+    let (inputs, outputs) = tokio::task::spawn_blocking(move || midi.list_available_ports())
+        .await
+        .unwrap_or_default();
     Json(MidiPortsResponse {
         inputs,
         outputs,
@@ -2899,10 +3231,15 @@ async fn get_all_panels_handler(State(state): State<HubState>, headers: HeaderMa
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let list: Vec<serde_json::Value> = load_disk_panel_entries(&state.ui_dir)
-        .into_iter()
-        .map(|(spec, raw_yaml)| build_panel_discovery_entry(&spec, &raw_yaml))
-        .collect();
+    let ui_dir = state.ui_dir.clone();
+    let list: Vec<serde_json::Value> = tokio::task::spawn_blocking(move || {
+        load_disk_panel_entries(&ui_dir)
+            .into_iter()
+            .map(|(spec, raw_yaml)| build_panel_discovery_entry(&spec, &raw_yaml))
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
     Json(list).into_response()
 }
 
@@ -2926,10 +3263,16 @@ async fn get_instrument_primary_panel_handler(
         inst.profile.meta.id.clone()
     };
 
-    let mut candidates: Vec<(PanelSpec, String)> = load_disk_panel_entries(&state.ui_dir)
-        .into_iter()
-        .filter(|(spec, _)| spec.profile_id == profile_id)
-        .collect();
+    let ui_dir = state.ui_dir.clone();
+    let target_profile_id = profile_id.clone();
+    let mut candidates: Vec<(PanelSpec, String)> = tokio::task::spawn_blocking(move || {
+        load_disk_panel_entries(&ui_dir)
+            .into_iter()
+            .filter(|(spec, _)| spec.profile_id == target_profile_id)
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
 
     // Prefer primary `.hardware` faceplates over `.twister_companion` companion panels.
     candidates.sort_by_key(|(spec, _)| {
@@ -2974,51 +3317,60 @@ async fn get_instrument_panels(
         (inst.profile.meta.id.clone(), inst.profile.clone(), views)
     };
 
-    let mut ordered_ids: Vec<String> = Vec::new();
-    let mut by_id: BTreeMap<String, serde_json::Value> = BTreeMap::new();
-    let mut official_ids: BTreeSet<String> = BTreeSet::new();
+    // 1. Load official panels/*.panel.yaml matching profile_id off the async worker.
+    let ui_dir_cl = state.ui_dir.clone();
+    let profile_for_scan = profile_opt.clone();
+    let profile_id_scan = profile_id.clone();
+    let (mut ordered_ids, mut by_id, official_ids) =
+        tokio::task::spawn_blocking(move || {
+            let mut ordered_ids: Vec<String> = Vec::new();
+            let mut by_id: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+            let mut official_ids: BTreeSet<String> = BTreeSet::new();
 
-    // 1. Load official panels/*.panel.yaml matching profile_id.
-    if let Some(panels_dir) = resolve_panels_dir(&state.ui_dir)
-        && let Ok(entries) = std::fs::read_dir(&panels_dir)
-    {
-        let mut paths: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.is_file()
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.ends_with(".panel.yaml"))
-            })
-            .collect();
-        paths.sort();
+            if let Some(panels_dir) = resolve_panels_dir(&ui_dir_cl)
+                && let Ok(entries) = std::fs::read_dir(&panels_dir)
+            {
+                let mut paths: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_file()
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.ends_with(".panel.yaml"))
+                    })
+                    .collect();
+                paths.sort();
 
-        for path in paths {
-            let Ok(spec) = PanelSpec::load_from_path(&path) else {
-                continue;
-            };
-            if spec.profile_id != profile_id {
-                continue;
-            }
-            let report = validate_panel(&spec, Some(&profile_opt));
-            if let Ok(mut val) = serde_json::to_value(&spec) {
-                if let Some(obj) = val.as_object_mut() {
-                    obj.insert("_source".into(), serde_json::json!("panel_file"));
-                    obj.insert(
-                        "_validation".into(),
-                        serde_json::to_value(&report).unwrap_or_default(),
-                    );
+                for path in paths {
+                    let Ok(spec) = PanelSpec::load_from_path(&path) else {
+                        continue;
+                    };
+                    if spec.profile_id != profile_id_scan {
+                        continue;
+                    }
+                    let report = validate_panel(&spec, Some(&profile_for_scan));
+                    if let Ok(mut val) = serde_json::to_value(&spec) {
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.insert("_source".into(), serde_json::json!("panel_file"));
+                            obj.insert(
+                                "_validation".into(),
+                                serde_json::to_value(&report).unwrap_or_default(),
+                            );
+                        }
+                        let pid = spec.id;
+                        official_ids.insert(pid.clone());
+                        if !by_id.contains_key(&pid) {
+                            ordered_ids.push(pid.clone());
+                        }
+                        by_id.insert(pid, val);
+                    }
                 }
-                let pid = spec.id;
-                official_ids.insert(pid.clone());
-                if !by_id.contains_key(&pid) {
-                    ordered_ids.push(pid.clone());
-                }
-                by_id.insert(pid, val);
             }
-        }
-    }
+            (ordered_ids, by_id, official_ids)
+        })
+        .await
+        .unwrap_or_default();
 
     // 2. Merge SQLite ui_views targeting profile_id, inst_id, or "*".
     //    Non-builtin user views override official .panel.yaml entries sharing the same id.
@@ -3243,6 +3595,28 @@ async fn put_instrument_panel(
                 ErrorCode::UnknownInstrument,
                 format!("unknown instrument '{inst_id}'"),
             );
+        }
+        // HUB-10: refuse overwriting a builtin view or another instrument's panel.
+        if let Ok(Some(existing)) = guard.db.get_ui_view(&panel_id) {
+            if existing.is_builtin {
+                return json_error_response(
+                    StatusCode::FORBIDDEN,
+                    ErrorCode::InvalidSchema,
+                    format!("builtin panel '{panel_id}' cannot be overwritten via /panels"),
+                );
+            }
+            let existing_targets: Vec<String> =
+                serde_json::from_str(&existing.targets_json).unwrap_or_default();
+            let belongs = existing_targets
+                .iter()
+                .any(|t| t == "*" || t == &inst_id || t == &profile_id);
+            if !belongs {
+                return json_error_response(
+                    StatusCode::FORBIDDEN,
+                    ErrorCode::InvalidSchema,
+                    format!("panel '{panel_id}' belongs to another instrument"),
+                );
+            }
         }
         if let Err(e) = guard.db.upsert_ui_view(&rec) {
             return engine_err_response(e);
@@ -3574,13 +3948,15 @@ async fn put_settings_handler(
 
     let (saved, is_primary) = {
         let mut guard = lock_unpoisoned(&state.inner);
-        let Some((prof_id, display_name, dev_id, default_delay, inst_slot)) =
+        let Some((prof_id, display_name, dev_id, default_delay, delay_min, delay_max, inst_slot)) =
             guard.instruments.get(&inst_id).map(|i| {
                 (
                     i.profile.meta.id.clone(),
                     i.display_name.clone(),
                     i.device_id,
                     i.profile.capabilities.packet_delay_ms.default,
+                    i.profile.capabilities.packet_delay_ms.min,
+                    i.profile.capabilities.packet_delay_ms.max,
                     i.inst_slot,
                 )
             })
@@ -3607,7 +3983,7 @@ async fn put_settings_handler(
             }
             dst.insert("inst_id".into(), serde_json::json!(inst_id));
         }
-        let next: SettingsDto = match serde_json::from_value(merged) {
+        let mut next: SettingsDto = match serde_json::from_value(merged) {
             Ok(s) => s,
             Err(e) => {
                 return json_error_response(
@@ -3617,6 +3993,8 @@ async fn put_settings_handler(
                 );
             }
         };
+        // HUB-03: clamp packet_delay_ms to profile bounds.
+        next.packet_delay_ms = next.packet_delay_ms.clamp(delay_min, delay_max);
 
         let saved = match guard.db.put_settings(&prof_id, &next) {
             Ok(saved) => {
@@ -3733,7 +4111,18 @@ async fn save_config_handler(
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
-    let kind = body.kind.unwrap_or_else(|| "snapshot".into());
+    let kind = body
+        .kind
+        .unwrap_or_else(|| "snapshot".into())
+        .trim()
+        .to_ascii_lowercase();
+    if kind.is_empty() {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::InvalidSchema,
+            "config kind must not be empty",
+        );
+    }
     if kind == "daw_recall" {
         return json_error_response(
             StatusCode::FORBIDDEN,
@@ -3759,15 +4148,23 @@ async fn save_config_handler(
         .config_id
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| format!("cfg-{inst_id}-{}", now_epoch_ms()));
-    if let Ok(Some(existing)) = guard.db.get_config(&config_id)
-        && (existing.readonly || existing.kind == "daw_recall")
-    {
-        return json_error_response(
-            StatusCode::FORBIDDEN,
-            ErrorCode::RecallFailed,
-            format!("saved config '{config_id}' is readonly (daw_recall)"),
-        );
+    if let Ok(Some(existing)) = guard.db.get_config(&config_id) {
+        if existing.inst_id != inst_id {
+            return json_error_response(
+                StatusCode::FORBIDDEN,
+                ErrorCode::InvalidSchema,
+                format!("saved config '{config_id}' belongs to another instrument"),
+            );
+        }
+        if existing.readonly || existing.kind.trim().eq_ignore_ascii_case("daw_recall") {
+            return json_error_response(
+                StatusCode::FORBIDDEN,
+                ErrorCode::RecallFailed,
+                format!("saved config '{config_id}' is readonly (daw_recall)"),
+            );
+        }
     }
+    let _ = body.readonly;
     let state_json = body
         .state_json
         .or_else(|| body.state.map(|v| v.to_string()))
@@ -3777,7 +4174,7 @@ async fn save_config_handler(
         name: body.name,
         kind,
         owner_project_key: body.owner_project_key,
-        readonly: body.readonly,
+        readonly: false,
         inst_id,
         part_scope: body.part_scope.unwrap_or_else(|| "all".into()),
         view_id: body.view_id,
@@ -3873,13 +4270,174 @@ async fn export_handler(
 async fn import_handler(
     State(state): State<HubState>,
     headers: HeaderMap,
-    Json(bundle): Json<BackupBundle>,
+    Json(mut bundle): Json<BackupBundle>,
 ) -> Response {
     if let Err(resp) = require_bearer_auth(&headers, &state.token) {
         return resp;
     }
+
+    // HUB-09: enforce explicit collection count caps outside `state.inner.lock()`.
+    if bundle.patches.len() > MAX_IMPORT_PATCHES {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!(
+                "import exceeds max patches ({} > {MAX_IMPORT_PATCHES})",
+                bundle.patches.len()
+            ),
+        );
+    }
+    if bundle.configs.len() > MAX_IMPORT_CONFIGS {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!(
+                "import exceeds max configs ({} > {MAX_IMPORT_CONFIGS})",
+                bundle.configs.len()
+            ),
+        );
+    }
+    if bundle.views.len() > MAX_IMPORT_VIEWS {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!(
+                "import exceeds max views ({} > {MAX_IMPORT_VIEWS})",
+                bundle.views.len()
+            ),
+        );
+    }
+    if bundle.settings.len() > MAX_IMPORT_SETTINGS {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!(
+                "import exceeds max settings ({} > {MAX_IMPORT_SETTINGS})",
+                bundle.settings.len()
+            ),
+        );
+    }
+
+    // Snapshot loaded profiles outside the bulk validation step so `state.inner` stays unlocked.
+    let (profiles_by_id, delay_bounds_by_inst): (BTreeMap<String, Profile>, BTreeMap<String, (u32, u32)>) = {
+        let guard = lock_unpoisoned(&state.inner);
+        let mut by_prof = BTreeMap::new();
+        let mut bounds = BTreeMap::new();
+        for (iid, inst) in &guard.instruments {
+            by_prof
+                .entry(inst.profile.meta.id.clone())
+                .or_insert_with(|| inst.profile.clone());
+            bounds.insert(
+                iid.clone(),
+                (
+                    inst.profile.capabilities.packet_delay_ms.min,
+                    inst.profile.capabilities.packet_delay_ms.max,
+                ),
+            );
+        }
+        (by_prof, bounds)
+    };
+
+    // HUB-09: validate every imported ui_view against PanelSpec + validate_panel OUTSIDE the lock.
+    for v in &mut bundle.views {
+        let trimmed_id = v.view_id.trim();
+        if trimmed_id.is_empty() || trimmed_id.starts_with("__meta.") {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!("imported ui_view '{}' uses reserved or empty view_id", v.view_id),
+            );
+        }
+        v.view_id = trimmed_id.to_string();
+        v.is_builtin = false;
+        let spec: PanelSpec = match serde_json::from_str(&v.view_json) {
+            Ok(s) => s,
+            Err(e) => {
+                return json_error_response(
+                    StatusCode::BAD_REQUEST,
+                    ErrorCode::InvalidSchema,
+                    format!("imported ui_view '{}' is not a valid PanelSpec: {e}", v.view_id),
+                );
+            }
+        };
+        if spec.id.trim().starts_with("__meta.") {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!("imported panel '{}' uses reserved __meta.* id", spec.id),
+            );
+        }
+        if !spec.id.is_empty() && spec.id != v.view_id {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!(
+                    "imported ui_view '{}' does not match panel.id '{}'",
+                    v.view_id, spec.id
+                ),
+            );
+        }
+        let prof_ref = profiles_by_id.get(&spec.profile_id);
+        let report = validate_panel(&spec, prof_ref);
+        if !report.ok {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::InvalidSchema,
+                format!(
+                    "imported ui_view '{}' failed panel validation ({} error(s))",
+                    v.view_id,
+                    report.errors.len()
+                ),
+            );
+        }
+    }
+
+    // HUB-03: drop settings for unknown instruments and clamp packet_delay_ms.
+    bundle.settings.retain(|s| delay_bounds_by_inst.contains_key(&s.inst_id));
+    for s in &mut bundle.settings {
+        if let Some(&(min_d, max_d)) = delay_bounds_by_inst.get(&s.inst_id) {
+            s.packet_delay_ms = s.packet_delay_ms.clamp(min_d, max_d);
+        }
+    }
+
     let (res, synced_ports, primary_soft_thru) = {
         let mut guard = lock_unpoisoned(&state.inner);
+        // HUB-09: refuse overwriting any existing builtin ui_view row.
+        for v in &bundle.views {
+            if let Ok(Some(existing)) = guard.db.get_ui_view(&v.view_id)
+                && existing.is_builtin
+            {
+                return json_error_response(
+                    StatusCode::FORBIDDEN,
+                    ErrorCode::InvalidSchema,
+                    format!("imported ui_view '{}' cannot overwrite a builtin view", v.view_id),
+                );
+            }
+        }
+
+        // HUB-03: preserve existing local hardware-write opt-in flags (default false).
+        for s in &mut bundle.settings {
+            let (keep_exp, keep_tier2b) = guard
+                .instruments
+                .get(&s.inst_id)
+                .and_then(|inst| {
+                    guard
+                        .db
+                        .get_settings(
+                            &inst.inst_id,
+                            &inst.profile.meta.id,
+                            &inst.display_name,
+                            inst.device_id,
+                            inst.profile.capabilities.packet_delay_ms.default,
+                        )
+                        .ok()
+                })
+                .map(|cur| (cur.experimental_hw_write, cur.tier2b_enabled))
+                .unwrap_or((false, false));
+            s.experimental_hw_write = keep_exp;
+            s.tier2b_enabled = keep_tier2b;
+        }
+
         let inst_profiles: BTreeMap<String, String> = guard
             .instruments
             .iter()
@@ -3908,9 +4466,13 @@ async fn import_handler(
                 inst.device_id,
                 inst.profile.capabilities.packet_delay_ms.default,
             ) {
+                let clamped_delay = s.packet_delay_ms.clamp(
+                    inst.profile.capabilities.packet_delay_ms.min,
+                    inst.profile.capabilities.packet_delay_ms.max,
+                );
                 inst.device_id = s.sysex_device_id;
                 inst.display_name = s.display_name.clone();
-                inst.mux.set_q2_packet_delay_ms(s.packet_delay_ms);
+                inst.mux.set_q2_packet_delay_ms(clamped_delay);
                 inst.mux.reset_running_status();
                 inst.mux.reset_tx_context(None);
                 inst.shadow
@@ -4601,7 +5163,43 @@ async fn hw_write_handler(
             (inst.profile.clone(), inst.device_id, bank, patch)
         };
 
-        let _din_guard = state.acquire_din_tx_exclusive().await;
+        struct LiveDinCleanupGuard<'a> {
+            state: &'a HubState,
+            inst_id: String,
+            din_guard: Option<DinTxExclusiveGuard<'a>>,
+            needs_sysex_reset: bool,
+            finished: bool,
+        }
+        impl LiveDinCleanupGuard<'_> {
+            fn run_cleanup(&mut self) {
+                if self.finished {
+                    return;
+                }
+                self.finished = true;
+                if self.needs_sysex_reset {
+                    let mut guard = lock_unpoisoned(&self.state.inner);
+                    if let Some(inst) = guard.instruments.get_mut(&self.inst_id) {
+                        reset_instrument_after_sysex_locked(inst);
+                    }
+                }
+                drop(self.din_guard.take());
+                self.state.flush_deferred_din_rx();
+                self.state.flush_mux_tx(now_epoch_ms());
+            }
+        }
+        impl Drop for LiveDinCleanupGuard<'_> {
+            fn drop(&mut self) {
+                self.run_cleanup();
+            }
+        }
+
+        let mut cleanup = LiveDinCleanupGuard {
+            state: &state,
+            inst_id: inst_id.clone(),
+            din_guard: Some(state.acquire_din_tx_exclusive().await),
+            needs_sysex_reset: true,
+            finished: false,
+        };
         let timeout = Duration::from_millis(state.live_din_timeout_ms);
         let midi_pull = state.midi.clone();
         let slot = body.slot;
@@ -4621,15 +5219,11 @@ async fn hw_write_handler(
         let orig_frames = match pre_pull_join {
             Ok(Ok(f)) => f,
             Ok(Err(e)) => {
-                drop(_din_guard);
-                state.flush_deferred_din_rx();
-                state.flush_mux_tx(now_epoch_ms());
+                cleanup.run_cleanup();
                 return engine_err_response(e);
             }
             Err(e) => {
-                drop(_din_guard);
-                state.flush_deferred_din_rx();
-                state.flush_mux_tx(now_epoch_ms());
+                cleanup.run_cleanup();
                 return json_error_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     ErrorCode::InternalError,
@@ -4755,15 +5349,7 @@ async fn hw_write_handler(
                 format!("live DIN write task failed: {e}"),
             )),
         } {
-            {
-                let mut guard = lock_unpoisoned(&state.inner);
-                if let Some(inst) = guard.instruments.get_mut(&inst_id) {
-                    reset_instrument_after_sysex_locked(inst);
-                }
-            }
-            drop(_din_guard);
-            state.flush_deferred_din_rx();
-            state.flush_mux_tx(now_epoch_ms());
+            cleanup.run_cleanup();
             return resp;
         }
 
@@ -4805,9 +5391,8 @@ async fn hw_write_handler(
                         .update_patch_hw_link(&patch.preset_id, &link, Some(&patched_slot))
                 })
         };
-        drop(_din_guard);
-        state.flush_deferred_din_rx();
-        state.flush_mux_tx(now_epoch_ms());
+        cleanup.needs_sysex_reset = false;
+        cleanup.run_cleanup();
 
         if let Err(e) = commit_res {
             return engine_err_response(e);
@@ -5264,6 +5849,16 @@ async fn audition_instrument_handler(
         Some(v) if !v.is_empty() => v,
         _ => vec![60],
     };
+    if notes.len() > MAX_AUDITION_NOTES {
+        return json_error_response(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::ValueOutOfRange,
+            format!(
+                "audition notes count {} exceeds limit ({MAX_AUDITION_NOTES})",
+                notes.len()
+            ),
+        );
+    }
     let vel = body.velocity.unwrap_or(100).clamp(1, 127);
     let now_ms = now_epoch_ms();
     let din_busy = state.din_tx_busy.load(Ordering::Acquire);
@@ -5954,13 +6549,12 @@ fn load_enabled_overlays_locked(guard: &HubInner, inst_id: &str) -> Vec<String> 
     load_enabled_overlays_from_db(&guard.db, inst_id)
 }
 
-fn reapply_instrument_overlays_locked(
+fn prepare_overlays_for_profile(
     ui_dir: &Path,
-    db: &EngineDb,
-    inst: &mut ManagedInstrument,
+    base_profile: &Profile,
     enabled_ids: &[String],
-) -> Result<(), String> {
-    let matching = load_matching_hardware_overlays(ui_dir, &inst.base_profile);
+) -> Result<(Profile, CompiledSchema, bool, Vec<AvailableOverlayDto>), String> {
+    let matching = load_matching_hardware_overlays(ui_dir, base_profile);
     let mut selected = Vec::new();
     let mut overlay_overrode_delay = false;
 
@@ -5969,7 +6563,7 @@ fn reapply_instrument_overlays_locked(
             let Some(found) = matching.iter().find(|ov| &ov.id == oid) else {
                 return Err(format!(
                     "overlay '{oid}' is not available for profile '{}'",
-                    inst.base_profile.meta.id
+                    base_profile.meta.id
                 ));
             };
             if found.packet_delay_ms.is_some() {
@@ -5979,29 +6573,26 @@ fn reapply_instrument_overlays_locked(
         }
     }
 
-    let mut next_profile = inst.base_profile.clone();
+    let mut next_profile = base_profile.clone();
     if !selected.is_empty() {
         next_profile
             .apply_overlays(&selected)
             .map_err(|e| e.to_string())?;
     }
-
     let next_schema = next_profile.to_compiled_schema();
-    let next_delay = if overlay_overrode_delay {
-        next_profile.capabilities.packet_delay_ms.default
+    let available = if !matching.is_empty() {
+        matching
+            .into_iter()
+            .map(|ov| AvailableOverlayDto {
+                id: ov.id,
+                name: ov.name,
+                kind: ov.kind.as_str().to_string(),
+            })
+            .collect()
     } else {
-        db.get_instrument_prefs(&inst.inst_id)
-            .ok()
-            .flatten()
-            .map(|p| p.packet_delay_ms)
-            .unwrap_or(next_profile.capabilities.packet_delay_ms.default)
+        discover_available_overlays(ui_dir, base_profile)
     };
-    inst.mux.set_q2_packet_delay_ms(next_delay);
-    inst.sim.sync_profile(&next_profile);
-    inst.shadow.seed_missing_defaults(&next_profile, 1);
-    inst.compiled_schema = next_schema;
-    inst.profile = next_profile;
-    Ok(())
+    Ok((next_profile, next_schema, overlay_overrode_delay, available))
 }
 
 async fn get_overlays_handler(
@@ -6027,7 +6618,11 @@ async fn get_overlays_handler(
         )
     };
 
-    let available_overlays = discover_available_overlays(&state.ui_dir, &base_profile);
+    let ui_dir = state.ui_dir.clone();
+    let available_overlays =
+        tokio::task::spawn_blocking(move || discover_available_overlays(&ui_dir, &base_profile))
+            .await
+            .unwrap_or_default();
     Json(InstrumentOverlaysDto {
         inst_id,
         enabled_overlays,
@@ -6067,7 +6662,42 @@ async fn put_overlays_handler(
         }
     }
 
+    // HUB-14: clone base_profile under brief lock, then run HardwareOverlay::load_dir + merge
+    // via `spawn_blocking` completely OUTSIDE `state.inner.lock()`.
     let base_profile = {
+        let guard = lock_unpoisoned(&state.inner);
+        let Some(inst) = guard.instruments.get(&inst_id) else {
+            return json_error_response(
+                StatusCode::NOT_FOUND,
+                ErrorCode::UnknownInstrument,
+                format!("unknown instrument '{inst_id}'"),
+            );
+        };
+        inst.base_profile.clone()
+    };
+
+    let ui_dir = state.ui_dir.clone();
+    let clean_ids_bg = clean_ids.clone();
+    let prepared = tokio::task::spawn_blocking(move || {
+        prepare_overlays_for_profile(&ui_dir, &base_profile, &clean_ids_bg)
+    })
+    .await;
+
+    let (next_profile, next_schema, overlay_overrode_delay, available_overlays) = match prepared {
+        Ok(Ok(tuple)) => tuple,
+        Ok(Err(err_msg)) => {
+            return json_error_response(StatusCode::BAD_REQUEST, ErrorCode::InvalidSchema, err_msg);
+        }
+        Err(e) => {
+            return json_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
+                format!("overlay preparation task failed: {e}"),
+            );
+        }
+    };
+
+    {
         let mut guard = lock_unpoisoned(&state.inner);
         let snapshot_json = {
             let inner = &mut *guard;
@@ -6078,15 +6708,22 @@ async fn put_overlays_handler(
                     format!("unknown instrument '{inst_id}'"),
                 );
             };
-            if let Err(err_msg) =
-                reapply_instrument_overlays_locked(&state.ui_dir, &inner.db, inst, &clean_ids)
-            {
-                return json_error_response(
-                    StatusCode::BAD_REQUEST,
-                    ErrorCode::InvalidSchema,
-                    err_msg,
-                );
-            }
+            let next_delay = if overlay_overrode_delay {
+                next_profile.capabilities.packet_delay_ms.default
+            } else {
+                inner
+                    .db
+                    .get_instrument_prefs(&inst.inst_id)
+                    .ok()
+                    .flatten()
+                    .map(|p| p.packet_delay_ms)
+                    .unwrap_or(next_profile.capabilities.packet_delay_ms.default)
+            };
+            inst.mux.set_q2_packet_delay_ms(next_delay);
+            inst.sim.sync_profile(&next_profile);
+            inst.shadow.seed_missing_defaults(&next_profile, 1);
+            inst.compiled_schema = next_schema;
+            inst.profile = next_profile;
 
             let view_json = match serde_json::to_string(&clean_ids) {
                 Ok(s) => s,
@@ -6116,18 +6753,13 @@ async fn put_overlays_handler(
                 &inst.compiled_schema.schema_hash,
                 inst.mux.transport_playing(),
             );
-            (
-                inst.base_profile.clone(),
-                serde_json::to_string(&WireEnvelope::new(None, snap)).ok(),
-            )
+            serde_json::to_string(&WireEnvelope::new(None, snap)).ok()
         };
-        if let Some(txt) = snapshot_json.1 {
+        if let Some(txt) = snapshot_json {
             broadcast_json_locked(&guard, &inst_id, txt, None);
         }
-        snapshot_json.0
-    };
+    }
 
-    let available_overlays = discover_available_overlays(&state.ui_dir, &base_profile);
     Json(InstrumentOverlaysDto {
         inst_id,
         enabled_overlays: clean_ids,
@@ -6187,7 +6819,7 @@ async fn get_vault_handler(
         &guard.db,
         &inst_id,
         query.bank_id.as_deref(),
-        query.limit.unwrap_or(200),
+        query.limit.unwrap_or(200).clamp(1, MAX_VAULT_LIST_LIMIT),
     ) {
         Ok(e) => e,
         Err(e) => return engine_err_response(e),
@@ -7046,6 +7678,16 @@ async fn post_controller_event_handler(
     }
 
     let raw_bytes: Vec<u8> = if let Some(explicit) = body.midi {
+        if explicit.len() > MAX_CONTROLLER_MIDI_BYTES {
+            return json_error_response(
+                StatusCode::BAD_REQUEST,
+                ErrorCode::ValueOutOfRange,
+                format!(
+                    "controller MIDI payload exceeds limit ({} > {MAX_CONTROLLER_MIDI_BYTES} bytes)",
+                    explicit.len()
+                ),
+            );
+        }
         explicit
     } else {
         let ch = body.channel.unwrap_or(1);
@@ -7122,12 +7764,32 @@ async fn ws_upgrade(
         }
     }
 
+    // HUB-08: cap concurrent unauthenticated handshakes and total authenticated WS clients.
+    let Ok(handshake_permit) = state.ws_handshake_sem.clone().try_acquire_owned() else {
+        return json_error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::QueueSaturated,
+            "too many pending WebSocket handshakes",
+        );
+    };
+    if lock_unpoisoned(&state.inner).clients.len() >= MAX_WS_CLIENTS {
+        return json_error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::QueueSaturated,
+            "maximum WebSocket client limit reached",
+        );
+    }
+
     ws.max_message_size(WS_MAX_MESSAGE_BYTES)
         .max_frame_size(WS_MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| handle_ws_client(state, socket))
+        .on_upgrade(move |socket| handle_ws_client(state, socket, handshake_permit))
 }
 
-async fn handle_ws_client(state: HubState, socket: WebSocket) {
+async fn handle_ws_client(
+    state: HubState,
+    socket: WebSocket,
+    handshake_permit: OwnedSemaphorePermit,
+) {
     let (mut sink, mut stream) = socket.split();
 
     // 1. Mandatory `hello` token handshake within 5 seconds (close 4401 otherwise).
@@ -7168,52 +7830,67 @@ async fn handle_ws_client(state: HubState, socket: WebSocket) {
             return;
         }
     };
+    // Handshake complete; release pre-auth slot immediately.
+    drop(handshake_permit);
 
     // 2. Register client with bounded queue & send `welcome`.
     let (out_tx, mut out_rx) = mpsc::channel::<Message>(WS_CLIENT_QUEUE_CAP);
-    let (client_id, welcome_env, any_bridge) = {
+    let registered = {
         let mut guard = lock_unpoisoned(&state.inner);
-        let num = guard.next_client_num;
-        guard.next_client_num += 1;
-        let client_id = format!("c-{num:04x}");
-        let instruments: Vec<InstrumentSummary> = guard
-            .instruments
-            .values()
-            .map(|inst| InstrumentSummary {
-                inst_id: inst.inst_id.clone(),
-                inst_slot: inst.inst_slot,
-                profile_id: inst.profile.meta.id.clone(),
-                schema_hash: inst.compiled_schema.schema_hash.clone(),
-                display_name: inst.display_name.clone(),
-                two_way: inst.profile.capabilities.two_way,
-                online: inst.online,
-                readiness: inst.profile.readiness(),
-                parameter_count: inst.compiled_schema.parameters.len(),
-            })
-            .collect();
-        let welcome = WireEnvelope::new(
-            None,
-            WireMessage::Welcome {
-                hub_id: guard.hub_id.clone(),
-                client_id: client_id.clone(),
-                ui_bundle_hash: guard.ui_bundle_hash.clone(),
-                instruments,
-            },
-        );
-        guard.clients.insert(
-            client_id.clone(),
-            ConnectedClient {
-                kind: client_kind,
-                tx: out_tx.clone(),
-                subscribed_parts: BTreeMap::new(),
-                follow_hw_touch: false,
-            },
-        );
-        let any_bridge = guard
-            .clients
-            .values()
-            .any(|c| c.kind == ClientKind::DawBridge);
-        (client_id, welcome, any_bridge)
+        if guard.clients.len() >= MAX_WS_CLIENTS {
+            None
+        } else {
+            let num = guard.next_client_num;
+            guard.next_client_num += 1;
+            let client_id = format!("c-{num:04x}");
+            let instruments: Vec<InstrumentSummary> = guard
+                .instruments
+                .values()
+                .map(|inst| InstrumentSummary {
+                    inst_id: inst.inst_id.clone(),
+                    inst_slot: inst.inst_slot,
+                    profile_id: inst.profile.meta.id.clone(),
+                    schema_hash: inst.compiled_schema.schema_hash.clone(),
+                    display_name: inst.display_name.clone(),
+                    two_way: inst.profile.capabilities.two_way,
+                    online: inst.online,
+                    readiness: inst.profile.readiness(),
+                    parameter_count: inst.compiled_schema.parameters.len(),
+                })
+                .collect();
+            let welcome = WireEnvelope::new(
+                None,
+                WireMessage::Welcome {
+                    hub_id: guard.hub_id.clone(),
+                    client_id: client_id.clone(),
+                    ui_bundle_hash: guard.ui_bundle_hash.clone(),
+                    instruments,
+                },
+            );
+            guard.clients.insert(
+                client_id.clone(),
+                ConnectedClient {
+                    kind: client_kind,
+                    tx: out_tx.clone(),
+                    subscribed_parts: BTreeMap::new(),
+                    follow_hw_touch: false,
+                },
+            );
+            let any_bridge = guard
+                .clients
+                .values()
+                .any(|c| c.kind == ClientKind::DawBridge);
+            Some((client_id, welcome, any_bridge))
+        }
+    };
+    let Some((client_id, welcome_env, any_bridge)) = registered else {
+        let _ = sink
+            .send(Message::Close(Some(CloseFrame {
+                code: 1013,
+                reason: "MAX_CLIENTS_REACHED".into(),
+            })))
+            .await;
+        return;
     };
     state.midi.set_daw_bridge_connected(any_bridge);
 
@@ -7221,26 +7898,51 @@ async fn handle_ws_client(state: HubState, socket: WebSocket) {
         let _ = out_tx.try_send(Message::Text(json.into()));
     }
 
-    // Spawn writer task forwarding queued messages to the WebSocket sink.
+    // Spawn writer task forwarding queued messages to the WebSocket sink with send timeout.
     let writer = tokio::spawn(async move {
         while let Some(msg) = out_rx.recv().await {
-            if sink.send(msg).await.is_err() {
-                break;
+            match tokio::time::timeout(Duration::from_secs(WS_PONG_TIMEOUT_SECS), sink.send(msg))
+                .await
+            {
+                Ok(Ok(())) => {}
+                _ => break,
             }
         }
     });
 
-    // 3. Process inbound frames until disconnect.
-    while let Some(Ok(msg)) = stream.next().await {
-        match msg {
-            Message::Binary(bytes) => {
-                handle_binary_frame(&state, &client_id, client_kind, &bytes, &out_tx);
+    // 3. Process inbound frames with periodic Ping/Pong liveness detection until disconnect.
+    let mut ping_interval = tokio::time::interval(Duration::from_secs(WS_PING_INTERVAL_SECS));
+    ping_interval.tick().await;
+    let mut awaiting_pong_since: Option<tokio::time::Instant> = None;
+    loop {
+        tokio::select! {
+            maybe_item = stream.next() => {
+                let Some(Ok(msg)) = maybe_item else {
+                    break;
+                };
+                awaiting_pong_since = None;
+                match msg {
+                    Message::Binary(bytes) => {
+                        handle_binary_frame(&state, &client_id, client_kind, &bytes, &out_tx);
+                    }
+                    Message::Text(text) => {
+                        handle_text_message(&state, &client_id, client_kind, &text, &out_tx);
+                    }
+                    Message::Close(_) => break,
+                    Message::Pong(_) | Message::Ping(_) => {}
+                }
             }
-            Message::Text(text) => {
-                handle_text_message(&state, &client_id, client_kind, &text, &out_tx);
+            _ = ping_interval.tick() => {
+                if awaiting_pong_since.is_some_and(|t| t.elapsed() >= Duration::from_secs(WS_PONG_TIMEOUT_SECS)) {
+                    break;
+                }
+                if awaiting_pong_since.is_none() {
+                    awaiting_pong_since = Some(tokio::time::Instant::now());
+                    if out_tx.try_send(Message::Ping(Bytes::new())).is_err() {
+                        break;
+                    }
+                }
             }
-            Message::Close(_) => break,
-            _ => {}
         }
     }
 
@@ -7386,6 +8088,16 @@ fn handle_binary_frame(
             None,
             ErrorCode::InvalidSchema,
             format!("client may only send 0x01 binary frames, got {frame_type:?}"),
+            true,
+        );
+        return;
+    }
+    if part > 32 {
+        send_error(
+            out_tx,
+            None,
+            ErrorCode::ValueOutOfRange,
+            format!("part {part} out of range (expected 0..=32)"),
             true,
         );
         return;
@@ -7613,6 +8325,16 @@ fn handle_text_message(
             part,
             param_id,
         } => {
+            if part > 32 {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    format!("part {part} out of range (expected 0..=32)"),
+                    true,
+                );
+                return;
+            }
             let mut guard = lock_unpoisoned(&state.inner);
             let gesture_json = {
                 let Some(inst) = guard.instruments.get_mut(&inst_id) else {
@@ -7670,6 +8392,16 @@ fn handle_text_message(
             param_id,
             final_value,
         } => {
+            if part > 32 {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    format!("part {part} out of range (expected 0..=32)"),
+                    true,
+                );
+                return;
+            }
             let mut guard = lock_unpoisoned(&state.inner);
             let (bin_opt, gesture_json_opt) = {
                 let Some(inst) = guard.instruments.get_mut(&inst_id) else {
@@ -7775,6 +8507,16 @@ fn handle_text_message(
             part,
             changes,
         } => {
+            if part > 32 {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    format!("part {part} out of range (expected 0..=32)"),
+                    true,
+                );
+                return;
+            }
             let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
             let mut guard = lock_unpoisoned(&state.inner);
             {
@@ -7809,6 +8551,29 @@ fn handle_text_message(
                         continue;
                     };
                     if let Some(s) = val_json.as_str() {
+                        if param.value_type != ValueType::Str {
+                            send_error(
+                                out_tx,
+                                seq,
+                                ErrorCode::ValueOutOfRange,
+                                format!("string value not allowed for non-string param '{}'", param.id),
+                                true,
+                            );
+                            continue;
+                        }
+                        if s.len() > MAX_WS_STRING_BYTES {
+                            send_error(
+                                out_tx,
+                                seq,
+                                ErrorCode::ValueOutOfRange,
+                                format!(
+                                    "string value for '{}' exceeds {MAX_WS_STRING_BYTES} bytes",
+                                    param.id
+                                ),
+                                true,
+                            );
+                            continue;
+                        }
                         inst.shadow
                             .string_values
                             .insert((part, param.index), s.to_string());
@@ -7945,7 +8710,7 @@ fn handle_text_message(
                     &inst.profile.meta.id,
                     &query,
                     category.as_deref(),
-                    limit.unwrap_or(50),
+                    limit.unwrap_or(50).clamp(1, MAX_PRESET_SEARCH_LIMIT),
                 ) {
                     Ok(h) => h,
                     Err(err) => {
@@ -7961,6 +8726,26 @@ fn handle_text_message(
             part,
             preset_id,
         } => {
+            if part > 32 {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    format!("part {part} out of range (expected 0..=32)"),
+                    true,
+                );
+                return;
+            }
+            if preset_id.len() > MAX_WS_STRING_BYTES {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    format!("preset_id exceeds {MAX_WS_STRING_BYTES} bytes"),
+                    true,
+                );
+                return;
+            }
             // RAM-only audition: never auto-write User Flash!
             let mut guard = lock_unpoisoned(&state.inner);
             let mut bin_broadcasts: Vec<Vec<u8>> = Vec::new();
@@ -8114,6 +8899,16 @@ fn handle_text_message(
             }
         }
         WireMessage::SnapshotPush { inst_id, part } => {
+            if part.is_some_and(|p| p > 32) {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    "part out of range (expected 0..=32)",
+                    true,
+                );
+                return;
+            }
             let mut guard = lock_unpoisoned(&state.inner);
             let Some(inst) = guard.instruments.get_mut(&inst_id) else {
                 send_error(
@@ -8150,6 +8945,26 @@ fn handle_text_message(
             param_id,
             label,
         } => {
+            if part.is_some_and(|p| p > 32) {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    "part out of range (expected 0..=32)",
+                    true,
+                );
+                return;
+            }
+            if label.len() > MAX_WS_STRING_BYTES {
+                send_error(
+                    out_tx,
+                    seq,
+                    ErrorCode::ValueOutOfRange,
+                    format!("label exceeds {MAX_WS_STRING_BYTES} bytes"),
+                    true,
+                );
+                return;
+            }
             let mut guard = lock_unpoisoned(&state.inner);
             if let Some(inst) = guard.instruments.get_mut(&inst_id)
                 && let Some(param) = inst.profile.param_by_id(&param_id)
@@ -8410,7 +9225,7 @@ fn handle_text_message(
         } => {
             let mut guard = lock_unpoisoned(&state.inner);
             let json_opt = if let Some(inst) = guard.instruments.get_mut(&inst_id) {
-                if source == TransportSource::DawBridge {
+                if source == TransportSource::DawBridge && client_kind == ClientKind::DawBridge {
                     inst.mux.set_daw_transport(playing, bpm);
                 }
                 serde_json::to_string(&WireEnvelope::new(

@@ -23,7 +23,7 @@ use patchscreen_core::profile::Profile;
 
 use crate::error::EngineError;
 use crate::q2_serializer::{Q2EditItem, Q2Serializer, SerializedFrame, TxContext};
-use crate::sysex_asm::validate_unicast_device_id;
+use crate::sysex_asm::{validate_sysex_frame_bytes, validate_unicast_device_id};
 
 pub const WIRE_BPS: u32 = 3_125;
 pub const DEFAULT_PLAYING_BPS: u32 = 625;
@@ -529,12 +529,20 @@ impl PriorityMux {
         job.canceled = false;
 
         // Normalize any concatenated multi-frame SysEx blobs inside `job.packets` so each discrete
-        // `0xF0..0xF7` frame is an atomic `Q3` packet boundary.
+        // `0xF0..0xF7` frame is an atomic `Q3` packet boundary, and enforce unicast + 7-bit SysEx safety.
         let mut normalized_packets = Vec::with_capacity(job.packets.len());
         for pkt in job.packets {
             if pkt.contains(&0xF0) && pkt.iter().filter(|&&b| b == 0xF0).count() > 1 {
-                normalized_packets.extend(split_sysex_frames(&pkt));
+                for frame in split_sysex_frames(&pkt) {
+                    if frame.first() == Some(&0xF0) {
+                        validate_sysex_frame_bytes(&frame)?;
+                    }
+                    normalized_packets.push(frame);
+                }
             } else {
+                if pkt.first() == Some(&0xF0) {
+                    validate_sysex_frame_bytes(&pkt)?;
+                }
                 normalized_packets.push(pkt);
             }
         }
@@ -730,7 +738,7 @@ impl PriorityMux {
             job.next_send_at_ms = if open {
                 now_ms
             } else {
-                now_ms + job.inter_packet_pause_ms as u64
+                now_ms.saturating_add(job.inter_packet_pause_ms as u64)
             };
 
             self.running_status.notify_non_q1_frame(&bytes);

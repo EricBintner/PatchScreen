@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::hooks::parse_hex_bytes;
+use crate::hygiene::{MAX_CSV_BYTES, check_hygiene_str, read_to_string_bounded};
 use crate::profile::ProfileError;
 
 /// Hardware parameter scope matching `docs/SPEC.md` §2.1.
@@ -88,7 +89,31 @@ pub fn load_param_table_csv(
 ) -> Result<BTreeMap<String, CsvParamRow>, ProfileError> {
     let safe_rel = validate_relative_csv_path(rel_path)?;
     let full_path = profile_dir.join(&safe_rel);
-    let content = std::fs::read_to_string(&full_path).map_err(|e| ProfileError::Io {
+    let symlink_meta = std::fs::symlink_metadata(&full_path).map_err(|e| ProfileError::Io {
+        path: full_path.display().to_string(),
+        source: e,
+    })?;
+    if symlink_meta.file_type().is_symlink() {
+        return Err(ProfileError::InvalidCsvPath {
+            path: rel_path.to_string(),
+            reason: "symlink not allowed for param_table_csv".into(),
+        });
+    }
+    let canon_dir = std::fs::canonicalize(profile_dir).map_err(|e| ProfileError::Io {
+        path: profile_dir.display().to_string(),
+        source: e,
+    })?;
+    let canon_file = std::fs::canonicalize(&full_path).map_err(|e| ProfileError::Io {
+        path: full_path.display().to_string(),
+        source: e,
+    })?;
+    if !canon_file.starts_with(&canon_dir) {
+        return Err(ProfileError::InvalidCsvPath {
+            path: rel_path.to_string(),
+            reason: "resolved param_table_csv path escapes profile directory".into(),
+        });
+    }
+    let content = read_to_string_bounded(&canon_file, MAX_CSV_BYTES).map_err(|e| ProfileError::Io {
         path: full_path.display().to_string(),
         source: e,
     })?;
@@ -100,6 +125,15 @@ pub fn parse_param_table_csv(
     content: &str,
     source_name: &str,
 ) -> Result<BTreeMap<String, CsvParamRow>, ProfileError> {
+    if content.len() > MAX_CSV_BYTES {
+        return Err(ProfileError::Csv {
+            path: source_name.to_string(),
+            message: format!(
+                "CSV exceeds maximum allowed size of {MAX_CSV_BYTES} bytes ({} bytes)",
+                content.len()
+            ),
+        });
+    }
     let mut rdr = csv::ReaderBuilder::new()
         .has_headers(true)
         .flexible(false)
@@ -151,6 +185,12 @@ pub fn parse_param_table_csv(
         })?;
 
         let param_id_ref = get_req(&rec, "param_id_ref", line)?;
+        if let Some(reason) = check_hygiene_str(&param_id_ref) {
+            return Err(ProfileError::Csv {
+                path: source_name.to_string(),
+                message: format!("row {line}: param_id_ref hygiene violation: {reason}"),
+            });
+        }
         if rows.contains_key(&param_id_ref) {
             return Err(ProfileError::Csv {
                 path: source_name.to_string(),
@@ -179,6 +219,12 @@ pub fn parse_param_table_csv(
         }
 
         let spec_name = get_req(&rec, "spec_name", line)?;
+        if let Some(reason) = check_hygiene_str(&spec_name) {
+            return Err(ProfileError::Csv {
+                path: source_name.to_string(),
+                message: format!("row {line} ({param_id_ref}): spec_name hygiene violation: {reason}"),
+            });
+        }
 
         let min: i32 = get_req(&rec, "min", line)?
             .parse()
@@ -273,6 +319,14 @@ pub fn parse_param_table_csv(
             .and_then(|i| rec.get(i))
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
+        if let Some(ref n) = notes
+            && let Some(reason) = check_hygiene_str(n)
+        {
+            return Err(ProfileError::Csv {
+                path: source_name.to_string(),
+                message: format!("row {line} ({param_id_ref}): notes hygiene violation: {reason}"),
+            });
+        }
 
         rows.insert(
             param_id_ref.clone(),

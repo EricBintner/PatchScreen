@@ -1,5 +1,7 @@
 //! mDNS / Bonjour advertisement (`_patchscreen._tcp.local.`, TXT `v=0.1`) via `mdns-sd v0.23.0`.
 
+use std::net::IpAddr;
+
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use patchscreen_core::wire::WIRE_VERSION;
 
@@ -12,8 +14,10 @@ pub struct MdnsAdvertiser {
 
 impl MdnsAdvertiser {
     /// Starts advertising `_patchscreen._tcp.local.` with TXT `v=0.1`.
+    /// Uses automatic interface-IP discovery only when `bind_ip` is unspecified (`0.0.0.0`/`::`);
+    /// explicit LAN binds advertise only the bound IP address.
     /// Logs a warning and returns a no-op handle if mDNS binding fails (e.g., restricted sandbox).
-    pub fn start(hub_id: &str, hostname: &str, port: u16) -> Self {
+    pub fn start(hub_id: &str, hostname: &str, bind_ip: IpAddr, port: u16) -> Self {
         let daemon = match ServiceDaemon::new() {
             Ok(d) => d,
             Err(err) => {
@@ -31,9 +35,25 @@ impl MdnsAdvertiser {
         };
 
         let props = [("v", WIRE_VERSION), ("hub_id", hub_id)];
-        match ServiceInfo::new(MDNS_SERVICE_TYPE, hub_id, &host_fqdn, "", port, &props[..]) {
+        let ip_str = if bind_ip.is_unspecified() {
+            String::new()
+        } else {
+            bind_ip.to_string()
+        };
+        match ServiceInfo::new(
+            MDNS_SERVICE_TYPE,
+            hub_id,
+            &host_fqdn,
+            ip_str.as_str(),
+            port,
+            &props[..],
+        ) {
             Ok(info) => {
-                let info = info.enable_addr_auto();
+                let info = if bind_ip.is_unspecified() {
+                    info.enable_addr_auto()
+                } else {
+                    info
+                };
                 if let Err(err) = daemon.register(info) {
                     eprintln!("[mdns] register failed: {err}");
                     let _ = daemon.shutdown();

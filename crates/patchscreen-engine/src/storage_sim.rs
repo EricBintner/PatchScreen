@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use patchscreen_core::hooks::compute_checksum;
 use patchscreen_core::profile::{FrameToken, Profile};
 use patchscreen_core::storage::{
-    BankContainerDef, ChecksumOver, PackingCodec, PostWriteAction, StorageBank, StorageSpec,
-    TransferKind,
+    BankContainerDef, ChecksumOver, MAX_STORAGE_NAME_LEN, MAX_STORAGE_UNPACKED_BYTES, PackingCodec,
+    PostWriteAction, StorageBank, StorageSpec, TransferKind,
 };
 
 use crate::error::EngineError;
@@ -590,7 +590,10 @@ pub fn extract_container_slot(
     bank_unpacked: &[u8],
     slot: u16,
 ) -> Result<Vec<u8>, EngineError> {
-    let payload_only_len = bc.slots_per_bank * bc.slot_stride_bytes;
+    let payload_only_len = bc
+        .slots_per_bank
+        .checked_mul(bc.slot_stride_bytes)
+        .ok_or_else(|| EngineError::InvalidDump("bank_container byte size overflow".into()))?;
     if bank_unpacked.len() == payload_only_len {
         let idx = slot as usize;
         if idx >= bc.slots_per_bank {
@@ -601,8 +604,19 @@ pub fn extract_container_slot(
                 },
             ));
         }
-        let start = idx * bc.slot_stride_bytes;
-        return Ok(bank_unpacked[start..start + bc.slot_stride_bytes].to_vec());
+        let start = idx
+            .checked_mul(bc.slot_stride_bytes)
+            .ok_or_else(|| EngineError::InvalidDump("bank_container slot offset overflow".into()))?;
+        let end = start
+            .checked_add(bc.slot_stride_bytes)
+            .ok_or_else(|| EngineError::InvalidDump("bank_container slot end overflow".into()))?;
+        if end > bank_unpacked.len() {
+            return Err(EngineError::InvalidDump(format!(
+                "bank_container slot {slot} range {start}..{end} exceeds buffer len {}",
+                bank_unpacked.len()
+            )));
+        }
+        return Ok(bank_unpacked[start..end].to_vec());
     }
     Ok(storage.extract_bank_slot(bank_unpacked, slot)?)
 }
@@ -616,7 +630,10 @@ pub fn splice_container_slot(
     slot: u16,
     slot_unpacked: &[u8],
 ) -> Result<Vec<u8>, EngineError> {
-    let payload_only_len = bc.slots_per_bank * bc.slot_stride_bytes;
+    let payload_only_len = bc
+        .slots_per_bank
+        .checked_mul(bc.slot_stride_bytes)
+        .ok_or_else(|| EngineError::InvalidDump("bank_container byte size overflow".into()))?;
     if bank_unpacked.len() == payload_only_len {
         let idx = slot as usize;
         if idx >= bc.slots_per_bank {
@@ -634,9 +651,20 @@ pub fn splice_container_slot(
                 bc.slot_stride_bytes
             )));
         }
+        let start = idx
+            .checked_mul(bc.slot_stride_bytes)
+            .ok_or_else(|| EngineError::InvalidDump("bank_container slot offset overflow".into()))?;
+        let end = start
+            .checked_add(bc.slot_stride_bytes)
+            .ok_or_else(|| EngineError::InvalidDump("bank_container slot end overflow".into()))?;
+        if end > bank_unpacked.len() {
+            return Err(EngineError::InvalidDump(format!(
+                "bank_container slot {slot} range {start}..{end} exceeds buffer len {}",
+                bank_unpacked.len()
+            )));
+        }
         let mut out = bank_unpacked.to_vec();
-        let start = idx * bc.slot_stride_bytes;
-        out[start..start + bc.slot_stride_bytes].copy_from_slice(slot_unpacked);
+        out[start..end].copy_from_slice(slot_unpacked);
         return Ok(out);
     }
     Ok(storage.splice_bank_container(bank_unpacked, slot, slot_unpacked)?)
@@ -719,7 +747,12 @@ fn synthesize_slot_buffer(
         } else {
             1
         };
-        if buf.len() > storage.checksum.start_offset + end_off {
+        if storage
+            .checksum
+            .start_offset
+            .checked_add(end_off)
+            .is_some_and(|need| buf.len() > need)
+        {
             let ck_idx = buf.len() - end_off;
             if let Ok(ck) = compute_checksum(
                 &storage.checksum.hook,
@@ -739,21 +772,32 @@ fn synthesize_bank_buffer(
     bank: &StorageBank,
     bc: &BankContainerDef,
 ) -> Vec<u8> {
-    let payload_len = bc.slots_per_bank * bc.slot_stride_bytes;
-    let include_headers =
-        storage.packing.unpacked_len >= bc.header_bytes + payload_len + bc.footer_bytes
-            && bc.header_bytes > 0;
-    let mut out = Vec::with_capacity(if include_headers {
-        bc.header_bytes + payload_len + bc.footer_bytes
-    } else {
-        payload_len
-    });
+    let payload_len = bc
+        .slots_per_bank
+        .saturating_mul(bc.slot_stride_bytes)
+        .min(MAX_STORAGE_UNPACKED_BYTES);
+    let total_with_hdr = bc
+        .header_bytes
+        .saturating_add(payload_len)
+        .saturating_add(bc.footer_bytes);
+    let include_headers = storage.packing.unpacked_len >= total_with_hdr && bc.header_bytes > 0;
+    let mut out = Vec::with_capacity(
+        if include_headers {
+            total_with_hdr
+        } else {
+            payload_len
+        }
+        .min(MAX_STORAGE_UNPACKED_BYTES),
+    );
     if include_headers {
         out.extend(std::iter::repeat_n(0x00, bc.header_bytes));
     }
     for s in 0..bc.slots_per_bank {
+        if out.len() >= MAX_STORAGE_UNPACKED_BYTES {
+            break;
+        }
         let mut slot_buf = synthesize_slot_buffer(profile, storage, bank, s as u16);
-        slot_buf.resize(bc.slot_stride_bytes, 0x20);
+        slot_buf.resize(bc.slot_stride_bytes.min(MAX_STORAGE_UNPACKED_BYTES), 0x20);
         out.extend_from_slice(&slot_buf);
     }
     if include_headers && bc.footer_bytes > 0 {
@@ -774,17 +818,19 @@ fn build_name_query_reply(storage: &StorageSpec, device_id: u8, name: &str) -> V
             _ => frame.push(0x00),
         }
     }
-    while frame.len() < nq.name_offset {
+    let capped_offset = nq.name_offset.min(4096);
+    while frame.len() < capped_offset {
         frame.push(0x00);
     }
-    let name_bytes = if nq.name_len > 0 {
-        let mut nb = vec![b' '; nq.name_len];
-        for (i, ch) in name.bytes().take(nq.name_len).enumerate() {
+    let capped_len = nq.name_len.min(MAX_STORAGE_NAME_LEN);
+    let name_bytes = if capped_len > 0 {
+        let mut nb = vec![b' '; capped_len];
+        for (i, ch) in name.bytes().take(capped_len).enumerate() {
             nb[i] = ch & 0x7F;
         }
         nb
     } else {
-        name.bytes().map(|b| b & 0x7F).collect()
+        name.bytes().take(MAX_STORAGE_NAME_LEN).map(|b| b & 0x7F).collect()
     };
     frame.extend_from_slice(&name_bytes);
     frame.push(0xF7);
